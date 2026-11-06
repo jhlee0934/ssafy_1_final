@@ -1,0 +1,52 @@
+# 데이터 수집 스크립트
+
+공식 API·공개 파일만 사용한다(크롤링·비공식 라이브러리 없음). 결과는 `data/raw/{market}/{source}/`에 저장되며 `.gitignore`로 커밋에서 제외된다. 각 폴더의 `_meta.json`에 수집 시각·범위·건수가 남는다.
+
+나중에 Airflow DAG의 태스크로 그대로 옮길 수 있도록 출처별 스크립트로 나눴다.
+
+## 실행
+
+```bash
+cd pipelines/collect
+python kr_ecos.py            # 한국은행: 금리·환율·KOSPI/KOSDAQ 지수
+python kr_dart.py all        # DART: 기업목록·개황, 공시 목록, 분기 재무 (약 30분, 이어받기 지원)
+python us_symbols.py         # 미국 종목 마스터 (Nasdaq Trader + SEC CIK)
+python us_fred.py            # FRED: 미국 금리·VIX·환율·지수
+python us_sec.py all         # SEC EDGAR 벌크: 재무·공시 이력 (zip 약 3GB)
+```
+
+필요한 `.env` 값: `ECOS_API_KEY`, `DART_API_KEY`, `SEC_USER_AGENT`(“이름 이메일” 형식, SEC 규정).
+
+## 출처별 내용
+
+| 시장 | 스크립트 | 출처 | 주요 출력 | 제안서에서 쓰이는 곳 |
+|---|---|---|---|---|
+| KR | `kr_ecos.py` | 한국은행 ECOS | `base_rate`, `cd91`, `ktb3y`, `ktb10y`, `usdkrw`, `kospi`, `kosdaq` | 현금 기대수익률, 샤프, 원화 환산, 시장 지수 |
+| KR | `kr_dart.py` | DART Open API | `company_info.csv`(시장·업종), `disclosures_AB.csv.gz`, `events_dilution.csv`, `financials_major.csv.gz` | 종목 마스터, 이벤트 갈래, 재무 갈래, PER 계산 |
+| KR | (복사) | 공공데이터포털 관세청 | `customs/hs8542_*.csv` | 반도체 업황 지표 |
+| US | `us_symbols.py` | Nasdaq Trader, SEC | `universe.csv` (보통주 후보 + CIK, 시장·통화 필드 포함) | 미국 종목 마스터 |
+| US | `us_fred.py` | FRED | `DFF`, `DGS3MO`, `DGS10`, `VIXCLS`, `DEXKOUS`, `SP500` 등 | 현금 기대수익률, 시장 피처, 지수 |
+| US | `us_sec.py` | SEC EDGAR 벌크 | `facts_major.csv.gz`, `company_profile.csv`(SIC 업종), `filings.csv.gz`, `events.csv` | 재무 갈래, 이벤트 갈래(증자·상장폐지 경고 등) |
+
+## 아직 받지 못한 것
+
+| 데이터 | 막힌 이유 | 해결 |
+|---|---|---|
+| 국내 일별 시세·종목 기본정보 | KRX OPEN API 서비스별 이용 승인 대기 (`Unauthorized API Call`) | KRX 마이페이지에서 승인 확인 후 `kr_krx.py` 작성 |
+| 국내 장중 시세, 해외 업황 지표, **미국 일별 시세** | KIS 앱키 미발급 | KIS Developers 발급 후 `kis_*.py` 작성 |
+| 뉴스 | 네이버 검색 API 키 미발급 | 키 발급 후 `kr_news.py` 작성 (일 25,000회 한도 고려) |
+
+## 미국 이벤트 매핑 (국내 희석성 공시 대응)
+
+| etype | 기준 |
+|---|---|
+| `offering` | 424B1·424B4·424B5 투자설명서 (424B2 구조화채권, 424B3 재매도는 제외) |
+| `shelf` | S-3, S-3ASR, F-3 일괄신고 |
+| `unregistered_equity` | 8-K Item 3.02 (사모 지분 발행) |
+| `delisting_notice` | 8-K Item 3.01, Form 25-NSE |
+| `bankruptcy` | 8-K Item 1.03 |
+| `non_reliance_restatement` | 8-K Item 4.02 (재무제표 신뢰 불가·정정) |
+| `auditor_change` | 8-K Item 4.01 |
+| `late_filing` | NT 10-K, NT 10-Q |
+
+SEC `submissions`의 `recent` 블록은 회사별 최근 약 1,000건(또는 1년)만 담는다. 공시가 많은 대형사는 2015년까지 다 채워지지 않을 수 있다.
