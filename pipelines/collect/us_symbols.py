@@ -24,7 +24,7 @@ NON_COMMON = re.compile(r"\b(?:Warrants?|Units?|Rights?|Preferred|Depositary Sha
 
 def read_pipe(text: str) -> pd.DataFrame:
     lines = [l for l in text.splitlines() if not l.startswith("File Creation Time")]
-    return pd.read_csv(io.StringIO("\n".join(lines)), sep="|", dtype=str)
+    return pd.read_csv(io.StringIO("\n".join(lines)), sep="|", dtype=str, keep_default_na=False)  # 티커 NA 보존
 
 
 def main() -> None:

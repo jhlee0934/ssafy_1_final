@@ -4,6 +4,7 @@
     python kr_dart.py corps         # 고유번호 목록 + 상장사 기업개황(시장·업종)
     python kr_dart.py disclosures   # 정기공시(A)·주요사항보고(B) 목록 2015~
     python kr_dart.py financials    # 다중회사 주요계정 2015~ (분기·반기·사업보고서)
+    python kr_dart.py events        # 받은 공시로 희석성 이벤트 표만 다시 만들기 (API 호출 없음)
     python kr_dart.py all
 
 일일 호출 한도(20,000회) 안에서 돌도록 초당 호출을 제한하고, 이미 받은 조각은 건너뛴다.
@@ -119,18 +120,37 @@ def disclosures(start: str = "2015-01-01") -> None:
     frames = [pd.read_csv(p, dtype=str) for p in sorted(ddir.glob("*.csv")) if p.stat().st_size > 5]
     allx = pd.concat(frames).drop_duplicates("rcept_no")
     allx.to_csv(OUT / "disclosures_AB.csv.gz", index=False, compression="gzip")
+    write_meta("kr", "dart", {"disclosures": {"rows": len(allx), "first": allx["rcept_dt"].min(),
+                                               "last": allx["rcept_dt"].max()}})
+    log(f"공시 합계 {len(allx)}건")
+    events()
 
+
+# 정정·첨부 공시는 같은 결정을 다시 낸 것이라 이벤트 건수에서 뺀다
+CORRECTION = r"^\[(?:기재정정|첨부정정|첨부추가|발행조건확정|정정명령부과|연장결정)\]"
+
+
+def events() -> None:
+    """disclosures_AB.csv.gz 에서 희석성 이벤트를 뽑는다 (API 호출 없음).
+
+    is_correction: 정정·첨부 공시 여부 / listed: 코스피(Y)·코스닥(K) 여부.
+    위험 점수 이벤트 갈래는 listed & ~is_correction 행만 센다.
+    """
+    allx = pd.read_csv(OUT / "disclosures_AB.csv.gz", dtype=str)
     ev = []
     for etype, pat in EVENT_PATTERNS.items():
         m = allx[allx["report_nm"].str.contains(pat, na=False) & ~allx["report_nm"].str.contains("자회사|종속회사", na=False)]
         ev.append(m.assign(etype=etype))
     events = pd.concat(ev)[["rcept_dt", "corp_code", "corp_name", "stock_code", "corp_cls", "etype", "report_nm", "rcept_no"]]
+    events["is_correction"] = events["report_nm"].str.contains(CORRECTION, na=False)
+    events["listed"] = events["corp_cls"].isin(["Y", "K"])
     events = events.sort_values("rcept_dt")
     events.to_csv(OUT / "events_dilution.csv", index=False)
-    write_meta("kr", "dart", {"disclosures": {"rows": len(allx), "first": allx["rcept_dt"].min(),
-                                               "last": allx["rcept_dt"].max()},
-                               "events_dilution": events["etype"].value_counts().to_dict()})
-    log(f"공시 합계 {len(allx)}건, 희석성 이벤트 {events['etype'].value_counts().to_dict()}")
+    use = events[events["listed"] & ~events["is_correction"]]
+    write_meta("kr", "dart", {"events_dilution": {
+        "all": events["etype"].value_counts().to_dict(),
+        "listed_original": use["etype"].value_counts().to_dict()}})
+    log(f"희석성 이벤트 전체 {len(events)}건 → 상장사·원공시 {len(use)}건 {use['etype'].value_counts().to_dict()}")
 
 
 # ---------------------------------------------------------------- financials
@@ -176,6 +196,8 @@ if __name__ == "__main__":
             corps()
         if what in ("disclosures", "all"):
             disclosures()
+        if what == "events":
+            events()
         if what in ("financials", "all"):
             financials()
     except DartError as e:
