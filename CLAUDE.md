@@ -59,6 +59,8 @@
 
 ## 노션
 
+사람용 안내는 `FOR_HUMAN.md`에 있다. 작업 흐름·스킬·디렉토리 구조를 바꾸면 그 문서도 함께 고친다.
+
 작업 하나 = 노션 카드 하나 = 브랜치 하나 = MR 하나. 카드는 `notion-task-new`·`notion-task-link`·`notion-task-finish` 스킬로 다루고, ID와 절차는 스킬이 `.claude/notion.md`에서 읽는다.
 
 Claude가 먼저 제안하는 때(같은 제안은 세션당 한 번):
