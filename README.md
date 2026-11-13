@@ -1,93 +1,39 @@
-# Final_KANGJIHWAN_LEEJEONGHUN
+# 포트폴리오 리밸런싱·추천 사이트
 
+SSAFY 파이널 프로젝트. 공식 API로 모은 시세·공시·뉴스로 포트폴리오의 위험을 보여 주고, 조정 방향과 관련 종목·뉴스를 추천한다. 주가는 예측하지 않고 변동성을 예측한다.
 
+- 지원 범위: 코스피·코스닥 보통주, 미국 상장 보통주
+- 전체 구조: [docs/architecture.html](docs/architecture.html)
+- 노션 프로젝트 홈: https://app.notion.com/p/4176e11db4448176a1a1d4b04c8c7eeb
 
-## Getting started
-
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+## 디렉토리 구조
 
 ```
-cd existing_repo
-git remote add origin https://lab.ssafy.com/s16/b05/pjt/999_final/final_kangjihwan_leejeonghun.git
-git branch -M master
-git push -uf origin master
+backend/            Django: 인증, 포트폴리오·리밸런싱 API, Channels(WebSocket) 알림
+frontend/           Vue: 트리맵, 종목 대시보드, 추천 목록, 실시간 알림
+pipelines/
+  collect/          출처별 수집 스크립트 (KRX, KIS, DART, ECOS, SEC, FRED, 네이버)
+  stream/           Kafka 프로듀서: KIS 실시간 체결, DART 신규 공시 폴링, 틱 리플레이
+  dags/             Airflow DAG (collect 스크립트를 태스크로 감싼다)
+  spark/            배치: 변동성 예측, 공분산, 위험 점수, 분산 보완 후보
+  flink/            실시간: 장중 실현 변동성, 급변·손절선 감지, 알림 이벤트
+model/              변동성 모델 실험: 기준선(GARCH, HAR-RV) 비교, 워크포워드 검증
+infra/              Docker Compose (프로필 batch·realtime·service), Kafka·ES·Kibana·HDFS 설정
+docs/               아키텍처, 제안서, 화면 시안
+data/               수집 데이터와 산출물 (git 제외)
 ```
 
-## Integrate with your tools
+빈 폴더는 `.gitkeep`으로 자리만 잡아 두었다. 실제 파일이 생기면 지운다.
 
-* [Set up project integrations](https://lab.ssafy.com/s16/b05/pjt/999_final/final_kangjihwan_leejeonghun/-/settings/integrations)
+## 환경 준비
 
-## Collaborate with your team
+1. 팀원에게 `.env`와 `data/raw` 백업 zip을 받는다. `.env` 항목은 `.env.example`을 따른다.
+2. zip은 **레포 루트의 `data/` 아래에** 푼다. zip 안이 `raw/...` 구조라 루트에 바로 풀면 스크립트가 찾지 못한다.
+3. 가상환경을 만든다.
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+   ```bash
+   python -m venv .venv
+   .venv/Scripts/pip install -r requirements.txt
+   ```
 
-## Test and Deploy
-
-Use the built-in continuous integration in GitLab.
-
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
-
-***
-
-# Editing this README
-
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
-
-## Suggestions for a good README
-
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
-
-## Name
-Choose a self-explaining name for your project.
-
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
-
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
-
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+수집 스크립트 실행법과 출력 표는 [pipelines/collect/README.md](pipelines/collect/README.md)에 있다.
