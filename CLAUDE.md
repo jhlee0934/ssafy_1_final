@@ -102,6 +102,37 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **interfaces (jakub.kr)**: `frontend/` 작업에만 쓴다. 주로 `/better-ui`, `/better-accessibility`, `/better-writing`, `/interface-review`, `/state-machine`을 쓴다. `/afk`와 `/teardown`은 쓰지 않는다.
 - 스킬 지시가 이 파일의 규칙(브랜치·커밋, 데이터 출처, 금지 표현)과 충돌하면 이 파일을 따른다.
 
+## 노션 작업 흐름
+
+작업 하나 = 노션 카드 하나 = 브랜치 하나 = MR 하나. 저장소의 `.claude/skills/`에 있는 스킬 세 개로 카드를 다룬다.
+
+| 시점 | 스킬 | 카드 상태 |
+|---|---|---|
+| 새 작업 시작 | `notion-task-new` | → 진행 중 |
+| 기존 카드 이어서 | `notion-task-link` | 할 일 → 진행 중 |
+| MR 올린 직후 | `notion-task-finish` (리뷰) + 세션 기록 | → 리뷰 |
+| 병합 확인 후 | `notion-task-finish` (완료) | → 완료 |
+
+**Claude가 먼저 제안하는 때**
+- 세션을 시작했는데 현재 브랜치가 `develop`·`master`가 아니면, 그 브랜치가 적힌 카드를 찾아 `notion-task-link`를 제안한다.
+- 할 작업이 정해져 파일을 처음 고치기 직전인데 연결된 카드가 없으면 `notion-task-new`를 제안한다. 질문·조사만 하는 세션에서는 제안하지 않는다.
+- MR을 만든 직후에는 `notion-task-finish`(리뷰)를 제안한다.
+- 제안은 한 세션에 같은 내용으로 한 번만 한다.
+
+**ID**
+- 프로젝트 홈(기록 방법 포함): `4176e11d-b444-8176-a1a1-d4b04c8c7eeb`
+- 작업 보드: `collection://4cc0b6ca-5861-41e8-a982-3a8417acf188` (상태: 할 일 / 진행 중 / 리뷰 / 완료, 번호 JMC-n)
+- 세션 로그: `collection://bc318c05-3a74-46c6-8af7-05efaafab183`
+
+**담당자** (git 이메일 → 노션 사용자)
+
+| git 이메일 | 노션 사용자 | 노션 ID |
+|---|---|---|
+| `wjdgns0934@naver.com`, `wjdgns0934@gmail.com` | 정훈 이 | `e4b8020d-7393-4a0d-a327-6e29a3a57c7f` |
+| `koreaperson88@gmail.com` | 지환 강 | `1baa4fed-68f9-4f45-8687-a86223c52fde` |
+
+**영역** (브랜치 영역 → 노션 영역): `collect`→수집, `backend`→백엔드, `frontend`→프론트, `infra`→인프라, `model`→ML, `docs`→기획
+
 ## 금융 용어
 
 화면에 나오는 금융 용어는 마우스 오버·탭·키보드 포커스로 쉬운 설명을 띄운다.
