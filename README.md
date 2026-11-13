@@ -5,6 +5,7 @@ SSAFY 파이널 프로젝트. 공식 API로 모은 시세·공시·뉴스로 포
 - 지원 범위: 코스피·코스닥 보통주, 미국 상장 보통주
 - 전체 구조: [docs/architecture.html](docs/architecture.html)
 - 노션 프로젝트 홈: https://app.notion.com/p/4176e11db4448176a1a1d4b04c8c7eeb
+- 작업 방식과 Claude 스킬 사용법: [FOR_HUMAN.md](FOR_HUMAN.md)
 
 ## 디렉토리 구조
 
