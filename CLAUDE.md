@@ -9,6 +9,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 리밸런싱 조정안, 분산을 보완할 종목, 관련 공시를 추천한다.
 - 계획된 스택은 Vue, Django(Channels), Kafka, Flink, Spark, Elasticsearch, Airflow, Kibana, HDFS다. 배치 경로와 실시간 경로가 Django에서 만난다. 전체 그림은 `docs/architecture.html`에 있다.
 - 현재 코드는 `pipelines/collect/`의 데이터 수집 스크립트뿐이다. 나머지 폴더는 `.gitkeep`만 있는 빈 뼈대다. 폴더별 역할은 `README.md`에 있고, 출처별 출력 표는 `pipelines/collect/README.md`에 있다.
+- 제안서는 `docs/spec.md`(약 300줄)에 있다. 세션 시작 때 읽지 않고, 기능 범위·위험 점수와 변동성 모델 정의·화면과 알림 요구를 판단할 때 해당 `##` 섹션만 읽는다.
 - 제안서와 달리 **미국 주식도 1차 범위에 넣어** 함께 수집한다. 종목·재무·공시는 SEC EDGAR와 Nasdaq Trader, 주가는 KIS 해외시세에서 받는다.
 
 **새 코드를 둘 곳**
