@@ -8,11 +8,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 종목별 위험 점수(5갈래)와 포트폴리오 위험도를 산출한다.
 - 리밸런싱 조정안, 분산을 보완할 종목, 관련 공시를 추천한다.
 - 계획된 스택은 Vue, Django(Channels), Kafka, Flink, Spark, Elasticsearch, Airflow, Kibana, HDFS다. 배치 경로와 실시간 경로가 Django에서 만난다. 전체 그림은 `docs/architecture.html`에 있다.
-- 현재 코드는 `pipelines/collect/`의 데이터 수집 스크립트뿐이다. `backend/`, `frontend/`, `infra/`는 아직 없다. 출처별 출력 표는 `pipelines/collect/README.md`에 있다.
+- 현재 코드는 `pipelines/collect/`의 데이터 수집 스크립트뿐이다. 나머지 폴더는 `.gitkeep`만 있는 빈 뼈대다. 폴더별 역할은 `README.md`에 있고, 출처별 출력 표는 `pipelines/collect/README.md`에 있다.
 - 제안서와 달리 **미국 주식도 1차 범위에 넣어** 함께 수집한다. 종목·재무·공시는 SEC EDGAR와 Nasdaq Trader, 주가는 KIS 해외시세에서 받는다.
 
-팀 공유 노션: https://app.notion.com/p/docs-40d6e11db4448033af80caaf1ea50fa5 (비공개 페이지라 초대받은 계정만 열람 가능. Claude는 내용을 직접 읽을 수 없으므로 필요하면 사용자에게 요청한다.)
+**새 코드를 둘 곳**
+- 수집 스크립트(일회성·배치 호출) → `pipelines/collect/`, 상시 실행되는 Kafka 프로듀서 → `pipelines/stream/`
+- Airflow DAG → `pipelines/dags/`. DAG는 collect 스크립트를 호출만 하고 수집 로직을 다시 쓰지 않는다.
+- Spark 배치 → `pipelines/spark/`, Flink 잡 → `pipelines/flink/`
+- 모델 실험(기준선 비교, 워크포워드 검증) → `model/`. 서비스에 쓰는 학습·예측은 검증이 끝난 뒤 `pipelines/spark/`로 옮긴다.
+- Docker Compose와 Kafka·ES·Kibana·HDFS 설정 → `infra/`
+- 폴더에 실제 파일이 생기면 `.gitkeep`을 지운다.
 
+노션: [프로젝트 홈](https://app.notion.com/p/4176e11db4448176a1a1d4b04c8c7eeb)(작업 보드, 세션 로그, 기록 방법), [docs](https://app.notion.com/p/docs-40d6e11db4448033af80caaf1ea50fa5)(제안서, 시안)
 원격 저장소는 GitLab(lab.ssafy.com)이다. 2인 프로젝트이며 아래 브랜치·커밋 규칙을 따른다.
 
 ## 진행 현황 (2026-11-13 기준)
@@ -36,7 +43,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | 뉴스 | ❌ 네이버 키 대기 |
 | KRX 국내 시세·종목 기본정보 | ❌ KRX 승인 대기 |
 
-다른 PC에서 시작할 때는 팀원에게 `data/raw` 백업 zip을 받아 **레포 루트의 `data/` 아래에** 푼다. zip 안이 `raw/...` 구조라 루트에 바로 풀면 `raw/`가 생겨 스크립트가 찾지 못한다. `.env`도 git에 없으므로 따로 받는다.
+`data/`, `.env`, `.venv`가 없으면 README의 '환경 준비'를 따르도록 사용자에게 안내한다.
 
 **다음 할 일** (우선순위 순)
 1. **11/17 이후:** `kr_dart.py financials`를 다시 돌려 2026 Q3 분기보고서를 채운다.
@@ -44,7 +51,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 3. **뉴스:** NAVER API HUB 키를 발급받은 뒤 `kr_news.py`를 작성한다. 하루 25,000회 한도이므로 보유·관심 종목은 1시간마다, 나머지는 하루 1~2회 받는다.
 4. **일봉 증분 갱신:** 최신 일자만 이어 붙이는 모드를 만든다.
 5. **제안서 수정:** 미국 주식을 1차 범위에 넣고, 네이버 API HUB 변경을 반영한다.
-6. **프로젝트 뼈대:** `backend/`(Django), `frontend/`(Vue), `infra/`(Docker Compose 프로필 batch·realtime·service).
+6. **프로젝트 뼈대:** 빈 폴더는 만들어 두었다. `backend/`에 Django, `frontend/`에 Vue 프로젝트를 초기화하고, `infra/`에 Docker Compose(프로필 batch·realtime·service)를 작성한다.
 7. **변동성 모델:** ML 레포의 `src/features.py`, `src/models.py`를 재사용할 수 있는지 검토한다.
 
 ## 브랜치·커밋 규칙
@@ -84,12 +91,30 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 병합 화면에서 Squash commits와 Delete source branch 체크박스를 직접 켠다.
 - Claude는 `develop`·`master`에 직접 `git push`하지 않는다. 막혀 있지 않아도 마찬가지다.
 
+## 스킬
+
+`.claude/settings.json`에 플러그인 3개가 등록되어 있다. 폴더를 신뢰하면 각자 설치 안내가 뜬다.
+
+- **ponytail**: 기본 강도는 `/ponytail lite`. 새로 짜기 전에 기존 코드·표준 라이브러리·설치된 의존성부터 확인한다. MR을 올리기 전에 `/ponytail-review`로 diff를 점검한다.
+  - 예외: 시장(`kr`/`us`)·통화 구분 필드와 출처별 수집 어댑터 구조는 의도된 설계이므로 줄이지 않는다.
+- **superpowers**: 계획 수립(brainstorming, writing-plans)과 디버깅(systematic-debugging, verification-before-completion)에만 쓴다. 테스트 설정이 없으므로 test-driven-development는 사용자가 요청할 때만 쓴다. worktree·병렬 서브에이전트 스킬은 쓰지 않는다.
+- **interfaces (jakub.kr)**: `frontend/` 작업에만 쓴다. 주로 `/better-ui`, `/better-accessibility`, `/better-writing`, `/interface-review`, `/state-machine`을 쓴다. `/afk`와 `/teardown`은 쓰지 않는다.
+- 스킬 지시가 이 파일의 규칙(브랜치·커밋, 데이터 출처, 금지 표현)과 충돌하면 이 파일을 따른다.
+
+## 금융 용어
+
+화면에 나오는 금융 용어는 마우스 오버·탭·키보드 포커스로 쉬운 설명을 띄운다.
+- 원본은 노션 [금융 용어집](https://app.notion.com/p/fb710ec1d67a45aeb9ff1f2d2d4baf5c) DB(데이터 소스 `collection://d2ca1131-3cc1-41fb-abcc-29e025d08db9`)다. 배포용 사본은 `frontend/src/glossary/terms.json`이다.
+  - 사용자가 "용어 동기화"를 요청하면 상태가 '검토 완료'인 행만 읽어 JSON을 다시 만든다. JSON을 직접 고치지 않는다.
+  - JSON 필드는 노션 속성과 1:1이다: 키→`id`, 용어→`term`, 쉬운 설명→`short`, 자세한 설명→`detail`, 주의 문구→`caution`, 관련 용어→`related`(배열).
+- 화면 문구에 새 금융 용어가 나오면 용어집에 있는지 확인하고, 없으면 추가를 제안한다.
+- 설명은 판정 없이 사실만 쓴다. '저평가·고평가', '사라·팔아라' 같은 표현은 쓰지 않는다.
+
 ## 실행
 
-테스트·린트·빌드 설정은 없다. 수집 스크립트는 저장소 루트의 `.venv`로 실행한다.
+테스트·린트·빌드 설정은 없다. 수집 스크립트는 시스템 Python이 아니라 저장소 루트의 `.venv`로 실행한다(만드는 법은 README).
 
 ```bash
-python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # pandas, requests만 필요
 cd pipelines/collect
 export PYTHONIOENCODING=utf-8      # Windows 콘솔(cp949)에서 한글 로그가 깨지지 않게
 ../../.venv/Scripts/python kr_ecos.py
