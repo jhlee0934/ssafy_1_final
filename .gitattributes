@@ -1,0 +1,2 @@
+# 텍스트 파일은 OS와 관계없이 LF로 저장한다 (Windows CRLF가 섞여 diff가 파일 전체로 잡히는 것 방지)
+* text=auto eol=lf

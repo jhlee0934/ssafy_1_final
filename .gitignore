@@ -24,7 +24,3 @@ data/
 Thumbs.db
 .idea/
 .vscode/
-
-# 로컬 작업 문서 (커밋하지 않음)
-HANDOFF.md
-CLAUDE.md
