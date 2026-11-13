@@ -61,10 +61,10 @@
 
 사람용 안내는 `FOR_HUMAN.md`에 있다. 작업 흐름·스킬·디렉토리 구조를 바꾸면 그 문서도 함께 고친다.
 
-작업 하나 = 노션 카드 하나 = 브랜치 하나 = MR 하나. 카드는 `notion-task-new`·`notion-task-link`·`notion-task-finish` 스킬로 다루고, ID와 절차는 스킬이 `.claude/notion.md`에서 읽는다.
+기능 작업(`feature`·`fix`·`refactor`) 하나 = 노션 카드 하나 = 브랜치 하나 = MR 하나. `chore`·`docs`는 카드 없이 MR만 올린다. 카드는 `notion-task-new`·`notion-task-link`·`notion-task-finish` 스킬로 다루고, ID와 절차는 스킬이 `.claude/notion.md`에서 읽는다.
 
 Claude가 먼저 제안하는 때(같은 제안은 세션당 한 번):
 - 세션 시작 때 현재 브랜치가 `develop`·`master`가 아니면 → `notion-task-link`
-- 할 작업이 정해져 파일을 처음 고치기 직전인데 연결된 카드가 없으면 → `notion-task-new` (질문·조사만 하는 세션은 제외)
+- 할 작업이 정해져 파일을 처음 고치기 직전인데 연결된 카드가 없으면 → `notion-task-new` (`chore`·`docs` 작업, 질문·조사만 하는 세션은 제외)
 - 컨텍스트가 거의 찼거나 사용자가 세션을 넘기겠다고 하면 → `notion-task-finish`(인계)
 - MR을 만든 직후 → `notion-task-finish`(리뷰)
