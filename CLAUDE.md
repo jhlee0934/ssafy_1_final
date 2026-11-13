@@ -1,0 +1,159 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## 프로젝트
+
+포트폴리오 리밸런싱·추천 사이트(SSAFY 파이널). 주가 대신 **변동성 예측으로 포트폴리오 위험을 평가**한다.
+- 종목별 위험 점수(5갈래)와 포트폴리오 위험도를 산출한다.
+- 리밸런싱 조정안, 분산을 보완할 종목, 관련 공시를 추천한다.
+- 계획된 스택은 Vue, Django(Channels), Kafka, Flink, Spark, Elasticsearch, Airflow, Kibana, HDFS다. 배치 경로와 실시간 경로가 Django에서 만난다. 전체 그림은 `docs/architecture.html`에 있다.
+- 현재 코드는 `pipelines/collect/`의 데이터 수집 스크립트뿐이다. `backend/`, `frontend/`, `infra/`는 아직 없다. 출처별 출력 표는 `pipelines/collect/README.md`에 있다.
+- 제안서와 달리 **미국 주식도 1차 범위에 넣어** 함께 수집한다. 종목·재무·공시는 SEC EDGAR와 Nasdaq Trader, 주가는 KIS 해외시세에서 받는다.
+
+팀 공유 노션: https://app.notion.com/p/docs-40d6e11db4448033af80caaf1ea50fa5 (비공개 페이지라 초대받은 계정만 열람 가능. Claude는 내용을 직접 읽을 수 없으므로 필요하면 사용자에게 요청한다.)
+
+원격 저장소는 GitLab(lab.ssafy.com)이다. 2인 프로젝트이며 아래 브랜치·커밋 규칙을 따른다.
+
+## 진행 현황 (2026-11-13 기준)
+
+수집 데이터는 약 4.7GB이고 `data/raw/`에 있다(git 제외).
+
+| 데이터 | 상태 |
+|---|---|
+| ECOS 7계열 (기준금리, CD91, 국고채 3·10년, 원달러, KOSPI, KOSDAQ; 2010~) | ✅ |
+| DART 기업목록·개황 (종목코드 보유 4,013개) | ✅ |
+| DART 공시 목록 A·B (2015-01 ~ 2026-11-06, 235,941건) | ✅ |
+| DART 희석성 이벤트 | ✅ 상장사 원공시 8,995건 (유상증자 4,146, CB 4,116, EB 421, BW 312) |
+| DART 분기 재무 (2,631개사, 225만 행) | ✅ 2026 Q3는 41개사뿐 (11/17 이후 다시 받기) |
+| 관세청 HS8542 수출입 (2009~2026) | ✅ |
+| 미국 종목 마스터 (보통주 5,616개, CIK 매칭 5,598개) | ✅ |
+| FRED 10계열 | ✅ |
+| SEC 재무 facts (5,414개사, 443만 행), 공시 이력 88만 건, 위험 이벤트 | ✅ |
+| KIS 미국 ETF 12개 | ✅ |
+| KIS 국내 일봉 (보통주 2,588개, 스팩 제외, 2016~) | ✅ 재시도 후 실패 0 |
+| KIS 미국 일봉 (KIS 거래소 코드가 있는 보통주 5,606개, 2016~) | ✅ 재시도 후 실패 0, 빈 파일 11개(KIS 데이터 없음) |
+| 뉴스 | ❌ 네이버 키 대기 |
+| KRX 국내 시세·종목 기본정보 | ❌ KRX 승인 대기 |
+
+다른 PC에서 시작할 때는 팀원에게 `data/raw` 백업 zip을 받아 **레포 루트의 `data/` 아래에** 푼다. zip 안이 `raw/...` 구조라 루트에 바로 풀면 `raw/`가 생겨 스크립트가 찾지 못한다. `.env`도 git에 없으므로 따로 받는다.
+
+**다음 할 일** (우선순위 순)
+1. **11/17 이후:** `kr_dart.py financials`를 다시 돌려 2026 Q3 분기보고서를 채운다.
+2. **KRX:** 마이페이지에서 API 이용 승인을 확인한 뒤 `kr_krx.py`를 작성한다. 종목 기본정보를 받고 일별 시세를 KIS와 교차 검증한다.
+3. **뉴스:** NAVER API HUB 키를 발급받은 뒤 `kr_news.py`를 작성한다. 하루 25,000회 한도이므로 보유·관심 종목은 1시간마다, 나머지는 하루 1~2회 받는다.
+4. **일봉 증분 갱신:** 최신 일자만 이어 붙이는 모드를 만든다.
+5. **제안서 수정:** 미국 주식을 1차 범위에 넣고, 네이버 API HUB 변경을 반영한다.
+6. **프로젝트 뼈대:** `backend/`(Django), `frontend/`(Vue), `infra/`(Docker Compose 프로필 batch·realtime·service).
+7. **변동성 모델:** ML 레포의 `src/features.py`, `src/models.py`를 재사용할 수 있는지 검토한다.
+
+## 브랜치·커밋 규칙
+
+**브랜치**
+- `master`: 발표·배포용. 안정된 상태만 둔다.
+- `develop`: 두 사람의 작업을 합치는 곳.
+- `master`·`develop`에는 직접 푸시하지 않는다. `develop`에서 작업 브랜치를 따서 MR로 합친다. `develop` → `master`는 발표 직전처럼 안정됐을 때만 MR로 올린다.
+- 작업 브랜치 이름은 `종류/영역-내용`(소문자, 하이픈)이다. 예: `feature/backend-portfolio-api`, `fix/collect-ticker-na`.
+  - 종류: `feature`, `fix`, `refactor`, `docs`, `chore`
+  - 영역: `collect`, `backend`, `frontend`, `infra`, `model`, `docs`
+- 한 브랜치는 한 사람만 쓴다.
+
+**커밋 메시지** (Conventional Commits, 타입·영역은 영어, 요약은 한글)
+
+```
+<타입>(<영역>): <무엇을 했는지 짧게>
+
+<왜 바꿨는지 (필요할 때만)>
+```
+
+- 타입: `feat` 기능 추가, `fix` 버그 수정, `refactor` 구조 변경(동작 동일), `docs` 문서, `chore` 설정·의존성, `test` 테스트, `style` 포맷만
+- 요약은 "~추가", "~수정"으로 끝내고 마침표를 찍지 않는다. 영역이 저장소 전체면 생략한다(`chore: ...`).
+- 한 커밋에는 한 가지 일만 담는다.
+- Jira 이슈가 있으면 요약 끝에 이슈 키를 붙인다.
+- 예: `feat(collect): KIS 일봉 증분 갱신 모드 추가`, `chore: requirements.txt 한글 주석 제거`
+
+**MR**
+- MR 제목도 커밋 형식을 따른다. 병합할 때 Squash commits를 켜고, 병합한 브랜치는 삭제한다.
+- 올리기 전에 `git pull --rebase origin develop`으로 충돌을 먼저 해결한다.
+- 상대방이 훑어보고 병합한다.
+
+## 실행
+
+테스트·린트·빌드 설정은 없다. 수집 스크립트는 저장소 루트의 `.venv`로 실행한다.
+
+```bash
+python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # pandas, requests만 필요
+cd pipelines/collect
+export PYTHONIOENCODING=utf-8      # Windows 콘솔(cp949)에서 한글 로그가 깨지지 않게
+../../.venv/Scripts/python kr_ecos.py
+../../.venv/Scripts/python kr_dart.py {corps|disclosures|financials|events|all}
+../../.venv/Scripts/python us_symbols.py
+../../.venv/Scripts/python us_fred.py
+../../.venv/Scripts/python us_sec.py all
+../../.venv/Scripts/python kis_prices.py {kr|us_etf|us|all|retry}   # 실측 국내 약 9시간, 미국 약 5.5시간
+```
+
+긴 작업은 백그라운드로 돌리고 `>> ../../data/raw/kis_*.log` 같은 로그 파일에 남긴다. 모든 스크립트는 **이어받기**를 지원한다. 같은 명령을 다시 실행하면 이미 받은 파일·조각은 건너뛴다. 단, 건너뛰는 기준이 스크립트마다 다르다.
+- `kis_prices.py`: 종목 파일이 있으면 통째로 건너뛴다. 그래서 다시 실행해도 최신 일자가 붙지 않는다. 증분 갱신 모드는 아직 없다.
+- `kr_dart.py`: 공시는 최근 7일에 걸친 분기 조각을, 재무는 최근 2개 연도(올해·작년)를 항상 다시 받는다.
+- `us_sec.py`: 벌크 zip은 크기가 같으면 다시 받지 않는다.
+
+관세청 HS8542 수출입(`data/raw/kr/customs/`)은 공공데이터포털에서 받은 파일을 복사해 둔 것이다. 이 데이터를 만드는 스크립트는 없다.
+
+## 수집 구조
+
+- 스크립트는 출처별로 하나씩이다. 나중에 Airflow DAG 태스크로 옮기기 위해서다. 공통 기능은 `common.py`에 있다.
+  - `load_env()`: 루트 `.env`를 직접 파싱한다(python-dotenv 미사용).
+  - `raw_dir(market, source)`: `data/raw/{kr|us}/{source}/`를 돌려준다.
+  - `session()`: 재시도가 붙은 requests 세션.
+  - `RateLimiter`: 스레드 안전.
+  - `write_meta()`: 각 폴더의 `_meta.json`에 키를 병합한다.
+- 출력은 전부 `data/raw/` 아래로 간다. git에서 제외되며, 종목별 CSV이거나 큰 표는 `.csv.gz`다. `_`로 시작하는 파일은 메타 파일이다(`_meta.json`, `_universe.csv`, `_failed.csv`).
+- 스크립트 사이 의존 순서:
+  - `kr_dart.py corps`가 만든 `company_info.csv`(corp_cls Y=코스피, K=코스닥)가 국내 KIS 유니버스가 된다.
+  - `us_symbols.py`의 `universe.csv`와 `us_sec.py`의 `facts_major.csv.gz`(Assets)가 미국 KIS 유니버스와 수집 순서를 정한다.
+- `kis.py`가 KIS 클라이언트다.
+  - 토큰은 `data/.kis_token.json`에 24시간 캐시된다.
+  - 시세 조회 TR만 쓴다: 국내 `FHKST03010100`, 해외 `HHDFS76240000`.
+- `kis_prices.py`는 스레드 8개로 돌린다. 실패 종목은 `_failed.csv`에 바로 기록된다.
+  - `us` 단계가 끝나면 `retry("kr")`, `retry("us")`가 자동으로 실행된다.
+  - retry 대상은 "유니버스 중 파일이 없는 종목"이다.
+
+## 지켜야 할 규칙과 함정
+
+- **데이터 출처는 공식 API·공개 파일만** 쓴다: KRX, DART, ECOS, KIS, SEC EDGAR, Nasdaq Trader, FRED, 공공데이터포털. yfinance·pykrx·FinanceDataReader 같은 비공식 수집은 쓰지 않는다.
+- **KIS는 실전 앱키**다(`KIS_IS_PAPER=false`). 시세 조회만 하고 주문 API는 절대 호출하지 않는다.
+- `.env`, `data/`, `.kis_token.json`은 커밋하지 않는다. 키 값을 출력하지 않는다.
+- `SEC_USER_AGENT`는 SEC 규정에 따라 "이름 이메일" 형식이다.
+- KIS 한도 초과 응답:
+  - **HTTP 500 + `EGW00201`**로 돌아온다. urllib3의 상태코드 재시도를 끄고 `kis.get()`에서 직접 재시도한다.
+  - 설정은 초당 10회지만 실제로는 초당 약 4회에서 막힌다.
+  - `OPSQ1002 SESSION FULL`도 일시 오류다.
+- 티커 CSV는 `keep_default_na=False`로 읽는다. 그러지 않으면 미국 티커 `NA`가 결측값이 된다.
+- KIS 미국 심볼에서 클래스주는 `/`로 쓴다(`BRK/B`). 파일명에서는 `/`와 `.`을 `_`로 바꾼다.
+- DART 공시:
+  - 정정·첨부 공시(`[기재정정]` 등)와 비상장 제출사가 섞여 있다.
+  - 위험 이벤트는 `events_dilution.csv`의 `listed & ~is_correction` 행만 쓴다.
+  - DART 재무는 2015년 Q1~Q3를 API에서 제공하지 않는다.
+- SEC 공모 이벤트는 424B1·424B4·424B5만 센다. 424B2(은행 구조화채권)는 제외한다.
+- 유니버스는 국내·미국 모두 **현재 상장 종목 기준**이다(생존 편향). 상장폐지 종목은 없다.
+- 미국 수집 순서는 SEC Assets 큰 순서다. 일본·한국 기업은 자산이 엔·원화 단위라 앞쪽에 몰리지만 수집 순서에만 영향이 있다.
+- SMH ETF는 1,736일치뿐이다. 반도체 지표는 SOXX를 쓴다.
+- FRED 하이일드 스프레드는 최근 3년, S&P500은 최근 10년만 제공한다.
+- SEC `submissions`는 recent 블록 한계 때문에 공시가 많은 대형사는 2015년까지 채워지지 않을 수 있다.
+
+## API 키 상태와 막혀 있는 것
+
+`.env` 항목은 `.env.example`을 따른다. KIS 계좌번호(`KIS_ACCOUNT_NO`)는 비워 둔다.
+
+| 키 | 상태 |
+|---|---|
+| `DART_API_KEY`, `ECOS_API_KEY`, `DATA_GO_KR_KEY`, `SEC_USER_AGENT` | ✅ 동작 |
+| `KIS_APP_KEY`, `KIS_APP_SECRET` | ✅ 실전 키 |
+| `KRX_API` | ⚠️ 키는 유효하지만 서비스별 이용 승인 대기 (401 `Unauthorized API Call`) |
+| `NAVER_CLIENT_ID/SECRET` | ❌ 개발자센터 키라 검색 권한이 없다(024). NAVER API HUB에서 다시 발급해야 한다 |
+
+**네이버 뉴스:** 검색 API가 NCP NAVER API HUB로 옮겨졌다. 발급은 나중에 하기로 했다.
+- 발급 절차: ncloud.com 가입(카드 등록이 필요할 수 있음) → 콘솔 → Application Services → NAVER API HUB 이용 신청 → Application 등록 후 검색 선택 → 인증 정보에서 Client ID·Secret 확인
+- 엔드포인트: `GET https://naverapihub.apigw.ntruss.com/search/v1/news`
+- 헤더: `X-NCP-APIGW-API-KEY-ID` / `X-NCP-APIGW-API-KEY`
