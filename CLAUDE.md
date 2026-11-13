@@ -77,6 +77,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 올리기 전에 `git pull --rebase origin develop`으로 충돌을 먼저 해결한다.
 - 상대방이 훑어보고 병합한다.
 
+**GitLab 설정으로 강제되지 않는다.** 두 사람 모두 Developer 권한이라 Settings에 들어갈 수 없다. 그래서 `develop` 보호, 기본 브랜치 변경, Squash 기본값을 설정할 수 없고, 위 규칙은 약속으로 지킨다.
+- 저장소 기본 브랜치가 `master`라서 MR 대상도 기본으로 `master`가 잡힌다. MR을 만들 때 대상이 `develop`인지 반드시 확인한다.
+- Claude가 MR을 만들 때는 푸시 옵션으로 대상을 지정한다:
+  `git push -u origin <브랜치> -o merge_request.create -o merge_request.target=develop -o merge_request.remove_source_branch -o merge_request.title="<커밋 형식 제목>"`
+- 병합 화면에서 Squash commits와 Delete source branch 체크박스를 직접 켠다.
+- Claude는 `develop`·`master`에 직접 `git push`하지 않는다. 막혀 있지 않아도 마찬가지다.
+
 ## 실행
 
 테스트·린트·빌드 설정은 없다. 수집 스크립트는 저장소 루트의 `.venv`로 실행한다.
