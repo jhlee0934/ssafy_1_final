@@ -2,7 +2,7 @@
 
 사람이 읽는 작업 안내서다. Claude가 읽는 규칙은 `CLAUDE.md`에 있고, 이 파일은 우리가 Claude와 어떻게 일하는지를 정리한다.
 
-- 노션 [프로젝트 홈](https://app.notion.com/p/4176e11db4448176a1a1d4b04c8c7eeb) · [작업 보드](https://app.notion.com/p/827cb71e30c0458ca8cabc1c3f9a9f20) · [세션 로그](https://app.notion.com/p/4442c66157a643cfb58754808d441e53)
+- 노션 [프로젝트 홈](https://app.notion.com/p/4176e11db4448176a1a1d4b04c8c7eeb) · [작업 보드](https://app.notion.com/p/827cb71e30c0458ca8cabc1c3f9a9f20) · [세션 로그](https://app.notion.com/p/4442c66157a643cfb58754808d441e53) · [리뷰 요약](https://app.notion.com/p/0f8715f05f9547dc9b21b620d9cba096)
 - GitLab [저장소](https://lab.ssafy.com/s16/b05/pjt/999_final/final_kangjihwan_leejeonghun) · [MR 목록](https://lab.ssafy.com/s16/b05/pjt/999_final/final_kangjihwan_leejeonghun/-/merge_requests)
 
 ---
@@ -64,7 +64,8 @@
 |---|---|---|
 | `notion-task-new` | 새 작업을 시작할 때 | 겹치는 카드를 찾아보고, 없으면 `develop`에서 브랜치를 따고 '작업 중' 카드를 만든다 |
 | `notion-task-link` | 이어서 작업할 때, 새 세션을 열었을 때 | 카드 번호·현재 브랜치·제목으로 카드를 찾고, 이전 세션 기록을 요약해 보여 준 뒤 이어간다 |
-| `notion-task-finish` | 인계·리뷰·되돌림·완료 때 | 카드 상태를 옮기고 세션 로그를 쓴다. 완료 때는 병합 여부와 리뷰어를 확인한다 |
+| `notion-task-finish` | 인계·리뷰·되돌림·완료 때 | 카드 상태를 옮기고 세션 로그를 쓴다. 완료 때는 병합 여부와 리뷰어를 확인하고, 완료일을 적고 그날 일일 요약을 최신화한다(홈 '✅ 완료한 작업' 페이지 위쪽에 날짜별로 보인다) |
+| `notion-review-digest` | 카드를 리뷰로 넘길 때 자동(`notion-task-finish`가 상대방 앞으로 실행), 새 세션·`/clear` 때 자동(SessionStart hook), 또는 "리뷰 요약해줘" | 올린 사람의 '리뷰' 카드 전부(전에 올린 것 + 방금 올린 것)를 기록·MR 변경·리뷰 체크포인트로 요약해 리뷰어의 요약 카드 한 장(사람마다 고정)을 덮어쓴다. 홈 '지금 할 일' 밑의 '📥 <내 이름>이 볼 리뷰 요약'을 누르면 '해야 할 리뷰가 n개 남았어요' 또는 '모두 리뷰했어요'가 보인다. 일부만 완료하면 다음 리뷰를 올릴 때까지 본문은 그대로 둔다 |
 
 부르는 법: 말로 하면 된다("카드 만들어줘"). 확실히 부르려면 `/notion-task-new`처럼 슬래시로 쓴다. Claude가 먼저 제안하기도 한다(세션 시작 때 작업 브랜치에 있으면 연결, 파일을 고치기 직전에 카드가 없으면 생성, MR 직후 리뷰 전환).
 
