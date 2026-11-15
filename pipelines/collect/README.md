@@ -34,7 +34,7 @@ python us_sec.py all         # SEC EDGAR 벌크: 재무·공시 이력 (zip 약 
 |---|---|---|
 | 국내 일별 시세·종목 기본정보 | KRX OPEN API 서비스별 이용 승인 대기 (`Unauthorized API Call`) | KRX 마이페이지에서 승인 확인 후 `kr_krx.py` 작성 |
 | 국내 장중 시세, 해외 업황 지표, **미국 일별 시세** | KIS 앱키 미발급 | KIS Developers 발급 후 `kis_*.py` 작성 |
-| 뉴스 | 네이버 검색 API 키 미발급 | 키 발급 후 `kr_news.py` 작성 (일 25,000회 한도 고려) |
+| 뉴스 | 네이버 검색 API가 NAVER API HUB로 옮겨져 기존 개발자센터 키로는 검색 권한이 없음 | ncloud.com 가입(카드 등록 필요할 수 있음) → 콘솔 → Application Services → NAVER API HUB 이용 신청 → Application 등록 후 검색 선택 → 인증 정보에서 Client ID·Secret 확인. 이후 `kr_news.py` 작성 |
 
 ## 미국 이벤트 매핑 (국내 희석성 공시 대응)
 
