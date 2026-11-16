@@ -12,18 +12,5 @@
     "superpowers@claude-plugins-official": true,
     "ponytail@ponytail": true,
     "interfaces@interfaces": true
-  },
-  "hooks": {
-    "SessionStart": [
-      {
-        "matcher": "startup|clear",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Project auto-task (notion-review-digest): Before answering the first user message of this session, run the notion-review-digest skill via the Skill tool in auto mode. It refreshes the current git user's review summary card from the other person's cards in review. If there is nothing to refresh, or the Notion connector is unavailable, do not mention it at all and just answer the user. If a summary was created, show a 2-3 line digest with the Notion link, then answer the user.\"}}'"
-          }
-        ]
-      }
-    ]
   }
 }
