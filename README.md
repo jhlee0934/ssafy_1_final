@@ -20,7 +20,7 @@ pipelines/
   flink/            실시간: 장중 실현 변동성, 급변·손절선 감지, 알림 이벤트
 model/              변동성 모델 실험: 기준선(GARCH, HAR-RV) 비교, 워크포워드 검증
 infra/              Docker Compose (프로필 batch·realtime·service), Kafka·ES·Kibana·HDFS 설정
-docs/               아키텍처, 제안서, 화면 시안
+docs/               아키텍처, 제안서(proposal.md), 명세서(spec.md, 작성 예정), 화면 시안
 data/               수집 데이터와 산출물 (git 제외)
 ```
 
