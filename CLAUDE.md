@@ -6,7 +6,7 @@
 - 종목별 위험 점수(5갈래)와 포트폴리오 위험도를 산출하고, 리밸런싱 조정안·분산 보완 종목·관련 공시를 추천한다.
 - 스택: Vue, Django(Channels), Kafka, Flink, Spark, Elasticsearch, Airflow, Kibana, HDFS. 배치 경로와 실시간 경로가 Django에서 만난다. 전체 그림은 `docs/architecture.html`.
 - 현재 코드는 `pipelines/collect/`의 수집 스크립트뿐이고 나머지 폴더는 빈 뼈대다. 수집 작업 규칙은 `pipelines/collect/CLAUDE.md`에 있다.
-- 제안서는 `docs/proposal.md`(약 300줄)에 있다. 세션 시작 때 읽지 않고, 기능 범위·위험 점수와 변동성 모델 정의·화면과 알림 요구를 판단할 때 해당 `##` 섹션만 읽는다.
+- 제안서는 `docs/proposal.md`(약 200줄)에 있다. 세션 시작 때 읽지 않고, 기능 범위·위험 점수와 변동성 모델 정의·화면과 알림 요구를 판단할 때 해당 `##` 섹션만 읽는다.
 - 명세서는 `docs/spec.md`에 새로 쓴다(아직 없음). 제안서의 '명세서에서 정할 사항'은 명세서에서 정한다. 제안서에 나오는 '과제 명세서'는 SSAFY가 준 요구사항이며 이 명세서와 다르다.
 - **미국 주식도 1차 범위**다. 종목·재무·공시는 SEC EDGAR와 Nasdaq Trader, 주가는 KIS 해외시세.
 - 할 일과 진행 상황은 노션 작업 보드에서 관리한다(아래 '노션').
