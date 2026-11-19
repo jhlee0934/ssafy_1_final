@@ -375,16 +375,17 @@ git commit -m "feat(collect): KIS 일봉 증분 갱신과 국내 ETF 모드 추�
     - 기준표 `ref/calendar_{kr,us}.csv`
 - Produces:
   - silver `financial_q`: `market, symbol, period_end(date), revenue, op_income, net_income, assets, liabilities, equity(double)`. 손익 세 계정은 **분기(3개월) 값**, 재무상태표 세 계정은 분기 말 잔액.
-    - 국내: 연결(`CFS`)이 있으면 연결, 없으면 별도(`OFS`). 계정 `매출액→revenue, 영업이익→op_income, 당기순이익→net_income, 자산총계→assets, 부채총계→liabilities, 자본총계→equity`. `reprt_code` `11013/11012/11014/11011`을 `03-31/06-30/09-30/12-31`로(12월 결산 기준). 4분기 손익은 연간 − (1~3분기 합).
-    - 미국: 단위 `USD`만. 계정 우선순위 `revenue = Revenues > RevenueFromContractWithCustomerExcludingAssessedTax > SalesRevenueNet > ifrs Revenue`, `op_income = OperatingIncomeLoss > ifrs ProfitLossFromOperatingActivities`, `net_income = NetIncomeLoss > ifrs ProfitLoss`, `assets = Assets`, `liabilities = Liabilities`, `equity = StockholdersEquity > ifrs Equity`. 손익은 기간 80~100일 행을 분기로, 350~380일 행을 연간으로 보고 4분기 = 연간 − 같은 회계연도 1~3분기. 같은 `(cik, concept, end, 기간)`은 `filed`가 가장 늦은 값. 한 CIK에 티커가 여럿이면 티커마다 행을 만든다.
+    - 국내: 통화 `KRW`만(국내 상장 외국 기업 24곳은 빠진다). 분기 단위로 연결(`CFS`)이 있으면 연결, 없으면 별도(`OFS`). 계정 `매출액→revenue, 영업이익→op_income, 당기순이익(손실)→net_income, 자산총계→assets, 부채총계→liabilities, 자본총계→equity`. 금액은 쉼표를 떼고 `-`는 결측. 분기 말은 `thstrm_dt`의 끝 날짜(12월 결산이 아닌 회사가 약 1.7%). 분기·반기 보고서의 `thstrm_amount`는 3개월 값이고(삼성전자 2023으로 확인), 4분기 손익은 연간 − (1~3분기 합), 세 분기가 다 있을 때만. 보고서 하나의 금액 전체가 1,000배·100만 배인 원천 오류(약 30건)는 자산총계가 회사 중앙값과 10^2.5배 넘게 차이 나면 1,000의 거듭제곱으로 되돌린다.
+    - 미국: 단위 `USD`만. 계정 우선순위 `revenue = Revenues > RevenueFromContractWithCustomerExcludingAssessedTax > SalesRevenueNet > ifrs Revenue`, `op_income = OperatingIncomeLoss > ifrs ProfitLossFromOperatingActivities`, `net_income = NetIncomeLoss > ifrs ProfitLoss`, `assets = Assets`, `liabilities = Liabilities`, `equity = StockholdersEquity > ifrs Equity`. 손익은 기간 80~100일 행을 분기로, 350~380일 행을 연간으로 본다. 같은 `(cik, concept, start, end)`은 `filed`가 가장 늦은 값. 4분기 = 연간 − 같은 회계연도 1~3분기인데, 연간만 나중에 고쳐 내는 회사가 있어(HPQ 2014 분사 반영) **최초 공시 값끼리** 뺀다. 한 CIK에 티커가 여럿이면 티커마다 행을 만든다.
+    - 알려진 한계: 4분기 손익은 사업보고서·10-K가 연간을 재분류(중단영업 등)하면 음수가 될 수 있다(국내 182행, 미국은 원천 음수 포함 359행, 각 0.2%).
   - silver `event`: `market, symbol, filed_at(date), event_type, source_id, title`.
     - 국내: `listed == True & is_correction == False`만. `etype`(rights_offering, cb, bw, eb) → `dilution`. `source_id = rcept_no`, `title = report_nm`.
     - 미국: `offering`, `unregistered_equity` → `dilution`, `non_reliance_restatement` → `restatement`, 나머지(`shelf`, `delisting_notice`, `bankruptcy`, `auditor_change`, `late_filing`)는 그대로. `source_id = accession`, `title = form + ' ' + items`.
   - silver `disclosure`: `market, symbol, filed_at(date), form, title, source_id, url`.
     - 국내: `corp_cls in (Y, K)`이고 `stock_code`가 있는 행. `form`은 `report_nm`에서 앞의 `[…]`와 뒤의 `(…)`를 뗀 이름, `title = report_nm`, `source_id = rcept_no`, `url = https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcept_no}`.
     - 미국: `source_id = accession`, `url = https://www.sec.gov/Archives/edgar/data/{cik 앞의 0 제거}/{accession에서 - 제거}/{primary_doc}`, `title = form + ' ' + items`.
-    - 두 시장의 `source_id` 형식이 달라(국내 14자리 숫자, 미국 `0000000000-YY-NNNNNN`) 겹치지 않는다.
-  - 로더 `disclosure`: silver `disclosure`에 `event`의 `event_type`을 `source_id`로 붙이고, `batch_instrument`와 조인(없는 종목은 버린다), `filed_at`은 그 시장 현지 날짜 00:00을 UTC로 바꾼다. `ON CONFLICT (source_id) DO UPDATE`.
+    - 두 시장의 `source_id` 형식이 달라(국내 14자리 숫자, 미국 `0000000000-YY-NNNNNN`) 겹치지 않는다. 미국은 한 CIK의 티커마다 같은 `source_id`가 들어가므로 `batch_disclosure`의 키를 `(instrument, source_id)`로 바꾼다(마이그레이션 `0002`, 명세서 4.2).
+  - 로더 `disclosure`: silver `disclosure`에 `event`의 `event_type`을 `(symbol, source_id)`로 붙이고, `batch_instrument`와 조인(없는 종목은 버린다), `filed_at`은 그 시장 현지 날짜 00:00을 UTC로 바꾼다. `ON CONFLICT (instrument_id, source_id) DO UPDATE`. `--full`이 아니면 최근 45일만 다시 넣는다.
   - 로더 `calendar`: 가장 최근 `dt`의 `ref/calendar_{market}.csv`를 `batch_calendar`에 `ON CONFLICT (market, date) DO UPDATE`.
   - `LOAD_ORDER` 뒤에 `"disclosure", "calendar"`를 붙인다. `financial_q`와 `event`는 silver에서 멈춘다(설계 2절).
 

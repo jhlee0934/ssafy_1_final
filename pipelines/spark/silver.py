@@ -10,7 +10,7 @@ import io
 from functools import reduce
 from typing import Callable
 
-from pyspark.sql import Column, DataFrame, SparkSession
+from pyspark.sql import Column, DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
 
 MARKETS = ["kr", "us"]
@@ -184,10 +184,224 @@ def macro_daily(spark: SparkSession, raw_root: str, market: str) -> DataFrame:
     return rows.groupBy("series", "date").agg(F.max_by("value", "dt").alias("value"))
 
 
+# ---- 재무·이벤트·공시 (JMC-31) ----
+
+FIN_COLS = ["revenue", "op_income", "net_income", "assets", "liabilities", "equity"]
+FLOW_COLS = ["revenue", "op_income", "net_income"]
+ACCOUNTS_KR = {
+    "매출액": "revenue", "영업이익": "op_income", "당기순이익(손실)": "net_income",
+    "자산총계": "assets", "부채총계": "liabilities", "자본총계": "equity",
+}
+# 앞에 있을수록 우선한다. 회사·연도마다 쓰는 계정이 달라 기간마다 있는 것 중 가장 앞의 것을 고른다.
+CONCEPTS_US = {
+    "revenue": [("us-gaap", "Revenues"), ("us-gaap", "RevenueFromContractWithCustomerExcludingAssessedTax"),
+                ("us-gaap", "SalesRevenueNet"), ("ifrs-full", "Revenue")],
+    "op_income": [("us-gaap", "OperatingIncomeLoss"), ("ifrs-full", "ProfitLossFromOperatingActivities")],
+    "net_income": [("us-gaap", "NetIncomeLoss"), ("ifrs-full", "ProfitLoss")],
+    "assets": [("us-gaap", "Assets"), ("ifrs-full", "Assets")],
+    "liabilities": [("us-gaap", "Liabilities"), ("ifrs-full", "Liabilities")],
+    "equity": [("us-gaap", "StockholdersEquity"), ("ifrs-full", "Equity")],
+}
+# 명세서 2.3: 자체 분류. 여기 없는 원천 값(shelf, delisting_notice 등)은 그대로 쓴다.
+EVENT_TYPE = {
+    "rights_offering": "dilution", "cb": "dilution", "bw": "dilution", "eb": "dilution",
+    "offering": "dilution", "unregistered_equity": "dilution", "non_reliance_restatement": "restatement",
+}
+
+
+def _raw_csv(spark: SparkSession, raw_root: str, market: str, source: str, name: str) -> DataFrame:
+    # source 폴더에 형식이 다른 파일이 섞여 있어 파일 이름으로 고른다. basePath를 줘야 dt=… 가 dt 열로 붙는다.
+    # 'name*'으로 .csv와 .csv.gz를 함께 받는다.
+    base = f"{raw_root}/{market}/{source}"
+    return spark.read.option("header", True).option("basePath", base).csv(f"{base}/dt=*/{name}*")
+
+
+def _latest_dt(df: DataFrame, keys: list[str]) -> DataFrame:
+    # 설계 5.3: 같은 키가 여러 dt에 있으면 가장 최근 dt의 행을 남긴다
+    w = Window.partitionBy(*keys).orderBy(F.col("dt").desc())
+    return df.withColumn("_rn", F.row_number().over(w)).where("_rn = 1").drop("_rn", "dt")
+
+
+def _universe_us(spark: SparkSession, raw_root: str) -> DataFrame:
+    # 한 CIK에 티커가 여럿이면(BRK.A·BRK.B) 티커마다 행을 만든다
+    uni = _latest_csv(spark, f"{raw_root}/us/kis_daily/dt=*/_universe.csv")
+    return uni.where(F.col("cik") != "").select("cik", "symbol")
+
+
+def _event_type() -> Column:
+    mapping = F.create_map(*[F.lit(x) for kv in EVENT_TYPE.items() for x in kv])
+    return F.coalesce(mapping[F.col("etype")], F.col("etype"))
+
+
+def event(spark: SparkSession, raw_root: str, market: str) -> DataFrame:
+    if market == "kr":
+        raw = _raw_csv(spark, raw_root, "kr", "dart", "events_dilution.csv")
+        rows = raw.where(
+            (F.col("listed") == "True") & (F.col("is_correction") == "False") & F.col("stock_code").isNotNull()
+        ).select(
+            F.col("stock_code").alias("symbol"),
+            F.to_date("rcept_dt", "yyyyMMdd").alias("filed_at"),
+            _event_type().alias("event_type"),
+            F.col("rcept_no").alias("source_id"),
+            F.col("report_nm").alias("title"),
+            "dt",
+        )
+    else:
+        raw = _raw_csv(spark, raw_root, "us", "sec", "events.csv")
+        rows = raw.join(_universe_us(spark, raw_root), "cik").select(
+            "symbol",
+            F.to_date("filing_date").alias("filed_at"),
+            _event_type().alias("event_type"),
+            F.col("accession").alias("source_id"),
+            F.concat_ws(" ", "form", "items").alias("title"),
+            "dt",
+        )
+    return _latest_dt(rows, ["symbol", "source_id"]).select(F.lit(market).alias("market"), "*")
+
+
+def disclosure(spark: SparkSession, raw_root: str, market: str) -> DataFrame:
+    if market == "kr":
+        raw = _raw_csv(spark, raw_root, "kr", "dart", "disclosures_AB.csv")
+        # 유가(Y)·코스닥(K) 상장사만. 'form'은 "[기재정정]분기보고서 (2026.09)"에서 앞뒤 괄호를 뗀 이름
+        form = F.trim(F.regexp_replace(F.regexp_replace("report_nm", r"^\[[^\]]*\]", ""), r"\([^)]*\)\s*$", ""))
+        rows = raw.where(F.col("corp_cls").isin("Y", "K") & F.col("stock_code").isNotNull()).select(
+            F.col("stock_code").alias("symbol"),
+            F.to_date("rcept_dt", "yyyyMMdd").alias("filed_at"),
+            form.alias("form"),
+            F.col("report_nm").alias("title"),
+            F.col("rcept_no").alias("source_id"),
+            F.concat(F.lit("https://dart.fss.or.kr/dsaf001/main.do?rcpNo="), "rcept_no").alias("url"),
+            "dt",
+        )
+    else:
+        raw = _raw_csv(spark, raw_root, "us", "sec", "filings.csv")
+        url = F.concat_ws(
+            "/", F.lit("https://www.sec.gov/Archives/edgar/data"), F.regexp_replace("cik", "^0+", ""),
+            F.regexp_replace("accession", "-", ""), "primary_doc",
+        )
+        rows = raw.join(_universe_us(spark, raw_root), "cik").select(
+            "symbol",
+            F.to_date("filing_date").alias("filed_at"),
+            "form",
+            F.concat_ws(" ", "form", "items").alias("title"),
+            F.col("accession").alias("source_id"),
+            F.when(F.col("primary_doc").isNotNull(), url).alias("url"),
+            "dt",
+        )
+    return _latest_dt(rows, ["symbol", "source_id"]).select(F.lit(market).alias("market"), "*")
+
+
+def _financial_kr(spark: SparkSession, raw_root: str) -> DataFrame:
+    raw = _raw_csv(spark, raw_root, "kr", "dart", "financials_major.csv")
+    metric = F.create_map(*[F.lit(x) for kv in ACCOUNTS_KR.items() for x in kv])[F.col("account_nm")]
+    # thstrm_dt는 "2025.01.01 ~ 2025.09.30"(손익, 누적 기간) 또는 "2025.09.30 현재"(재무상태표)다.
+    # 결산월이 12월이 아닌 회사가 있어 reprt_code 대신 기간 끝 날짜를 분기 말로 쓴다.
+    period_end = F.to_date(F.regexp_extract("thstrm_dt", r"(\d{4}\.\d{2}\.\d{2})(\s*현재)?\s*$", 1), "yyyy.MM.dd")
+    report = ["symbol", "bsns_year", "reprt_code", "fs_div"]
+    # 국내 상장 외국 기업(900xxx·950xxx)은 USD·CNY 등으로 낸다. 미국의 'USD만'과 같이 원화만 남긴다.
+    rows = _latest_dt(raw.where(metric.isNotNull() & (F.col("currency") == "KRW")).select(
+        F.col("stock_code").alias("symbol"), "bsns_year", "reprt_code", "fs_div",
+        metric.alias("metric"),
+        period_end.alias("period_end"),
+        # 금액은 "1,234" 꼴이고 값이 없으면 "-"다. "-"는 double로 바꾸면 null이 된다.
+        F.regexp_replace("thstrm_amount", ",", "").cast("double").alias("value"),
+        "dt",
+    ), [*report, "metric"])
+
+    # DART 원천에 보고서 하나의 금액 전체가 1,000배·100만 배로 들어온 경우가 있다(약 30건, 0.03%).
+    # 그 보고서의 자산총계가 회사 중앙값과 10^2.5배 넘게 차이 나면 1,000의 거듭제곱으로 되돌린다.
+    # 10^2.5인 까닭: 1,000배 오류도 회사가 성장하면 중앙값 대비 수백 배로 보인다. 정상 성장으로는 이만큼 벌어지지 않는다.
+    assets = rows.where(F.col("metric") == "assets").select(*report, F.col("value").alias("assets"))
+    med = assets.groupBy("symbol", "fs_div").agg(F.percentile_approx("assets", 0.5).alias("med"))
+    lg = F.log10(F.col("assets") / F.col("med"))
+    scale = assets.join(med, ["symbol", "fs_div"]).select(
+        *report, F.when(F.abs(lg) >= 2.5, F.pow(F.lit(1000.0), F.round(lg / 3))).alias("scale")
+    )
+    rows = rows.join(scale, report, "left").withColumn(
+        "value", F.col("value") / F.coalesce(F.col("scale"), F.lit(1.0))
+    ).drop("scale")
+
+    # 분기·반기 보고서의 손익 thstrm_amount는 3개월 값이고, 사업보고서(11011)만 연간 값이다.
+    # 4분기 손익 = 연간 − 1~3분기. 세 분기가 다 있을 때만 만든다.
+    is_fy = F.col("reprt_code") == "11011"
+    is_flow = F.col("metric").isin(FLOW_COLS)
+    q4 = rows.where(is_flow).groupBy("symbol", "bsns_year", "fs_div", "metric").agg(
+        F.max(F.when(is_fy, F.col("period_end"))).alias("period_end"),
+        F.max(F.when(is_fy, F.col("value"))).alias("fy"),
+        F.sum(F.when(~is_fy, F.col("value"))).alias("q_sum"),
+        F.count(F.when(~is_fy, F.col("value"))).alias("q_n"),
+    ).where(F.col("q_n") == 3).select("symbol", "fs_div", "metric", "period_end", (F.col("fy") - F.col("q_sum")).alias("value"))
+    quarterly = rows.where(~(is_flow & is_fy)).select("symbol", "fs_div", "metric", "period_end", "value")
+    long = quarterly.unionByName(q4).where(F.col("period_end").isNotNull())
+
+    # 명세서 2.3: 연결(CFS)이 있으면 연결, 없으면 별도(OFS). 한 분기 안에서 기준을 섞지 않도록 분기 단위로 고른다.
+    has_cfs = F.max(F.when(F.col("fs_div") == "CFS", 1)).over(Window.partitionBy("symbol", "period_end"))
+    long = long.withColumn("has_cfs", has_cfs).where(
+        (F.col("fs_div") == "CFS") | F.col("has_cfs").isNull()
+    )
+    return long.select("symbol", "period_end", "metric", "value")
+
+
+def _financial_us(spark: SparkSession, raw_root: str) -> DataFrame:
+    raw = _raw_csv(spark, raw_root, "us", "sec", "facts_major.csv")
+    rank = {(t, c): (m, i) for m, cs in CONCEPTS_US.items() for i, (t, c) in enumerate(cs)}
+    key = F.concat_ws("|", "taxonomy", "concept")
+    metric_of = F.create_map(*[F.lit(x) for (t, c), (m, _) in rank.items() for x in (f"{t}|{c}", m)])
+    prio_of = F.create_map(*[F.lit(x) for (t, c), (_, i) in rank.items() for x in (f"{t}|{c}", i)])
+    facts = raw.where((F.col("unit") == "USD") & metric_of[key].isNotNull()).select(
+        "cik", metric_of[key].alias("metric"), prio_of[key].alias("prio"),
+        F.to_date("start").alias("start"), F.to_date("end").alias("end"),
+        F.col("val").cast("double").alias("value"), "filed", "dt",
+    )
+    period = Window.partitionBy("cik", "metric", "prio", "start", "end")
+
+    def version(order: F.Column) -> DataFrame:
+        w = period.orderBy(order, F.col("dt").desc())
+        return facts.withColumn("_rn", F.row_number().over(w)).where("_rn = 1").drop("_rn", "filed", "dt")
+
+    days = F.datediff("end", "start")
+    # 같은 기간이 여러 번 공시되면(다음 해 보고서의 비교 수치, 정정) 가장 늦게 낸 값을 쓴다
+    latest = version(F.col("filed").desc())
+    stock = latest.where(F.col("start").isNull()).select("cik", "metric", "prio", F.col("end").alias("period_end"), "value")
+    quarter = latest.where(F.col("start").isNotNull() & days.between(80, 100))
+
+    # 4분기 손익 = 연간 − 같은 회계연도 안에 끝나는 1~3분기. 10-K는 4분기 값을 따로 내지 않는 경우가 많다.
+    # 연간만 나중에 고쳐 내는 회사가 있어(분사 반영 등) 최초 공시 값끼리 뺀다. 늦은 값끼리 빼면 HPQ 2014가 −264억 달러가 된다.
+    first = version(F.col("filed").asc()).where(F.col("start").isNotNull())
+    q, a = first.where(days.between(80, 100)).alias("q"), first.where(days.between(350, 380)).alias("a")
+    q4 = a.join(
+        q,
+        (F.col("q.cik") == F.col("a.cik")) & (F.col("q.metric") == F.col("a.metric")) & (F.col("q.prio") == F.col("a.prio"))
+        & (F.col("q.start") >= F.col("a.start")) & (F.col("q.end") < F.col("a.end")),
+    ).groupBy("a.cik", "a.metric", "a.prio", "a.end", "a.value").agg(
+        F.count("q.value").alias("q_n"), F.sum("q.value").alias("q_sum")
+    ).where(F.col("q_n") == 3).select(
+        "cik", "metric", "prio", F.col("end").alias("period_end"), (F.col("value") - F.col("q_sum")).alias("value")
+    )
+    direct = quarter.select("cik", "metric", "prio", F.col("end").alias("period_end"), "value")
+    # 4분기 값을 직접 낸 회사는 그 값을 쓴다
+    q4 = q4.join(direct, ["cik", "metric", "prio", "period_end"], "left_anti")
+    long = direct.unionByName(q4).unionByName(stock)
+
+    best = Window.partitionBy("cik", "metric", "period_end").orderBy("prio")
+    long = long.withColumn("_rn", F.row_number().over(best)).where("_rn = 1")
+    return long.join(_universe_us(spark, raw_root), "cik").select("symbol", "period_end", "metric", "value")
+
+
+def financial_q(spark: SparkSession, raw_root: str, market: str) -> DataFrame:
+    """손익 세 계정은 분기(3개월) 값, 재무상태표 세 계정은 분기 말 잔액."""
+    long = _financial_kr(spark, raw_root) if market == "kr" else _financial_us(spark, raw_root)
+    wide = long.groupBy("symbol", "period_end").pivot("metric", FIN_COLS).agg(F.first("value"))
+    return wide.select(F.lit(market).alias("market"), "symbol", "period_end", *FIN_COLS)
+
+
 TABLES: dict[str, Callable[[SparkSession, str, str], DataFrame]] = {
     "instrument": instrument,
     "price_daily": price_daily,
     "macro_daily": macro_daily,
+    "financial_q": financial_q,
+    "event": event,
+    "disclosure": disclosure,
 }
 
 

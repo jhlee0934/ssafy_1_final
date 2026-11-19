@@ -39,3 +39,13 @@ class BatchContractTests(TestCase):
         sql(q, [iid])
         with self.assertRaises(IntegrityError), transaction.atomic():
             sql(q, [iid])
+
+    def test_disclosure_key_is_instrument_and_source_id(self):
+        # 한 CIK의 티커(BRK.A·BRK.B)마다 같은 공시가 들어간다
+        a, b = add_instrument("us", "BRK.A", "USD"), add_instrument("us", "BRK.B", "USD")
+        q = ("insert into batch_disclosure (instrument_id, filed_at, form, title, source_id) "
+             "values (%s, '2026-11-02T05:00:00Z', '8-K', '8-K', '0001067983-26-000045')")
+        sql(q, [a])
+        sql(q, [b])
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            sql(q, [a])
