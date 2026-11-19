@@ -33,6 +33,8 @@
 3. **수정주가 변경**: 나중 `dt`에 같은 종목의 과거 종가가 달라져 있으면 그 종목은 새 값으로 전부 바뀐다 → Task 2 테스트(silver)와 검증 단계(DB).
 4. **티커 `NA`와 클래스주**: `NA.csv`가 종목 `NA`로, `BRK_B.csv`가 `BRK.B`로 들어간다 → Task 4 테스트.
 5. **거래대금 열이 없거나 빈 행**: `value = close × volume`으로 채운다 → Task 2 테스트.
+6. **새 DAG는 일시정지 상태로 생긴다**(Airflow 기본값): 화면에서 실행 버튼을 눌러도 `queued`에 머문다. 수동 실행 전에 일시정지를 푼다 → Task 3 Step 6.
+7. **태스크가 중간에 실패해 재시도**: `raw_upload`는 같은 `dt`를 덮어쓰고 `silver`는 전체를 다시 쓰고 적재는 병합이라, 재시도해도 결과가 한 번 돈 것과 같다 → Task 2 검증 단계(적재 두 번)와 Task 3 Step 6(실행 후 행 수).
 
 ## File Structure
 
@@ -50,6 +52,8 @@
 | `pipelines/spark/tests/` | 로컬 Spark로 도는 변환 테스트 | 2, 4 |
 | `pipelines/dags/common.py` | DAG 공통 기본값과 명령 조립 | 3 |
 | `pipelines/dags/bootstrap.py` | 초기 적재 DAG | 3, 4 |
+| `pipelines/dags/.airflowignore` | 스케줄러가 `tests/`를 DAG 파일로 읽지 않게 한다 | 3 |
+| `pipelines/dags/tests/test_bootstrap.py` | DAG 구조(순서·재시도·명령) 테스트 | 3, 4 |
 
 ---
 
@@ -264,43 +268,84 @@ git commit -m "feat(collect): 국내 일봉 raw→silver→서비스 DB 적재 �
 ### Task 3: bootstrap DAG (JMC-27, `feature/collect-bootstrap-dag`)
 
 **Files:**
-- Create: `pipelines/dags/common.py`, `pipelines/dags/bootstrap.py`
-- Modify: `docs/spec.md`(2.4에 실패 기록 주석)
+- Create: `pipelines/dags/common.py`, `pipelines/dags/bootstrap.py`, `pipelines/dags/.airflowignore`, `pipelines/dags/tests/test_bootstrap.py`
+- Modify: `docs/spec.md`(2.4에 실패 기록 주석), `FOR_HUMAN.md`(디렉토리 구조의 `dags/` 줄에서 "← 빈 폴더" 삭제)
 - Delete: `pipelines/dags/.gitkeep`
 
 **Interfaces:**
-- Consumes: Task 2의 `raw_upload.py`, `silver.py`, `load_service_db.py` 인자.
-- Produces (`pipelines/dags/common.py`. B5의 `daily_kr`·`daily_us`가 같이 쓴다):
+- Consumes: Task 2의 실행 명령 그대로. `raw_upload.py --market {kr,us} --dt YYYY-MM-DD`(`--master` 없이. 스크립트가 직접 `local[1]` 세션을 연다), `silver.py --market kr`, `load_service_db.py --market kr --full`(이 둘은 `--master`와 `--jars` 필요).
+- Produces (`pipelines/dags/common.py`. B5의 `daily_kr`·`daily_us`가 같이 쓴다. B 계획서 Task 5가 이 이름과 시그니처를 그대로 가져다 쓴다):
   - `DEFAULT_ARGS = {"retries": 2, "retry_delay": timedelta(minutes=5)}`
   - `MARKETS = ("kr", "us")`
-  - `spark_submit(job: str, *args: str, local: bool = False) -> str`: `spark-submit` 명령 문자열. `local=True`면 `--master`를 붙이지 않는다(`raw_upload.py`용). 그 밖에는 `--master $SPARK_MASTER_URL --jars $JDBC_JAR`를 붙인다.
-  - `collect(script: str, *args: str) -> str`: `cd /opt/project/pipelines/collect && python {script} {args}` 명령 문자열.
+  - `spark_submit(job: str, *args: str, local: bool = False) -> str`: `spark-submit` 명령 문자열. 잡 경로는 `/opt/project/pipelines/spark/{job}`. `local=True`면 `--master`를 붙이지 않는다(`raw_upload.py`용). 그 밖에는 `--master $SPARK_MASTER_URL --jars $JDBC_JAR`를 붙인다. `$…`는 Bash가 태스크 실행 때 푼다(컨테이너 환경변수).
+  - `collect(script: str, *args: str) -> str`: `cd /opt/project/pipelines/collect && python {script} {args}` 명령 문자열. `bootstrap`은 쓰지 않고 B5가 쓴다.
 
-- [ ] **Step 1: `common.py`와 `bootstrap.py`**
+**정해 둔 것:**
+- `BashOperator`에 `env`를 주지 않는다. 주지 않아야 컨테이너 환경변수(`.env`에서 온 `POSTGRES_*`, `HDFS_URL`, `SPARK_MASTER_URL`, `JDBC_JAR`)를 그대로 물려받는다.
+- DAG 파일은 `from common import …`로 가져온다. Airflow가 DAG 폴더를 `sys.path`에 넣는다.
+- `.airflowignore`는 한 줄 `tests/`. 없으면 스케줄러가 테스트 파일을 DAG 파일로 읽고, `DagBag`이 테스트 안에서 자기 자신을 다시 읽는다.
 
-`bootstrap`: `schedule=None`, `catchup=False`, 태그 `batch`. 태스크는 모두 `BashOperator`이고 순서는 `raw_upload_kr`, `raw_upload_us`(나란히) → `silver` → `load_service_db`(`--full`). `raw_upload`의 `--dt`는 `{{ ds }}`. 이 태스크 시점에는 `silver`와 `load_service_db`에 `--market kr`을 붙인다(Task 4에서 뗀다).
+- [ ] **Step 1: 실패하는 테스트 작성** (`pipelines/dags/tests/test_bootstrap.py`)
 
-- [ ] **Step 2: DAG 읽기 확인**
+`DagBag(dag_folder=<pipelines/dags>, include_examples=False)`를 모듈 픽스처로 한 번 읽는다. `common`을 가져오려고 `pipelines/dags`를 `sys.path` 앞에 넣는다.
 
-Run: `dc exec airflow-scheduler airflow dags list-import-errors`
-Expected: 오류 없음. `airflow dags list`에 `bootstrap`이 있다.
+```python
+def test_no_import_errors(bag):
+    assert bag.import_errors == {}
 
-- [ ] **Step 3: 끝까지 실행**
+def test_bootstrap_order(bag):
+    dag = bag.dags["bootstrap"]
+    assert dag.schedule_interval is None and dag.catchup is False
+    assert {t.task_id for t in dag.roots} == {"raw_upload_kr", "raw_upload_us"}
+    assert dag.get_task("silver").upstream_task_ids == {"raw_upload_kr", "raw_upload_us"}
+    assert dag.get_task("load_service_db").upstream_task_ids == {"silver"}
+    assert len(dag.tasks) == 4
 
-Run: `dc exec airflow-scheduler airflow dags test bootstrap 2026-11-19`
-Expected: 네 태스크 모두 `success`. `batch_price_daily`의 행 수가 Task 2와 같다(다시 실행이므로 늘지 않는다).
+def test_bootstrap_retries(bag):
+    assert all(t.retries == 2 for t in bag.dags["bootstrap"].tasks)
 
-- [ ] **Step 4: 재시도 설정 확인**
+def test_bootstrap_commands(bag):
+    dag = bag.dags["bootstrap"]
+    assert dag.get_task("raw_upload_kr").bash_command == \
+        "spark-submit /opt/project/pipelines/spark/raw_upload.py --market kr --dt {{ logical_date.in_timezone('Asia/Seoul') | ds }}"
+    assert dag.get_task("load_service_db").bash_command == (
+        "spark-submit --master $SPARK_MASTER_URL --jars $JDBC_JAR "
+        "/opt/project/pipelines/spark/load_service_db.py --market kr --full")
 
-Run: `dc exec airflow-scheduler airflow tasks list bootstrap` 후 Airflow 화면에서 태스크 하나의 Details를 본다.
-Expected: 태스크 넷, `retries`가 2.
+def test_collect_command():
+    assert collect("kr_ecos.py", "daily") == "cd /opt/project/pipelines/collect && python kr_ecos.py daily"
+```
 
-- [ ] **Step 5: 명세서 고치고 커밋·MR**
+- [ ] **Step 2: 테스트가 실패하는지 확인**
 
-`docs/spec.md` 2.4의 "실패하면 2.7의 `pipeline-log` 색인에 기록한다" 뒤에 "(Elasticsearch를 붙이기 전에는 Airflow 로그만 쓴다)"를 더한다.
+Run: `dc exec -w /opt/project/pipelines/dags airflow-scheduler pytest tests -q`
+Expected: FAIL (`common` 모듈 없음).
+
+- [ ] **Step 3: `common.py`, `bootstrap.py`, `.airflowignore` 작성**
+
+`bootstrap`: `dag_id="bootstrap"`, `schedule=None`, `catchup=False`, `start_date=datetime(2026, 11, 1)`, 태그 `batch`, `default_args=DEFAULT_ARGS`. 태스크는 모두 `BashOperator`이고 순서는 `raw_upload_kr`, `raw_upload_us`(나란히, `for m in MARKETS`로 만든다) → `silver` → `load_service_db`. 이 태스크 시점에는 `silver`와 `load_service_db`에 `--market kr`을 붙인다. 미국 silver는 Task 4에서 생기므로 그때 뗀다(이유를 한 줄 주석으로 남긴다). `pipelines/dags/.gitkeep`은 지운다.
+
+- [ ] **Step 4: 테스트 통과 확인**
+
+Run: Step 2와 같은 명령
+Expected: `5 passed`.
+
+- [ ] **Step 5: 스케줄러가 읽는지 확인**
+
+Run: `dc exec airflow-scheduler airflow dags list-import-errors` 와 `dc exec airflow-scheduler airflow dags list`
+Expected: 첫 명령은 오류 없음. 두 번째 결과에 `bootstrap`이 있고, `test_bootstrap` 같은 테스트 파일 이름은 없다.
+
+- [ ] **Step 6: 화면에서 수동 실행** (완료 조건 1·2)
+
+`dc exec airflow-scheduler airflow dags unpause bootstrap`으로 일시정지를 푼 뒤, Airflow 화면(`localhost:8080`)에서 `bootstrap`의 실행 버튼(Trigger DAG)을 누른다. raw 전체 업로드라 오래 걸린다.
+Expected: Grid 화면에서 네 태스크가 모두 초록(success). 끝나면 `select count(*) from batch_price_daily`가 silver `price_daily`의 국내 행 수와 같다. 실행일이 Task 2와 같은 `dt`이면 Task 2의 행 수에서 늘지 않는다. 태스크 하나의 Details에서 `retries`가 2다(완료 조건 3).
+
+- [ ] **Step 7: 문서 고치고 커밋·MR**
+
+`docs/spec.md` 2.4의 "실패하면 2.7의 `pipeline-log` 색인에 기록한다" 뒤에 "(Elasticsearch를 붙이기 전에는 Airflow 로그만 쓴다)"를 더한다. `FOR_HUMAN.md`의 `dags/` 줄에서 "← 빈 폴더"를 지운다.
 
 ```bash
-git add pipelines/dags docs/spec.md
+git add pipelines/dags docs/spec.md FOR_HUMAN.md
 git commit -m "feat(collect): bootstrap DAG 추가"
 ```
 
@@ -311,7 +356,7 @@ git commit -m "feat(collect): bootstrap DAG 추가"
 **선행:** Task 3과 B3(JMC-30, 분류표·매핑표)이 `develop`에 있다.
 
 **Files:**
-- Modify: `pipelines/spark/silver.py`, `pipelines/spark/load_service_db.py`, `pipelines/spark/raw_upload.py`, `pipelines/spark/tests/test_silver.py`, `pipelines/dags/bootstrap.py`
+- Modify: `pipelines/spark/silver.py`, `pipelines/spark/load_service_db.py`, `pipelines/spark/raw_upload.py`, `pipelines/spark/tests/test_silver.py`, `pipelines/dags/bootstrap.py`, `pipelines/dags/tests/test_bootstrap.py`
 
 **Interfaces:**
 - Consumes:
@@ -406,7 +451,7 @@ Expected: `11 passed`.
 
 - [ ] **Step 7: `bootstrap.py`에서 `--market kr`을 떼고 `raw_upload_ref` 태스크를 더한다**
 
-`raw_upload_ref`는 `raw_upload_kr`, `raw_upload_us`와 나란히 돈다.
+`raw_upload_ref`는 `raw_upload_kr`, `raw_upload_us`와 나란히 돈다. `tests/test_bootstrap.py`도 같이 고친다: 루트에 `raw_upload_ref`, 태스크 수 5, `load_service_db` 명령에서 `--market kr`이 빠진다. 고친 뒤 `dc exec -w /opt/project/pipelines/dags airflow-scheduler pytest tests -q`가 통과한다.
 
 - [ ] **Step 8: 끝까지 실행**
 

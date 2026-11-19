@@ -118,7 +118,7 @@ DAG는 `pipelines/collect/` 스크립트와 `spark-submit`을 부르기만 한�
 | `tick_archive` | 평일 16:00 | 프로듀서가 남긴 틱 파일을 HDFS `tick`으로 올린다 |
 | `bootstrap` | 수동 1회 | 호스트 `data/raw` 전체를 HDFS raw로 올리고 `silver`부터 끝까지 한 번 돈다 |
 
-- 모든 태스크는 재시도 2회, 실패하면 2.7의 `pipeline-log` 색인에 기록한다.
+- 모든 태스크는 재시도 2회, 실패하면 2.7의 `pipeline-log` 색인에 기록한다(Elasticsearch를 붙이기 전에는 Airflow 로그만 쓴다).
 - 휴장일에는 `calendar_*.csv`를 보고 건너뛴다(ShortCircuit).
 
 ### 2.5 Spark 배치 (`pipelines/spark/`)

@@ -17,6 +17,11 @@ DATA = Path(__file__).resolve().parents[2] / "data" / "raw"
 SKIP_SUFFIXES = {".zip", ".log"}
 
 
+def local_path(jvm, f: Path):
+    # as_uri()는 '$'를 %24로 바꾼다. Hadoop Path(String)은 이를 풀지 않아 BAC$E.csv를 못 찾으므로 URI로 넘긴다
+    return jvm.org.apache.hadoop.fs.Path(jvm.java.net.URI(f.as_uri()))
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--market", required=True, choices=["kr", "us"])
@@ -53,7 +58,7 @@ def main() -> None:
         fs.mkdirs(dst)
         srcs = gw.new_array(HPath, len(files))
         for i, f in enumerate(files):
-            srcs[i] = HPath(f.as_uri())
+            srcs[i] = local_path(jvm, f)
         fs.copyFromLocalFile(False, True, srcs, dst)
         n += len(files)
         print(f"{dst}: {len(files)}개")
