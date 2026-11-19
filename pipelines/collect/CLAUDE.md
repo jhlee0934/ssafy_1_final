@@ -14,11 +14,12 @@ export PYTHONIOENCODING=utf-8      # Windows 콘솔(cp949)에서 한글 로그�
 ../../.venv/Scripts/python us_symbols.py
 ../../.venv/Scripts/python us_fred.py
 ../../.venv/Scripts/python us_sec.py all
-../../.venv/Scripts/python kis_prices.py {kr|us_etf|us|all|retry}   # 실측 국내 약 9시간, 미국 약 5.5시간
+../../.venv/Scripts/python kis_prices.py {kr|kr_etf|us_etf|us|all|retry}   # 백필. 실측 국내 약 9시간, 미국 약 5.5시간
+../../.venv/Scripts/python kis_prices.py update [kr] [kr_etf] [us] [us_etf]  # 증분 갱신. 국내 약 10분, 미국 약 25분
 ```
 
 긴 작업은 백그라운드로 돌리고 `>> ../../data/raw/kis_*.log` 같은 로그 파일에 남긴다. 모든 스크립트는 **이어받기**를 지원하지만 건너뛰는 기준이 다르다.
-- `kis_prices.py`: 종목 파일이 있으면 통째로 건너뛴다. 다시 실행해도 최신 일자가 붙지 않는다(증분 갱신 모드 없음).
+- `kis_prices.py`: 백필 모드는 종목 파일이 있으면 통째로 건너뛴다. 최신 일자는 `update` 모드로 붙인다. `update`는 마지막 날짜 30일 전부터 다시 받아, 그 앞의 겹치는 종가가 같으면 마지막 날 이후를 새 값으로 바꾸고, 다르면(수정주가 변경) 그 종목을 2016년부터 다시 받는다. 파일이 없거나 빈 종목은 처음부터 받고, 유니버스에서 빠진 종목 파일은 건드리지 않는다.
 - `kr_dart.py`: 공시는 최근 7일에 걸친 분기 조각을, 재무는 최근 2개 연도를 항상 다시 받는다.
 - `us_sec.py`: 벌크 zip은 크기가 같으면 다시 받지 않는다.
 
@@ -39,6 +40,7 @@ export PYTHONIOENCODING=utf-8      # Windows 콘솔(cp949)에서 한글 로그�
 
 ## 함정
 
+- KIS 미국 일봉을 장이 열리기 전(한국 낮)에 받으면 아직 열리지 않은 날의 **자리표시 행**(시가~종가가 전날 종가, 거래량 0)이 마지막 행으로 온다. 백업 데이터(11/09)의 미국 ETF 마지막 행이 이렇다. `update`는 마지막 저장 행을 비교에서 빼고 덮어써서 이 행 때문에 종목 전체를 다시 받지 않는다.
 - KIS 한도 초과는 **HTTP 500 + `EGW00201`**로 온다. urllib3 상태코드 재시도를 끄고 `kis.get()`에서 직접 재시도한다. 설정은 초당 10회지만 실제로는 약 4회에서 막힌다. `OPSQ1002 SESSION FULL`도 일시 오류다.
 - 티커 CSV는 `keep_default_na=False`로 읽는다. 아니면 미국 티커 `NA`가 결측값이 된다.
 - KIS 미국 클래스주는 `/`로 쓴다(`BRK/B`). 파일명에서는 `/`와 `.`을 `_`로 바꾼다.

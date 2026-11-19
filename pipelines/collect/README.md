@@ -13,9 +13,11 @@ python kr_dart.py all        # DART: 기업목록·개황, 공시 목록, 분기
 python us_symbols.py         # 미국 종목 마스터 (Nasdaq Trader + SEC CIK)
 python us_fred.py            # FRED: 미국 금리·VIX·환율·지수
 python us_sec.py all         # SEC EDGAR 벌크: 재무·공시 이력 (zip 약 3GB)
+python kis_prices.py all     # KIS 일봉 백필: 국내·국내 ETF·미국 ETF·미국 (2016~, 국내 약 9시간·미국 약 5.5시간)
+python kis_prices.py update  # KIS 일봉 증분 갱신 (국내 약 10분·미국 약 25분). 대상만 고르려면 update kr us_etf처럼 쓴다
 ```
 
-필요한 `.env` 값: `ECOS_API_KEY`, `DART_API_KEY`, `SEC_USER_AGENT`(“이름 이메일” 형식, SEC 규정).
+필요한 `.env` 값: `ECOS_API_KEY`, `DART_API_KEY`, `SEC_USER_AGENT`(“이름 이메일” 형식, SEC 규정), KIS는 `KIS_APP_KEY`·`KIS_APP_SECRET`(시세 조회만 한다).
 
 ## 출처별 내용
 
@@ -34,7 +36,7 @@ python us_sec.py all         # SEC EDGAR 벌크: 재무·공시 이력 (zip 약 
 
 | 파일 | 열 | 내용 |
 |---|---|---|
-| `etf_category.csv` | `market, symbol, name, asset_class, risk_bucket, leveraged` | 수집하는 ETF의 자산 분류(명세서 3.7). 미국 12개, 국내 5개. 국내 ETF 일봉 수집(`kis_prices.py kr_etf`, JMC-29에서 추가)이 국내 목록을 여기서 읽는다 |
+| `etf_category.csv` | `market, symbol, name, asset_class, risk_bucket, leveraged` | 수집하는 ETF의 자산 분류(명세서 3.7). 미국 12개, 국내 5개. `kis_prices.py kr_etf`(국내 ETF 일봉)가 국내 목록을 여기서 읽는다 |
 | `sector_map.csv` | `market, code_prefix, sector` | 국내 KSIC(`induty_code`)·미국 SIC를 자체 업종 15개에 매핑. 기본은 앞 2자리, 섞인 곳만 3~5자리 행이 있고 가장 긴 접두어가 이긴다 |
 | `sector_override.csv` | `market, symbol, sector, name` | 업종 코드로는 나눌 수 없는 종목의 업종. `sector_map.csv`보다 먼저 쓴다. 지금은 지주회사(KSIC `64992`, 기본 산업재) 중 금융지주 9곳을 '금융'으로, 제약 지주 3곳을 '헬스케어'로 둔다 |
 | `calendar_kr.csv`, `calendar_us.csv` | `market, date, open_utc, close_utc` | 거래일만 행이 있다. 과거는 대표 종목 일봉 날짜, 이후는 `make_calendar.py`의 휴장일 표로 만든다 |

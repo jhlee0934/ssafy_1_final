@@ -70,7 +70,7 @@
 
 | 작업 | 파일 | 구현 |
 | --- | --- | --- |
-| 일봉 증분 갱신 | `kis_prices.py`에 `update` 모드 | 종목 파일의 마지막 날짜에서 30일 전부터 오늘까지 다시 받는다. 겹치는 구간의 종가가 기존 값과 하나라도 다르면(분할 등 수정주가 변경) 그 종목은 2016년부터 다시 받는다. 아니면 새 날짜만 붙인다 |
+| 일봉 증분 갱신 | `kis_prices.py`에 `update` 모드 | 종목 파일의 마지막 날짜에서 30일 전부터 오늘까지 다시 받는다. 겹치는 구간의 종가가 기존 값과 하나라도 다르면(분할 등 수정주가 변경) 그 종목은 2016년부터 다시 받는다. 아니면 새 날짜만 붙인다. 저장된 마지막 행은 장중·장 전에 받은 확정 전 값일 수 있어 비교에서 빼고 새 값으로 덮어쓴다 |
 | 국내 ETF 일봉 | `kis_prices.py`에 `KR_ETF` 목록과 `kr_etf` 모드 | `US_ETF`와 같은 구조. 1차 목록: KODEX 200(069500)과 `etf_category.csv`에 있는 국내 ETF. 출력 `data/raw/kr/kis_etf_daily/` |
 | ETF 분류표 | `pipelines/collect/etf_category.csv` (git에 넣는다) | 열: `market, symbol, name, asset_class, risk_bucket, leveraged`. 수집 중인 미국 ETF 12개와 국내 ETF 목록을 손으로 채운다 |
 | 업종 매핑표 | `pipelines/collect/sector_map.csv` (git에 넣는다) | 열: `market, code_prefix, sector`. 국내는 DART `induty_code`(KSIC), 미국은 SIC를 같은 자체 업종 15개에 매핑한다. 기본은 앞 2자리이고, 2자리 안에 업종이 섞인 곳만 더 긴 행을 더해 **가장 긴 접두어**가 이긴다(예: 미국 `35`→산업재, `357`→반도체·전자). 코드로 나눌 수 없는 종목은 `sector_override.csv`(`market, symbol, sector, name`. `name`은 사람이 알아보기 위한 열)가 먼저다(예: 지주회사 `64992`는 산업재, 그중 금융지주는 금융, 제약 지주는 헬스케어). 금융업 여부는 `sector == '금융'`으로 판단한다 |
