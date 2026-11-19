@@ -572,20 +572,20 @@ Expected: 오류 없음. `daily_kr`, `daily_us`가 있고 `airflow dags details 
 
 - [ ] **Step 6: 거래일 실행 확인** (카드 완료 조건)
 
-`dags test`에 주는 날짜는 논리 날짜(`data_interval_start`)이고, `data_interval_end`는 그다음 정기 실행 시각이다. 그래서 확인하려는 거래일의 **한 회차 앞** 시각을 준다.
+`dags test`는 수동 실행으로 돌아서 `data_interval_start`와 `data_interval_end`가 **둘 다 준 날짜**가 된다(정기 실행이면 end가 실행 시각, start가 직전 회차). 그래서 확인하려는 회차의 실행 시각 그대로를 준다.
 
-Run: `dc exec airflow-scheduler airflow dags test daily_kr 2026-11-17T09:30:00+00:00` (논리 날짜 KST 11-17 18:30 → `data_interval_end` KST 11-18 18:30)
-Expected: 모든 태스크 `success`. 아래 질의의 국내 최대 날짜가 2026-11-18이다.
+Run: `dc exec airflow-scheduler airflow dags test daily_kr 2026-11-18T09:30:00+00:00` (KST 11-18 18:30)
+Expected: 모든 태스크 `success`. 아래 질의의 국내 최대 날짜가 실행한 날의 최근 거래일이다.
 
 ```sql
 select b.market, max(p.date) from batch_price_daily p join batch_instrument b on b.id = p.instrument_id group by b.market;
 ```
 
-`daily_us`도 같은 방식으로 확인한다. 예: 뉴욕 11-18을 확인하려면 `data_interval_end`가 KST 11-19 08:00이어야 하므로 논리 날짜 `2026-11-17T23:00:00+00:00`(KST 11-18 08:00)을 준다.
+`daily_us`도 같은 방식으로 확인한다. 예: 뉴욕 11-18을 확인하려면 실행 시각 KST 11-19 08:00, 곧 `2026-11-18T23:00:00+00:00`을 준다.
 
 - [ ] **Step 7: 휴장일 확인** (Review Focus 4)
 
-Run: `dc exec airflow-scheduler airflow dags test daily_us 2026-11-25T23:00:00+00:00` (논리 날짜 KST 11-26 08:00 → `data_interval_end` KST 11-27 08:00 = 뉴욕 11-26 추수감사절)
+Run: `dc exec airflow-scheduler airflow dags test daily_us 2026-11-26T23:00:00+00:00` (KST 11-27 08:00 = 뉴욕 11-26 18:00, 추수감사절)
 Expected: `trading_day`가 False를 돌려주고 나머지 태스크가 모두 `skipped`.
 
 - [ ] **Step 8: 문서 고치고 커밋·MR**

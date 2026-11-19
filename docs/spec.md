@@ -111,7 +111,7 @@ DAG는 `pipelines/collect/` 스크립트와 `spark-submit`을 부르기만 한�
 | DAG | 일정(KST) | 태스크 순서 |
 | --- | --- | --- |
 | `daily_kr` | 평일 18:30 | `kis_prices update(kr, kr_etf)` → `kr_ecos` → `kr_dart disclosures, events` → HDFS raw 적재 → `silver` → `features` → `predict` → `risk_score` → `load_service_db` → `publish_ref` → `index_es` |
-| `daily_us` | 화~토 08:00 | `kis_prices update(us, us_etf)` → `us_fred` → `us_sec`(공시·이벤트) → 이하 `daily_kr`과 같음. 새 공시는 `disclosure.new`로도 보낸다 |
+| `daily_us` | 화~토 08:00 | `kis_prices update(us, us_etf)` → `us_fred` → `us_sec`(공시·이벤트, `daily` 모드) → 이하 `daily_kr`과 같음. 새 공시는 `disclosure.new`로도 보낸다 |
 | `monthly_cluster` | 매월 첫 토 10:00 | `cluster`(두 시장) → `cluster_candidates` → `load_service_db` |
 | `monthly_train` | 매월 첫 토 12:00 | `train`(두 시장) → 검증 지표 기록 → 채택 기준을 통과한 모델만 `current`로 지정 |
 | `quarterly_fin` | 분기 공시 마감 다음 주 | `kr_dart financials` → `us_sec`(재무) → `silver` → `fundamentals` → `load_service_db` |

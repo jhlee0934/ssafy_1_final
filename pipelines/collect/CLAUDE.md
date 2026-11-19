@@ -14,6 +14,7 @@ export PYTHONIOENCODING=utf-8      # Windows 콘솔(cp949)에서 한글 로그�
 ../../.venv/Scripts/python us_symbols.py
 ../../.venv/Scripts/python us_fred.py
 ../../.venv/Scripts/python us_sec.py all
+../../.venv/Scripts/python us_sec.py daily    # 공시 이력 zip만 다시 받고 filings·events를 만든다(daily_us DAG)
 ../../.venv/Scripts/python kis_prices.py {kr|kr_etf|us_etf|us|all|retry}   # 백필. 실측 국내 약 9시간, 미국 약 5.5시간
 ../../.venv/Scripts/python kis_prices.py update [kr] [kr_etf] [us] [us_etf]  # 증분 갱신. 국내 약 10분, 미국 약 25분
 ```
