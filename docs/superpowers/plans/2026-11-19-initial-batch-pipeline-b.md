@@ -508,8 +508,8 @@ git commit -m "feat(collect): 재무·이벤트·공시 silver와 공시·캘린
 
 | DAG | 일정 | 태스크 |
 | --- | --- | --- |
-| `daily_kr` | `30 18 * * 1-5`, 시간대 `Asia/Seoul` | `trading_day`(ShortCircuit) → `kis_update`(`update kr kr_etf`) → `kr_ecos` → `kr_dart`(`disclosures`, 끝에 `events()`가 같이 돈다) → `raw_upload` → `silver` → `load_service_db` |
-| `daily_us` | `0 8 * * 2-6`, 시간대 `Asia/Seoul` | `trading_day` → `kis_update`(`update us us_etf`) → `us_fred` → `us_sec`(`daily`) → `raw_upload` → `silver` → `load_service_db` |
+| `daily_kr` | `30 18 * * 1-5`, 시간대 `Asia/Seoul` | `trading_day`(ShortCircuit) → `kis_update`(`update kr kr_etf`) → `kr_ecos` → `kr_dart`(`disclosures`, 끝에 `events()`가 같이 돈다) → `raw_upload` → `raw_upload_ref`(`--ref`, A4 리뷰 지적) → `silver` → `load_service_db` |
+| `daily_us` | `0 8 * * 2-6`, 시간대 `Asia/Seoul` | `trading_day` → `kis_update`(`update us us_etf`) → `us_fred` → `us_sec`(`daily`) → `raw_upload` → `raw_upload_ref` → `silver` → `load_service_db` |
 
   - `catchup=False`, 태그 `batch`, `default_args=DEFAULT_ARGS`(재시도 2회).
   - `trading_day`는 `is_trading_day(market, data_interval_end)`. 18:30 KST 실행의 `data_interval_end`는 그날 18:30이고, 08:00 KST 실행은 뉴욕 시간으로 전날 저녁이라 미국 거래일과 맞는다.

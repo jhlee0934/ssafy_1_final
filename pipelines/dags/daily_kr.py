@@ -31,7 +31,11 @@ with DAG(
             "--changed-since", "{{ data_interval_start.isoformat() }}", local=True,
         ),
     )
+    # silver의 instrument와 캘린더 적재가 HDFS ref의 가장 최근 dt를 읽는다. 분류표를 고치면 다음 회차에 반영되게 매번 올린다
+    raw_upload_ref = BashOperator(
+        task_id="raw_upload_ref", bash_command=spark_submit("raw_upload.py", "--ref", "--dt", RAW_DT, local=True)
+    )
     silver = BashOperator(task_id="silver", bash_command=spark_submit("silver.py", "--market", "kr"))
     load = BashOperator(task_id="load_service_db", bash_command=spark_submit("load_service_db.py", "--market", "kr"))
 
-    trading_day >> kis_update >> kr_ecos >> kr_dart >> raw_upload >> silver >> load
+    trading_day >> kis_update >> kr_ecos >> kr_dart >> raw_upload >> raw_upload_ref >> silver >> load

@@ -5,8 +5,10 @@ from airflow.models import DagBag
 
 DAGS = Path(__file__).resolve().parents[1]
 ORDER = {
-    "daily_kr": ["trading_day", "kis_update", "kr_ecos", "kr_dart", "raw_upload", "silver", "load_service_db"],
-    "daily_us": ["trading_day", "kis_update", "us_fred", "us_sec", "raw_upload", "silver", "load_service_db"],
+    "daily_kr": ["trading_day", "kis_update", "kr_ecos", "kr_dart", "raw_upload", "raw_upload_ref", "silver",
+                 "load_service_db"],
+    "daily_us": ["trading_day", "kis_update", "us_fred", "us_sec", "raw_upload", "raw_upload_ref", "silver",
+                 "load_service_db"],
 }
 
 
