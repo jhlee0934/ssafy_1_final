@@ -1,0 +1,604 @@
+# 포트폴리오 리밸런싱·추천 사이트 명세서
+
+작성 2026-11-18 · 근거 문서 `docs/proposal.md`(개정 2026-11-18)
+
+제안서가 "무엇을 왜"를 정했다면, 이 문서는 "어떻게"를 정한다. 제안서의 「명세서에서 정할 것」은 모두 여기서 값을 정했다. **초기값**이라고 적은 숫자는 `model/` 백테스트로 바꿀 수 있고, 바꾸면 이 문서를 고친다. 제안서에 나오는 '과제 명세서'는 SSAFY 요구사항이며 이 문서와 다르다.
+
+| 대분류 | 내용 | 코드 위치 |
+| --- | --- | --- |
+| 1. 공통 규약 | 식별자, 시각, 통화, 방법 기록, 서비스 DB 계약 | 전 영역 |
+| 2. 데이터 파이프라인 | 인프라, 수집, HDFS, Airflow, Spark, Kafka·Flink, 검색·로그 | `infra/`, `pipelines/` |
+| 3. 위험 모델 | 변동성 예측, 위험 점수, 포트폴리오 계산, 군집, 조정안의 계산식 | `model/` → `pipelines/spark/`, `backend/` |
+| 4. 백엔드 | Django 앱, 데이터 모델, REST API, WebSocket | `backend/` |
+| 5. 프론트엔드 | 화면, 컴포넌트, 표현 규칙 | `frontend/` |
+| 6. 구현 순서 | 단계와 완료 기준 | — |
+| 7. 확인이 필요한 것 | 구현 전에 사람이 확인할 항목 | — |
+
+## 0. 이 문서에서 정한 기준값
+
+| 항목 | 값 | 근거 절 |
+| --- | --- | --- |
+| 예측 대상 | 향후 20거래일 실현 변동성(연환산), 종가 로그수익률 기준 | 3.1 |
+| ML 채택 기준 | 시장별로 QLIKE 평균이 최선 기준선보다 낮고 DM 단측 검정 p < 0.05 | 3.1 |
+| 가격 범위 | 현재가 중심 대칭, 90% 범위 | 3.3 |
+| 예상 월 손실 | 95%, 20거래일, 정규 가정 | 3.4 |
+| 투자성향 기준선(초기값) | 목표 변동성 8 / 14 / 22%, 자산 위험 기여 한도 20 / 30 / 40%, 군집 한도 40 / 50 / 60% (안정·중립·공격) | 3.6 |
+| 위험 분류 | 2단계(안전/위험). 장기채·하이일드 ETF는 위험 | 3.7 |
+| 위험 점수 | 같은 시장 백분위, 다섯 갈래 균등, 20점 단위 5등급 | 3.2 |
+| 편상관 군집 | 일별 수익률 252거래일, 시장 지수 잔차 상관, 계층 군집, 국내 25개·미국 30개(초기값) | 3.5 |
+| 큐레이션 | 미보유 군집 후보를 10% 편입했을 때 위험도 감소폭 순, 군집당 1개, 5개 | 3.5 |
+| 수익률 계산 | 시간가중수익률(스냅숏 구간 연결) | 3.8 |
+| 벤치마크 | SPY, KODEX 200(069500). 기본값은 국내 비중 50% 이상이면 KODEX 200. 기준 통화는 원화 | 3.8 |
+| 급변 알림 | 당일 등락률 절대값 ≥ 2.5 × 일일 예측 변동성(초기값), 종목·방향별 하루 1회 | 2.6 |
+
+---
+
+## 1. 공통 규약
+
+- **종목 식별**: `(market, symbol)`. `market`은 `kr` / `us`, `symbol`은 국내 6자리 종목코드, 미국 티커(클래스주는 `BRK.B` 표기로 저장, KIS 호출 때만 `/`로 바꾼다). 모든 표와 Kafka 메시지에 `market`과 `currency`(`KRW` / `USD`)를 넣는다.
+- **시각**: 저장은 UTC. 일별 데이터의 `date`는 해당 시장의 거래일(현지 날짜)이다. 화면에서만 KST로 바꾼다.
+- **방법 기록**: 계산 결과가 들어가는 모든 행에 `method` 문자열을 둔다(예: `har@1`, `lgbm@3`, `sym_normal@1`, `pcorr_hc@1`). 방법을 바꾸면 이름이나 번호를 바꾼다. 화면의 '계산 방법' 툴팁은 이 값을 읽는다.
+- **기준일**: 배치 결과는 `as_of`(그 계산에 쓴 마지막 거래일)를 가진다. 서비스는 시장별 최신 `as_of`를 읽는다.
+- **서비스 DB 계약**: PostgreSQL. 표는 Django 마이그레이션으로만 만든다. Spark는 `batch_*` 표에 JDBC로 쓰기만 하고, Django는 `batch_*` 표를 읽기만 한다. 사용자 표는 Django만 쓴다.
+- **비밀값**: 전부 루트 `.env`. 컨테이너에는 `env_file`로 넘긴다. 로그에 키와 토큰을 찍지 않는다.
+- **표현 원칙**: 매수·매도, 저평가·고평가, "안전합니다" 같은 판정 문구를 API 응답과 화면 어디에도 넣지 않는다. API는 숫자와 사실만 주고 문장은 프론트가 만든다.
+
+---
+
+## 2. 데이터 파이프라인
+
+### 2.1 인프라 (`infra/`)
+
+`infra/docker-compose.yml` 하나에 프로필 셋을 둔다. 버전은 infra 작업을 시작할 때 서로 호환되는지 확인하고 고정한다.
+
+| 프로필 | 서비스 | 비고 |
+| --- | --- | --- |
+| `service` | postgres, redis, backend(Django ASGI), frontend(Vite 개발 서버 또는 nginx 정적 파일), elasticsearch, kibana | redis는 Channels 레이어와 Django 캐시 |
+| `batch` | airflow(webserver, scheduler), namenode, datanode, spark(master, worker 1) | 결과 적재 때문에 `service`의 postgres·elasticsearch가 떠 있어야 한다 |
+| `realtime` | kafka(KRaft, 브로커 1), flink(jobmanager, taskmanager), stream 프로듀서들 | |
+
+- Elasticsearch 이미지는 nori 플러그인을 설치한 것을 `infra/elasticsearch/Dockerfile`로 만든다. Kibana는 같은 버전.
+- Kafka 토픽은 `infra/kafka/create-topics.sh`로 만든다(2.6의 표).
+- 호스트의 `data/`를 airflow·spark 컨테이너에 읽기 전용으로 붙인다. 이미 받은 원천(약 4.7GB)을 HDFS로 올리는 초기 적재에 쓴다.
+- 완료 기준: `docker compose --profile <이름> up`으로 프로필별로 뜨고, 각 서비스의 헬스체크가 통과한다.
+
+### 2.2 수집 (`pipelines/collect/`)
+
+기존 스크립트는 그대로 쓰고 아래만 더한다. 출력 위치와 `_meta.json` 규칙은 지금과 같다.
+
+| 작업 | 파일 | 구현 |
+| --- | --- | --- |
+| 일봉 증분 갱신 | `kis_prices.py`에 `update` 모드 | 종목 파일의 마지막 날짜에서 30일 전부터 오늘까지 다시 받는다. 겹치는 구간의 종가가 기존 값과 하나라도 다르면(분할 등 수정주가 변경) 그 종목은 2016년부터 다시 받는다. 아니면 새 날짜만 붙인다 |
+| 국내 ETF 일봉 | `kis_prices.py`에 `KR_ETF` 목록과 `kr_etf` 모드 | `US_ETF`와 같은 구조. 1차 목록: KODEX 200(069500)과 `etf_category.csv`에 있는 국내 ETF. 출력 `data/raw/kr/kis_etf_daily/` |
+| ETF 분류표 | `pipelines/collect/etf_category.csv` (git에 넣는다) | 열: `market, symbol, name, asset_class, risk_bucket, leveraged`. 수집 중인 미국 ETF 12개와 국내 ETF 목록을 손으로 채운다 |
+| 업종 매핑표 | `pipelines/collect/sector_map.csv` (git에 넣는다) | 열: `market, code_prefix, sector`. 국내는 DART `induty_code` 앞 2자리, 미국은 SIC 앞 2자리를 같은 자체 업종 이름에 매핑한다. 금융업 여부는 `sector == '금융'`으로 판단한다 |
+| 거래일 캘린더 | `pipelines/collect/calendar_{kr,us}.csv` (git에 넣는다) | 과거 거래일은 일봉 날짜에서 뽑는다. 프로젝트 기간의 휴장일과 장 시간만 손으로 적는다 |
+| 뉴스 | `news_naver.py` | NAVER API HUB 뉴스 검색(`pipelines/collect/CLAUDE.md`의 엔드포인트). 종목명으로 검색해 `title, description, link, originallink, pubDate`만 저장한다. 본문은 받지 않는다. 문서 ID는 `link`의 SHA-1. 인자로 종목 목록을 받는다 |
+| 상장주식수 | 7장 확인 후 결정 | PER·PBR의 시가총액 계산에 필요하다 |
+
+뉴스 호출 예산(하루 25,000회): 보유·관심 종목은 1시간마다, 국내 나머지 종목은 하루 1회, 미국은 총자산 상위 300종목만 하루 1회.
+
+### 2.3 데이터 레이크 (HDFS)
+
+| 층 | 경로 | 내용 |
+| --- | --- | --- |
+| raw | `/lake/raw/{market}/{source}/dt=YYYY-MM-DD/` | 수집 스크립트 출력 그대로(csv, csv.gz). 그날 받은 파일만 올린다 |
+| silver | `/lake/silver/{table}/market={kr,us}/` | 정제한 Parquet. 열 이름 통일 |
+| gold | `/lake/gold/{table}/as_of=YYYY-MM-DD/` | 피처, 예측, 점수, 군집. 서비스 DB에 싣기 직전 형태 |
+| tick | `/lake/tick/market={kr,us}/dt=YYYY-MM-DD/` | 녹화한 틱(jsonl.gz) |
+
+silver 표:
+
+| 표 | 열 | 원천 |
+| --- | --- | --- |
+| `instrument` | market, symbol, currency, name, exchange, sector, is_etf, asset_class, risk_bucket, leveraged, corp_code/cik, listed_at | DART `company_info`, `universe.csv`, `company_profile.csv`, `etf_category.csv`, `sector_map.csv` |
+| `price_daily` | market, symbol, date, open, high, low, close, volume, value | KIS 일봉. 국내 `stck_*` 열과 미국 `xymd` 등 열을 같은 이름으로 바꾼다. `value`(거래대금)가 없으면 `close × volume` |
+| `macro_daily` | series, date, value | ECOS(`usdkrw`, `kospi`, `kosdaq`, 금리), FRED |
+| `financial_q` | market, symbol, period_end, revenue, op_income, net_income, assets, liabilities, equity | DART `financials_major`, SEC `facts_major`. 계정 이름을 이 여섯 개에 매핑한다 |
+| `event` | market, symbol, filed_at, event_type, source_id, title | DART `events_dilution`(`listed & ~is_correction`만), SEC `events.csv` |
+| `disclosure` | market, symbol, filed_at, form, title, source_id, url | DART `disclosures_AB`, SEC `filings` |
+| `news` | doc_id, market, symbol, title, description, link, published_at | `news_naver.py` |
+
+`event_type`은 자체 분류다: `dilution`(국내 유상증자·CB·BW·EB, 미국 `offering`·`unregistered_equity`), `shelf`, `delisting_notice`, `bankruptcy`, `restatement`, `auditor_change`, `late_filing`. 위험 점수의 이벤트 갈래는 `dilution`만 센다.
+
+### 2.4 Airflow DAG (`pipelines/dags/`)
+
+DAG는 `pipelines/collect/` 스크립트와 `spark-submit`을 부르기만 한다. 시장을 파라미터로 받는 DAG는 `market`별로 한 번씩 만든다.
+
+| DAG | 일정(KST) | 태스크 순서 |
+| --- | --- | --- |
+| `daily_kr` | 평일 18:30 | `kis_prices update(kr, kr_etf)` → `kr_ecos` → `kr_dart disclosures, events` → HDFS raw 적재 → `silver` → `features` → `predict` → `risk_score` → `load_service_db` → `publish_ref` → `index_es` |
+| `daily_us` | 화~토 08:00 | `kis_prices update(us, us_etf)` → `us_fred` → `us_sec`(공시·이벤트) → 이하 `daily_kr`과 같음. 새 공시는 `disclosure.new`로도 보낸다 |
+| `monthly_cluster` | 매월 첫 토 10:00 | `cluster`(두 시장) → `cluster_candidates` → `load_service_db` |
+| `monthly_train` | 매월 첫 토 12:00 | `train`(두 시장) → 검증 지표 기록 → 채택 기준을 통과한 모델만 `current`로 지정 |
+| `quarterly_fin` | 분기 공시 마감 다음 주 | `kr_dart financials` → `us_sec`(재무) → `silver` → `fundamentals` → `load_service_db` |
+| `hourly_news` | 매시 5분 | 보유·관심 종목 목록을 서비스 DB에서 읽기 → `news_naver` → `index_es`. 01시 실행분은 전체 종목까지 돈다 |
+| `tick_archive` | 평일 16:00 | 프로듀서가 남긴 틱 파일을 HDFS `tick`으로 올린다 |
+| `bootstrap` | 수동 1회 | 호스트 `data/raw` 전체를 HDFS raw로 올리고 `silver`부터 끝까지 한 번 돈다 |
+
+- 모든 태스크는 재시도 2회, 실패하면 2.7의 `pipeline-log` 색인에 기록한다.
+- 휴장일에는 `calendar_*.csv`를 보고 건너뛴다(ShortCircuit).
+
+### 2.5 Spark 배치 (`pipelines/spark/`)
+
+PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 계산식은 3장을 따른다.
+
+| 잡 | 입력 → 출력 | 구현 |
+| --- | --- | --- |
+| `silver.py` | raw → silver | 열 이름 통일, 형 변환, `(market, symbol, date)` 중복 제거. 티커 CSV는 빈 문자열을 결측으로 바꾸지 않게 읽는다(`NA` 티커) |
+| `features.py` | silver → `gold/features` | 종목별 윈도 함수로 3.1의 피처를 만든다. 전 기간을 다시 계산한다(일 1회, 약 2천만 행) |
+| `train.py` | `gold/features` → 모델 파일(`/lake/model/{market}/{method}/`)과 검증표 | 드라이버에서 LightGBM 네이티브로 시장별 학습. HAR은 같은 피처로 OLS. 3.1의 워크포워드 지표를 `gold/model_eval`에 쓴다 |
+| `predict.py` | `as_of` 날짜의 피처 → `gold/vol_forecast` | `current` 모델로 전 종목 예측. 모델이 없으면 HAR, 그것도 없으면 직전 20일 실현 변동성 |
+| `risk_score.py` | 예측·시세·재무·이벤트 → `gold/risk_score` | 3.2 |
+| `fundamentals.py` | 재무·시세 → `gold/fundamentals` | PER, PBR, 업종 내·5년 내 백분위, 영업이익 전년 동기 대비 증가율, 200일선 이격과 지속 기간 |
+| `cluster.py` | 252거래일 수익률 → `gold/cluster` | 3.5. 종목 수 × 종목 수 잔차 상관은 Spark로 잔차를 만든 뒤 드라이버에서 numpy·scipy로 군집한다 |
+| `cluster_candidates.py` | 군집·점수 → `gold/cluster_candidate` | 3.5의 후보 조건 |
+| `load_service_db.py` | gold·silver → PostgreSQL `batch_*` | 4.2의 표. `price_daily`는 새 날짜만 추가(수정주가가 바뀐 종목은 그 종목 행을 지우고 다시 넣는다), 나머지는 `as_of` 단위로 추가하고 30일보다 오래된 `as_of`는 지운다(예측값은 차트에 쓰므로 남긴다) |
+| `publish_ref.py` | `vol_forecast` → Kafka `ref.instrument` | 종목별 `sigma_ann`을 실시간 경로에 넘긴다 |
+| `index_es.py` | silver → Elasticsearch | 2.7 |
+
+완료 기준: `bootstrap` DAG가 끝난 뒤 서비스 DB에 두 시장의 `batch_vol_forecast`, `batch_risk_score`, `batch_cluster`가 최신 거래일로 들어 있다.
+
+### 2.6 실시간 경로 (`pipelines/stream/`, `pipelines/flink/`)
+
+**토픽** (키는 모두 `"{market}:{symbol}"`, 값은 JSON)
+
+| 토픽 | 만드는 쪽 | 값 | 설정 |
+| --- | --- | --- | --- |
+| `price.tick` | `kis_ws.py`, `replay.py` | `market, currency, symbol, ts, price, volume, prev_close, replay` | 보존 1일 |
+| `disclosure.new` | `dart_poll.py`, `daily_us` | `market, symbol, source_id, form, title, event_type, filed_at, url` | 보존 7일 |
+| `ref.instrument` | `publish_ref.py` | `market, symbol, sigma_ann, as_of` | compact |
+| `rule.stoploss` | Django | `market, symbol, user_key, stop_price`(해제는 `null`) | compact, 키에 `:{user_key}`를 덧붙인다 |
+| `alert.event` | Flink | `alert_id, type(surge/stoploss), market, currency, symbol, user_key, ts, price, day_return, sigma_daily, multiple, rv_intraday, stop_price` | 보존 7일 |
+| `price.stat` | Flink | `market, symbol, ts, price, day_return, rv_intraday` (5분마다) | 보존 1일 |
+| `user.event` | Django | `user_key, event, market, symbol, doc_id, ts` | 보존 7일 |
+
+**프로듀서** (`pipelines/stream/`, 상시 실행)
+
+- `kis_ws.py`: KIS WebSocket 국내 실시간 체결가를 구독해 `price.tick`으로 보낸다. 접속키 발급과 시세 구독만 하고 주문·잔고 API는 호출하지 않는다. 구독 대상은 서비스 DB의 보유·관심 국내 종목(보유자 수 순)이고 세션 한도를 넘으면 자른다. 5분마다 목록을 다시 읽어 바뀐 만큼만 구독을 고친다. 받은 틱은 `data/tick/kr/YYYYMMDD.jsonl.gz`에도 그대로 붙인다(녹화).
+- `dart_poll.py`: 장중 10분마다 DART 공시 목록을 받아, 처음 보는 접수번호만 `disclosure.new`로 보낸다. 본 접수번호는 파일에 저장한다. `event_type`은 `kr_dart.py`의 희석성 판별 함수를 그대로 불러 붙인다.
+- `replay.py`: 녹화 파일 하나를 읽어 원래 간격의 `1/배속`으로 다시 보낸다. `ts`는 현재 시각으로 바꾸고 `replay: true`를 넣는다. 인자: `--date`, `--speed`(기본 10).
+- 미국 장중 감시는 확장이다. 구조는 같고 `market`만 다르다.
+
+**Flink 잡** (`pipelines/flink/alert_job.py`, PyFlink DataStream)
+
+1. `price.tick`을 종목 키로 묶는다. 이벤트 시각은 `ts`, 워터마크 지연 5초.
+2. `ref.instrument`와 `rule.stoploss`를 하나의 제어 스트림으로 합쳐 같은 키로 `connect`한다(`KeyedCoProcessFunction`).
+3. 종목별 상태: `sigma_daily = sigma_ann / √252`, 손절선 맵(`user_key → stop_price`), 오늘 보낸 알림 표시, 5분 구간의 첫·마지막 가격, 당일 `Σ r₅²`.
+4. 틱마다:
+   - `day_return = price / prev_close − 1`
+   - **급변**: `|day_return| ≥ 2.5 × sigma_daily`이고 오늘 같은 방향으로 보낸 적이 없으면 `alert.event(type=surge, user_key=null)`. `multiple = |day_return| / sigma_daily`
+   - **손절선**: 손절선 맵에서 `price ≤ stop_price`이고 오늘 그 사용자에게 보낸 적이 없으면 `alert.event(type=stoploss, user_key=…)`
+5. 5분 텀블링 윈도가 닫힐 때 `r₅ = ln(끝가격 / 첫가격)`을 누적해 `rv_intraday = √Σ r₅²`를 갱신하고 `price.stat`으로 보낸다.
+6. 시장 날짜가 바뀌면 '오늘 보낸 알림'과 당일 누적을 지운다.
+7. `sigma_daily`가 아직 없는 종목은 급변을 판단하지 않는다.
+
+신규 공시 알림은 Flink를 거치지 않고 Django 컨슈머가 `disclosure.new`를 직접 읽는다(4.5).
+
+완료 기준: 장이 닫힌 시간에 `replay.py`를 돌리면 브라우저에 급변·손절선 알림이 뜬다.
+
+### 2.7 검색·로그 (Elasticsearch, Kibana)
+
+| 색인 | 문서 | 쓰는 쪽 | 매핑 요점 |
+| --- | --- | --- | --- |
+| `instrument` | 종목 1개 | `index_es.py` | `name`: nori 분석 + edge n-gram 하위 필드, `name_chosung`: 초성 문자열(색인할 때 파이썬으로 만든다)에 edge n-gram, `symbol`: keyword + edge n-gram, `value_rank`(거래대금 순위, 정렬 보조) |
+| `news` | 기사 1건 | `index_es.py` | `title`, `description`: nori. `market`, `symbol`: keyword. `published_at`: date |
+| `disclosure` | 공시 1건 | `index_es.py`, `es_sink.py` | `title`: nori. `market`, `symbol`, `event_type`, `form`: keyword. `filed_at`: date |
+| `user-event` | 활동 1건 | `es_sink.py` | 전부 keyword·date |
+| `alert-event` | 알림 1건 | `es_sink.py` | 전부 keyword·date·숫자 |
+| `pipeline-log` | 태스크 실행 1건 | Airflow 콜백 | `dag, task, market, status, rows, seconds, error, ts` |
+
+- `pipelines/stream/es_sink.py`는 `user.event`, `alert.event`, `disclosure.new`, `price.stat`을 읽어 색인에 넣는 컨슈머 하나다.
+- Kibana 대시보드(`infra/kibana/`에 내보낸 파일을 둔다): 수집 실패율(`pipeline-log`), 처리 지연(`alert-event`의 `ts`와 색인 시각 차이), 알림 발송 건수, 사용자 활동.
+
+---
+
+## 3. 위험 모델
+
+실험은 `model/`에서 하고, 채택한 것만 `pipelines/spark/`(종목 단위 배치)와 `backend/`(포트폴리오 단위 계산)로 옮긴다. 포트폴리오 계산식은 `backend/risk/calc.py` 한 곳에만 둔다.
+
+### 3.1 변동성 예측
+
+- 수익률 `r_t = ln(C_t / C_{t−1})`, 수정주가 종가.
+- 정답값(연환산): 
+
+$$
+y_t = \sqrt{\frac{252}{20}\sum_{i=1}^{20} r_{t+i}^2}
+$$
+
+- 대상: 거래일 60일 이상인 종목. 거래정지일은 수익률 0으로 채우지 않고 결측으로 둔다(재개일의 갭이 가짜 점프가 되지 않게). 정답 창 20일 중 결측이 5일을 넘는 행은 학습과 평가에서 뺀다.
+
+| 방법 | `method` | 구현 |
+| --- | --- | --- |
+| 직전 실현 변동성 | `rv20` | 최근 20일로 같은 식 |
+| EWMA | `ewma` | λ = 0.94 |
+| GARCH(1,1), GJR-GARCH | `garch`, `gjr` | `arch` 패키지. 종목별 적합이라 시장별 거래대금 상위 300종목 표본으로만 비교한다 |
+| HAR | `har` | `ln y`를 `ln RV₅, ln RV₂₀, ln RV₆₀`에 회귀. 시장별 전 종목 합동 OLS |
+| SHAR | `shar` | HAR의 가장 짧은 항을 하락일 분산 `RS⁻`와 상승일 분산 `RS⁺`로 나눈 것 |
+| HAR-RV-J | `harj` | HAR에 점프 성분을 더한 것. 점프 정의 셋(BV 방식, 3σ 임계값 방식, 전일 종가~당일 시가 갭 방식)을 각각 비교하고 HAR보다 나은 정의만 남긴다 |
+| LightGBM | `lgbm` | 정답 `ln y`, 시장별 전 종목 합동 학습 |
+
+LightGBM 피처(모두 `t` 시점까지의 값만 쓴다):
+
+- 변동성: `RV₅, RV₂₀, RV₆₀`, Parkinson 20일, EWMA, `RV₅ / RV₆₀`
+- 레버리지 효과: 5일·20일 수익률, `RS⁻`와 `RS⁺`(20일·60일), 하락 비중 `RS⁻ ÷ RV`, 60일 고점 대비 낙폭
+- 점프: HAR-RV-J 비교에서 남은 정의의 점프 비중(60일)
+- 거래: 거래대금 20일 평균의 로그, 거래대금 5일 ÷ 60일
+- 시장: 시장 지수(국내 KOSPI, 미국 SPY)의 `RV₂₀`, VIX, 원/달러 `RV₂₀`
+- 업황: 종목 업종의 평균 `RV₂₀`, SOXX `RV₂₀`
+- 공시: 최근 20일 희석성 이벤트 유무, 분기 실적 공시까지 남은 거래일(20일 넘으면 20)
+- 뉴스 언급량은 키 발급 뒤에 붙인다
+
+검증:
+
+- 워크포워드. 학습은 2016년부터 확장 창, 시험은 2019년부터 한 해씩. 학습 끝과 시험 시작 사이에 20거래일을 비운다(정답 창이 겹치므로).
+- 지표: `QLIKE = mean(y²/ŷ² − ln(y²/ŷ²) − 1)`, RMSE.
+- 날짜별 횡단면 평균 손실의 차이 시계열에 Diebold-Mariano 검정(Newey-West, 시차 20).
+- **채택 기준**: 시장별로 QLIKE 평균이 최선 기준선보다 낮고 DM 단측 p < 0.05. 통과하지 못하면 그 시장은 최선 기준선을 서비스에 쓴다.
+- 해석할 때 생존 편향(현재 상장 종목만)을 함께 적는다.
+- 분위수 예측(LightGBM `objective='quantile'`, 10·50·90%)은 확장이다. 넣을 때는 분위수가 뒤집히지 않게 예측 뒤 정렬하고, 시장별·변동성 구간별 커버리지와 구간 폭을 기록한다. 점수는 그때도 중앙값으로 매긴다.
+
+### 3.2 종목 위험 점수
+
+| 갈래 | 원값 | 방향 |
+| --- | --- | --- |
+| 가격 변동 | 예측 변동성 `ŷ` | 높을수록 위험 |
+| 하락 | 최근 252거래일 최대 낙폭 | 클수록 위험 |
+| 유동성 | 최근 60거래일 평균 거래대금의 로그 | 낮을수록 위험 |
+| 재무 | 부채비율(부채 ÷ 자본) 백분위와 연속 영업적자 분기 수 백분위의 평균 | 높을수록 위험 |
+| 이벤트 | 최근 365일 `dilution` 이벤트 건수 | 많을수록 위험 |
+
+- 갈래 점수 = 같은 시장(`kr` / `us`) 종목 중 백분위: `(최소 순위 − 1) ÷ (N − 1) × 100`. 같은 값은 같은 점수를 받는다(이벤트 0건 종목은 0점).
+- 금융업은 재무 갈래를 금융업끼리의 백분위로 계산한다. 자본이 0 이하면 부채비율 백분위를 100으로 둔다.
+- 총점 = 값이 있는 갈래의 평균(균등 가중). 없는 갈래는 빼고 나눈다. ETF는 재무·이벤트 갈래가 없다.
+- 등급: 0~20 매우 낮음, 20~40 낮음, 40~60 보통, 60~80 높음, 80~100 매우 높음.
+- 표시 플래그: `new_listing`(거래일 252일 미만, 가용 기간으로 계산), `insufficient`(60일 미만, 점수 없음).
+- 예비 후보는 모두 하락 갈래의 후보다. 가격 변동 갈래는 대칭인 변동성 그대로 둔다.
+
+| 후보 | 계산 | 주의 |
+| --- | --- | --- |
+| MES | 최근 5년 중 시장 지수(국내 KOSPI, 미국 SPY) 수익률이 하위 5%였던 날의 종목 수익률 평균 | 상장 5년 미만은 표본이 적다(`new_listing`). 평소 베타와 꼬리 베타(`MES ÷ 시장 ES`)가 다른 종목이 적으면 베타와 같은 정보다 |
+| 하락 비중 | 최근 252거래일 `RS⁻ ÷ RV` | 하방 반변동성 `σ⁻` 자체는 변동성과 거의 같아 점수에 쓰지 않고 모델 피처로만 쓴다 |
+| 역사적 CVaR | 최근 252거래일 일수익률 하위 5%의 평균 | 종목 고유의 꼬리라 분산된 포트폴리오에서는 MES보다 의미가 작다 |
+
+- 채택 절차(`model/`): ① 가격 변동 갈래와의 순위 상관이 0.8을 넘으면 탈락, ② 변동성을 통제한 뒤에도 "이후 60거래일 최대 낙폭"과 "이후 시장 급락일의 하락폭"을 더 설명하면 하락 갈래의 지표를 바꾼다. 갈래끼리도 순위 상관이 0.8을 넘으면 하나를 뺀다.
+
+### 3.3 가격 범위
+
+$$
+\text{범위} = P_0 \cdot \exp\!\left(\pm\, 1.645\,\hat\sigma\sqrt{20/252}\right)
+$$
+
+`P₀`는 최신 종가, `σ̂`는 예측 변동성. 기본 `method`는 `sym_normal`. 포트폴리오 평가액에도 같은 식을 `σ_p`로 적용한다. 검증은 과거 구간의 커버리지(목표 90%)로 하고 `gold/model_eval`에 함께 남긴다.
+
+### 3.4 포트폴리오 위험도 (Django, 요청마다 계산)
+
+입력은 보유 목록(종목·수량, 현금 통화별 금액)이다. 종목 수 × 종목 수 공분산을 미리 저장하지 않고, 보유한 자산끼리만 요청 시점에 계산한다.
+
+1. **원화 평가액과 비중**: 미국 자산과 달러 현금은 최신 `usdkrw`로 환산한다. `w_i = 평가액_i ÷ 합계`.
+2. **원화 주간 수익률**: 최근 156주의 주간(금요일 종가 기준) 로그수익률. 미국 자산은 달러 수익률에 원/달러 수익률을 더한다. 달러 현금의 수익률은 원/달러 수익률이다. 원화 현금은 계산에서 빼고 변동성 0으로 둔다. 주간 수익률을 쓰는 이유는 두 시장의 장 마감 시각이 달라 일별 상관이 낮게 나오기 때문이다.
+3. **상관 행렬 `R`**: 위 수익률의 표본 상관을 Ledoit-Wolf로 축소한다(`sklearn.covariance.LedoitWolf`). 이력이 52주 미만인 자산은 다른 자산과의 상관을 같은 시장 평균 상관(초기값 0.3)으로 채운다.
+4. **자산 변동성 `σ_i`**(연환산): 주식·ETF는 `batch_vol_forecast`의 `ŷ_i`. 미국 자산은 `ŷ_i × (원화 주간 수익률 표준편차 ÷ 달러 주간 수익률 표준편차)`로 환율 변동을 얹는다. 달러 현금은 원/달러 60일 실현 변동성. 예측값이 없는 자산은 같은 시장 예측 변동성의 75백분위를 쓰고 응답에 `fallback: true`를 넣는다.
+5. **공분산** `Σ = D R D`, `D = diag(σ)`.
+6. 지표:
+
+$$
+\sigma_p = \sqrt{w^\top \Sigma w},\qquad
+RC_i = \frac{w_i(\Sigma w)_i}{\sigma_p},\qquad
+\text{위험 기여 비율}_i = \frac{RC_i}{\sigma_p}
+$$
+
+   - 예상 월 손실(원) = `1.645 × σ_p × √(20/252) × 평가액`
+   - 실효 종목 수 = `1 ÷ Σ w_i²`, 실효 군집 수 = 군집 비중으로 같은 식, 분산 효과 = `1 − σ_p ÷ Σ w_i σ_i`
+   - 예상 월 손실의 비교 후보(`method: hist_std`): 1.645 대신, 현재 비중으로 다시 만든 과거 포트폴리오 수익률을 예측 변동성으로 나눈 값의 5% 분위수를 쓴다. `model/`에서 실제 초과율(손실이 예상값을 넘은 달의 비율)이 5%에 더 가까운 쪽을 쓴다. 기본은 정규 가정이다
+   - 트리맵 색 값 = `위험 기여 비율_i ÷ w_i`
+   - 군집 위험 기여 비율 = 같은 묶음에 속한 자산의 위험 기여 비율 합(3.5)
+
+주간 수익률 배열은 `(market, symbol, as_of)`를 키로 Django 캐시에 넣는다. 목표 응답 시간은 자산 30개에서 300ms 이내.
+
+### 3.5 편상관 군집과 큐레이션
+
+**군집** (`cluster.py`, 월 1회, 시장별. 자주 다시 나누면 묶음 이름이 계속 바뀐다)
+
+1. 대상: 보통주 중 최근 252거래일에 거래일이 200일 이상인 종목.
+2. 종목별로 일별 수익률을 시장 지수 수익률(국내 KOSPI, 미국 SPY)에 회귀해 잔차를 구한다.
+3. 잔차의 상관 행렬 `ρ`(지수 하나를 통제한 편상관과 같다). t 검정(자유도 `n − 3`, 유의수준 5%)에서 유의하지 않은 계수는 0으로 둔다. 거리 `d = √(2(1 − ρ))`.
+4. 계층 군집(평균 연결, `scipy.cluster.hierarchy`)을 국내 25개, 미국 30개로 자른다(초기값). 연결 방식(average, complete, ward), 창 길이, 군집 수는 7번 실험으로 바꿀 수 있다.
+5. 군집 ID는 `"{market}-{번호}"`. 군집 이름은 그 군집에서 가장 많은 업종 이름과 거래대금 상위 3종목으로 만든다(예: "반도체 · 삼성전자, SK하이닉스, 한미반도체").
+6. 대상에서 빠진 주식은 업종을, ETF와 현금은 `asset_class`를 묶음으로 쓴다(`method`에 `sector_fallback`, `asset_class`).
+7. 비교 실험(`model/`): 종목 수가 같은 포트폴리오를 (a) 무작위, (b) 업종 분산, (c) 군집 분산으로 만들어 사후 실현 변동성, 최대 낙폭, 시장 급락일 동반 하락폭을 비교한다. 국내와 미국을 따로 보고 2020년 3월 같은 위기 구간은 따로 집계한다. (c)가 (b)보다 낫지 않으면 묶음 기준을 업종으로 바꾸고 군집은 설명으로만 남긴다(`method`만 바뀌고 표 구조는 같다).
+8. 안정성: 다시 나눌 때마다 직전 군집과의 일치도(Adjusted Rand Index)를 `gold/model_eval`에 남긴다. 군집 번호는 직전 군집과 가장 많이 겹치는 쪽의 번호를 물려받게 해서 이름이 뒤바뀌지 않게 한다.
+
+**후보** (`cluster_candidates.py`): 군집마다 거래대금 백분위 50 이상인 종목을 위험 점수 낮은 순으로 10개 저장한다.
+
+**큐레이션** (Django, 요청 시)
+
+1. 사용자가 보유하지 않은 군집의 후보를 모은다. 위험 점수가 투자성향 상한(안정 40, 중립 60, 공격 80)을 넘는 종목은 뺀다.
+2. 후보마다 "기존 자산을 비례해서 90%로 줄이고 후보를 10% 넣었을 때"의 `σ_p`를 3.4로 계산한다.
+3. `σ_p`가 줄어드는 후보만 감소폭 순으로, 군집당 1개씩 5개를 준다.
+4. 응답에는 `cluster_name`, `sigma_before`, `sigma_after`, `weight: 0.10`만 넣는다. 추천 이유 문장은 프론트가 이 숫자로 만든다.
+
+### 3.6 투자성향 기준선과 조정안
+
+| 투자성향 | 목표 변동성 | 자산 위험 기여 한도 | 군집 위험 기여 한도 | 큐레이션 점수 상한 |
+| --- | --- | --- | --- | --- |
+| 안정형 | 8% | 20% | 40% | 40 |
+| 중립형 | 14% | 30% | 50% | 60 |
+| 공격형 | 22% | 40% | 60% | 80 |
+
+모두 초기값이고 `backend/risk/profiles.py`의 상수 한 곳에 둔다. 자산이 5개 미만이면 자산 한도 경고는 내지 않는다(한도를 지킬 수 없으므로).
+
+**경고**: `σ_p > 목표`, 자산의 위험 기여 비율 > 자산 한도, 군집 위험 기여 비율 > 군집 한도.
+
+**조정안 1단계(리밸런싱)**: `σ_p > 목표`일 때만. 원화 현금 외 자산의 비중을 모두 `s = 목표 ÷ σ_p`배로 줄이고 줄인 만큼을 원화 현금에 더한다. 원화 현금의 변동성이 0이라 조정 뒤 `σ_p`는 목표와 같아진다.
+
+**조정안 2단계(집중 완화)**: 1단계 결과에서 시작한다.
+
+1. 한도를 가장 크게 넘는 자산 또는 군집을 고른다.
+2. 그 자산(군집이면 속한 자산 전부)의 비중을 5% 줄이고(상대), 줄인 몫을 원화 현금이 아닌 나머지 자산에 비중 비례로 나눈다.
+3. 다시 계산한다. 모든 한도 안에 들어오거나 50회를 돌면 멈춘다. 50회 안에 못 맞추면 `unresolved: true`와 남은 초과 항목을 준다.
+
+응답은 자산별 `현재 비중 → 제안 비중`, 원화 금액 차이, 조정 전후의 `σ_p`·예상 월 손실·최대 위험 기여 비율이다. 주식의 기대수익률은 어디에도 쓰지 않는다.
+
+### 3.7 자산 분류
+
+- `asset_class`: `equity / bond / commodity / cash / other`
+- `risk_bucket`: `safe / risky` 2단계. 화면에는 "안전(변동성이 낮은 편)"으로 쓴다.
+
+| 자산 | asset_class | risk_bucket |
+| --- | --- | --- |
+| 주식, 주식 ETF | equity | risky |
+| 단기채·중기 국채 ETF | bond | safe |
+| 장기채(만기 10년 이상)·하이일드 ETF | bond | risky |
+| 원자재·선물 ETF | commodity | risky |
+| 레버리지·인버스 ETF | 기초자산대로 | risky (`leveraged = true`) |
+| 머니마켓 ETF, 원화 현금 | cash | safe |
+| 달러 현금 | cash | safe (단, 변동성은 3.4의 환율 변동성) |
+
+분류는 `etf_category.csv`가 초기값이다. `safe`로 분류했더라도 예측 변동성이 10%를 넘으면 화면에 경고를 붙인다. 사용자가 분류를 직접 바꾸는 기능은 확장이다.
+
+입력 4구역은 저장하지 않고 종목 속성에서 만든다: 주식(`is_etf = false`), 채권(ETF이고 `bond`), ETF(나머지 ETF), 현금.
+
+### 3.8 성과와 벤치마크
+
+**보유 이력**: 포트폴리오를 저장할 때마다 스냅숏(시각, 자산별 수량, 현금)을 남긴다.
+
+**평가액 시계열** `V_t`: 스냅숏 사이 구간은 수량이 고정이라고 보고, 일별 종가와 환율로 매일의 원화 평가액을 계산한다. 두 시장의 거래일이 다르면 직전 종가를 쓴다.
+
+**수익률(입출금 제외)**: 시간가중수익률. 스냅숏 `k`가 적용되기 직전 평가액을 `V⁻`, 직후를 `V⁺`라 하면 구간 수익률은 `V⁻_{k+1} ÷ V⁺_k − 1`이고 구간을 곱해 연결한다. 스냅숏 시점의 `V⁺ − V⁻`는 입출금으로 본다.
+
+**차트에 겹치는 선**
+
+- 벤치마크: 첫날 평가액에서 시작해 벤치마크 수익률로 움직이고, 스냅숏 시점마다 같은 입출금액을 더한다.
+- 오른쪽 끝: 3.3의 20거래일 가격 범위(평가액 기준).
+- 고점 대비 하락 구간: `V_t ÷ max(V_{≤t}) − 1`이 −5% 아래인 구간을 음영으로 표시한다. 입출금은 뺀 지수(시간가중)로 계산한다.
+- "조정하지 않았다면" 선은 확장이다. 조정안을 적용한 스냅숏에 `from_proposal = true`만 남겨 둔다.
+
+**함께 보여 주는 값**: 기간 수익률, 실현 변동성(일별, 연환산), 최대 낙폭. 포트폴리오와 벤치마크를 나란히.
+
+**벤치마크 비교** (기준 통화 원화, 선택지 SPY·KODEX 200)
+
+| 지표 | 계산 |
+| --- | --- |
+| 예측 변동성 비율 | `σ_p ÷ σ_벤치마크`. 벤치마크도 3.4의 4번과 같은 방식으로 원화 변동성을 구한다 |
+| 베타 | 3.4의 주간 원화 수익률로 `Cov(r_p, r_b) ÷ Var(r_b)`. `r_p`는 현재 비중을 과거에 적용한 수익률 |
+| 상관계수 | 같은 수익률의 상관 |
+| 최대 낙폭 | 최근 252거래일, 현재 비중 고정 |
+| 주식 비중 | `asset_class = equity`인 자산의 비중 합. 항상 같이 표시한다 |
+
+상장 이력이 짧은 자산이 있으면 모든 자산이 있는 공통 구간만 쓰고, 그 구간의 시작일을 응답에 넣는다.
+
+---
+
+## 4. 백엔드 (`backend/`)
+
+### 4.1 구성
+
+- Django + Django REST Framework + Channels(ASGI, daphne). Python 의존성은 `backend/requirements.txt`에 둔다.
+- 인증은 Django 세션 쿠키와 CSRF 토큰. 개발 중에는 Vite 프록시로 같은 출처를 만든다. WebSocket도 같은 세션으로 인증한다(`AuthMiddlewareStack`).
+- 앱:
+
+| 앱 | 맡는 일 |
+| --- | --- |
+| `accounts` | 회원가입, 로그인·로그아웃, 정보 수정, 탈퇴, 투자성향 |
+| `market` | 종목, 시세, 배치 결과 조회, 종목 대시보드, 검색, 관심 종목 |
+| `portfolio` | 보유 자산, CSV, 스냅숏, 성과 |
+| `risk` | 3.4~3.8 계산(`calc.py`), 조정안, 큐레이션, 벤치마크. 모델은 없고 함수만 있다 |
+| `feed` | 개인화 뉴스·공시, 관심도 랭킹, 활동 로그 발행 |
+| `alerts` | 알림 저장, Kafka 컨슈머, WebSocket |
+
+- `risk/calc.py`의 함수는 DB를 읽지 않고 배열을 받아 숫자를 돌려준다. 손으로 계산할 수 있는 자산 2~3개짜리 예제로 단위 테스트를 둔다(상관 1일 때 `σ_p = Σ w_i σ_i`, 원화 현금 100%일 때 0, 위험 기여의 합 = `σ_p`, 1단계 조정 뒤 `σ_p = 목표`).
+
+### 4.2 데이터 모델
+
+**배치 표** (Spark가 쓰고 Django는 읽기만 한다)
+
+| 표 | 주요 열 | 키 |
+| --- | --- | --- |
+| `batch_instrument` | market, symbol, currency, name, exchange, sector, is_etf, asset_class, risk_bucket, leveraged, listed_at, active | (market, symbol) |
+| `batch_price_daily` | instrument, date, open, high, low, close, volume, value | (instrument, date) |
+| `batch_fx_daily` | date, usdkrw | date |
+| `batch_vol_forecast` | instrument, as_of, sigma_ann, method | (instrument, as_of) |
+| `batch_risk_score` | instrument, as_of, total, grade, s_vol, s_drawdown, s_liquidity, s_financial, s_event, new_listing, insufficient, method | (instrument, as_of) |
+| `batch_fundamentals` | instrument, as_of, per, pbr, per_sector_pct, per_5y_pct, pbr_sector_pct, pbr_5y_pct, op_income_yoy, ma200_gap, ma200_days | (instrument, as_of) |
+| `batch_cluster` | instrument, as_of, cluster_id, cluster_name, method | (instrument, as_of) |
+| `batch_cluster_candidate` | cluster_id, as_of, instrument, rank | (cluster_id, as_of, instrument) |
+| `batch_disclosure` | instrument, filed_at, form, title, event_type, source_id, url | source_id |
+| `batch_calendar` | market, date, open_utc, close_utc | (market, date) |
+
+적자 기업은 `per`을 비워 둔다.
+
+**사용자 표**
+
+| 표 | 주요 열 |
+| --- | --- |
+| `User` (AbstractUser 확장) | email(로그인 ID), nickname, risk_profile(`stable / neutral / aggressive`), user_key(가명 ID, 가입 때 HMAC으로 만든다) |
+| `Watchlist` | user, instrument |
+| `Portfolio` | user(1:1), updated_at |
+| `Holding` | portfolio, instrument(현금이면 null), cash_currency(현금일 때 `KRW / USD`), quantity(현금이면 금액), avg_price, stop_price(null 가능) |
+| `PortfolioSnapshot` | portfolio, taken_at, items(JSON: 자산별 수량과 현금), from_proposal |
+| `Alert` | user, type(`surge / stoploss / disclosure`), instrument, payload(JSON), created_at, read_at |
+
+- 탈퇴하면 사용자와 딸린 행을 모두 지우고, 그 사용자의 손절선 해제 메시지를 `rule.stoploss`로 보낸다.
+- LLM 키를 넣을 열은 만들지 않는다.
+
+### 4.3 REST API
+
+접두사 `/api`. 목록은 페이지 단위(`?page`, 기본 50건). 오류는 `{"detail": "..."}`.
+
+| 메서드·경로 | 설명 |
+| --- | --- |
+| `POST /auth/signup` | email, password, nickname, risk_profile |
+| `POST /auth/login`, `POST /auth/logout` | 세션 |
+| `GET / PATCH / DELETE /auth/me` | 조회, 수정(닉네임·비밀번호·투자성향), 탈퇴 |
+| `GET /instruments` | `market, sector, grade, sort(score / value / attention), order`. 행마다 총점·등급·다섯 갈래 점수 |
+| `GET /instruments/search?q=` | Elasticsearch 자동완성. 한글, 초성, 종목코드, 티커. 최대 10건 |
+| `GET /instruments/{market}/{symbol}` | 대시보드 한 번에: 기본 정보, 위험 점수, 예측 변동성과 가격 범위, 추세, 가격 수준, 업황·실적, `method`와 `as_of` |
+| `GET /instruments/{market}/{symbol}/prices?from=` | 일봉과 200일 이동평균 |
+| `GET /instruments/{market}/{symbol}/disclosures`, `/news` | 최근 20건 |
+| `GET / POST / DELETE /watchlist` | 관심 종목 |
+| `GET /portfolio` | 저장된 보유 자산과 평가 결과 |
+| `PUT /portfolio` | 보유 자산 전체를 바꿔 저장하고 스냅숏을 남긴다. 손절선이 바뀌면 `rule.stoploss` 발행. `from_proposal` 표시 가능 |
+| `POST /portfolio/import-csv` | 파일을 읽어 행 목록과 행별 오류만 돌려준다. 저장하지 않고 파일도 남기지 않는다 |
+| `POST /portfolio/evaluate` | 저장하지 않은 보유 목록을 받아 3.4의 결과를 준다(주 화면의 실시간 재계산) |
+| `POST /portfolio/proposal` | 보유 목록을 받아 3.6의 조정안을 준다 |
+| `POST /portfolio/curation` | 보유 목록을 받아 3.5의 큐레이션을 준다 |
+| `GET /portfolio/performance?benchmark=&from=` | 3.8의 시계열과 요약값 |
+| `POST /portfolio/benchmark` | 보유 목록과 벤치마크를 받아 3.8의 비교표를 준다 |
+| `GET /feed` | 개인화 뉴스·공시(4.4) |
+| `GET /ranking/attention` | 관심도 랭킹(4.4). 로그인 없이 호출 가능 |
+| `POST /events` | 활동 로그. 서버가 `user_key`를 붙여 `user.event`로 보낸다 |
+| `GET /alerts`, `PATCH /alerts/{id}` | 알림 내역, 읽음 처리 |
+
+`POST /portfolio/evaluate` 요청과 응답:
+
+```json
+{"holdings": [{"market": "kr", "symbol": "005930", "quantity": 10},
+              {"cash_currency": "KRW", "quantity": 1000000}]}
+```
+
+```json
+{"as_of": {"kr": "2026-11-17", "us": "2026-11-16"}, "method": "lgbm@1+lw@1",
+ "total_krw": 1730000, "sigma_p": 0.152, "monthly_loss_krw": 122000,
+ "price_range_krw": [1612000, 1856000], "effective_n": 1.95, "diversification": 0.0,
+ "profile": {"target_sigma": 0.14, "asset_limit": 0.30, "cluster_limit": 0.50},
+ "warnings": [{"type": "sigma_over_target"}, {"type": "cluster_over_limit", "cluster_id": "kr-7"}],
+ "assets": [{"market": "kr", "symbol": "005930", "name": "삼성전자", "value_krw": 730000,
+             "weight": 0.42, "sigma": 0.36, "risk_share": 1.0, "color_ratio": 2.38,
+             "cluster_id": "kr-7", "score": 38, "fallback": false}],
+ "clusters": [{"cluster_id": "kr-7", "name": "반도체 · …", "weight": 0.42, "risk_share": 1.0}]}
+```
+
+- CSV 1차 형식은 자체 템플릿이다: `market,symbol,quantity,avg_price` (현금은 `market`에 `cash`, `symbol`에 통화). 표준 `csv` 모듈로 읽고 필요한 열만 쓴다. 증권사별 형식은 확장이다.
+- 계산 결과를 주는 응답에는 항상 `as_of`와 `method`를 넣는다.
+
+### 4.4 추천
+
+**개인화 뉴스·공시** (`GET /feed`): `news`와 `disclosure` 색인에 `function_score` 질의를 한 번씩 보낸다.
+
+- 대상: 보유 ∪ 관심 종목의 `symbol`.
+- 종목 가중치: 보유 비중(0~1) + 관심 종목이면 0.1 + 최근 30일에 그 종목 문서를 누른 횟수 × 0.05(최대 0.25). 누른 횟수는 `user-event` 색인을 `user_key`로 집계해 얻고 10분 캐시한다.
+- 최신성: 발행 시각에 가우스 감쇠(뉴스 척도 3일, 공시 7일).
+- 최종 점수 = 종목 가중치 × 최신성. 같은 제목은 하나만 보여 준다.
+- 보유·관심 종목이 없으면 관심도 랭킹 상위 종목의 뉴스를 준다.
+
+**관심도 랭킹** (`GET /ranking/attention`): `news` 색인에서 종목별 `최근 24시간 기사 수 ÷ 직전 7일 일평균`. 최근 24시간 5건 이상인 종목만, 상위 10개, 10분 캐시. 값은 "평소의 N배"로만 쓴다. 뉴스 키가 발급되기 전에는 거래대금이 20일 평균 대비 크게 늘어난 종목으로 대신한다.
+
+### 4.5 실시간 알림
+
+- 채널 레이어는 Redis. 로그인한 브라우저는 `ws/alerts/`에 붙고 `user_{id}` 그룹에 들어간다.
+- `python manage.py consume_alerts`(별도 프로세스)가 `alert.event`와 `disclosure.new`를 읽는다.
+
+| 받은 것 | 받는 사람 | 처리 |
+| --- | --- | --- |
+| `alert.event` `surge` | 그 종목을 보유한 사용자 | `Alert` 저장 후 그룹으로 전송 |
+| `alert.event` `stoploss` | `user_key`의 사용자 | 같음 |
+| `disclosure.new` | 그 종목을 보유했거나 관심 등록한 사용자 | `batch_disclosure`에도 넣고(중복은 무시) 알림 전송 |
+
+- 같은 `alert_id`는 한 번만 저장한다. 접속해 있지 않던 사용자는 다음 접속 때 `GET /alerts`로 받는다.
+- 알림 본문은 사실만 담는다: 종목, 현재가, 등락률, "평소 하루 변동의 N배", 손절선 가격, 공시 제목과 링크.
+- 실시간 시세 화면은 만들지 않는다. 장중 가격은 자기 보유 종목의 알림 안에서만 보인다(7장의 약관 확인).
+
+### 4.6 LLM 진단 (확장)
+
+`POST /diagnosis`: 요청 헤더로 받은 키로 한 번 호출하고 버린다. 저장·로그 금지. 보내는 내용은 `evaluate` 결과와 공시·뉴스 제목뿐이다. 프롬프트에 1장의 표현 원칙을 넣는다.
+
+---
+
+## 5. 프론트엔드 (`frontend/`)
+
+### 5.1 구성
+
+- Vue 3(`<script setup>`) + Vite + Vue Router + Pinia. 차트는 ECharts(`vue-echarts`) 하나로 트리맵·선·막대를 모두 그린다.
+- API 호출은 `src/api.js`의 `fetch` 래퍼 하나(CSRF 헤더, 오류 처리).
+- 스토어: `auth`(사용자·투자성향), `portfolio`(편집 중인 보유 목록과 평가 결과), `alerts`(WebSocket 연결과 알림 목록).
+- 화면 작업에는 interfaces 스킬을 쓴다.
+
+### 5.2 화면
+
+| 경로 | 화면 | 주요 내용 |
+| --- | --- | --- |
+| `/` | 첫 화면 | 검색창, 관심도 랭킹, 서비스 소개. 로그인하면 `/portfolio`로 보낸다 |
+| `/signup`, `/login` | 가입·로그인 | 가입 때 투자성향 3택(각각 목표 변동성을 쉬운 말로 설명) |
+| `/me` | 내 정보 | 닉네임·비밀번호·투자성향 수정, 탈퇴 |
+| `/portfolio` | **주 화면**: 포트폴리오 편집 | 5.3 |
+| `/portfolio/performance` | 성과 | 평가액 차트(벤치마크 선, 가격 범위, 하락 구간 음영), 수익률·실현 변동성·최대 낙폭 나란히, 벤치마크 비교표와 선택 |
+| `/stocks` | 전체 종목 목록 | 시장·업종·등급 필터, 정렬, 행마다 다섯 갈래 작은 막대, 위쪽에 관심도 랭킹 |
+| `/stocks/:market/:symbol` | 종목 대시보드 | 5.4 |
+| `/feed` | 뉴스·공시 | 개인화 목록. 누르면 `POST /events` 후 원문 링크를 새 창으로 연다 |
+| `/alerts` | 알림 내역 | 종류별 목록, 읽음 처리 |
+
+공통: 상단 검색창(자동완성, 200ms 디바운스, 키보드로 선택), 알림 토스트와 읽지 않은 개수, 로그인이 필요한 경로의 라우터 가드.
+
+### 5.3 주 화면 `/portfolio`
+
+1. **편집 표**: 주식·채권·ETF·현금 4구역. 구역마다 검색으로 종목을 더하고(채권 구역은 채권 ETF만 나온다), 수량·평균단가·손절선을 고치고, 행을 지운다. CSV 올리기 버튼과 템플릿 내려받기.
+2. **실시간 재계산**: 표가 바뀌면 400ms 디바운스로 `POST /portfolio/evaluate`를 부르고, 응답이 오면 아래 영역을 모두 다시 그린다. 저장 전까지는 "저장하지 않은 변경" 표시를 둔다. 늦게 도착한 이전 응답은 버린다.
+3. **요약 띠**: 평가액, 포트폴리오 위험도(%), 예상 월 손실("95% 확률로 한 달 손실 X원 이내"), 가격 범위, 실효 종목 수, 분산 효과. 직전 저장 상태와의 차이를 화살표와 숫자로 함께 보여 준다.
+4. **트리맵**: 칸 크기는 비중, 색은 `color_ratio`. 1.0을 중립색으로 두고 높을수록 붉게, 0.5~2.0에서 색을 고정한다. 칸 안에 종목명·비중·위험 기여 비율을 글자로도 쓴다(색만으로 전달하지 않는다). 칸을 누르면 종목 대시보드로 간다.
+5. **경고**: `warnings`를 문장으로 바꾼다. 예: "포트폴리오 위험도 15.2%가 중립형 기준 14%를 넘습니다", "'반도체' 묶음이 전체 위험의 58%를 만듭니다(기준 50%)".
+6. **집중 진단**: 군집별 비중과 위험 기여 비율 막대.
+7. **조정안**: 경고가 있을 때 버튼이 켜진다. `POST /portfolio/proposal` 결과를 자산별 "현재 → 제안" 표와 조정 전후 비교로 보여 준다. '편집 표에 반영'을 누르면 수량만 바뀌고, 저장은 사용자가 따로 한다.
+8. **큐레이션**: 카드 5장. "보유 종목과 다른 묶음, 10% 편입 시 위험도 15.2% → 13.8%". '넣어 보기'를 누르면 편집 표에 추가된다.
+
+### 5.4 종목 대시보드
+
+카드: 위험 점수(총점·등급·다섯 갈래 막대, 플래그) / 주가와 200일선 차트, 추세 문장("200일선보다 12% 아래, 7개월째"), 가격 범위("90% 확률 범위 61,200~74,800원") / 가격 수준(PER·PBR이 업종 안에서, 최근 5년 안에서 어디인지 위치 막대. 적자면 "산출하지 않음", 경기순환 업종 안내) / 업황·실적(영업이익 증가율, 업종 지표) / 공시 / 뉴스. 관심 종목 버튼과 '포트폴리오에 넣어 보기' 버튼.
+
+### 5.5 표현 규칙
+
+- 문장 틀은 `src/copy.js` 한 곳에 모은다. 판정어(좋다, 나쁘다, 안전하다, 싸다, 비싸다, 사라, 팔아라)를 쓰지 않는다. 등급 이름은 '매우 낮음~매우 높음'만 쓴다.
+- 용어 설명은 `src/glossary.js`에 모으고 `<Term>` 컴포넌트가 툴팁으로 보여 준다(변동성, 위험 기여 비율, 최대 낙폭, 베타, PER, PBR, 레버리지 등).
+- `<Disclaimer>`를 조정안, 큐레이션, 가격 범위가 있는 화면마다 넣는다: "투자 권유가 아닌 참고용 정보이며, 과거 데이터 기준 예측은 실제와 다를 수 있습니다."
+- 계산값 옆에는 기준일(`as_of`)을 쓰고, `fallback`인 자산에는 "데이터가 부족해 시장 평균으로 계산"을 붙인다.
+- 금액은 원화 정수와 천 단위 구분, 비율은 소수 첫째 자리. 미국 종목 가격은 달러와 원화 환산을 같이 쓴다.
+- 등급 색은 다섯 단계 한 벌을 CSS 변수로 두고 항상 글자와 함께 쓴다.
+
+---
+
+## 6. 구현 순서와 완료 기준
+
+| 단계 | 내용 | 완료 기준 |
+| --- | --- | --- |
+| 1 | `infra/` Compose, Django 뼈대와 `batch_*` 마이그레이션, Vue 뼈대 | 세 프로필이 뜨고 가입·로그인이 된다 |
+| 2 | 수집 보강(증분, 국내 ETF, 분류표·매핑표·캘린더), HDFS 적재, `silver`, `features`, `rv20`·`har` 예측, 위험 점수, 서비스 DB 적재 | 서비스 DB에 두 시장의 예측과 점수가 있다 |
+| 3 | `risk/calc.py`와 `evaluate`, 주 화면(편집·재계산·트리맵), 종목 목록·대시보드, 검색 | 종목을 넣고 빼면 위험도가 바로 바뀐다 |
+| 4 | 군집, 집중 진단, 조정안, 큐레이션 | 한도를 넘는 포트폴리오에서 조정안과 큐레이션이 나온다 |
+| 5 | Kafka, 프로듀서, 리플레이, Flink 잡, Channels 알림 | 리플레이로 급변·손절선·공시 알림이 브라우저에 뜬다 |
+| 6 | Airflow DAG 전체, 스냅숏·성과 차트·벤치마크, 뉴스·피드·랭킹, Kibana | DAG가 일정대로 돌고 대시보드가 채워진다 |
+| 병행 | `model/` 실험: LightGBM과 기준선 비교, 위험 점수 백테스트, 군집과 업종 비교 | 채택 여부를 표로 정리하고 통과한 것만 서비스로 옮긴다 |
+
+2단계에서 `har`만으로도 서비스 전체가 돌아가게 만든다. LightGBM은 채택 기준을 통과한 뒤 `method`만 바꿔 끼운다.
+
+## 7. 확인이 필요한 것
+
+| 항목 | 왜 필요한가 | 그때까지 |
+| --- | --- | --- |
+| 상장주식수 출처(KIS 시세 응답, SEC `dei` 항목 중 무엇을 쓸지) | PER·PBR의 시가총액 | 가격 수준 카드를 비워 둔다 |
+| KIS 실시간 시세의 약관상 표시 범위, WebSocket 세션당 구독 한도 | 4.5의 표시 범위, 2.6의 구독 수 | 알림 안에서만 보여 주고 구독은 보수적으로 잡는다 |
+| 네이버 뉴스 키(NAVER API HUB) 발급 | 뉴스, 피드, 관심도 랭킹, 뉴스 피처 | 공시만으로 피드를 만들고 랭킹은 거래대금 기준으로 대신한다 |
+| KRX 승인 | 종목 마스터·ETF 정보 보강 | DART `company_info`와 `etf_category.csv`를 쓴다 |
+| 국내 ETF 1차 목록 | 채권 구역, KODEX 200 벤치마크 | KODEX 200과 대표 채권·머니마켓 ETF 몇 개로 시작한다 |
+| 노션 '변동성·꼬리 위험 지표 후보'는 "현재가 ±X% 가격 띠는 보여 주지 않는다"고 하고, 제안서는 가격 범위를 필수로 둔다 | 두 문서가 어긋난다 | 더 나중에 고친 제안서를 따른다(3.3) |
+| 종목 대시보드의 점프 비중 설명 카드, 포트폴리오 위기 손실(MES 합산) 표시 | 노션 문서에만 있고 제안서 범위에는 없다 | 넣지 않는다 |
+| 투자성향 기준선(3.6)의 값 | 백테스트 전 임시값이다 | 초기값을 쓴다 |

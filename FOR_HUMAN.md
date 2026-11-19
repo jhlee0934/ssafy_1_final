@@ -201,7 +201,7 @@ pipelines/
   flink/            실시간: 장중 변동성, 급변·손절선 감지                         ← 빈 폴더
 model/              변동성 모델 실험 (GARCH·HAR-RV 기준선 비교)                  ← 빈 폴더
 infra/              Docker Compose, Kafka·ES·Kibana·HDFS 설정                    ← 빈 폴더
-docs/               아키텍처, 제안서(proposal.md), 명세서(spec.md, 작성 예정)
+docs/               아키텍처, 제안서(proposal.md), 명세서(spec.md)
 data/               수집 데이터 (git 제외)
 .claude/            Claude 설정: settings.json(플러그인), skills/(노션 스킬), notion.md(노션 ID)
 ```
@@ -218,7 +218,7 @@ data/               수집 데이터 (git 제외)
 | `.claude/notion.md` | Claude (노션 스킬 실행 때만) | 칸반 단계, 노션 ID, 담당자·영역 대응표 |
 | `docs/architecture.html` | 둘 다 | 시스템 아키텍처 그림 |
 | `docs/proposal.md` | 둘 다 (Claude는 필요한 섹션만) | 제안서. 기능 범위, 위험도 정의, 변동성 모델, 구현 범위 |
-| `docs/spec.md` | 둘 다 | 명세서(작성 예정). 제안서의 '명세서에서 정할 사항'을 정한다 |
+| `docs/spec.md` | 둘 다 | 명세서. 계산식·기준값·데이터 모델·API·화면을 대분류별로 정한다 |
 
 CLAUDE.md는 매 세션 통째로 읽히므로 토큰을 아끼려면 짧게 둔다. 특정 폴더에서만 필요한 규칙은 그 폴더의 `CLAUDE.md`에 쓴다.
 
