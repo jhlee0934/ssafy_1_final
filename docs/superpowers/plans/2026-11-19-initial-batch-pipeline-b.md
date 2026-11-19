@@ -82,7 +82,7 @@
   - 표 이름은 `Meta.db_table`로 명세서 4.2와 같게 고정한다(Django 기본값 `market_batchinstrument`를 쓰지 않는다).
   - 외래키 열 이름은 `instrument_id`(필드 이름 `instrument`).
   - 모든 표의 기본키는 `id bigint`(BigAutoField).
-  - 유일 제약: `batch_instrument(market, symbol)`, `batch_price_daily(instrument_id, date)`, `batch_fx_daily(date)`, `batch_vol_forecast`·`batch_risk_score`·`batch_fundamentals`·`batch_cluster`의 `(instrument_id, as_of)`, `batch_cluster_candidate(cluster_id, as_of, instrument_id)`, `batch_disclosure(source_id)`, `batch_calendar(market, date)`.
+  - 유일 제약: `batch_instrument(market, symbol)`, `batch_price_daily(instrument_id, date)`, `batch_fx_daily(date)`, `batch_vol_forecast`·`batch_risk_score`·`batch_fundamentals`·`batch_cluster`의 `(instrument_id, as_of)`, `batch_cluster_candidate(cluster_id, as_of, instrument_id)`, `batch_disclosure(source_id)`(Task 4에서 `(instrument_id, source_id)`로 바꾼다), `batch_calendar(market, date)`.
 - 열과 형:
 
 | 표 | NOT NULL 열 | 비워 둘 수 있는 열 | DB 기본값(`db_default`) |
@@ -478,7 +478,7 @@ Expected: 모든 태스크 `success`. 아래 질의가 모두 참이다.
 
 ```sql
 select b.market, count(*) from batch_disclosure d join batch_instrument b on b.id = d.instrument_id group by b.market;  -- kr, us 두 행
-select count(*) - count(distinct source_id) from batch_disclosure;   -- 0
+select count(*) - count(distinct (instrument_id, source_id)) from batch_disclosure;   -- 0
 select count(*) from batch_disclosure where event_type = 'dilution'; -- 0보다 크다
 select market, min(date), max(date), count(*) from batch_calendar group by market;  -- 두 시장, 2016년부터 2027-06-30 근처까지
 ```
