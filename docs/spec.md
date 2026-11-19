@@ -85,6 +85,7 @@
 | 층 | 경로 | 내용 |
 | --- | --- | --- |
 | raw | `/lake/raw/{market}/{source}/dt=YYYY-MM-DD/` | 수집 스크립트 출력 그대로(csv, csv.gz). 그날 받은 파일만 올린다 |
+| raw(참조표) | `/lake/raw/ref/dt=YYYY-MM-DD/` | git에 있는 `pipelines/collect/*.csv`(분류표, 매핑표, 캘린더). 몇 KB라 매번 전부 올린다. silver는 가장 최근 `dt`를 읽는다 |
 | silver | `/lake/silver/{table}/market={kr,us}/` | 정제한 Parquet. 열 이름 통일 |
 | gold | `/lake/gold/{table}/as_of=YYYY-MM-DD/` | 피처, 예측, 점수, 군집. 서비스 DB에 싣기 직전 형태 |
 | tick | `/lake/tick/market={kr,us}/dt=YYYY-MM-DD/` | 녹화한 틱(jsonl.gz) |
@@ -93,9 +94,9 @@ silver 표:
 
 | 표 | 열 | 원천 |
 | --- | --- | --- |
-| `instrument` | market, symbol, currency, name, exchange, sector, is_etf, asset_class, risk_bucket, leveraged, corp_code/cik, listed_at | DART `company_info`, `universe.csv`, `company_profile.csv`, `etf_category.csv`, `sector_map.csv` |
-| `price_daily` | market, symbol, date, open, high, low, close, volume, value | KIS 일봉. 국내 `stck_*` 열과 미국 `xymd` 등 열을 같은 이름으로 바꾼다. `value`(거래대금)가 없으면 `close × volume` |
-| `macro_daily` | series, date, value | ECOS(`usdkrw`, `kospi`, `kosdaq`, 금리), FRED |
+| `instrument` | market, symbol, currency, name, exchange, sector, is_etf, asset_class, risk_bucket, leveraged, issuer_id(국내 corp_code, 미국 cik), listed_at | KIS 일봉의 `_universe.csv`(국내 `induty_code`, 미국 `cik`), SEC `company_profile.csv`(SIC), `etf_category.csv`(ETF 행), `sector_map.csv`, `sector_override.csv` |
+| `price_daily` | market, symbol, date, open, high, low, close, volume, value | KIS 일봉(`kis_daily`, `kis_etf_daily`). 국내 `stck_*` 열과 미국 `xymd` 등 열을 같은 이름으로 바꾼다. `value`(거래대금)가 없으면 `close × volume`. 미국 종목은 파일 이름(`BRK_B`)을 `_universe.csv`의 티커(`BRK.B`)와 맞춰 되돌리고, 유니버스에 없는 주식 파일은 뺀다(ETF는 파일 이름이 티커) |
+| `macro_daily` | series, date, value | `market=kr`은 ECOS(`usdkrw`, `kospi`, `kosdaq`, 금리), `market=us`는 FRED. `series`는 원천 파일 이름 그대로 |
 | `financial_q` | market, symbol, period_end, revenue, op_income, net_income, assets, liabilities, equity | DART `financials_major`, SEC `facts_major`. 계정 이름을 이 여섯 개에 매핑한다 |
 | `event` | market, symbol, filed_at, event_type, source_id, title | DART `events_dilution`(`listed & ~is_correction`만), SEC `events.csv` |
 | `disclosure` | market, symbol, filed_at, form, title, source_id, url | DART `disclosures_AB`, SEC `filings` |
@@ -419,7 +420,7 @@ $$
 | --- | --- | --- |
 | `batch_instrument` | market, symbol, currency, name, exchange, sector, is_etf, asset_class, risk_bucket, leveraged, listed_at, active | (market, symbol) |
 | `batch_price_daily` | instrument, date, open, high, low, close, volume, value | (instrument, date) |
-| `batch_fx_daily` | date, usdkrw | date |
+| `batch_fx_daily` | date, usdkrw (ECOS `usdkrw`) | date |
 | `batch_vol_forecast` | instrument, as_of, sigma_ann, method | (instrument, as_of) |
 | `batch_risk_score` | instrument, as_of, total, grade, s_vol, s_drawdown, s_liquidity, s_financial, s_event, new_listing, insufficient, method | (instrument, as_of) |
 | `batch_fundamentals` | instrument, as_of, per, pbr, per_sector_pct, per_5y_pct, pbr_sector_pct, pbr_5y_pct, op_income_yoy, ma200_gap, ma200_days | (instrument, as_of) |

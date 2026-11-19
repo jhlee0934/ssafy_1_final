@@ -23,11 +23,13 @@ with DAG(
             bash_command=spark_submit("raw_upload.py", "--market", m, "--dt", dt, local=True),
         )
         for m in MARKETS
+    ] + [
+        # silver의 instrument가 분류표·매핑표를 HDFS ref에서 읽는다
+        BashOperator(
+            task_id="raw_upload_ref",
+            bash_command=spark_submit("raw_upload.py", "--ref", "--dt", dt, local=True),
+        )
     ]
-    # 미국 silver·적재는 JMC-28에서 생기므로 그때까지 국내만 돈다
-    silver = BashOperator(task_id="silver", bash_command=spark_submit("silver.py", "--market", "kr"))
-    load = BashOperator(
-        task_id="load_service_db",
-        bash_command=spark_submit("load_service_db.py", "--market", "kr", "--full"),
-    )
+    silver = BashOperator(task_id="silver", bash_command=spark_submit("silver.py"))
+    load = BashOperator(task_id="load_service_db", bash_command=spark_submit("load_service_db.py", "--full"))
     uploads >> silver >> load
