@@ -28,3 +28,10 @@ def write_raw(tmp_path, market, source, dt, name, text):
 
 def raw_root(tmp_path) -> str:
     return tmp_path.as_uri()
+
+
+def write_ref(tmp_path, dt, name, text):
+    # 분류표·매핑표는 시장 폴더 밖 {RAW}/ref/dt=…/ 에 올라간다
+    d = tmp_path / "ref" / f"dt={dt}"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / name).write_text(text, encoding="utf-8")

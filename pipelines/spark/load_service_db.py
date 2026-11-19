@@ -31,6 +31,8 @@ def instrument(spark: SparkSession, market: str, full: bool) -> None:
     # 시장마다 임시 표를 따로 둔다: 두 시장의 적재가 동시에 돌아도 서로 덮어쓰지 않는다
     stg = f"stg_instrument_{market}"
     df = spark.read.parquet(f"{SILVER}/instrument/market={market}")
+    # batch_instrument.name은 varchar(200)이다. 미국 구조화 채권 신탁 하나가 214자라 표시용으로 자른다
+    df = df.withColumn("name", F.substring("name", 1, 200))
     n = df.count()
     if n == 0:
         # 빈 목록으로 병합하면 그 시장의 종목이 모두 active=false가 된다
@@ -112,12 +114,38 @@ def price_daily(spark: SparkSession, market: str, full: bool) -> None:
     print(f"price_daily market={market} inserted={inserted} reloaded_symbols={len(changed)}")
 
 
+def fx_daily(spark: SparkSession, market: str, full: bool) -> None:
+    # 원/달러 환율은 ECOS 계열(market=kr 파티션)에서만 온다. 시장과 무관한 표라 kr 차례에 한 번만 넣는다
+    if market != "kr":
+        return
+    stg = "stg_fx_daily"
+    df = (
+        spark.read.parquet(f"{SILVER}/macro_daily/market=kr")
+        .where(F.col("series") == "usdkrw")
+        .select("date", F.col("value").alias("usdkrw"))
+    )
+    _stage(df, stg)
+    with pg_connect() as conn, conn.cursor() as cur:
+        # 수천 행이라 매번 전체를 병합한다. ECOS가 과거 값을 고쳐도 따라간다
+        cur.execute(
+            f"""
+            INSERT INTO batch_fx_daily (date, usdkrw)
+            SELECT date, usdkrw FROM {stg}
+            ON CONFLICT (date) DO UPDATE SET usdkrw = EXCLUDED.usdkrw
+            """
+        )
+        n = cur.rowcount
+        cur.execute(f"DROP TABLE {stg}")
+    print(f"fx_daily upserted={n}")
+
+
 LOADERS: dict[str, Callable[[SparkSession, str, bool], None]] = {
     "instrument": instrument,
     "price_daily": price_daily,
+    "fx_daily": fx_daily,
 }
 # 다른 표가 batch_instrument의 id를 외래키로 가지므로 instrument를 먼저 넣는다(설계 5.3)
-LOAD_ORDER = ["instrument", "price_daily"]
+LOAD_ORDER = ["instrument", "price_daily", "fx_daily"]
 
 
 def main() -> None:

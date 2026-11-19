@@ -2,6 +2,7 @@
 
     spark-submit /opt/project/pipelines/spark/raw_upload.py --market kr --dt 2026-11-19
     spark-submit … --market kr --dt 2026-11-20 --changed-since 2026-11-20T00:00:00
+    spark-submit … --ref --dt 2026-11-19      # 분류표·매핑표·캘린더 → /lake/raw/ref/dt=…/
 
 Airflow 컨테이너에서 돌린다. 같은 dt에 다시 올리면 덮어쓴다.
 """
@@ -14,7 +15,9 @@ from pyspark.sql import SparkSession
 from common import RAW
 
 DATA = Path(__file__).resolve().parents[2] / "data" / "raw"
-SKIP_SUFFIXES = {".zip", ".log"}
+COLLECT = Path(__file__).resolve().parents[1] / "collect"
+# .tmp: kis_prices.py가 쓰다 멈추면 남는 반쯤 쓴 종목 파일. 올리면 silver가 종목코드 빈 행으로 읽는다
+SKIP_SUFFIXES = {".zip", ".log", ".tmp"}
 
 
 def local_path(jvm, f: Path):
@@ -24,21 +27,32 @@ def local_path(jvm, f: Path):
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--market", required=True, choices=["kr", "us"])
+    src = p.add_mutually_exclusive_group(required=True)
+    src.add_argument("--market", choices=["kr", "us"])
+    src.add_argument("--ref", action="store_true", help="pipelines/collect/*.csv(분류표·매핑표·캘린더)를 {RAW}/ref/dt=…/ 로 올린다")
     p.add_argument("--dt", required=True, help="YYYY-MM-DD")
-    p.add_argument("--changed-since", help="수정 시각이 이 ISO 시각 뒤인 파일만 올린다")
+    p.add_argument("--changed-since", help="수정 시각이 이 ISO 시각 뒤인 파일만 올린다(--market에만 쓴다)")
     args = p.parse_args()
     datetime.strptime(args.dt, "%Y-%m-%d")
     since = datetime.fromisoformat(args.changed_since).timestamp() if args.changed_since else None
 
-    # 폴더별로 묶는다: 파일마다 JVM을 부르면 수천 번 왕복한다
-    by_dir: dict[Path, list[Path]] = {}
-    for f in sorted((DATA / args.market).rglob("*")):
-        if not f.is_file() or f.suffix in SKIP_SUFFIXES:
-            continue
-        if since is not None and f.stat().st_mtime <= since:
-            continue
-        by_dir.setdefault(f.parent, []).append(f)
+    # 올릴 곳(HDFS 폴더)별로 묶는다: 파일마다 JVM을 부르면 수천 번 왕복한다
+    targets: dict[str, list[Path]] = {}
+    if args.ref:
+        # 몇 KB라 매번 전부 올린다. dt별로 남아 silver가 그날의 분류표를 읽는다
+        targets[f"{RAW}/ref/dt={args.dt}"] = sorted(COLLECT.glob("*.csv"))
+    else:
+        for f in sorted((DATA / args.market).rglob("*")):
+            if not f.is_file() or f.suffix in SKIP_SUFFIXES:
+                continue
+            if since is not None and f.stat().st_mtime <= since:
+                continue
+            rel = f.parent.relative_to(DATA / args.market).parts
+            if not rel:
+                # {source} 폴더 밖에 놓인 파일은 레이크 경로를 정할 수 없다
+                print(f"건너뜀(source 폴더 밖): {f.name}")
+                continue
+            targets.setdefault("/".join([RAW, args.market, rel[0], f"dt={args.dt}", *rel[1:]]), []).append(f)
 
     # Airflow 이미지에 hdfs 명령이 없고 Spark 워커는 호스트 data/를 보지 못한다.
     # 그래서 이 컨테이너의 local 세션 JVM에서 Hadoop FileSystem을 직접 부른다.
@@ -48,13 +62,8 @@ def main() -> None:
     fs = HPath(RAW).getFileSystem(spark._jsc.hadoopConfiguration())
 
     n = 0
-    for d, files in by_dir.items():
-        rel = d.relative_to(DATA / args.market).parts
-        if not rel:
-            # {source} 폴더 밖에 놓인 파일은 레이크 경로를 정할 수 없다
-            print(f"건너뜀(source 폴더 밖): {[f.name for f in files]}")
-            continue
-        dst = HPath("/".join([RAW, args.market, rel[0], f"dt={args.dt}", *rel[1:]]))
+    for d, files in targets.items():
+        dst = HPath(d)
         fs.mkdirs(dst)
         srcs = gw.new_array(HPath, len(files))
         for i, f in enumerate(files):

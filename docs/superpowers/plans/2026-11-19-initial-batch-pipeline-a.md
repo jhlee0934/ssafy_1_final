@@ -35,6 +35,8 @@
 5. **거래대금 열이 없거나 빈 행**: `value = close × volume`으로 채운다 → Task 2 테스트.
 6. **새 DAG는 일시정지 상태로 생긴다**(Airflow 기본값): 화면에서 실행 버튼을 눌러도 `queued`에 머문다. 수동 실행 전에 일시정지를 푼다 → Task 3 Step 6.
 7. **태스크가 중간에 실패해 재시도**: `raw_upload`는 같은 `dt`를 덮어쓰고 `silver`는 전체를 다시 쓰고 적재는 병합이라, 재시도해도 결과가 한 번 돈 것과 같다 → Task 2 검증 단계(적재 두 번)와 Task 3 Step 6(실행 후 행 수).
+8. **이름에 `$`가 든 미국 우선주**(`BAC$E.csv` 등 11개): 파일 경로에서 뽑은 이름이 `%24`로 바뀌지 않고 `_universe.csv`의 `BAC$E`와 맞는다 → Task 4 테스트.
+9. **ETF 일봉 폴더가 없는 시장**(지금 로컬 `kr/kis_etf_daily`): `silver`가 실패하지 않고 주식만 만든다 → Task 4 테스트(`test_us_symbol_from_universe_not_filename`은 ETF 폴더 없이 돈다).
 
 ## File Structure
 
@@ -356,7 +358,7 @@ git commit -m "feat(collect): bootstrap DAG 추가"
 **선행:** Task 3과 B3(JMC-30, 분류표·매핑표)이 `develop`에 있다.
 
 **Files:**
-- Modify: `pipelines/spark/silver.py`, `pipelines/spark/load_service_db.py`, `pipelines/spark/raw_upload.py`, `pipelines/spark/tests/test_silver.py`, `pipelines/dags/bootstrap.py`, `pipelines/dags/tests/test_bootstrap.py`
+- Modify: `pipelines/spark/silver.py`, `pipelines/spark/load_service_db.py`, `pipelines/spark/raw_upload.py`, `pipelines/spark/tests/test_silver.py`, `pipelines/spark/tests/conftest.py`, `pipelines/dags/bootstrap.py`, `pipelines/dags/tests/test_bootstrap.py`, `docs/spec.md`
 
 **Interfaces:**
 - Consumes:
@@ -369,12 +371,12 @@ git commit -m "feat(collect): bootstrap DAG 추가"
   - `LOAD_ORDER = ["instrument", "price_daily", "fx_daily"]`. B4가 뒤에 `disclosure`, `calendar`를 붙인다.
   - `--market`을 주지 않으면 `silver.py`와 `load_service_db.py`가 두 시장을 차례로 돈다.
 
-- [ ] **Step 1: 원천 헤더 확인**
+- [x] **Step 1: 원천 헤더 확인**
 
 Run: `head -2 data/raw/us/kis_daily/AAPL.csv data/raw/us/kis_daily/_universe.csv data/raw/us/sec/company_profile.csv data/raw/kr/ecos/usdkrw.csv`
 Expected: Consumes의 열 이름이 보인다. 다르면 실제 헤더에 맞춘다.
 
-- [ ] **Step 2: 실패하는 테스트 추가**
+- [x] **Step 2: 실패하는 테스트 추가**
 
 ```python
 US_HDR = "xymd,clos,open,high,low,tvol,tamt\n"
@@ -423,37 +425,52 @@ def test_macro_daily_series_from_filename(spark, tmp_path):
     write_raw(tmp_path, "kr", "ecos", "2026-11-18", "usdkrw.csv", "date,value\n2026-11-17,1380.5\n")
     r = silver.macro_daily(spark, raw_root(tmp_path), "kr").collect()[0]
     assert (r.series, str(r.date), r.value) == ("usdkrw", "2026-11-17", 1380.5)
+
+def test_us_symbol_with_dollar(spark, tmp_path):
+    # 우선주 파일 BAC$E.csv: 경로의 '$'가 %24로 바뀌어 종목 이름이 어긋나지 않는지 본다
+    write_raw(tmp_path, "us", "kis_daily", "2026-11-18", "_universe.csv",
+              UNI + "US,USD,BAC$E,Bank of America Pref E,NYSE,False,0000070858,NYSE,1,NYS\n")
+    write_raw(tmp_path, "us", "kis_daily", "2026-11-18", "BAC$E.csv", US_HDR + "20261117,20,1,1,1,10,200\n")
+    assert {r.symbol for r in silver.price_daily(spark, raw_root(tmp_path), "us").collect()} == {"BAC$E"}
+
+def test_kr_etf_price_included(spark, tmp_path):
+    # 국내 ETF 일봉은 kis_etf_daily에 국내 주식과 같은 stck_* 열로 있다
+    write_raw(tmp_path, "kr", "kis_daily", "2026-11-18", "005930.csv", HDR + "20261117,70000,1,1,1,100,1\n")
+    write_raw(tmp_path, "kr", "kis_etf_daily", "2026-11-18", "069500.csv", HDR + "20261117,40000,1,1,1,100,1\n")
+    assert {r.symbol for r in silver.price_daily(spark, raw_root(tmp_path), "kr").collect()} == {"005930", "069500"}
 ```
 
-`write_ref`는 `conftest.py`에 더한다(`ref/dt=…/` 아래에 쓴다).
+`write_ref`는 `conftest.py`에 더한다(`ref/dt=…/` 아래에 쓴다). `HDR`은 `test_silver.py`에 이미 있는 국내 헤더다.
 
-- [ ] **Step 3: 실패 확인**
+- [x] **Step 3: 실패 확인**
 
 Run: `dc exec -w /opt/project/pipelines/spark airflow-scheduler pytest tests -q`
-Expected: 새 테스트 6개 FAIL, 기존 5개 PASS.
+Expected: 새 테스트 8개 FAIL, 기존 5개 PASS.
 
-- [ ] **Step 4: `silver.py` 확장**
+- [x] **Step 4: `silver.py` 확장**
 
-- `price_daily`의 `us`: `kis_daily`와 `kis_etf_daily`를 함께 읽는다. 보통주의 종목은 `_universe.csv`의 `symbol`에 `/`와 `.`을 `_`로 바꾼 값을 파일 이름과 맞춰 찾는다(파일 이름만으로는 `BRK_B`를 되돌릴 수 없다). ETF는 파일 이름이 곧 종목이다. CSV를 읽을 때 빈 문자열과 `NA`를 결측으로 바꾸지 않는다. 날짜는 `xymd`, 종가는 `clos`, 거래량 `tvol`, 거래대금 `tamt`.
-- `instrument`의 `us`: `_universe.csv`의 보통주(`issuer_id=cik`, `exchange`)에 `company_profile.csv`의 `sic`로 업종을 붙이고, `etf_category.csv`의 미국 ETF 행을 더한다. `kr`: `induty_code`로 업종을 붙이고 `etf_category.csv`의 국내 ETF 행을 더한다. 업종은 `sector_override.csv`에 `(market, symbol)`이 있으면 그 값, 없으면 `sector_map.csv`에서 코드가 `code_prefix`로 시작하는 행 중 **가장 긴 접두어**의 것이다(`code_prefix`는 2~5자리. 예: 미국 `3571`은 `35`(산업재)가 아니라 `357`(반도체·전자), 국내 지주회사 `64992`는 산업재지만 KB금융지주 등 금융지주 9곳은 override로 금융). 매핑표에 없는 코드와 SIC가 비어 있거나 `0000`인 종목은 `sector`를 null로 둔다(미국 약 410종목, 대부분 BDC·폐쇄형 펀드). ETF는 `sector`가 null이다.
+- `MARKETS = ["kr", "us"]`. 시장별 열 이름은 `{"kr": 국내 stck_*, "us": xymd·clos·open·high·low·tvol·tamt}` 대응표 하나로 둔다.
+- `price_daily`는 두 시장 모두 `kis_daily`와 `kis_etf_daily`를 함께 읽는다. 폴더가 없으면 그 폴더만 빼고 읽는다(Hadoop FileSystem `exists`로 확인. 지금 로컬 `data/raw/kr`에는 `kis_etf_daily`가 아직 없고, 테스트도 대부분 한 폴더만 만든다). 두 폴더가 다 없으면 지금처럼 실패한다.
+- `price_daily`의 `us`: 보통주의 종목은 `_universe.csv`의 `symbol`에 `/`와 `.`을 `_`로 바꾼 값을 파일 이름과 맞춰 찾는다(파일 이름만으로는 `BRK_B`를 되돌릴 수 없다). ETF는 파일 이름이 곧 종목이다. CSV를 읽을 때 빈 문자열과 `NA`를 결측으로 바꾸지 않는다. 날짜는 `xymd`, 종가는 `clos`, 거래량 `tvol`, 거래대금 `tamt`.
+- `instrument`의 `us`: `_universe.csv`의 보통주(`issuer_id=cik`, `exchange`)에 `company_profile.csv`(여러 `dt`에 있으면 가장 최근 `dt`)의 `sic`로 업종을 붙이고, `etf_category.csv`의 미국 ETF 행을 더한다. `kr`: `induty_code`로 업종을 붙이고 `etf_category.csv`의 국내 ETF 행을 더한다. 업종은 `sector_override.csv`에 `(market, symbol)`이 있으면 그 값, 없으면 `sector_map.csv`에서 코드가 `code_prefix`로 시작하는 행 중 **가장 긴 접두어**의 것이다(`code_prefix`는 2~5자리. 예: 미국 `3571`은 `35`(산업재)가 아니라 `357`(반도체·전자), 국내 지주회사 `64992`는 산업재지만 KB금융지주 등 금융지주 9곳은 override로 금융). 매핑표에 없는 코드와 SIC가 비어 있거나 `0000`인 종목은 `sector`를 null로 둔다(미국 약 410종목, 대부분 BDC·폐쇄형 펀드). ETF는 `sector`가 null이다.
 - `macro_daily(spark, raw_root, market)`: `kr`은 `ecos`, `us`는 `fred` 폴더의 모든 계열을 읽는다. 같은 `(series, date)`는 최근 `dt`만.
 - `ref` 폴더나 그 안의 파일(`etf_category.csv`, `sector_map.csv`, `sector_override.csv`)이 없으면 실패하지 않고 ETF 행과 업종 없이 만든다(Task 2의 테스트가 이 경우다).
 - 세 함수를 `TABLES`에 등록한다.
 
-- [ ] **Step 5: 통과 확인**
+- [x] **Step 5: 통과 확인**
 
 Run: Step 3과 같은 명령
-Expected: `11 passed`.
+Expected: `13 passed`.
 
-- [ ] **Step 6: `load_service_db.py`에 `fx_daily` 추가, `raw_upload.py`에 `--ref` 추가**
+- [x] **Step 6: `load_service_db.py`에 `fx_daily` 추가, `raw_upload.py`에 `--ref` 추가**
 
 `fx_daily`: silver `macro_daily`의 `series = 'usdkrw'`를 `batch_fx_daily`에 `ON CONFLICT (date) DO UPDATE`로 넣는다. 시장과 무관하므로 `market`이 `kr`일 때만 돈다.
 
-- [ ] **Step 7: `bootstrap.py`에서 `--market kr`을 떼고 `raw_upload_ref` 태스크를 더한다**
+- [x] **Step 7: `bootstrap.py`에서 `--market kr`을 떼고 `raw_upload_ref` 태스크를 더한다**
 
 `raw_upload_ref`는 `raw_upload_kr`, `raw_upload_us`와 나란히 돈다. `tests/test_bootstrap.py`도 같이 고친다: 루트에 `raw_upload_ref`, 태스크 수 5, `load_service_db` 명령에서 `--market kr`이 빠진다. 고친 뒤 `dc exec -w /opt/project/pipelines/dags airflow-scheduler pytest tests -q`가 통과한다.
 
-- [ ] **Step 8: 끝까지 실행**
+- [x] **Step 8: 끝까지 실행**
 
 Run: `dc exec airflow-scheduler airflow dags test bootstrap 2026-11-19`
 Expected: 모든 태스크 `success`. 아래 질의가 모두 참이다.
@@ -461,7 +478,7 @@ Expected: 모든 태스크 `success`. 아래 질의가 모두 참이다.
 ```sql
 select market, count(*) from batch_instrument group by market;          -- kr, us 두 행
 select count(*) from batch_instrument where symbol in ('NA', 'BRK.B');  -- 2
-select count(*) from batch_instrument where is_etf and market = 'us';   -- 12
+select market, count(*) from batch_instrument where is_etf group by market;  -- kr 5, us 12 (etf_category.csv 행 수)
 select b.market, max(p.date) from batch_price_daily p join batch_instrument b on b.id = p.instrument_id group by b.market;  -- 두 시장의 최신 거래일
 select max(date) from batch_fx_daily;                                   -- 최근 영업일
 select market, count(*) from batch_instrument where not is_etf and sector is null group by market;  -- 국내 0, 미국 약 410(SIC 없는 BDC·펀드). 더 많으면 빠진 코드를 B3 담당에게 알린다
@@ -469,10 +486,22 @@ select market, count(*) from batch_instrument where not is_etf and sector is nul
 
 `batch_price_daily`의 시장별 행 수가 silver `price_daily`의 시장별 행 수와 같다.
 
-- [ ] **Step 9: 커밋·MR**
+2026-11-19 실행 결과: 처음에는 미국 silver가 575행 많았다(지금 유니버스에 없는 옛 파일 `CO_.csv`). 리뷰 뒤 `silver`가 유니버스에 없는 미국 주식 파일을 빼도록 고쳐 두 시장 모두 행 수가 같다. 미국 종목 이름 하나가 214자라 `load_service_db`가 `name`을 200자로 자른다.
+
+국내 ETF 일봉은 `kis_prices.py kr_etf`를 돌린 뒤에야 들어온다. 그 전에는 국내 ETF 5종목이 `batch_instrument`에만 있고 시세가 없다(완료 조건 밖).
+
+- [x] **Step 9: 명세서 고치기**
+
+`docs/spec.md` 2.3에 세 가지를 맞춘다: raw 표에 `ref` 행(`/lake/raw/ref/dt=YYYY-MM-DD/`, `pipelines/collect/*.csv` 분류표·매핑표·캘린더), `macro_daily`의 `market` 파티션 뜻(ECOS는 `kr`, FRED는 `us`), `instrument` 열의 `corp_code/cik`를 실제 열 이름 `issuer_id`(국내 corp_code, 미국 cik)로. 4.2 `batch_fx_daily` 행에 원천(ECOS `usdkrw`)을 적는다.
+
+- [x] **Step 10: 커밋·MR**
+
+작업 트리에 먼저 있던 `raw_upload.py`의 `.tmp` 건너뛰기는 따로 커밋한다.
 
 ```bash
-git add pipelines/spark pipelines/dags
+# SKIP_SUFFIXES의 .tmp 줄만 담은 파일을 인덱스에 올려 커밋한다(git add -p는 대화형이라 못 쓴다)
+git commit -m "fix(collect): raw 적재가 쓰다 멈춘 .tmp 파일을 건너뛰도록 수정"
+git add pipelines/spark pipelines/dags docs/spec.md
 git commit -m "feat(collect): 미국 일봉·거시·환율·종목 속성 적재 추가"
 ```
 
