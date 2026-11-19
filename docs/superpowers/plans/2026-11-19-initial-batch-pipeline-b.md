@@ -197,7 +197,7 @@ git commit -m "feat(backend): Django 뼈대와 배치 표 마이그레이션 추
 **Interfaces:**
 - Produces (A4, Task 3, Task 4, Task 5가 쓴다):
   - `etf_category.csv` 열 `market, symbol, name, asset_class, risk_bucket, leveraged`. `leveraged`는 `true`/`false`. 값은 명세서 3.7.
-  - `sector_map.csv` 열 `market, code_prefix, sector`. `code_prefix`는 2~4자리 문자열(`01`처럼 앞의 0 유지)이고 가장 긴 접두어가 이긴다. 기본은 2자리, 2자리 안에 업종이 섞인 곳만 더 긴 행을 둔다. 금융업은 `sector == '금융'`.
+  - `sector_map.csv` 열 `market, code_prefix, sector`. `code_prefix`는 2~5자리 문자열(`01`처럼 앞의 0 유지)이고 가장 긴 접두어가 이긴다. 기본은 2자리, 2자리 안에 업종이 섞인 곳만 더 긴 행을 둔다. 금융업은 `sector == '금융'`. 코드로 나눌 수 없는 종목은 `sector_override.csv`(`market, symbol, sector, name`)가 먼저다(지주회사 `64992` 중 금융지주).
   - `calendar_{kr,us}.csv` 열 `market, date, open_utc, close_utc`. 거래일만 행이 있다(휴장일은 행이 없다). 시각은 ISO 8601 UTC(`2026-11-18T00:00:00Z`).
 - Consumes: `data/raw/kr/dart/company_info.csv`(`induty_code`), `data/raw/us/sec/company_profile.csv`(`sic`), `data/raw/kr/kis_daily/005930.csv`(`stck_bsop_date`), `data/raw/us/kis_etf_daily/SPY.csv`(`xymd`).
 
