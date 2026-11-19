@@ -368,17 +368,9 @@ def test_sector_longest_prefix_wins(spark, tmp_path):
 
 def test_sector_override_beats_prefix(spark, tmp_path):
     write_raw(tmp_path, "kr", "kis_daily", "2026-11-18", "_universe.csv",
-              "stock_code,corp_code,corp_name,market,induty_code
-105560,00688996,KB금융지주,KOSPI,64992
-003550,00120021,LG,KOSPI,64992
-")
-    write_ref(tmp_path, "2026-11-18", "sector_map.csv", "market,code_prefix,sector
-kr,64,금융
-kr,64992,산업재
-")
-    write_ref(tmp_path, "2026-11-18", "sector_override.csv", "market,symbol,sector,name
-kr,105560,금융,KB금융지주
-")
+              "stock_code,corp_code,corp_name,market,induty_code\n105560,00688996,KB금융지주,KOSPI,64992\n003550,00120021,LG,KOSPI,64992\n")
+    write_ref(tmp_path, "2026-11-18", "sector_map.csv", "market,code_prefix,sector\nkr,64,금융\nkr,64992,산업재\n")
+    write_ref(tmp_path, "2026-11-18", "sector_override.csv", "market,symbol,sector,name\nkr,105560,금융,KB금융지주\n")
     got = {r.symbol: r.sector for r in silver.instrument(spark, raw_root(tmp_path), "kr").collect()}
     assert got == {"105560": "금융", "003550": "산업재"}
 

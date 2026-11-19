@@ -36,7 +36,7 @@ python us_sec.py all         # SEC EDGAR 벌크: 재무·공시 이력 (zip 약 
 |---|---|---|
 | `etf_category.csv` | `market, symbol, name, asset_class, risk_bucket, leveraged` | 수집하는 ETF의 자산 분류(명세서 3.7). 미국 12개, 국내 5개. 국내 ETF 일봉 수집(`kis_prices.py kr_etf`, JMC-29에서 추가)이 국내 목록을 여기서 읽는다 |
 | `sector_map.csv` | `market, code_prefix, sector` | 국내 KSIC(`induty_code`)·미국 SIC를 자체 업종 15개에 매핑. 기본은 앞 2자리, 섞인 곳만 3~5자리 행이 있고 가장 긴 접두어가 이긴다 |
-| `sector_override.csv` | `market, symbol, sector, name` | 업종 코드로는 나눌 수 없는 종목의 업종. `sector_map.csv`보다 먼저 쓴다. 지금은 지주회사(KSIC `64992`, 기본 산업재) 중 금융지주 9곳을 '금융'으로 둔다 |
+| `sector_override.csv` | `market, symbol, sector, name` | 업종 코드로는 나눌 수 없는 종목의 업종. `sector_map.csv`보다 먼저 쓴다. 지금은 지주회사(KSIC `64992`, 기본 산업재) 중 금융지주 9곳을 '금융'으로, 제약 지주 3곳을 '헬스케어'로 둔다 |
 | `calendar_kr.csv`, `calendar_us.csv` | `market, date, open_utc, close_utc` | 거래일만 행이 있다. 과거는 대표 종목 일봉 날짜, 이후는 `make_calendar.py`의 휴장일 표로 만든다 |
 
 `make_calendar.py`는 휴장일·예외 시간 표(`HOLIDAYS`, `SPECIAL`)를 고쳤을 때, 일봉을 크게 다시 받았을 때, 캘린더 끝(`END`, 지금 2027-06-30)이 다가올 때 다시 돌린다. 국내 2027년 휴장일은 KRX 공지(매년 12월)가 나오면 맞춰 본다.
