@@ -22,7 +22,7 @@
 - KIS 주문·잔고 API를 호출하지 않는다. 비공식 수집 라이브러리를 쓰지 않는다.
 - DAG 파일에는 수집·변환 로직을 쓰지 않는다.
 - HDFS 경로: raw `/lake/raw/{market}/{source}/dt=YYYY-MM-DD/`, silver `/lake/silver/{table}/market={kr,us}/`.
-- 버전(내가 고른 값. Task 1의 첫 단계에서 이미지 태그가 실제로 있는지 확인하고, 없으면 같은 마이너의 가장 가까운 패치로 바꿔 이 줄도 고친다): `apache/airflow:2.10.5-python3.11`, `pyspark==3.5.4`, OpenJDK 17, `apache/hadoop:3.3.6`, `postgres:16`, PostgreSQL JDBC `42.7.4`.
+- 버전(2026-11-19 Task 1에서 이미지 태그·PyPI·Maven에 있는 것을 확인했다. pyspark 3.5.4는 Airflow 2.10.5 제약 파일의 버전과 같다): `apache/airflow:2.10.5-python3.11`, `pyspark==3.5.4`, OpenJDK 17, `apache/hadoop:3.3.6`, `postgres:16`, PostgreSQL JDBC `42.7.4`.
 - 작업 흐름: 태스크를 시작할 때 `notion-task-link`로 카드를 연결하고 `develop`에서 카드의 브랜치를 딴다. 커밋은 `<타입>(<영역>): <한글 요약>`. MR 전에 `/ponytail-review`, 푸시는 `CLAUDE.md`의 MR 푸시 옵션(대상 `develop`), 직후 `notion-task-finish`(리뷰).
 - 모든 `docker compose` 명령은 저장소 루트에서 `docker compose -f infra/docker-compose.yml --env-file .env --profile batch`로 시작한다. 아래에서는 `dc`로 줄여 쓴다.
 

@@ -1,0 +1,188 @@
+# 실행(저장소 루트에서):
+#   docker compose -f infra/docker-compose.yml --env-file .env --profile batch up -d --build
+# 지금은 batch 프로필과 postgres만 있다. realtime과 service의 나머지 서비스는 뒤 단계에 더한다(명세서 2.1, 6장).
+name: jmc
+
+x-pipeline-image: &pipeline-image
+  image: jmc-airflow:local
+  build:
+    context: ..
+    dockerfile: infra/airflow/Dockerfile
+
+x-airflow: &airflow
+  <<: *pipeline-image
+  profiles: [batch]
+  # 수집 스크립트가 읽는 API 키와 Spark 잡이 읽는 POSTGRES_* 를 그대로 넘긴다
+  env_file: ../.env
+  environment:
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_FOLDER: /opt/project/pipelines/dags
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/airflow
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    SPARK_MASTER_URL: spark://spark-master:7077
+    HDFS_URL: hdfs://namenode:8020
+    # HDFS 클라이언트(Spark 드라이버)가 hdfs-site.xml을 읽게 한다. 없으면 복제본 3으로 써서 블록이 복제 부족으로 남는다
+    HADOOP_CONF_DIR: /opt/hadoop-conf
+  volumes:
+    # pipelines/collect/common.py의 ROOT가 /opt/project가 되어 수집 스크립트가 고치지 않고 돈다
+    - ../pipelines:/opt/project/pipelines
+    # 수집 스크립트가 data/raw와 data/.kis_token.json에 쓰므로 읽기·쓰기로 붙인다
+    - ../data:/opt/project/data
+    - ../.env:/opt/project/.env:ro
+    - ./hadoop:/opt/hadoop-conf:ro
+    # 웹서버가 스케줄러가 쓴 태스크 로그를 파일로 읽는다(LocalExecutor라 로그가 스케줄러 컨테이너에 생긴다)
+    - airflow-logs:/opt/airflow/logs
+  depends_on:
+    postgres:
+      condition: service_healthy
+    airflow-init:
+      condition: service_completed_successfully
+
+x-spark: &spark
+  <<: *pipeline-image
+  profiles: [batch]
+  volumes:
+    # 워커의 파이썬이 잡 모듈을 가져올 수 있게 코드만 붙인다. data/는 붙이지 않는다(Spark는 HDFS만 읽는다)
+    - ../pipelines:/opt/project/pipelines:ro
+    - ./hadoop:/opt/hadoop-conf:ro
+  environment:
+    HADOOP_CONF_DIR: /opt/hadoop-conf
+
+x-hadoop: &hadoop
+  image: apache/hadoop:3.3.6
+  profiles: [batch]
+  # 이름 있는 볼륨은 root 소유로 붙어서 이미지 기본 사용자(hadoop)로는 /data에 쓰지 못한다
+  user: root
+
+services:
+  postgres:
+    image: postgres:16
+    # backend(service 프로필)도 쓰지만 batch만 띄워도 떠야 한다
+    profiles: [service, batch]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  namenode:
+    <<: *hadoop
+    hostname: namenode
+    # 볼륨이 비어 있는 첫 기동 때만 포맷한다. 매번 포맷하면 데이터노드의 clusterID와 어긋난다
+    command: ["bash", "-c", "[ -d /data/nn/current ] || hdfs namenode -format -nonInteractive; exec hdfs namenode"]
+    ports:
+      - "9870:9870"
+    volumes:
+      - ./hadoop/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ./hadoop/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+      - nn:/data/nn
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9870/ > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  datanode:
+    <<: *hadoop
+    hostname: datanode
+    command: ["hdfs", "datanode"]
+    volumes:
+      - ./hadoop/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ./hadoop/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+      - dn:/data/dn
+    depends_on:
+      namenode:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9864/ > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  spark-master:
+    <<: *spark
+    hostname: spark-master
+    # Airflow 이미지의 기본 entrypoint는 인자를 airflow 하위 명령으로 넘기므로 바꾼다
+    entrypoint: ["spark-class", "org.apache.spark.deploy.master.Master", "--host", "spark-master"]
+    ports:
+      # 컨테이너 안 8080이 Airflow 화면과 겹쳐 호스트에서는 8081로 연다
+      - "8081:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8080/ > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  spark-worker:
+    <<: *spark
+    hostname: spark-worker
+    entrypoint: ["spark-class", "org.apache.spark.deploy.worker.Worker", "--cores", "2", "--memory", "2g", "spark://spark-master:7077"]
+    depends_on:
+      spark-master:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8081/ > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  airflow-init:
+    <<: *airflow
+    # $$ 는 Compose가 아니라 컨테이너 셸이 풀게 한다(env_file로 들어온 값)
+    command:
+      - bash
+      - -c
+      - >
+        airflow db migrate &&
+        (airflow users list | grep -qw admin ||
+        airflow users create --role Admin --username admin --firstname admin --lastname admin
+        --email admin@example.com --password "$${AIRFLOW_ADMIN_PASSWORD:?AIRFLOW_ADMIN_PASSWORD를 .env에 넣는다}")
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  airflow-webserver:
+    <<: *airflow
+    command: ["webserver"]
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8080/health > /dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  airflow-scheduler:
+    <<: *airflow
+    # 여기서 spark-submit을 부르므로 드라이버가 이 컨테이너에서 돈다. 워커가 이 이름으로 드라이버에 되돌아 붙는다
+    hostname: airflow-scheduler
+    command: ["scheduler"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8974/health > /dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+volumes:
+  pgdata:
+  # HDFS 데이터는 호스트 폴더가 아니라 Docker 볼륨에 둔다(Windows 바인드 마운트는 느리고 권한이 맞지 않는다)
+  nn:
+  dn:
+  airflow-logs:
