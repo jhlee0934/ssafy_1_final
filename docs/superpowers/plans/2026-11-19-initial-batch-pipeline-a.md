@@ -156,21 +156,21 @@ git commit -m "feat(infra): 배치 프로필 Compose와 Airflow 이미지 추가
   - silver `instrument` 열: `market, symbol, currency, name, exchange, sector, is_etf, asset_class, risk_bucket, leveraged, issuer_id, listed_at`. 이 태스크에서는 국내 보통주만, `sector`는 null, `is_etf=false`, `asset_class='equity'`, `risk_bucket='risky'`, `leveraged=false`, `issuer_id=corp_code`.
   - `load_service_db.py [--table 이름] [--market kr|us] [--full]`: 등록은 `LOADERS: dict[str, Callable[[SparkSession, str, bool], None]]`, 시그니처 `(spark, market, full) -> None`. `LOAD_ORDER = ["instrument", "price_daily"]` 순서로 돈다.
 
-- [ ] **Step 1: 원천 헤더 확인**
+- [x] **Step 1: 원천 헤더 확인**
 
 Run: `head -2 data/raw/kr/kis_daily/005930.csv data/raw/kr/kis_daily/_universe.csv`
 Expected: 위 Consumes의 열 이름이 보인다. 다르면 이 태스크의 열 이름을 실제 헤더에 맞춘다.
 
-- [ ] **Step 2: `common.py`와 `raw_upload.py`**
+- [x] **Step 2: `common.py`와 `raw_upload.py`**
 
 `raw_upload.py`는 `master("local[1]")` 세션의 JVM에서 Hadoop `FileSystem.copyFromLocalFile`을 불러 올린다(Airflow 이미지에 `hdfs` 명령이 없고, Spark 워커는 호스트 `data/`를 보지 못한다). 같은 `dt`에 다시 올리면 덮어쓴다.
 
-- [ ] **Step 3: raw 적재 확인**
+- [x] **Step 3: raw 적재 확인**
 
 Run: `dc exec airflow-scheduler spark-submit /opt/project/pipelines/spark/raw_upload.py --market kr --dt 2026-11-19`
 Expected: 올린 파일 수가 출력되고, NameNode 화면(`localhost:9870`)의 `/lake/raw/kr/kis_daily/dt=2026-11-19/`에 `005930.csv`와 `_universe.csv`가 있다.
 
-- [ ] **Step 4: 실패하는 테스트 작성 (`tests/test_silver.py`)**
+- [x] **Step 4: 실패하는 테스트 작성 (`tests/test_silver.py`)**
 
 `conftest.py`에 `spark` 픽스처(`local[1]`, 세션 범위)와, 임시 폴더에 `kr/kis_daily/dt=…/` 구조로 CSV를 써 주는 `write_raw(tmp_path, market, source, dt, name, text)` 도우미를 둔다. `raw_root`는 `file://` 경로다.
 
@@ -209,26 +209,26 @@ def test_instrument_kr_from_universe(spark, tmp_path):
     assert (r.is_etf, r.asset_class, r.risk_bucket, r.leveraged) == (False, "equity", "risky", False)
 ```
 
-- [ ] **Step 5: 실패 확인**
+- [x] **Step 5: 실패 확인**
 
 Run: `dc exec -w /opt/project/pipelines/spark airflow-scheduler pytest tests -q`
 Expected: FAIL (`silver` 모듈 없음).
 
-- [ ] **Step 6: `silver.py` 구현**
+- [x] **Step 6: `silver.py` 구현**
 
 `price_daily(spark, raw_root, market)`과 `instrument(spark, raw_root, market)`을 쓰고 `TABLES`에 등록한다. 종목코드는 `input_file_name()`의 파일 이름에서, `dt`는 경로에서 뽑는다. `_`로 시작하는 파일은 시세로 읽지 않는다. 모든 열을 문자열로 읽은 뒤 형을 바꾼다. 같은 `(market, symbol, date)`는 `dt`가 가장 큰 행만 남긴다. `instrument`는 가장 최근 `dt`의 `_universe.csv`만 쓰고, `listed_at`은 null로 둔다.
 
-- [ ] **Step 7: 통과 확인**
+- [x] **Step 7: 통과 확인**
 
 Run: Step 5와 같은 명령
 Expected: `5 passed`.
 
-- [ ] **Step 8: 클러스터에서 silver 실행**
+- [x] **Step 8: 클러스터에서 silver 실행**
 
 Run: `dc exec airflow-scheduler spark-submit --master spark://spark-master:7077 /opt/project/pipelines/spark/silver.py --market kr`
 Expected: `price_daily` 행 수와 `instrument` 행 수가 출력된다. `instrument` 행 수가 `_universe.csv`의 줄 수 − 1과 같다.
 
-- [ ] **Step 9: `load_service_db.py` 구현**
+- [x] **Step 9: `load_service_db.py` 구현**
 
 공통 절차: silver를 읽어 `stg_{table}`에 JDBC `overwrite`로 쓰고, `pg_connect()`로 병합 SQL을 한 트랜잭션에서 실행한 뒤 `stg_{table}`을 지운다.
 
@@ -239,7 +239,7 @@ Expected: `price_daily` 행 수와 `instrument` 행 수가 출력된다. `instru
   - 병합: ① `stg`와 `batch`가 겹치는 `(instrument_id, date)` 중 `close`가 다른 종목을 찾는다. ② 그런 종목이 있으면 그 종목들의 `batch` 행을 모두 지우고, 증분이었다면 그 종목들의 전체 이력을 silver에서 다시 `stg`에 더한다. ③ `stg`를 `batch_instrument`와 조인해 `ON CONFLICT (instrument_id, date) DO NOTHING`으로 넣는다.
   - 끝에 넣은 행 수와 다시 넣은 종목 수를 출력한다.
 
-- [ ] **Step 10: 적재와 다시 실행 확인** (Review Focus 2, 3)
+- [x] **Step 10: 적재와 다시 실행 확인** (Review Focus 2, 3)
 
 Run: `dc exec airflow-scheduler spark-submit --master spark://spark-master:7077 --jars /opt/jars/postgresql-42.7.4.jar /opt/project/pipelines/spark/load_service_db.py --market kr --full`
 Expected: `select count(*) from batch_price_daily`가 Step 8의 `price_daily` 행 수와 같다.
@@ -250,7 +250,7 @@ Expected: 넣은 행 0, 다시 넣은 종목 0. `select count(*), min(id), max(i
 수정주가 확인: `update batch_price_daily set close = close * 2 where instrument_id = (select id from batch_instrument where symbol = '005930')`을 실행한 뒤 `--full` 없이 다시 돌린다.
 Expected: 다시 넣은 종목 1. 삼성전자의 행 수와 최신 종가가 silver와 같다.
 
-- [ ] **Step 11: 명세서 고치고 커밋·MR**
+- [x] **Step 11: 명세서 고치고 커밋·MR**
 
 `docs/spec.md` 1장 '서비스 DB 계약'에 "Spark는 적재할 때 임시 표 `stg_*`를 만들었다가 지운다. 이 표는 마이그레이션 대상이 아니다"를 더한다.
 
