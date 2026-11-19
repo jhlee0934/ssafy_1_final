@@ -51,4 +51,11 @@ data/               수집 데이터와 산출물 (git 제외)
 
    내릴 때는 같은 명령에서 `up -d --build`를 `down`으로 바꾼다. `down -v`는 DB와 HDFS 볼륨까지 지운다.
 
+5. 서비스 DB 표를 만든다(Django 마이그레이션). postgres가 떠 있어야 한다. `.env`의 `POSTGRES_HOST=postgres`는 컨테이너 안 주소라 호스트에서는 `127.0.0.1`로 덮어쓴다(`localhost`는 Windows에서 IPv6를 먼저 시도해 접속이 멈춘다).
+
+   ```bash
+   .venv/Scripts/pip install -r backend/requirements.txt
+   cd backend && POSTGRES_HOST=127.0.0.1 ../.venv/Scripts/python manage.py migrate
+   ```
+
 수집 스크립트 실행법과 출력 표는 [pipelines/collect/README.md](pipelines/collect/README.md)에 있다.

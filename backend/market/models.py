@@ -1,0 +1,148 @@
+"""배치 표(명세서 4.2). Spark가 JDBC·SQL로 쓰고 Django는 읽기만 한다.
+
+Spark는 Django 모델을 거치지 않고 SQL로 넣으므로 모델의 default는 적용되지 않는다.
+그래서 키가 아닌 열은 비워 둘 수 있게 두고, 불리언은 DB 기본값(db_default)을 건다.
+표 이름은 Spark 잡이 그대로 쓰므로 db_table로 고정한다.
+"""
+from django.db import models
+
+
+class Instrument(models.Model):
+    market = models.CharField(max_length=2)  # kr / us
+    symbol = models.CharField(max_length=20)  # 국내 6자리, 미국 티커(클래스주는 BRK.B)
+    currency = models.CharField(max_length=3)  # KRW / USD
+    name = models.CharField(max_length=200, null=True)
+    exchange = models.CharField(max_length=20, null=True)
+    sector = models.CharField(max_length=50, null=True)
+    is_etf = models.BooleanField(db_default=False)
+    asset_class = models.CharField(max_length=20, null=True)  # equity / bond / commodity / cash / other
+    risk_bucket = models.CharField(max_length=10, null=True)  # safe / risky
+    leveraged = models.BooleanField(db_default=False)
+    listed_at = models.DateField(null=True)
+    # 상장폐지·유니버스 이탈 종목은 지우지 않고 false로 둔다(과거 시세·점수가 이 행을 가리킨다)
+    active = models.BooleanField(db_default=True)
+
+    class Meta:
+        db_table = "batch_instrument"
+        constraints = [models.UniqueConstraint(fields=["market", "symbol"], name="uq_instrument_market_symbol")]
+
+
+class PriceDaily(models.Model):
+    # (instrument, date) 유일 제약의 인덱스가 instrument 조회도 맡으므로 외래키 인덱스를 따로 만들지 않는다
+    instrument = models.ForeignKey(Instrument, on_delete=models.PROTECT, db_index=False)
+    date = models.DateField()  # 그 시장의 거래일(현지 날짜)
+    open = models.FloatField(null=True)
+    high = models.FloatField(null=True)
+    low = models.FloatField(null=True)
+    close = models.FloatField()
+    volume = models.BigIntegerField(null=True)
+    value = models.FloatField(null=True)  # 거래대금
+
+    class Meta:
+        db_table = "batch_price_daily"
+        constraints = [models.UniqueConstraint(fields=["instrument", "date"], name="uq_price_daily_instrument_date")]
+
+
+class FxDaily(models.Model):
+    date = models.DateField(unique=True)
+    usdkrw = models.FloatField()
+
+    class Meta:
+        db_table = "batch_fx_daily"
+
+
+class VolForecast(models.Model):
+    instrument = models.ForeignKey(Instrument, on_delete=models.PROTECT, db_index=False)  # (instrument, as_of) 인덱스가 맡는다
+    as_of = models.DateField()
+    sigma_ann = models.FloatField()
+    method = models.CharField(max_length=30)
+
+    class Meta:
+        db_table = "batch_vol_forecast"
+        constraints = [models.UniqueConstraint(fields=["instrument", "as_of"], name="uq_vol_forecast_instrument_as_of")]
+
+
+class RiskScore(models.Model):
+    instrument = models.ForeignKey(Instrument, on_delete=models.PROTECT, db_index=False)  # (instrument, as_of) 인덱스가 맡는다
+    as_of = models.DateField()
+    total = models.FloatField(null=True)
+    grade = models.SmallIntegerField(null=True)
+    s_vol = models.FloatField(null=True)
+    s_drawdown = models.FloatField(null=True)
+    s_liquidity = models.FloatField(null=True)
+    s_financial = models.FloatField(null=True)
+    s_event = models.FloatField(null=True)
+    new_listing = models.BooleanField(db_default=False)
+    insufficient = models.BooleanField(db_default=False)
+    method = models.CharField(max_length=30)
+
+    class Meta:
+        db_table = "batch_risk_score"
+        constraints = [models.UniqueConstraint(fields=["instrument", "as_of"], name="uq_risk_score_instrument_as_of")]
+
+
+class Fundamentals(models.Model):
+    instrument = models.ForeignKey(Instrument, on_delete=models.PROTECT, db_index=False)  # (instrument, as_of) 인덱스가 맡는다
+    as_of = models.DateField()
+    per = models.FloatField(null=True)  # 적자 기업은 비워 둔다(명세서 4.2)
+    pbr = models.FloatField(null=True)
+    per_sector_pct = models.FloatField(null=True)
+    per_5y_pct = models.FloatField(null=True)
+    pbr_sector_pct = models.FloatField(null=True)
+    pbr_5y_pct = models.FloatField(null=True)
+    op_income_yoy = models.FloatField(null=True)
+    ma200_gap = models.FloatField(null=True)
+    ma200_days = models.IntegerField(null=True)
+
+    class Meta:
+        db_table = "batch_fundamentals"
+        constraints = [models.UniqueConstraint(fields=["instrument", "as_of"], name="uq_fundamentals_instrument_as_of")]
+
+
+class Cluster(models.Model):
+    instrument = models.ForeignKey(Instrument, on_delete=models.PROTECT, db_index=False)  # (instrument, as_of) 인덱스가 맡는다
+    as_of = models.DateField()
+    cluster_id = models.IntegerField()
+    cluster_name = models.CharField(max_length=100, null=True)
+    method = models.CharField(max_length=30)
+
+    class Meta:
+        db_table = "batch_cluster"
+        constraints = [models.UniqueConstraint(fields=["instrument", "as_of"], name="uq_cluster_instrument_as_of")]
+
+
+class ClusterCandidate(models.Model):
+    cluster_id = models.IntegerField()
+    as_of = models.DateField()
+    instrument = models.ForeignKey(Instrument, on_delete=models.PROTECT)
+    rank = models.SmallIntegerField()
+
+    class Meta:
+        db_table = "batch_cluster_candidate"
+        constraints = [
+            models.UniqueConstraint(fields=["cluster_id", "as_of", "instrument"], name="uq_cluster_candidate_key"),
+        ]
+
+
+class Disclosure(models.Model):
+    instrument = models.ForeignKey(Instrument, on_delete=models.PROTECT)
+    filed_at = models.DateTimeField()
+    form = models.CharField(max_length=100)
+    title = models.TextField()
+    event_type = models.CharField(max_length=30, null=True)
+    source_id = models.CharField(max_length=40, unique=True)  # DART rcept_no, SEC accession
+    url = models.TextField(null=True)
+
+    class Meta:
+        db_table = "batch_disclosure"
+
+
+class Calendar(models.Model):
+    market = models.CharField(max_length=2)
+    date = models.DateField()
+    open_utc = models.DateTimeField()
+    close_utc = models.DateTimeField()
+
+    class Meta:
+        db_table = "batch_calendar"
+        constraints = [models.UniqueConstraint(fields=["market", "date"], name="uq_calendar_market_date")]
