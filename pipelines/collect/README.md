@@ -13,9 +13,11 @@ python kr_dart.py all        # DART: 기업목록·개황, 공시 목록, 분기
 python us_symbols.py         # 미국 종목 마스터 (Nasdaq Trader + SEC CIK)
 python us_fred.py            # FRED: 미국 금리·VIX·환율·지수
 python us_sec.py all         # SEC EDGAR 벌크: 재무·공시 이력 (zip 약 3GB)
+python kis_prices.py all     # KIS 일봉 백필: 국내·국내 ETF·미국 ETF·미국 (2016~, 국내 약 9시간·미국 약 5.5시간)
+python kis_prices.py update  # KIS 일봉 증분 갱신 (국내 약 10분·미국 약 25분). 대상만 고르려면 update kr us_etf처럼 쓴다
 ```
 
-필요한 `.env` 값: `ECOS_API_KEY`, `DART_API_KEY`, `SEC_USER_AGENT`(“이름 이메일” 형식, SEC 규정).
+필요한 `.env` 값: `ECOS_API_KEY`, `DART_API_KEY`, `SEC_USER_AGENT`(“이름 이메일” 형식, SEC 규정), KIS는 `KIS_APP_KEY`·`KIS_APP_SECRET`(시세 조회만 한다).
 
 ## 출처별 내용
 

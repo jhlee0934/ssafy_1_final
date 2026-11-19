@@ -2,12 +2,17 @@
 
 사용법:
     python kis_prices.py kr        # 코스피·코스닥 보통주 (DART company_info 기준, 스팩 제외)
+    python kis_prices.py kr_etf    # 국내 ETF (etf_category.csv의 market=kr)
     python kis_prices.py us_etf    # 미국 시장·업황 ETF
     python kis_prices.py us        # 미국 보통주 (자산 규모 큰 순서)
     python kis_prices.py all
     python kis_prices.py retry     # 실패 종목만 천천히 재시도 (us 단계 끝에서도 자동 실행)
+    python kis_prices.py update [kr] [kr_etf] [us] [us_etf]   # 증분 갱신 (대상을 안 주면 넷 다)
 
-종목별 CSV로 저장하고, 이미 받은 종목은 건너뛴다(중단 후 다시 실행하면 이어받기).
+백필 모드는 종목별 CSV로 저장하고, 이미 받은 종목은 건너뛴다(중단 후 다시 실행하면 이어받기).
+update 모드는 종목 파일의 마지막 날짜 30일 전부터 다시 받아 마지막 날 이후를 새 값으로 바꾸고,
+그 앞의 겹치는 종가가 하나라도 다르면(분할·배당 등 수정주가 변경) 그 종목을 2016년부터 다시 받는다
+(명세서 2.2). 저장된 마지막 행은 확정 전 값일 수 있어 비교에서 뺀다.
 실패 종목은 data/raw/{kr,us}/kis_daily/_failed.csv 에 기록된다.
 수정주가 기준. 2016-01-01부터.
 """
@@ -17,7 +22,9 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 import kis
@@ -32,6 +39,13 @@ US_ETF = {  # symbol: (KIS 거래소, 설명)
     "TLT": ("NAS", "미 장기국채"), "GLD": ("AMS", "금"), "EWY": ("AMS", "한국 MSCI"),
 }
 KIS_EXCD = {"NASDAQ": "NAS", "NYSE": "NYS", "NYSE American": "AMS", "NYSE Arca": "AMS"}
+ETF_CATEGORY = Path(__file__).with_name("etf_category.csv")
+OVERLAP_DAYS = 30  # update 모드에서 다시 받아 기존 종가와 맞춰 볼 구간
+# 마지막 날짜가 이보다 오래된 파일은 처음부터 다시 받는다. KIS 일봉은 한 번에 100영업일까지만 주므로
+# 그보다 긴 구간을 한 번에 요청하면 응답 일부가 빠진 채 겹침 검사를 통과할 수 있다
+STALE_DAYS = 120
+KR_COLS = ("stck_bsop_date", "stck_clpr")  # (날짜 열, 종가 열)
+US_COLS = ("xymd", "clos")
 
 
 # ---------------------------------------------------------------- 국내
@@ -88,7 +102,11 @@ def run_parallel(label: str, jobs: list, every: int, workers: int = WORKERS, fai
     fails, done = [], 0
     def work(job):
         name, path, fn = job
-        fn().to_csv(path, index=False)
+        df = fn()
+        # 임시 파일에 다 쓴 뒤 바꿔 넣는다: 쓰는 도중에 멈춰도 종목 파일이 잘린 채 남지 않는다
+        tmp = path.with_suffix(".tmp")
+        df.to_csv(tmp, index=False)
+        tmp.replace(path)
         return name
     with ThreadPoolExecutor(max_workers=workers) as ex:
         futs = {ex.submit(work, j): j[0] for j in jobs}
@@ -197,6 +215,111 @@ def us() -> None:
     retry("us")
 
 
+def kr_etf_codes() -> list[str]:
+    if not ETF_CATEGORY.exists():
+        raise SystemExit(f"{ETF_CATEGORY.name}이 없습니다. 국내 ETF 목록은 이 분류표에서 읽습니다.")
+    cat = pd.read_csv(ETF_CATEGORY, dtype=str, keep_default_na=False)
+    return cat.loc[cat["market"] == "kr", "symbol"].tolist()
+
+
+def kr_etf() -> None:
+    out = raw_dir("kr", "kis_etf_daily")
+    codes = kr_etf_codes()
+    run_parallel("국내 ETF", kr_jobs(out, codes), every=max(1, len(codes) // 2), fail_file=out / FAILED)
+    write_meta("kr", "kis_etf_daily", {"source": "KIS 국내주식 기간별시세(수정주가)", "symbols": codes})
+
+
+# ---------------------------------------------------------------- 증분 갱신
+def merge_update(old: pd.DataFrame, new: pd.DataFrame, date_col: str, close_col: str) -> pd.DataFrame | None:
+    """겹치는 날짜의 종가가 모두 같으면 마지막 날 이후를 새 값으로 바꾼 표를,
+    다르거나 겹치는 날짜가 없으면 None(전체 다시 받기)을 돌려준다.
+
+    저장된 마지막 행은 비교에서 빼고 새 값으로 덮어쓴다. 장중이나 장 전에 받으면 그 행이 확정 전 값이다
+    (미국은 장이 열리기 전에 받으면 전날 종가·거래량 0인 자리표시 행이 온다). 이 행까지 비교하면
+    수정주가 변경이 없는데도 종목 전체를 다시 받게 된다.
+    값은 float으로 비교한다(KIS 미국 응답은 '123.4500'처럼 자릿수가 바뀌어 올 수 있다).
+    겹치는 날짜가 없으면(오래 거래정지된 종목 등) 그사이 수정주가가 바뀌었는지 알 수 없어 다시 받는다.
+    """
+    if new.empty:
+        return old
+    new = new.drop_duplicates(date_col)
+    last = old[date_col].max()
+    body = old[old[date_col] < last]
+    o = body.set_index(date_col)[close_col].astype(float)
+    n = new.set_index(date_col)[close_col].astype(float)
+    common = o.index.intersection(n.index)
+    if common.empty or not np.allclose(o[common], n[common], rtol=0, atol=1e-6):
+        return None
+    add = new[new[date_col] >= last].sort_values(date_col).reindex(columns=old.columns)
+    if add.empty:
+        return old
+    merged = pd.concat([body, add], ignore_index=True)
+    return old if merged.equals(old) else merged
+
+
+def _update_one(path, recent, full, cols, stats: list[str]) -> pd.DataFrame:
+    """종목 하나를 갱신한 표를 돌려준다. stats에 결과 종류를 남긴다(append는 스레드 안전)."""
+    if not path.exists() or path.stat().st_size < 10:  # 새 상장·빈 파일은 처음부터
+        stats.append("new")
+        return full()
+    old = pd.read_csv(path, dtype=str, keep_default_na=False)
+    last = old[cols[0]].max()
+    if datetime.strptime(last, "%Y%m%d").date() < date.today() - timedelta(days=STALE_DAYS):
+        stats.append("refetched")
+        return full()
+    merged = merge_update(old, recent(last), *cols)
+    if merged is None:
+        stats.append("refetched")
+        return full()
+    stats.append("unchanged" if merged is old else "appended")
+    return merged
+
+
+def _kr_recent(code: str):
+    def fetch(last: str) -> pd.DataFrame:
+        start = datetime.strptime(last, "%Y%m%d").date() - timedelta(days=OVERLAP_DAYS)
+        return pd.DataFrame(kis.kr_daily(code, f"{start:%Y%m%d}", f"{date.today():%Y%m%d}"), dtype=str)
+    return fetch
+
+
+def _us_recent(symbol: str, excd: str):
+    # 최근 100거래일이 한 번에 와서 30일 겹침 구간을 덮는다
+    return lambda last: pd.DataFrame(kis.us_daily(symbol, excd, ""), dtype=str)
+
+
+def update(target: str) -> None:
+    market = "kr" if target.startswith("kr") else "us"
+    out = raw_dir(market, "kis_etf_daily" if target.endswith("_etf") else "kis_daily")
+    if target == "kr":
+        uni = kr_universe()
+        uni.to_csv(out / "_universe.csv", index=False)
+        items = [(c, c, None) for c in uni["stock_code"]]
+    elif target == "kr_etf":
+        items = [(c, c, None) for c in kr_etf_codes()]
+    elif target == "us":
+        uni = us_universe()
+        uni.to_csv(out / "_universe.csv", index=False)
+        items = [(s, _safe(s), e) for s, e in zip(uni["symbol"], uni["excd"])]
+    else:
+        items = [(s, s, e) for s, (e, _) in US_ETF.items()]
+    stats: list[str] = []
+    jobs = []
+    for name, stem, excd in items:  # 유니버스에서 빠진 종목의 파일은 건드리지 않는다
+        if market == "kr":
+            recent, full, cols = _kr_recent(name), (lambda c=name: kr_one(c)), KR_COLS
+        else:
+            kis_sym = name.replace(".", "/")  # KIS 미국 클래스주 표기는 BRK/B
+            recent, full, cols = _us_recent(kis_sym, excd), (lambda s=kis_sym, e=excd: us_one(s, e)), US_COLS
+        path = out / f"{stem}.csv"
+        jobs.append((name, path, lambda p=path, r=recent, f=full, c=cols: _update_one(p, r, f, c, stats)))
+    log(f"{target} 증분 갱신: {len(jobs)}종목")
+    fails = run_parallel(f"{target} 갱신", jobs, every=max(1, len(jobs) // 10), fail_file=out / FAILED)
+    counts = {k: stats.count(k) for k in ("appended", "unchanged", "refetched", "new")}
+    write_meta(market, out.name, {"updated_at": datetime.now().isoformat(timespec="seconds"),
+                                  "update": {**counts, "failed": len(fails), "failed_symbols": fails[:200]}})
+    log(f"{target} 갱신 끝: {counts}, 실패 {len(fails)}")
+
+
 def _meta(market: str, out, n: int, fails: list[str]) -> None:
     files = [p for p in out.glob("*.csv") if not p.name.startswith("_")]
     empty = [p.stem for p in files if p.stat().st_size < 10]
@@ -208,8 +331,17 @@ def _meta(market: str, out, n: int, fails: list[str]) -> None:
 
 if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else "all"
+    if what == "update":
+        targets = sys.argv[2:] or ["kr", "kr_etf", "us", "us_etf"]
+        bad = [t for t in targets if t not in ("kr", "kr_etf", "us", "us_etf")]
+        if bad:
+            sys.exit(f"update 대상은 kr, kr_etf, us, us_etf 중에서 고릅니다: {bad}")
+        for t in targets:
+            update(t)
     if what in ("kr", "all"):
         kr()
+    if what in ("kr_etf", "all"):
+        kr_etf()
     if what in ("us_etf", "all"):
         us_etf()
     if what in ("us", "all"):
