@@ -359,6 +359,13 @@ def test_sector_mapped_by_prefix(spark, tmp_path):
     write_ref(tmp_path, "2026-11-18", "sector_map.csv", "market,code_prefix,sector\nkr,26,반도체·전자\n")
     assert silver.instrument(spark, raw_root(tmp_path), "kr").collect()[0].sector == "반도체·전자"
 
+def test_sector_longest_prefix_wins(spark, tmp_path):
+    write_raw(tmp_path, "us", "kis_daily", "2026-11-18", "_universe.csv",
+              UNI + "US,USD,AAPL,Apple,NASDAQ,False,0000320193,Nasdaq,1,NAS\n")
+    write_raw(tmp_path, "us", "sec", "2026-11-18", "company_profile.csv", "cik,sic\n0000320193,3571\n")
+    write_ref(tmp_path, "2026-11-18", "sector_map.csv", "market,code_prefix,sector\nus,35,산업재\nus,357,반도체·전자\n")
+    assert silver.instrument(spark, raw_root(tmp_path), "us").collect()[0].sector == "반도체·전자"
+
 def test_macro_daily_series_from_filename(spark, tmp_path):
     write_raw(tmp_path, "kr", "ecos", "2026-11-18", "usdkrw.csv", "date,value\n2026-11-17,1380.5\n")
     r = silver.macro_daily(spark, raw_root(tmp_path), "kr").collect()[0]
@@ -370,12 +377,12 @@ def test_macro_daily_series_from_filename(spark, tmp_path):
 - [ ] **Step 3: 실패 확인**
 
 Run: `dc exec -w /opt/project/pipelines/spark airflow-scheduler pytest tests -q`
-Expected: 새 테스트 4개 FAIL, 기존 5개 PASS.
+Expected: 새 테스트 5개 FAIL, 기존 5개 PASS.
 
 - [ ] **Step 4: `silver.py` 확장**
 
 - `price_daily`의 `us`: `kis_daily`와 `kis_etf_daily`를 함께 읽는다. 보통주의 종목은 `_universe.csv`의 `symbol`에 `/`와 `.`을 `_`로 바꾼 값을 파일 이름과 맞춰 찾는다(파일 이름만으로는 `BRK_B`를 되돌릴 수 없다). ETF는 파일 이름이 곧 종목이다. CSV를 읽을 때 빈 문자열과 `NA`를 결측으로 바꾸지 않는다. 날짜는 `xymd`, 종가는 `clos`, 거래량 `tvol`, 거래대금 `tamt`.
-- `instrument`의 `us`: `_universe.csv`의 보통주(`issuer_id=cik`, `exchange`)에 `company_profile.csv`의 `sic` 앞 2자리로 업종을 붙이고, `etf_category.csv`의 미국 ETF 행을 더한다. `kr`: `induty_code` 앞 2자리로 업종을 붙이고 `etf_category.csv`의 국내 ETF 행을 더한다. 매핑표에 없는 코드는 `sector`를 null로 둔다. ETF는 `sector`가 null이다.
+- `instrument`의 `us`: `_universe.csv`의 보통주(`issuer_id=cik`, `exchange`)에 `company_profile.csv`의 `sic`로 업종을 붙이고, `etf_category.csv`의 미국 ETF 행을 더한다. `kr`: `induty_code`로 업종을 붙이고 `etf_category.csv`의 국내 ETF 행을 더한다. 업종은 `sector_map.csv`에서 코드가 `code_prefix`로 시작하는 행 중 **가장 긴 접두어**의 것이다(`code_prefix`는 2~4자리. 예: 미국 `3571`은 `35`(산업재)가 아니라 `357`(반도체·전자)). 매핑표에 없는 코드와 SIC가 비어 있거나 `0000`인 종목은 `sector`를 null로 둔다(미국 약 410종목, 대부분 BDC·폐쇄형 펀드). ETF는 `sector`가 null이다.
 - `macro_daily(spark, raw_root, market)`: `kr`은 `ecos`, `us`는 `fred` 폴더의 모든 계열을 읽는다. 같은 `(series, date)`는 최근 `dt`만.
 - `ref` 폴더나 그 안의 파일(`etf_category.csv`, `sector_map.csv`)이 없으면 실패하지 않고 ETF 행과 업종 없이 만든다(Task 2의 테스트가 이 경우다).
 - 세 함수를 `TABLES`에 등록한다.
@@ -383,7 +390,7 @@ Expected: 새 테스트 4개 FAIL, 기존 5개 PASS.
 - [ ] **Step 5: 통과 확인**
 
 Run: Step 3과 같은 명령
-Expected: `9 passed`.
+Expected: `10 passed`.
 
 - [ ] **Step 6: `load_service_db.py`에 `fx_daily` 추가, `raw_upload.py`에 `--ref` 추가**
 
@@ -404,7 +411,7 @@ select count(*) from batch_instrument where symbol in ('NA', 'BRK.B');  -- 2
 select count(*) from batch_instrument where is_etf and market = 'us';   -- 12
 select b.market, max(p.date) from batch_price_daily p join batch_instrument b on b.id = p.instrument_id group by b.market;  -- 두 시장의 최신 거래일
 select max(date) from batch_fx_daily;                                   -- 최근 영업일
-select count(*) from batch_instrument where not is_etf and sector is null;  -- 0에 가깝다. 0이 아니면 빠진 코드를 B3 담당에게 알린다
+select market, count(*) from batch_instrument where not is_etf and sector is null group by market;  -- 국내 0, 미국 약 410(SIC 없는 BDC·펀드). 더 많으면 빠진 코드를 B3 담당에게 알린다
 ```
 
 `batch_price_daily`의 시장별 행 수가 silver `price_daily`의 시장별 행 수와 같다.

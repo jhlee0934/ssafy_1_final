@@ -197,7 +197,7 @@ git commit -m "feat(backend): Django 뼈대와 배치 표 마이그레이션 추
 **Interfaces:**
 - Produces (A4, Task 3, Task 4, Task 5가 쓴다):
   - `etf_category.csv` 열 `market, symbol, name, asset_class, risk_bucket, leveraged`. `leveraged`는 `true`/`false`. 값은 명세서 3.7.
-  - `sector_map.csv` 열 `market, code_prefix, sector`. `code_prefix`는 2자리 문자열(`01`처럼 앞의 0 유지). 금융업은 `sector == '금융'`.
+  - `sector_map.csv` 열 `market, code_prefix, sector`. `code_prefix`는 2~4자리 문자열(`01`처럼 앞의 0 유지)이고 가장 긴 접두어가 이긴다. 기본은 2자리, 2자리 안에 업종이 섞인 곳만 더 긴 행을 둔다. 금융업은 `sector == '금융'`.
   - `calendar_{kr,us}.csv` 열 `market, date, open_utc, close_utc`. 거래일만 행이 있다(휴장일은 행이 없다). 시각은 ISO 8601 UTC(`2026-11-18T00:00:00Z`).
 - Consumes: `data/raw/kr/dart/company_info.csv`(`induty_code`), `data/raw/us/sec/company_profile.csv`(`sic`), `data/raw/kr/kis_daily/005930.csv`(`stck_bsop_date`), `data/raw/us/kis_etf_daily/SPY.csv`(`xymd`).
 
@@ -213,7 +213,7 @@ git commit -m "feat(backend): Django 뼈대와 배치 표 마이그레이션 추
 | kr | 069500 KODEX 200 | equity | risky | false |
 | kr | 114260 KODEX 국고채3년 | bond | safe | false |
 | kr | 153130 KODEX 단기채권 | bond | safe | false |
-| kr | 148070 KOSEF 국고채10년 | bond | risky(장기채) | false |
+| kr | 148070 KIWOOM 국고채10년(옛 KOSEF) | bond | risky(장기채) | false |
 | kr | 357870 TIGER CD금리투자KIS(합성) | cash | safe | false |
 
 국내 종목코드와 이름은 운용사·KRX 공시 화면에서 확인한다. 틀린 코드는 같은 성격의 다른 ETF로 바꾸고 이 표도 고친다.
@@ -502,7 +502,7 @@ git commit -m "feat(collect): 재무·이벤트·공시 silver와 공시·캘린
 **Interfaces:**
 - Consumes: A3의 `pipelines/dags/common.py`(`DEFAULT_ARGS`, `spark_submit(job, *args, local=False)`, `collect(script, *args)`), A2의 `raw_upload.py --market --dt --changed-since`, `silver.py --market`, `load_service_db.py --market`, Task 2의 `calendar_{kr,us}.csv`, Task 3의 `kis_prices.py update`.
 - Produces:
-  - `is_trading_day(market: str, when: pendulum.DateTime, calendar_dir: str = "/opt/project/pipelines/collect") -> bool`: `when`을 그 시장 시간대(`Asia/Seoul`, `America/New_York`)로 바꾼 날짜가 `calendar_{market}.csv`에 있으면 참.
+  - `is_trading_day(market: str, when: pendulum.DateTime, calendar_dir: str = "/opt/project/pipelines/collect") -> bool`: `when`을 그 시장 시간대(`Asia/Seoul`, `America/New_York`)로 바꾼 날짜가 `calendar_{market}.csv`에 있으면 참. 그 날짜가 캘린더의 마지막 날보다 뒤면 `ValueError`를 낸다(캘린더가 끝난 뒤 매일 휴장일로 판단해 오류 없이 모든 태스크를 건너뛰는 것을 막는다. 태스크가 실패해야 `make_calendar.py`를 다시 돌릴 때인 줄 안다).
   - `us_sec.py daily`: `submissions.zip`만 다시 받고 `filings()`를 돌린다. `companyfacts.zip`(재무)은 받지 않는다. 지금 `download()`는 zip 둘을 모두 받아서, SEC가 매일 새로 만드는 벌크를 매일 약 3GB씩 받게 되기 때문이다.
 - DAG:
 
@@ -520,6 +520,7 @@ git commit -m "feat(collect): 재무·이벤트·공시 silver와 공시·캘린
 
 ```python
 import pendulum
+import pytest
 
 from common import is_trading_day
 
@@ -531,7 +532,7 @@ def cal(tmp_path, market, dates):
 
 
 def test_kr_run_at_1830_checks_same_day(tmp_path):  # Review Focus 4
-    d = cal(tmp_path, "kr", ["2026-11-18"])
+    d = cal(tmp_path, "kr", ["2026-11-18", "2026-11-20"])
     assert is_trading_day("kr", pendulum.datetime(2026, 11, 18, 18, 30, tz="Asia/Seoul"), d)
     assert not is_trading_day("kr", pendulum.datetime(2026, 11, 19, 18, 30, tz="Asia/Seoul"), d)
 
@@ -540,6 +541,12 @@ def test_us_run_at_0800_kst_checks_previous_us_day(tmp_path):
     d = cal(tmp_path, "us", ["2026-11-25", "2026-11-27"])  # 11-26 추수감사절
     assert is_trading_day("us", pendulum.datetime(2026, 11, 26, 8, 0, tz="Asia/Seoul"), d)       # 뉴욕 11-25
     assert not is_trading_day("us", pendulum.datetime(2026, 11, 27, 8, 0, tz="Asia/Seoul"), d)   # 뉴욕 11-26
+
+
+def test_date_after_calendar_end_fails(tmp_path):
+    d = cal(tmp_path, "kr", ["2027-06-30"])
+    with pytest.raises(ValueError):
+        is_trading_day("kr", pendulum.datetime(2027, 7, 1, 18, 30, tz="Asia/Seoul"), d)
 ```
 
 - [ ] **Step 2: 실패 확인**
@@ -550,7 +557,7 @@ Expected: FAIL (`is_trading_day` 없음).
 - [ ] **Step 3: `is_trading_day` 구현, 통과 확인**
 
 Run: Step 2와 같은 명령
-Expected: `2 passed`.
+Expected: `3 passed`.
 
 - [ ] **Step 4: `us_sec.py daily` 모드**
 

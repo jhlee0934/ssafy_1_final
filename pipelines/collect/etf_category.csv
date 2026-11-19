@@ -1,0 +1,18 @@
+market,symbol,name,asset_class,risk_bucket,leveraged
+us,SPY,SPDR S&P 500 ETF Trust,equity,risky,false
+us,QQQ,Invesco QQQ Trust,equity,risky,false
+us,IWM,iShares Russell 2000 ETF,equity,risky,false
+us,SOXX,iShares Semiconductor ETF,equity,risky,false
+us,SMH,VanEck Semiconductor ETF,equity,risky,false
+us,XLK,Technology Select Sector SPDR Fund,equity,risky,false
+us,XLF,Financial Select Sector SPDR Fund,equity,risky,false
+us,XLE,Energy Select Sector SPDR Fund,equity,risky,false
+us,XLV,Health Care Select Sector SPDR Fund,equity,risky,false
+us,EWY,iShares MSCI South Korea ETF,equity,risky,false
+us,TLT,iShares 20+ Year Treasury Bond ETF,bond,risky,false
+us,GLD,SPDR Gold Shares,commodity,risky,false
+kr,069500,KODEX 200,equity,risky,false
+kr,114260,KODEX 국고채3년,bond,safe,false
+kr,153130,KODEX 단기채권,bond,safe,false
+kr,148070,KIWOOM 국고채10년,bond,risky,false
+kr,357870,TIGER CD금리투자KIS(합성),cash,safe,false
