@@ -1,0 +1,138 @@
+"""silver → PostgreSQL batch_* (명세서 2.5, 4.2). 표마다 함수 하나를 LOADERS에 등록한다.
+
+    spark-submit --master $SPARK_MASTER_URL --jars $JDBC_JAR \
+        /opt/project/pipelines/spark/load_service_db.py [--table 이름] [--market kr] [--full]
+
+Spark는 임시 표 stg_*에만 overwrite로 쓰고, batch_* 표에는 드라이버에서 SQL로 병합한다.
+batch_*를 overwrite하면 표가 다시 만들어져 batch_instrument의 id와 Django가 건 제약이 사라진다.
+"""
+import argparse
+from datetime import timedelta
+from typing import Callable
+
+from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql import functions as F
+
+from common import SILVER, get_spark, jdbc_props, jdbc_url, pg_connect
+from silver import MARKETS
+
+# 증분 적재가 다시 들여다보는 기간. 이 안에서 종가가 달라진 종목을 수정주가 변경으로 본다.
+LOOKBACK_DAYS = 45
+
+
+def _stage(df: DataFrame, stg: str, mode: str = "overwrite") -> None:
+    # reWriteBatchedInserts: 드라이버가 행마다 INSERT를 보내지 않고 여러 행을 한 문장으로 묶는다
+    df.write.option("batchsize", 10000).jdbc(
+        jdbc_url() + "?reWriteBatchedInserts=true", stg, mode=mode, properties=jdbc_props()
+    )
+
+
+def instrument(spark: SparkSession, market: str, full: bool) -> None:
+    # 시장마다 임시 표를 따로 둔다: 두 시장의 적재가 동시에 돌아도 서로 덮어쓰지 않는다
+    stg = f"stg_instrument_{market}"
+    df = spark.read.parquet(f"{SILVER}/instrument/market={market}")
+    n = df.count()
+    if n == 0:
+        # 빈 목록으로 병합하면 그 시장의 종목이 모두 active=false가 된다
+        raise RuntimeError(f"silver instrument market={market} 이 비어 있다")
+    _stage(df, stg)
+    cols = ["currency", "name", "exchange", "sector", "is_etf", "asset_class", "risk_bucket", "leveraged", "listed_at"]
+    with pg_connect() as conn, conn.cursor() as cur:
+        # 있는 행은 갱신만 해서 id를 그대로 둔다(다른 batch_* 표가 이 id를 가리킨다)
+        cur.execute(
+            f"""
+            INSERT INTO batch_instrument (market, symbol, {", ".join(cols)}, active)
+            SELECT market, symbol, {", ".join(cols)}, true FROM {stg}
+            ON CONFLICT (market, symbol) DO UPDATE
+            SET {", ".join(f"{c} = EXCLUDED.{c}" for c in cols)}, active = true
+            """
+        )
+        # 유니버스에서 빠진 종목은 지우지 않는다(과거 시세·점수가 이 행을 가리킨다)
+        cur.execute(
+            f"""
+            UPDATE batch_instrument b SET active = false
+            WHERE b.market = %s AND b.active
+              AND NOT EXISTS (SELECT 1 FROM {stg} s WHERE s.market = b.market AND s.symbol = b.symbol)
+            """,
+            [market],
+        )
+        deactivated = cur.rowcount
+        cur.execute(f"DROP TABLE {stg}")
+    print(f"instrument market={market} staged={n} deactivated={deactivated}")
+
+
+def price_daily(spark: SparkSession, market: str, full: bool) -> None:
+    stg = f"stg_price_daily_{market}"
+    silver = spark.read.parquet(f"{SILVER}/price_daily/market={market}")
+
+    with pg_connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT max(p.date) FROM batch_price_daily p JOIN batch_instrument i ON i.id = p.instrument_id "
+            "WHERE i.market = %s",
+            [market],
+        )
+        last = cur.fetchone()[0]
+    # 표가 비어 있으면 증분의 기준이 없으므로 전체를 넣는다
+    cutoff = None if full or last is None else last - timedelta(days=LOOKBACK_DAYS)
+    _stage(silver if cutoff is None else silver.where(F.col("date") >= F.lit(cutoff)), stg)
+
+    # 명세서 2.5: 수정주가가 바뀐 종목은 그 종목 행을 지우고 다시 넣는다.
+    # 겹치는 날짜의 종가가 달라졌으면 과거 전체가 다시 계산된 것이므로 종목 단위로 바꾼다.
+    with pg_connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT DISTINCT i.id, i.symbol
+            FROM {stg} s
+            JOIN batch_instrument i ON i.market = s.market AND i.symbol = s.symbol
+            JOIN batch_price_daily p ON p.instrument_id = i.id AND p.date = s.date
+            WHERE p.close IS DISTINCT FROM s.close
+            """
+        )
+        changed = cur.fetchall()
+    if changed and cutoff is not None:
+        # 증분이면 stg에 최근 행만 있다. 지워질 종목의 그 앞 이력을 silver에서 더한다.
+        symbols = [symbol for _, symbol in changed]
+        _stage(silver.where(F.col("symbol").isin(symbols) & (F.col("date") < F.lit(cutoff))), stg, mode="append")
+
+    # 지우기와 넣기를 한 트랜잭션에 둔다: 중간에 실패해도 종목의 이력이 빈 채로 남지 않는다
+    with pg_connect() as conn, conn.cursor() as cur:
+        if changed:
+            cur.execute("DELETE FROM batch_price_daily WHERE instrument_id = ANY(%s)", [[i for i, _ in changed]])
+        cur.execute(
+            f"""
+            INSERT INTO batch_price_daily (instrument_id, date, open, high, low, close, volume, value)
+            SELECT i.id, s.date, s.open, s.high, s.low, s.close, s.volume, s.value
+            FROM {stg} s
+            JOIN batch_instrument i ON i.market = s.market AND i.symbol = s.symbol
+            ON CONFLICT (instrument_id, date) DO NOTHING
+            """
+        )
+        inserted = cur.rowcount
+        cur.execute(f"DROP TABLE {stg}")
+    print(f"price_daily market={market} inserted={inserted} reloaded_symbols={len(changed)}")
+
+
+LOADERS: dict[str, Callable[[SparkSession, str, bool], None]] = {
+    "instrument": instrument,
+    "price_daily": price_daily,
+}
+# 다른 표가 batch_instrument의 id를 외래키로 가지므로 instrument를 먼저 넣는다(설계 5.3)
+LOAD_ORDER = ["instrument", "price_daily"]
+
+
+def main() -> None:
+    p = argparse.ArgumentParser()
+    p.add_argument("--table", choices=LOAD_ORDER)
+    p.add_argument("--market", choices=MARKETS)
+    p.add_argument("--full", action="store_true", help="price_daily를 증분이 아니라 silver 전체로 넣는다")
+    args = p.parse_args()
+
+    spark = get_spark("load_service_db")
+    for market in [args.market] if args.market else MARKETS:
+        for table in [args.table] if args.table else LOAD_ORDER:
+            LOADERS[table](spark, market, args.full)
+    spark.stop()
+
+
+if __name__ == "__main__":
+    main()
