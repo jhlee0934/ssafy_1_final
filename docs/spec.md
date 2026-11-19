@@ -128,7 +128,7 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 
 | 잡 | 입력 → 출력 | 구현 |
 | --- | --- | --- |
-| `silver.py` | raw → silver | 열 이름 통일, 형 변환, `(market, symbol, date)` 중복 제거. 티커 CSV는 빈 문자열을 결측으로 바꾸지 않게 읽는다(`NA` 티커) |
+| `silver.py` | raw → silver | 열 이름 통일, 형 변환, 중복 제거(일봉 `(market, symbol, date)`, 이벤트 `(symbol, source_id, event_type)`, 공시 `(symbol, source_id)`. 같은 키는 가장 최근 `dt`). 티커 CSV는 빈 문자열을 결측으로 바꾸지 않게 읽는다(`NA` 티커) |
 | `features.py` | silver → `gold/features` | 종목별 윈도 함수로 3.1의 피처를 만든다. 전 기간을 다시 계산한다(일 1회, 약 2천만 행) |
 | `train.py` | `gold/features` → 모델 파일(`/lake/model/{market}/{method}/`)과 검증표 | 드라이버에서 LightGBM 네이티브로 시장별 학습. HAR은 같은 피처로 OLS. 3.1의 워크포워드 지표를 `gold/model_eval`에 쓴다 |
 | `predict.py` | `as_of` 날짜의 피처 → `gold/vol_forecast` | `current` 모델로 전 종목 예측. 모델이 없으면 HAR, 그것도 없으면 직전 20일 실현 변동성 |
@@ -136,7 +136,7 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 | `fundamentals.py` | 재무·시세 → `gold/fundamentals` | PER, PBR, 업종 내·5년 내 백분위, 영업이익 전년 동기 대비 증가율, 200일선 이격과 지속 기간 |
 | `cluster.py` | 252거래일 수익률 → `gold/cluster` | 3.5. 종목 수 × 종목 수 잔차 상관은 Spark로 잔차를 만든 뒤 드라이버에서 numpy·scipy로 군집한다 |
 | `cluster_candidates.py` | 군집·점수 → `gold/cluster_candidate` | 3.5의 후보 조건 |
-| `load_service_db.py` | gold·silver → PostgreSQL `batch_*` | 4.2의 표. `price_daily`는 새 날짜만 추가(수정주가가 바뀐 종목은 그 종목 행을 지우고 다시 넣는다), 나머지는 `as_of` 단위로 추가하고 30일보다 오래된 `as_of`는 지운다(예측값은 차트에 쓰므로 남긴다) |
+| `load_service_db.py` | gold·silver → PostgreSQL `batch_*` | 4.2의 표. `price_daily`는 새 날짜만 추가(수정주가가 바뀐 종목은 그 종목 행을 지우고 다시 넣는다), `disclosure`는 `(instrument, source_id)`로 병합(증분은 최근 45일과 아직 공시가 없는 종목, 한 공시에 이벤트 유형이 여럿이면 `dilution`), `calendar`는 가장 최근 `ref` 기준표로 병합, 나머지는 `as_of` 단위로 추가하고 30일보다 오래된 `as_of`는 지운다(예측값은 차트에 쓰므로 남긴다) |
 | `publish_ref.py` | `vol_forecast` → Kafka `ref.instrument` | 종목별 `sigma_ann`을 실시간 경로에 넘긴다 |
 | `index_es.py` | silver → Elasticsearch | 2.7 |
 

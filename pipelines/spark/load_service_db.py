@@ -14,7 +14,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from common import RAW, SILVER, get_spark, jdbc_props, jdbc_url, pg_connect
-from silver import MARKETS
+from silver import MARKETS, _latest_csv
 
 # 증분 적재가 다시 들여다보는 기간. 이 안에서 종가가 달라진 종목을 수정주가 변경으로 본다.
 LOOKBACK_DAYS = 45
@@ -146,19 +146,26 @@ MARKET_TZ = {"kr": "Asia/Seoul", "us": "America/New_York"}
 def disclosure(spark: SparkSession, market: str, full: bool) -> None:
     stg = f"stg_disclosure_{market}"
     silver = spark.read.parquet(f"{SILVER}/disclosure/market={market}")
-    events = spark.read.parquet(f"{SILVER}/event/market={market}").select("symbol", "source_id", "event_type")
+    # batch_disclosure의 event_type은 한 칸이다. 한 공시에 유형이 여럿이면 위험 점수가 세는 dilution을 남긴다(명세서 2.3)
+    events = (
+        spark.read.parquet(f"{SILVER}/event/market={market}")
+        .groupBy("symbol", "source_id")
+        .agg(F.when(F.max(F.col("event_type") == "dilution"), "dilution").otherwise(F.min("event_type")).alias("event_type"))
+    )
     rows = silver.join(events, ["symbol", "source_id"], "left")
 
     with pg_connect() as conn, conn.cursor() as cur:
         cur.execute(
-            "SELECT max(d.filed_at) FROM batch_disclosure d JOIN batch_instrument i ON i.id = d.instrument_id "
-            "WHERE i.market = %s",
+            "SELECT i.symbol, max(d.filed_at) FROM batch_disclosure d JOIN batch_instrument i ON i.id = d.instrument_id "
+            "WHERE i.market = %s GROUP BY i.symbol",
             [market],
         )
-        last = cur.fetchone()[0]
+        loaded = dict(cur.fetchall())
     # 공시는 정정도 새 접수번호로 오므로 지난 행이 바뀌지 않는다. 증분이면 최근 구간만 다시 넣는다.
-    if not full and last is not None:
-        rows = rows.where(F.col("filed_at") >= F.lit((last - timedelta(days=LOOKBACK_DAYS)).date()))
+    # 다만 아직 공시가 하나도 없는 종목(새로 편입된 종목)은 과거 전체를 넣는다.
+    if not full and loaded:
+        cutoff = (max(loaded.values()) - timedelta(days=LOOKBACK_DAYS)).date()
+        rows = rows.where((F.col("filed_at") >= F.lit(cutoff)) | ~F.col("symbol").isin(list(loaded)))
     _stage(rows, stg)
 
     with pg_connect() as conn, conn.cursor() as cur:
@@ -182,11 +189,9 @@ def disclosure(spark: SparkSession, market: str, full: bool) -> None:
 
 def calendar(spark: SparkSession, market: str, full: bool) -> None:
     # 캘린더는 silver를 거치지 않는다. raw_upload --ref가 올린 기준표 중 가장 최근 dt의 것을 그대로 넣는다.
+    # cols를 주지 않는다: 기준표가 HDFS에 없으면 0행으로 지나가지 않고 실패해야 한다
     stg = f"stg_calendar_{market}"
-    base = f"{RAW}/ref"
-    ref = spark.read.option("header", True).option("basePath", base).csv(f"{base}/dt=*/calendar_{market}.csv")
-    latest = ref.agg(F.max("dt")).first()[0]
-    _stage(ref.where(F.col("dt") == latest).select("market", "date", "open_utc", "close_utc"), stg)
+    _stage(_latest_csv(spark, f"{RAW}/ref/dt=*/calendar_{market}.csv").select("market", "date", "open_utc", "close_utc"), stg)
 
     with pg_connect() as conn, conn.cursor() as cur:
         cur.execute(
@@ -199,7 +204,7 @@ def calendar(spark: SparkSession, market: str, full: bool) -> None:
         )
         upserted = cur.rowcount
         cur.execute(f"DROP TABLE {stg}")
-    print(f"calendar market={market} dt={latest} upserted={upserted}")
+    print(f"calendar market={market} upserted={upserted}")
 
 
 LOADERS: dict[str, Callable[[SparkSession, str, bool], None]] = {
@@ -217,7 +222,7 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--table", choices=LOAD_ORDER)
     p.add_argument("--market", choices=MARKETS)
-    p.add_argument("--full", action="store_true", help="price_daily를 증분이 아니라 silver 전체로 넣는다")
+    p.add_argument("--full", action="store_true", help="price_daily·disclosure를 증분이 아니라 silver 전체로 넣는다")
     args = p.parse_args()
 
     spark = get_spark("load_service_db")

@@ -28,12 +28,17 @@ def test_event_us_type_mapping(spark, tmp_path):
               "cik,form,filing_date,report_date,accession,items,primary_doc,etype\n"
               "0000320193,8-K,2026-11-10,,0000320193-26-000001,4.02,a.htm,non_reliance_restatement\n"
               "0000320193,424B5,2026-11-11,,0000320193-26-000002,,b.htm,offering\n"
-              "0000320193,8-K,2026-11-12,,0000320193-26-000003,3.01,c.htm,delisting_notice\n")
-    got = {r.source_id: (r.event_type, r.title) for r in silver.event(spark, raw_root(tmp_path), "us").collect()}
+              "0000320193,8-K,2026-11-12,,0000320193-26-000003,3.01,c.htm,delisting_notice\n"
+              # 한 공시가 유형을 여럿 가지면 us_sec.py가 유형마다 한 줄씩 쓴다. 어느 것도 버리지 않는다.
+              "0000320193,8-K,2026-11-13,,0000320193-26-000004,\"3.02,4.01\",d.htm,unregistered_equity\n"
+              "0000320193,8-K,2026-11-13,,0000320193-26-000004,\"3.02,4.01\",d.htm,auditor_change\n")
+    got = {(r.source_id, r.event_type, r.title) for r in silver.event(spark, raw_root(tmp_path), "us").collect()}
     assert got == {
-        "0000320193-26-000001": ("restatement", "8-K 4.02"),
-        "0000320193-26-000002": ("dilution", "424B5"),
-        "0000320193-26-000003": ("delisting_notice", "8-K 3.01"),
+        ("0000320193-26-000001", "restatement", "8-K 4.02"),
+        ("0000320193-26-000002", "dilution", "424B5"),
+        ("0000320193-26-000003", "delisting_notice", "8-K 3.01"),
+        ("0000320193-26-000004", "dilution", "8-K 3.02,4.01"),
+        ("0000320193-26-000004", "auditor_change", "8-K 3.02,4.01"),
     }
 
 

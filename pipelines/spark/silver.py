@@ -256,7 +256,8 @@ def event(spark: SparkSession, raw_root: str, market: str) -> DataFrame:
             F.concat_ws(" ", "form", "items").alias("title"),
             "dt",
         )
-    return _latest_dt(rows, ["symbol", "source_id"]).select(F.lit(market).alias("market"), "*")
+    # 미국은 한 공시가 유형을 여럿 가질 수 있어(8-K 3.02와 4.01 등) 유형까지 키에 넣는다. 빼면 dilution이 무작위로 사라진다.
+    return _latest_dt(rows, ["symbol", "source_id", "event_type"]).select(F.lit(market).alias("market"), "*")
 
 
 def disclosure(spark: SparkSession, raw_root: str, market: str) -> DataFrame:
