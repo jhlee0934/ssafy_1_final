@@ -37,4 +37,18 @@ data/               수집 데이터와 산출물 (git 제외)
    .venv/Scripts/pip install -r requirements.txt
    ```
 
+4. 배치 컨테이너(postgres, HDFS, Spark, Airflow)를 띄운다. Docker Desktop에 메모리 8GB 이상을 주고, `.env`에 `.env.example`의 PostgreSQL·Airflow 항목을 채운 뒤 저장소 루트에서 실행한다.
+
+   ```bash
+   docker compose -f infra/docker-compose.yml --env-file .env --profile batch up -d --build
+   ```
+
+   | 화면 | 주소 |
+   | --- | --- |
+   | Airflow (계정 `admin`, 비밀번호 `AIRFLOW_ADMIN_PASSWORD`) | http://localhost:8080 |
+   | Spark master | http://localhost:8081 |
+   | HDFS NameNode | http://localhost:9870 |
+
+   내릴 때는 같은 명령에서 `up -d --build`를 `down`으로 바꾼다. `down -v`는 DB와 HDFS 볼륨까지 지운다.
+
 수집 스크립트 실행법과 출력 표는 [pipelines/collect/README.md](pipelines/collect/README.md)에 있다.

@@ -49,17 +49,19 @@
 
 ### 2.1 인프라 (`infra/`)
 
-`infra/docker-compose.yml` 하나에 프로필 셋을 둔다. 버전은 infra 작업을 시작할 때 서로 호환되는지 확인하고 고정한다.
+`infra/docker-compose.yml` 하나에 프로필 셋을 둔다. 고정한 버전: Airflow 2.10.5(Python 3.11), PySpark 3.5.4, OpenJDK 17, Hadoop 3.3.6, PostgreSQL 16, PostgreSQL JDBC 42.7.4. 지금은 `batch` 프로필과 postgres만 정의돼 있고 나머지는 6장의 단계에 맞춰 더한다.
 
 | 프로필 | 서비스 | 비고 |
 | --- | --- | --- |
 | `service` | postgres, redis, backend(Django ASGI), frontend(Vite 개발 서버 또는 nginx 정적 파일), elasticsearch, kibana | redis는 Channels 레이어와 Django 캐시 |
-| `batch` | airflow(webserver, scheduler), namenode, datanode, spark(master, worker 1) | 결과 적재 때문에 `service`의 postgres·elasticsearch가 떠 있어야 한다 |
+| `batch` | airflow(webserver, scheduler), namenode, datanode, spark(master, worker 1) | postgres는 `batch`에도 속해 함께 뜬다. 색인 적재에는 `service`의 elasticsearch가 떠 있어야 한다 |
 | `realtime` | kafka(KRaft, 브로커 1), flink(jobmanager, taskmanager), stream 프로듀서들 | |
 
 - Elasticsearch 이미지는 nori 플러그인을 설치한 것을 `infra/elasticsearch/Dockerfile`로 만든다. Kibana는 같은 버전.
 - Kafka 토픽은 `infra/kafka/create-topics.sh`로 만든다(2.6의 표).
-- 호스트의 `data/`를 airflow·spark 컨테이너에 읽기 전용으로 붙인다. 이미 받은 원천(약 4.7GB)을 HDFS로 올리는 초기 적재에 쓴다.
+- Airflow와 Spark master·worker는 같은 이미지(`infra/airflow/Dockerfile`)를 쓴다. 드라이버와 워커의 PySpark·Python 버전을 맞추기 위해서다.
+- 저장소는 컨테이너의 `/opt/project`에 붙인다. airflow에는 `pipelines/`, `data/`(수집 스크립트가 쓰므로 읽기·쓰기), `.env`(읽기 전용)를, spark에는 `pipelines/`만 읽기 전용으로 붙인다. 이미 받은 원천(약 4.7GB)은 airflow 컨테이너에서 HDFS로 올린다.
+- Airflow는 LocalExecutor이고 메타데이터는 같은 postgres 인스턴스의 `airflow` 데이터베이스에 둔다. HDFS 데이터는 Docker 볼륨에 둔다.
 - 완료 기준: `docker compose --profile <이름> up`으로 프로필별로 뜨고, 각 서비스의 헬스체크가 통과한다.
 
 ### 2.2 수집 (`pipelines/collect/`)
@@ -580,11 +582,11 @@ $$
 
 | 단계 | 내용 | 완료 기준 |
 | --- | --- | --- |
-| 1 | `infra/` Compose, Django 뼈대와 `batch_*` 마이그레이션, Vue 뼈대 | 세 프로필이 뜨고 가입·로그인이 된다 |
+| 1 | `infra/` Compose(`batch` 프로필과 postgres), Django 뼈대와 `batch_*` 마이그레이션 | `batch` 프로필이 뜬다 |
 | 2 | 수집 보강(증분, 국내 ETF, 분류표·매핑표·캘린더), HDFS 적재, `silver`, `features`, `rv20`·`har` 예측, 위험 점수, 서비스 DB 적재 | 서비스 DB에 두 시장의 예측과 점수가 있다 |
-| 3 | `risk/calc.py`와 `evaluate`, 주 화면(편집·재계산·트리맵), 종목 목록·대시보드, 검색 | 종목을 넣고 빼면 위험도가 바로 바뀐다 |
+| 3 | `risk/calc.py`와 `evaluate`, 주 화면(편집·재계산·트리맵), 종목 목록·대시보드, 검색. Vue 뼈대, 가입·로그인, `service` 프로필의 나머지 서비스(redis, backend, frontend, elasticsearch) | 가입·로그인이 되고, 종목을 넣고 빼면 위험도가 바로 바뀐다 |
 | 4 | 군집, 집중 진단, 조정안, 큐레이션 | 한도를 넘는 포트폴리오에서 조정안과 큐레이션이 나온다 |
-| 5 | Kafka, 프로듀서, 리플레이, Flink 잡, Channels 알림 | 리플레이로 급변·손절선·공시 알림이 브라우저에 뜬다 |
+| 5 | `realtime` 프로필(Kafka, Flink), 프로듀서, 리플레이, Flink 잡, Channels 알림 | 리플레이로 급변·손절선·공시 알림이 브라우저에 뜬다 |
 | 6 | Airflow DAG 전체, 스냅숏·성과 차트·벤치마크, 뉴스·피드·랭킹, Kibana | DAG가 일정대로 돌고 대시보드가 채워진다 |
 | 병행 | `model/` 실험: LightGBM과 기준선 비교, 위험 점수 백테스트, 군집과 업종 비교 | 채택 여부를 표로 정리하고 통과한 것만 서비스로 옮긴다 |
 
