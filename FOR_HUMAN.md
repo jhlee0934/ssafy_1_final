@@ -107,7 +107,7 @@
 
 | 상황 | 스킬 |
 |---|---|
-| 문서·설정만 바꾼다(`chore`·`docs`) | 카드 없이 브랜치만 딴다. MR 전에 `/ponytail-review` |
+| 문서·설정만 바꾼다(`chore`·`docs`) | 카드 없이 브랜치만 딴다. MR 전에 `self-review`(3줄 요약 포함) |
 | 질문·조사만 한다 | 없음. 카드도 만들지 않는다 |
 | 저장소 전체를 가끔 점검한다 | `/ponytail-audit` |
 
@@ -152,7 +152,7 @@ GitLab 댓글은 `.claude/scripts/gitlab_mr.py`가 읽고 쓴다. 스킬이 알�
 |---|---|
 | `/ponytail lite` | 기본 강도. 세션마다 자동 적용 |
 | `/ponytail full`, `/ponytail off` | 강도 올리기 / 끄기 |
-| `/ponytail-review` | **MR 올리기 전**에 현재 diff에서 과한 코드를 찾는다(`self-review`가 부른다. `chore`·`docs`는 직접) |
+| `/ponytail-review` | **MR 올리기 전**에 현재 diff에서 과한 코드를 찾는다(`self-review`가 부른다) |
 | `/ponytail-audit` | 저장소 전체 점검 (가끔) |
 | `/ponytail-debt` | `shortcut:` 주석을 모아 기술 부채 목록을 만든다 |
 

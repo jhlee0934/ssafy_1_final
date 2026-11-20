@@ -69,6 +69,7 @@ Claude가 먼저 제안하는 때(같은 제안은 세션당 한 번):
 - 할 작업이 정해져 파일을 처음 고치기 직전인데 연결된 카드가 없으면 → `notion-task-new` (`chore`·`docs` 작업, 질문·조사만 하는 세션은 제외)
 - 컨텍스트가 거의 찼거나 사용자가 세션을 넘기겠다고 하면 → `notion-task-finish`(인계)
 - 구현이 끝나 MR을 올리려 하면 → `self-review`(점검), MR을 만든 직후 → `notion-task-finish`(리뷰)
+  - `chore`·`docs`도 카드만 없을 뿐 `self-review`(3줄 요약 포함)를 거친다.
 - 상대방이 리뷰를 요청했다고 하면 → `peer-review`
 
 ## 코드 주석
