@@ -349,31 +349,38 @@ def _financial_us(spark: SparkSession, raw_root: str) -> DataFrame:
     key = F.concat_ws("|", "taxonomy", "concept")
     metric_of = F.create_map(*[F.lit(x) for (t, c), (m, _) in rank.items() for x in (f"{t}|{c}", m)])
     prio_of = F.create_map(*[F.lit(x) for (t, c), (_, i) in rank.items() for x in (f"{t}|{c}", i)])
+    days = F.datediff(F.to_date("end"), F.to_date("start"))
+    # 손익은 기간 80~100일을 분기, 350~380일을 연간으로 본다. 그 밖의 기간(반기·9개월 누적)은 버린다.
+    kind = (
+        F.when(F.col("start").isNull(), "stock").when(days.between(80, 100), "q").when(days.between(350, 380), "fy")
+    )
     facts = raw.where((F.col("unit") == "USD") & metric_of[key].isNotNull()).select(
-        "cik", metric_of[key].alias("metric"), prio_of[key].alias("prio"),
+        "cik", metric_of[key].alias("metric"), prio_of[key].alias("prio"), kind.alias("kind"),
         F.to_date("start").alias("start"), F.to_date("end").alias("end"),
         F.col("val").cast("double").alias("value"), "filed", "dt",
-    )
-    period = Window.partitionBy("cik", "metric", "prio", "start", "end")
+    ).where(F.col("kind").isNotNull())
+    # 기간을 start가 아니라 종류와 끝 날짜로 묶는다. 같은 분기를 시작일만 하루 다르게 낸 회사가 있다
+    # (AIG 2012 1분기 2011-12-31·2012-01-01 시작, 2,265건). start로 묶으면 한 분기가 둘이 되어 값이 무작위로 골리고 4분기가 빠진다.
+    period = Window.partitionBy("cik", "metric", "prio", "kind", "end")
 
     def version(order: F.Column) -> DataFrame:
-        w = period.orderBy(order, F.col("dt").desc())
+        w = period.orderBy(order, F.col("start").desc(), F.col("dt").desc())
         return facts.withColumn("_rn", F.row_number().over(w)).where("_rn = 1").drop("_rn", "filed", "dt")
 
-    days = F.datediff("end", "start")
     # 같은 기간이 여러 번 공시되면(다음 해 보고서의 비교 수치, 정정) 가장 늦게 낸 값을 쓴다
     latest = version(F.col("filed").desc())
-    stock = latest.where(F.col("start").isNull()).select("cik", "metric", "prio", F.col("end").alias("period_end"), "value")
-    quarter = latest.where(F.col("start").isNotNull() & days.between(80, 100))
+    stock = latest.where(F.col("kind") == "stock").select("cik", "metric", "prio", F.col("end").alias("period_end"), "value")
+    quarter = latest.where(F.col("kind") == "q")
 
     # 4분기 손익 = 연간 − 같은 회계연도 안에 끝나는 1~3분기. 10-K는 4분기 값을 따로 내지 않는 경우가 많다.
     # 연간만 나중에 고쳐 내는 회사가 있어(분사 반영 등) 최초 공시 값끼리 뺀다. 늦은 값끼리 빼면 HPQ 2014가 −264억 달러가 된다.
-    first = version(F.col("filed").asc()).where(F.col("start").isNotNull())
-    q, a = first.where(days.between(80, 100)).alias("q"), first.where(days.between(350, 380)).alias("a")
+    first = version(F.col("filed").asc())
+    q, a = first.where(F.col("kind") == "q").alias("q"), first.where(F.col("kind") == "fy").alias("a")
     q4 = a.join(
         q,
         (F.col("q.cik") == F.col("a.cik")) & (F.col("q.metric") == F.col("a.metric")) & (F.col("q.prio") == F.col("a.prio"))
-        & (F.col("q.start") >= F.col("a.start")) & (F.col("q.end") < F.col("a.end")),
+        # 분기의 시작일은 회사마다 하루씩 어긋나므로 끝 날짜가 회계연도 안에 있는지로 고른다
+        & (F.col("q.end") > F.col("a.start")) & (F.col("q.end") < F.col("a.end")),
     ).groupBy("a.cik", "a.metric", "a.prio", "a.end", "a.value").agg(
         F.count("q.value").alias("q_n"), F.sum("q.value").alias("q_sum")
     ).where(F.col("q_n") == 3).select(

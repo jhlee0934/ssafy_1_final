@@ -98,6 +98,8 @@ def test_financial_q_us_q4_priority_and_latest_filed(spark, tmp_path):  # Review
         # 같은 기간이 두 번 공시되면 나중에 낸 값(정정)을 쓴다
         f"{c},us-gaap,Revenues,USD,2023-10-01,2023-12-30,9,2024,Q1,10-Q,2024-02-01",
         f"{c},us-gaap,Revenues,USD,2023-10-01,2023-12-30,10,2025,Q1,10-Q,2025-02-01",
+        # 같은 분기를 시작일만 하루 다르게 먼저 낸 값(AIG 2012 같은 경우). 한 분기로 묶여야 한다
+        f"{c},us-gaap,Revenues,USD,2023-09-30,2023-12-30,8,2024,Q1,10-Q,2024-01-15",
         f"{c},us-gaap,Revenues,USD,2023-12-31,2024-03-30,20,2024,Q2,10-Q,2024-05-01",
         f"{c},us-gaap,Revenues,USD,2024-03-31,2024-06-29,30,2024,Q3,10-Q,2024-08-01",
         # 반기 누적(6개월)은 분기도 연간도 아니라 쓰지 않는다
@@ -117,8 +119,9 @@ def test_financial_q_us_q4_priority_and_latest_filed(spark, tmp_path):  # Review
     assert got["2023-12-30"].revenue == 10.0
     assert got["2024-06-29"].revenue == 30.0
     assert got["2024-06-29"].assets is None
-    # 최초 공시 값: 100 − (9 + 20 + 30). 1분기 자체는 정정된 10을 보여 준다.
-    assert (got["2024-09-28"].revenue, got["2024-09-28"].assets) == (41.0, 500.0)
+    # 최초 공시 값: 100 − (8 + 20 + 30). 1분기 자체는 가장 늦게 낸 10을 보여 준다.
+    # 시작일이 다른 1분기를 따로 세면 분기가 4개가 되어 4분기가 아예 빠진다.
+    assert (got["2024-09-28"].revenue, got["2024-09-28"].assets) == (42.0, 500.0)
     assert {r.symbol for r in got.values()} == {"AAPL"}
 
 
