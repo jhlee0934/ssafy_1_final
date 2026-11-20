@@ -97,7 +97,7 @@ silver 표:
 | `instrument` | market, symbol, currency, name, exchange, sector, is_etf, asset_class, risk_bucket, leveraged, issuer_id(국내 corp_code, 미국 cik), listed_at | KIS 일봉의 `_universe.csv`(국내 `induty_code`, 미국 `cik`), SEC `company_profile.csv`(SIC), `etf_category.csv`(ETF 행), `sector_map.csv`, `sector_override.csv` |
 | `price_daily` | market, symbol, date, open, high, low, close, volume, value | KIS 일봉(`kis_daily`, `kis_etf_daily`). 국내 `stck_*` 열과 미국 `xymd` 등 열을 같은 이름으로 바꾼다. `value`(거래대금)가 없으면 `close × volume`. 미국 종목은 파일 이름(`BRK_B`)을 `_universe.csv`의 티커(`BRK.B`)와 맞춰 되돌리고, 유니버스에 없는 주식 파일은 뺀다(ETF는 파일 이름이 티커) |
 | `macro_daily` | series, date, value | `market=kr`은 ECOS(`usdkrw`, `kospi`, `kosdaq`, 금리), `market=us`는 FRED. `series`는 원천 파일 이름 그대로 |
-| `financial_q` | market, symbol, period_end, revenue, op_income, net_income, assets, liabilities, equity | DART `financials_major`, SEC `facts_major`. 계정 이름을 이 여섯 개에 매핑한다 |
+| `financial_q` | market, symbol, period_end, revenue, op_income, net_income, assets, liabilities, equity | DART `financials_major`, SEC `facts_major`. 계정 이름을 이 여섯 개에 매핑한다. 손익은 분기(3개월) 값이고 4분기는 연간 − 1~3분기. 통화는 국내 KRW, 미국 USD만 남긴다 |
 | `event` | market, symbol, filed_at, event_type, source_id, title | DART `events_dilution`(`listed & ~is_correction`만), SEC `events.csv` |
 | `disclosure` | market, symbol, filed_at, form, title, source_id, url | DART `disclosures_AB`, SEC `filings` |
 | `news` | doc_id, market, symbol, title, description, link, published_at | `news_naver.py` |
@@ -128,7 +128,7 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 
 | 잡 | 입력 → 출력 | 구현 |
 | --- | --- | --- |
-| `silver.py` | raw → silver | 열 이름 통일, 형 변환, `(market, symbol, date)` 중복 제거. 티커 CSV는 빈 문자열을 결측으로 바꾸지 않게 읽는다(`NA` 티커) |
+| `silver.py` | raw → silver | 열 이름 통일, 형 변환, 중복 제거(일봉 `(market, symbol, date)`, 이벤트 `(symbol, source_id, event_type)`, 공시 `(symbol, source_id)`. 같은 키는 가장 최근 `dt`). 티커 CSV는 빈 문자열을 결측으로 바꾸지 않게 읽는다(`NA` 티커) |
 | `features.py` | silver → `gold/features` | 종목별 윈도 함수로 3.1의 피처를 만든다. 전 기간을 다시 계산한다(일 1회, 약 2천만 행) |
 | `train.py` | `gold/features` → 모델 파일(`/lake/model/{market}/{method}/`)과 검증표 | 드라이버에서 LightGBM 네이티브로 시장별 학습. HAR은 같은 피처로 OLS. 3.1의 워크포워드 지표를 `gold/model_eval`에 쓴다 |
 | `predict.py` | `as_of` 날짜의 피처 → `gold/vol_forecast` | `current` 모델로 전 종목 예측. 모델이 없으면 HAR, 그것도 없으면 직전 20일 실현 변동성 |
@@ -136,7 +136,7 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 | `fundamentals.py` | 재무·시세 → `gold/fundamentals` | PER, PBR, 업종 내·5년 내 백분위, 영업이익 전년 동기 대비 증가율, 200일선 이격과 지속 기간 |
 | `cluster.py` | 252거래일 수익률 → `gold/cluster` | 3.5. 종목 수 × 종목 수 잔차 상관은 Spark로 잔차를 만든 뒤 드라이버에서 numpy·scipy로 군집한다 |
 | `cluster_candidates.py` | 군집·점수 → `gold/cluster_candidate` | 3.5의 후보 조건 |
-| `load_service_db.py` | gold·silver → PostgreSQL `batch_*` | 4.2의 표. `price_daily`는 새 날짜만 추가(수정주가가 바뀐 종목은 그 종목 행을 지우고 다시 넣는다), 나머지는 `as_of` 단위로 추가하고 30일보다 오래된 `as_of`는 지운다(예측값은 차트에 쓰므로 남긴다) |
+| `load_service_db.py` | gold·silver → PostgreSQL `batch_*` | 4.2의 표. `price_daily`는 새 날짜만 추가(수정주가가 바뀐 종목은 그 종목 행을 지우고 다시 넣는다), `disclosure`는 `(instrument, source_id)`로 병합(증분은 최근 45일과 아직 공시가 없는 종목, 한 공시에 이벤트 유형이 여럿이면 `dilution`), `calendar`는 가장 최근 `ref` 기준표로 병합, 나머지는 `as_of` 단위로 추가하고 30일보다 오래된 `as_of`는 지운다(예측값은 차트에 쓰므로 남긴다) |
 | `publish_ref.py` | `vol_forecast` → Kafka `ref.instrument` | 종목별 `sigma_ann`을 실시간 경로에 넘긴다 |
 | `index_es.py` | silver → Elasticsearch | 2.7 |
 
@@ -426,7 +426,7 @@ $$
 | `batch_fundamentals` | instrument, as_of, per, pbr, per_sector_pct, per_5y_pct, pbr_sector_pct, pbr_5y_pct, op_income_yoy, ma200_gap, ma200_days | (instrument, as_of) |
 | `batch_cluster` | instrument, as_of, cluster_id, cluster_name, method | (instrument, as_of) |
 | `batch_cluster_candidate` | cluster_id, as_of, instrument, rank | (cluster_id, as_of, instrument) |
-| `batch_disclosure` | instrument, filed_at, form, title, event_type, source_id, url | source_id |
+| `batch_disclosure` | instrument, filed_at, form, title, event_type, source_id, url | (instrument, source_id). 미국은 한 CIK의 티커마다 같은 공시가 들어간다 |
 | `batch_calendar` | market, date, open_utc, close_utc | (market, date) |
 
 적자 기업은 `per`을 비워 둔다.

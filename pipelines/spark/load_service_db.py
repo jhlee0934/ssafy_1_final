@@ -13,8 +13,8 @@ from typing import Callable
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-from common import SILVER, get_spark, jdbc_props, jdbc_url, pg_connect
-from silver import MARKETS
+from common import RAW, SILVER, get_spark, jdbc_props, jdbc_url, pg_connect
+from silver import MARKETS, _latest_csv
 
 # 증분 적재가 다시 들여다보는 기간. 이 안에서 종가가 달라진 종목을 수정주가 변경으로 본다.
 LOOKBACK_DAYS = 45
@@ -139,20 +139,90 @@ def fx_daily(spark: SparkSession, market: str, full: bool) -> None:
     print(f"fx_daily upserted={n}")
 
 
+# 원천 공시에는 날짜만 있다. 그 시장 현지 날짜 00:00을 UTC로 바꿔 넣는다(B 계획서 '내가 정한 것').
+MARKET_TZ = {"kr": "Asia/Seoul", "us": "America/New_York"}
+
+
+def disclosure(spark: SparkSession, market: str, full: bool) -> None:
+    stg = f"stg_disclosure_{market}"
+    silver = spark.read.parquet(f"{SILVER}/disclosure/market={market}")
+    # batch_disclosure의 event_type은 한 칸이다. 한 공시에 유형이 여럿이면 위험 점수가 세는 dilution을 남긴다(명세서 2.3)
+    events = (
+        spark.read.parquet(f"{SILVER}/event/market={market}")
+        .groupBy("symbol", "source_id")
+        .agg(F.when(F.max(F.col("event_type") == "dilution"), "dilution").otherwise(F.min("event_type")).alias("event_type"))
+    )
+    rows = silver.join(events, ["symbol", "source_id"], "left")
+
+    with pg_connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT i.symbol, max(d.filed_at) FROM batch_disclosure d JOIN batch_instrument i ON i.id = d.instrument_id "
+            "WHERE i.market = %s GROUP BY i.symbol",
+            [market],
+        )
+        loaded = dict(cur.fetchall())
+    # 공시는 정정도 새 접수번호로 오므로 지난 행이 바뀌지 않는다. 증분이면 최근 구간만 다시 넣는다.
+    # 다만 아직 공시가 하나도 없는 종목(새로 편입된 종목)은 과거 전체를 넣는다.
+    if not full and loaded:
+        cutoff = (max(loaded.values()) - timedelta(days=LOOKBACK_DAYS)).date()
+        rows = rows.where((F.col("filed_at") >= F.lit(cutoff)) | ~F.col("symbol").isin(list(loaded)))
+    _stage(rows, stg)
+
+    with pg_connect() as conn, conn.cursor() as cur:
+        # batch_instrument에 없는 종목(유니버스 밖)의 공시는 조인에서 빠진다
+        cur.execute(
+            f"""
+            INSERT INTO batch_disclosure (instrument_id, filed_at, form, title, event_type, source_id, url)
+            SELECT i.id, s.filed_at::timestamp AT TIME ZONE %s, s.form, s.title, s.event_type, s.source_id, s.url
+            FROM {stg} s
+            JOIN batch_instrument i ON i.market = s.market AND i.symbol = s.symbol
+            ON CONFLICT (instrument_id, source_id) DO UPDATE
+            SET filed_at = EXCLUDED.filed_at, form = EXCLUDED.form, title = EXCLUDED.title,
+                event_type = EXCLUDED.event_type, url = EXCLUDED.url
+            """,
+            [MARKET_TZ[market]],
+        )
+        upserted = cur.rowcount
+        cur.execute(f"DROP TABLE {stg}")
+    print(f"disclosure market={market} upserted={upserted}")
+
+
+def calendar(spark: SparkSession, market: str, full: bool) -> None:
+    # 캘린더는 silver를 거치지 않는다. raw_upload --ref가 올린 기준표 중 가장 최근 dt의 것을 그대로 넣는다.
+    # cols를 주지 않는다: 기준표가 HDFS에 없으면 0행으로 지나가지 않고 실패해야 한다
+    stg = f"stg_calendar_{market}"
+    _stage(_latest_csv(spark, f"{RAW}/ref/dt=*/calendar_{market}.csv").select("market", "date", "open_utc", "close_utc"), stg)
+
+    with pg_connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"""
+            INSERT INTO batch_calendar (market, date, open_utc, close_utc)
+            SELECT market, date::date, open_utc::timestamptz, close_utc::timestamptz FROM {stg}
+            ON CONFLICT (market, date) DO UPDATE
+            SET open_utc = EXCLUDED.open_utc, close_utc = EXCLUDED.close_utc
+            """
+        )
+        upserted = cur.rowcount
+        cur.execute(f"DROP TABLE {stg}")
+    print(f"calendar market={market} upserted={upserted}")
+
+
 LOADERS: dict[str, Callable[[SparkSession, str, bool], None]] = {
     "instrument": instrument,
     "price_daily": price_daily,
     "fx_daily": fx_daily,
+    "disclosure": disclosure,
+    "calendar": calendar,
 }
 # 다른 표가 batch_instrument의 id를 외래키로 가지므로 instrument를 먼저 넣는다(설계 5.3)
-LOAD_ORDER = ["instrument", "price_daily", "fx_daily"]
+LOAD_ORDER = ["instrument", "price_daily", "fx_daily", "disclosure", "calendar"]
 
 
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--table", choices=LOAD_ORDER)
     p.add_argument("--market", choices=MARKETS)
-    p.add_argument("--full", action="store_true", help="price_daily를 증분이 아니라 silver 전체로 넣는다")
+    p.add_argument("--full", action="store_true", help="price_daily·disclosure를 증분이 아니라 silver 전체로 넣는다")
     args = p.parse_args()
 
     spark = get_spark("load_service_db")

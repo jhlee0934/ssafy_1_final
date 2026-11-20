@@ -130,11 +130,13 @@ class Disclosure(models.Model):
     form = models.CharField(max_length=100)
     title = models.TextField()
     event_type = models.CharField(max_length=30, null=True)
-    source_id = models.CharField(max_length=40, unique=True)  # DART rcept_no, SEC accession
+    source_id = models.CharField(max_length=40)  # DART rcept_no, SEC accession
     url = models.TextField(null=True)
 
     class Meta:
         db_table = "batch_disclosure"
+        # 미국은 한 CIK에 티커가 여럿이라(BRK.A·BRK.B) 같은 공시가 종목마다 한 행씩 들어간다
+        constraints = [models.UniqueConstraint(fields=["instrument", "source_id"], name="uq_disclosure_instrument_source")]
 
 
 class Calendar(models.Model):
