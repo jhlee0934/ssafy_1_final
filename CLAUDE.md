@@ -54,7 +54,7 @@
 ## 스킬
 
 - **ponytail**: 기본 `/ponytail lite`. 새로 짜기 전에 기존 코드·표준 라이브러리·설치된 의존성부터 확인한다. MR 전에 `/ponytail-review`. 예외: 시장(`kr`/`us`)·통화 구분 필드와 출처별 수집 어댑터 구조는 의도된 설계이므로 줄이지 않는다. 코드만 봐서는 알 수 없는 설계 이유를 적은 주석도 줄이지 않는다.
-- **superpowers**: 계획(brainstorming, writing-plans)과 디버깅(systematic-debugging, verification-before-completion)에만 쓴다. test-driven-development는 사용자가 요청할 때만, worktree·병렬 서브에이전트 스킬은 쓰지 않는다.
+- **superpowers**: 계획(brainstorming, writing-plans, executing-plans), 점검(verification-before-completion, requesting-code-review, receiving-code-review), 디버깅(systematic-debugging)에 쓴다. requesting-code-review의 리뷰어 서브에이전트 하나는 허용한다. test-driven-development는 사용자가 요청할 때만, worktree·병렬 서브에이전트 스킬은 쓰지 않는다.
 - **interfaces (jakub.kr)**: `frontend/` 작업에만 쓴다. `/afk`와 `/teardown`은 쓰지 않는다.
 - 스킬 지시가 이 파일과 충돌하면 이 파일을 따른다.
 
@@ -62,13 +62,14 @@
 
 사람용 안내는 `FOR_HUMAN.md`에 있다. 작업 흐름·스킬·디렉토리 구조를 바꾸면 그 문서도 함께 고친다.
 
-기능 작업(`feature`·`fix`·`refactor`) 하나 = 노션 카드 하나 = 브랜치 하나 = MR 하나. `chore`·`docs`는 카드 없이 MR만 올린다. 카드는 `notion-task-new`·`notion-task-link`·`notion-task-finish` 스킬로 다루고, ID와 절차는 스킬이 `.claude/notion.md`에서 읽는다.
+기능 작업(`feature`·`fix`·`refactor`) 하나 = 노션 카드 하나 = 브랜치 하나 = MR 하나. `chore`·`docs`는 카드 없이 MR만 올린다. 카드는 `notion-task-new`·`notion-task-link`·`notion-task-finish`, MR 전 작성자 점검은 `self-review`, 리뷰는 리뷰어 세션의 `peer-review`로 다루고, ID와 절차는 스킬이 `.claude/notion.md`에서 읽는다.
 
 Claude가 먼저 제안하는 때(같은 제안은 세션당 한 번):
 - 세션 시작 때 현재 브랜치가 `develop`·`master`가 아니면 → `notion-task-link`
 - 할 작업이 정해져 파일을 처음 고치기 직전인데 연결된 카드가 없으면 → `notion-task-new` (`chore`·`docs` 작업, 질문·조사만 하는 세션은 제외)
 - 컨텍스트가 거의 찼거나 사용자가 세션을 넘기겠다고 하면 → `notion-task-finish`(인계)
-- MR을 만든 직후 → `notion-task-finish`(리뷰)
+- 구현이 끝나 MR을 올리려 하면 → `self-review`(점검), MR을 만든 직후 → `notion-task-finish`(리뷰)
+- 상대방이 리뷰를 요청했다고 하면 → `peer-review`
 
 ## 코드 주석
 
