@@ -572,7 +572,7 @@ Expected: 오류 없음. `daily_kr`, `daily_us`가 있고 `airflow dags details 
 
 - [ ] **Step 6: 거래일 실행 확인** (카드 완료 조건)
 
-`dags test`는 수동 실행으로 돌아서 `data_interval_start`와 `data_interval_end`가 **둘 다 준 날짜**가 된다(정기 실행이면 end가 실행 시각, start가 직전 회차). 그래서 확인하려는 회차의 실행 시각 그대로를 준다.
+`dags test`에 준 날짜는 그 회차의 `data_interval_end`(실행 시각)가 되고, `data_interval_start`는 직전 정기 회차가 된다(일정이 없는 `bootstrap`만 둘 다 준 날짜). "한 회차 앞"을 주면 하루 앞 거래일을 보게 되므로, 확인하려는 회차의 실행 시각 그대로를 준다.
 
 Run: `dc exec airflow-scheduler airflow dags test daily_kr 2026-11-18T09:30:00+00:00` (KST 11-18 18:30)
 Expected: 모든 태스크 `success`. 아래 질의의 국내 최대 날짜가 실행한 날의 최근 거래일이다.
