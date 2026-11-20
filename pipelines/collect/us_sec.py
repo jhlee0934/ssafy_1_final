@@ -9,7 +9,8 @@ SEC 공정 접근 규정: User-Agent에 연락처 필수, 초당 10회 이하. �
   filings.csv.gz                      2015년 이후 주요 서류 목록
   events.csv                          위험 이벤트로 쓸 서류 (증자·상장폐지 경고 등)
 
-사용법: python us_sec.py [download|facts|filings|all]
+사용법: python us_sec.py [download|facts|filings|all|daily]
+  daily: submissions.zip만 다시 받고 filings를 만든다(daily_us DAG). 재무(companyfacts.zip)는 받지 않는다.
 """
 from __future__ import annotations
 
@@ -56,10 +57,10 @@ EVENT_RULES = [
 ]
 
 
-def download() -> None:
+def download(names: list[str] = list(BULK)) -> None:
     s = session({"User-Agent": UA})
-    for name, url in BULK.items():
-        dst = OUT / name
+    for name in names:
+        url, dst = BULK[name], OUT / name
         r = s.head(url, timeout=30)
         size = int(r.headers.get("content-length", 0))
         if dst.exists() and dst.stat().st_size == size:
@@ -75,7 +76,7 @@ def download() -> None:
                 if done // (1 << 28) != (done - len(chunk)) // (1 << 28):
                     log(f"  {name} {done / 1e9:.2f}/{size / 1e9:.2f} GB")
         dst.with_suffix(".part").replace(dst)
-    write_meta("us", "sec", {"bulk": {n: (OUT / n).stat().st_size for n in BULK}})
+    write_meta("us", "sec", {"bulk": {n: (OUT / n).stat().st_size for n in BULK if (OUT / n).exists()}})
 
 
 def universe_ciks() -> set[str]:
@@ -158,6 +159,11 @@ if __name__ == "__main__":
     if not UA:
         sys.exit("SEC_USER_AGENT가 .env에 없습니다.")
     what = sys.argv[1] if len(sys.argv) > 1 else "all"
+    # SEC가 벌크 zip을 매일 새로 만들어 크기가 바뀌므로, download는 둘 다 매일 다시 받는다(약 3GB).
+    # 재무는 분기마다면 충분해 daily는 공시 이력 zip만 받는다.
+    if what == "daily":
+        download(["submissions.zip"])
+        filings()
     if what in ("download", "all"):
         download()
     if what in ("facts", "all"):

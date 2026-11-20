@@ -509,8 +509,8 @@ git commit -m "feat(collect): 재무·이벤트·공시 silver와 공시·캘린
 
 | DAG | 일정 | 태스크 |
 | --- | --- | --- |
-| `daily_kr` | `30 18 * * 1-5`, 시간대 `Asia/Seoul` | `trading_day`(ShortCircuit) → `kis_update`(`update kr kr_etf`) → `kr_ecos` → `kr_dart`(`disclosures`, 끝에 `events()`가 같이 돈다) → `raw_upload` → `silver` → `load_service_db` |
-| `daily_us` | `0 8 * * 2-6`, 시간대 `Asia/Seoul` | `trading_day` → `kis_update`(`update us us_etf`) → `us_fred` → `us_sec`(`daily`) → `raw_upload` → `silver` → `load_service_db` |
+| `daily_kr` | `30 18 * * 1-5`, 시간대 `Asia/Seoul` | `trading_day`(ShortCircuit) → `kis_update`(`update kr kr_etf`) → `kr_ecos` → `kr_dart`(`disclosures`, 끝에 `events()`가 같이 돈다) → `raw_upload` → `raw_upload_ref`(`--ref`, A4 리뷰 지적) → `silver` → `load_service_db` |
+| `daily_us` | `0 8 * * 2-6`, 시간대 `Asia/Seoul` | `trading_day` → `kis_update`(`update us us_etf`) → `us_fred` → `us_sec`(`daily`) → `raw_upload` → `raw_upload_ref` → `silver` → `load_service_db` |
 
   - `catchup=False`, 태그 `batch`, `default_args=DEFAULT_ARGS`(재시도 2회).
   - `trading_day`는 `is_trading_day(market, data_interval_end)`. 18:30 KST 실행의 `data_interval_end`는 그날 18:30이고, 08:00 KST 실행은 뉴욕 시간으로 전날 저녁이라 미국 거래일과 맞는다.
@@ -573,20 +573,20 @@ Expected: 오류 없음. `daily_kr`, `daily_us`가 있고 `airflow dags details 
 
 - [ ] **Step 6: 거래일 실행 확인** (카드 완료 조건)
 
-`dags test`에 주는 날짜는 논리 날짜(`data_interval_start`)이고, `data_interval_end`는 그다음 정기 실행 시각이다. 그래서 확인하려는 거래일의 **한 회차 앞** 시각을 준다.
+`dags test`에 준 날짜는 그 회차의 `data_interval_end`(실행 시각)가 되고, `data_interval_start`는 직전 정기 회차가 된다(일정이 없는 `bootstrap`만 둘 다 준 날짜). "한 회차 앞"을 주면 하루 앞 거래일을 보게 되므로, 확인하려는 회차의 실행 시각 그대로를 준다.
 
-Run: `dc exec airflow-scheduler airflow dags test daily_kr 2026-11-17T09:30:00+00:00` (논리 날짜 KST 11-17 18:30 → `data_interval_end` KST 11-18 18:30)
-Expected: 모든 태스크 `success`. 아래 질의의 국내 최대 날짜가 2026-11-18이다.
+Run: `dc exec airflow-scheduler airflow dags test daily_kr 2026-11-18T09:30:00+00:00` (KST 11-18 18:30)
+Expected: 모든 태스크 `success`. 아래 질의의 국내 최대 날짜가 실행한 날의 최근 거래일이다.
 
 ```sql
 select b.market, max(p.date) from batch_price_daily p join batch_instrument b on b.id = p.instrument_id group by b.market;
 ```
 
-`daily_us`도 같은 방식으로 확인한다. 예: 뉴욕 11-18을 확인하려면 `data_interval_end`가 KST 11-19 08:00이어야 하므로 논리 날짜 `2026-11-17T23:00:00+00:00`(KST 11-18 08:00)을 준다.
+`daily_us`도 같은 방식으로 확인한다. 예: 뉴욕 11-18을 확인하려면 실행 시각 KST 11-19 08:00, 곧 `2026-11-18T23:00:00+00:00`을 준다.
 
 - [ ] **Step 7: 휴장일 확인** (Review Focus 4)
 
-Run: `dc exec airflow-scheduler airflow dags test daily_us 2026-11-25T23:00:00+00:00` (논리 날짜 KST 11-26 08:00 → `data_interval_end` KST 11-27 08:00 = 뉴욕 11-26 추수감사절)
+Run: `dc exec airflow-scheduler airflow dags test daily_us 2026-11-26T23:00:00+00:00` (KST 11-27 08:00 = 뉴욕 11-26 18:00, 추수감사절)
 Expected: `trading_day`가 False를 돌려주고 나머지 태스크가 모두 `skipped`.
 
 - [ ] **Step 8: 문서 고치고 커밋·MR**

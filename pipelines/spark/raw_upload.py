@@ -17,7 +17,8 @@ from common import RAW
 DATA = Path(__file__).resolve().parents[2] / "data" / "raw"
 COLLECT = Path(__file__).resolve().parents[1] / "collect"
 # .tmp: kis_prices.py가 쓰다 멈추면 남는 반쯤 쓴 종목 파일. 올리면 silver가 종목코드 빈 행으로 읽는다
-SKIP_SUFFIXES = {".zip", ".log", ".tmp"}
+# .part: us_sec.py가 벌크 zip을 받다 끊기면 남는 조각(최대 1.5GB). daily_us가 매일 받으므로 남을 수 있다
+SKIP_SUFFIXES = {".zip", ".log", ".tmp", ".part"}
 
 
 def local_path(jvm, f: Path):

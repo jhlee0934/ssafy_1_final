@@ -35,9 +35,17 @@ def _fs(spark: SparkSession, path: str):
     return hpath.getFileSystem(spark._jsc.hadoopConfiguration()), hpath
 
 
-def _has_data_files(spark: SparkSession, path: str) -> bool:
+def _latest_files(spark: SparkSession, path: str) -> list[str]:
+    # 일봉 파일은 종목 전체 이력이고 kis_prices update가 매일 파일 전체를 다시 쓰므로 거래일마다 사본이 쌓인다.
+    # 파일마다 가장 최근 dt 사본만 읽어야 읽는 양이 날마다 늘지 않는다(MR !27 리뷰 지적, 미국 약 860MB/일).
     fs, pattern = _fs(spark, f"{path}/dt=*/*.csv")
-    return any(not s.getPath().getName().startswith("_") for s in fs.globStatus(pattern) or [])
+    latest: dict[str, str] = {}
+    for s in fs.globStatus(pattern) or []:
+        name, full = s.getPath().getName(), str(s.getPath())
+        # '_'로 시작하는 메타 파일(_universe.csv)은 Spark가 경로를 줘도 읽지 않는다. dt=YYYY-MM-DD라 경로 문자열 비교가 날짜 비교다
+        if not name.startswith("_") and full > latest.get(name, ""):
+            latest[name] = full
+    return list(latest.values())
 
 
 def _latest_csv(spark: SparkSession, pattern: str, cols: list[str] | None = None) -> DataFrame:
@@ -69,8 +77,7 @@ def _ref(spark: SparkSession, raw_root: str, name: str, cols: list[str]) -> Data
 
 
 def price_daily(spark: SparkSession, raw_root: str, market: str) -> DataFrame:
-    # 폴더째 읽으면 Spark가 '_'로 시작하는 파일(_universe.csv, _meta.json)을 빼고,
-    # 경로의 dt=… 를 dt 열로 붙여 준다. 형 추론을 끄면 모든 열이 문자열이고,
+    # 종목 파일마다 가장 최근 dt 사본만 읽고(_latest_files), 경로의 dt=… 를 dt 열로 붙인다. 형 추론을 끄면 모든 열이 문자열이고,
     # 헤더도 없는 빈 파일(수집 실패 종목)은 행이 없어 저절로 빠진다.
     # 열은 파일끼리 위치로 맞춰지므로 수집 스크립트가 파일마다 같은 열 순서로 쓴다는 데 기댄다.
     c = PRICE_COLS[market]
@@ -92,11 +99,13 @@ def price_daily(spark: SparkSession, raw_root: str, market: str) -> DataFrame:
     # 두 폴더를 한 번에 읽으면 Spark가 dt 파티션의 뿌리가 둘이라며 거부한다. 폴더마다 읽어 합친다.
     # ETF 일봉은 kis_prices.py의 ETF 모드를 돌린 시장에만 있으므로 종목 파일이 없는 폴더는 뺀다
     # (_universe.csv만 있는 폴더를 읽으면 Spark가 열을 추론하지 못해 실패한다).
-    parts = [
-        spark.read.option("header", True).csv(f"{raw_root}/{market}/{s}").select(*cols, F.lit(s).alias("source"))
-        for s in PRICE_SOURCES
-        if _has_data_files(spark, f"{raw_root}/{market}/{s}")
-    ]
+    parts = []
+    for s in PRICE_SOURCES:
+        base = f"{raw_root}/{market}/{s}"
+        if files := _latest_files(spark, base):
+            # basePath를 주면 파일 목록으로 읽어도 dt 열이 붙는다
+            raw = spark.read.option("header", True).option("basePath", base).csv(files)
+            parts.append(raw.select(*cols, F.lit(s).alias("source")))
     if not parts:
         raise FileNotFoundError(f"{raw_root}/{market}/kis_daily")
     rows = reduce(DataFrame.unionByName, parts).where(F.col("date").isNotNull())

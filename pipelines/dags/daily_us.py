@@ -1,0 +1,39 @@
+"""미국 일일 배치: 휴장일 확인 → 수집(증분) → HDFS raw → silver → 서비스 DB (명세서 2.4, 설계 5.5)."""
+import pendulum
+from airflow import DAG
+from airflow.operators.bash import BashOperator
+from airflow.operators.python import ShortCircuitOperator
+
+from common import DEFAULT_ARGS, RAW_DT, collect, is_trading_day, spark_submit
+
+# 화~토 08:00 KST: 뉴욕 장 마감(16:00 ET) 뒤. data_interval_end가 뉴욕 시간으로 전날 저녁이라 그날을 미국 거래일로 본다.
+with DAG(
+    dag_id="daily_us",
+    schedule="0 8 * * 2-6",
+    start_date=pendulum.datetime(2026, 11, 1, tz="Asia/Seoul"),
+    catchup=False,
+    default_args=DEFAULT_ARGS,
+    tags=["batch"],
+) as dag:
+    trading_day = ShortCircuitOperator(
+        task_id="trading_day",
+        python_callable=lambda data_interval_end, **_: is_trading_day("us", data_interval_end),
+    )
+    kis_update = BashOperator(task_id="kis_update", bash_command=collect("kis_prices.py", "update", "us", "us_etf"))
+    us_fred = BashOperator(task_id="us_fred", bash_command=collect("us_fred.py"))
+    us_sec = BashOperator(task_id="us_sec", bash_command=collect("us_sec.py", "daily"))
+    raw_upload = BashOperator(
+        task_id="raw_upload",
+        bash_command=spark_submit(
+            "raw_upload.py", "--market", "us", "--dt", RAW_DT,
+            "--changed-since", "{{ data_interval_start.isoformat() }}", local=True,
+        ),
+    )
+    # silver의 instrument와 캘린더 적재가 HDFS ref의 가장 최근 dt를 읽는다. 분류표를 고치면 다음 회차에 반영되게 매번 올린다
+    raw_upload_ref = BashOperator(
+        task_id="raw_upload_ref", bash_command=spark_submit("raw_upload.py", "--ref", "--dt", RAW_DT, local=True)
+    )
+    silver = BashOperator(task_id="silver", bash_command=spark_submit("silver.py", "--market", "us"))
+    load = BashOperator(task_id="load_service_db", bash_command=spark_submit("load_service_db.py", "--market", "us"))
+
+    trading_day >> kis_update >> us_fred >> us_sec >> raw_upload >> raw_upload_ref >> silver >> load

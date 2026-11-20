@@ -25,6 +25,16 @@ def test_price_daily_keeps_latest_dt(spark, tmp_path):
     assert [(r.close, r.volume) for r in rows] == [(35000.0, 200)]
 
 
+def test_price_daily_reads_only_latest_copy_per_file(spark, tmp_path):
+    # 일봉 파일은 종목 전체 이력이라 최근 dt 사본만 읽는다. 옛 사본에만 있는 행은 결과에 들어가지 않는다
+    write_raw(tmp_path, "kr", "kis_daily", "2026-11-17", "005930.csv", HDR + "20261114,1,1,1,1,1,1\n")
+    write_raw(tmp_path, "kr", "kis_daily", "2026-11-18", "005930.csv", HDR + "20261117,2,1,1,1,1,1\n")
+    # 다른 종목은 옛 dt에만 있어도 읽는다(그날 바뀌지 않아 다시 올라가지 않은 파일)
+    write_raw(tmp_path, "kr", "kis_daily", "2026-11-17", "000660.csv", HDR + "20261114,3,1,1,1,1,1\n")
+    rows = {(r.symbol, str(r.date)) for r in silver.price_daily(spark, raw_root(tmp_path), "kr").collect()}
+    assert rows == {("005930", "2026-11-17"), ("000660", "2026-11-14")}
+
+
 def test_price_daily_skips_empty_file(spark, tmp_path):
     # 수집이 실패한 종목은 헤더도 없는 빈 파일로 남는다
     write_raw(tmp_path, "kr", "kis_daily", "2026-11-18", "005930.csv", HDR + "20261117,70000,1,1,1,100,1\n")
