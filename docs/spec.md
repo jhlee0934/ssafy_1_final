@@ -121,6 +121,7 @@ DAG는 `pipelines/collect/` 스크립트와 `spark-submit`을 부르기만 한�
 
 - 모든 태스크는 재시도 2회, 실패하면 2.7의 `pipeline-log` 색인에 기록한다(Elasticsearch를 붙이기 전에는 Airflow 로그만 쓴다).
 - 휴장일에는 `calendar_*.csv`를 보고 건너뛴다(ShortCircuit).
+- raw 적재 `dt`는 KST 날짜다. 일일 DAG의 정기 실행은 회차가 끝나는 날, 손으로 돌린 실행과 `bootstrap`은 실행한 날이다. 그래서 같은 날 `bootstrap` 뒤에 손으로 돌려도 `dt`가 앞서지 않고, silver의 '최근 `dt`가 이긴다'가 지켜진다. 반대로 더 늦은 날 손으로 돌린 뒤에 앞선 정기 회차를 clear해 다시 돌리면 새 파일이 앞선 `dt`에 올라가 silver에서 빠진다. 이때는 clear 대신 다시 손으로 실행한다.
 
 ### 2.5 Spark 배치 (`pipelines/spark/`)
 
