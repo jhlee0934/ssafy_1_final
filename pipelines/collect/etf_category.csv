@@ -11,6 +11,10 @@ us,XLV,Health Care Select Sector SPDR Fund,equity,risky,false
 us,EWY,iShares MSCI South Korea ETF,equity,risky,false
 us,TLT,iShares 20+ Year Treasury Bond ETF,bond,risky,false
 us,GLD,SPDR Gold Shares,commodity,risky,false
+us,SHY,iShares 1-3 Year Treasury Bond ETF,bond,safe,false
+us,IEF,iShares 7-10 Year Treasury Bond ETF,bond,safe,false
+us,AGG,iShares Core U.S. Aggregate Bond ETF,bond,safe,false
+us,BIL,SPDR Bloomberg 1-3 Month T-Bill ETF,cash,safe,false
 kr,069500,KODEX 200,equity,risky,false
 kr,114260,KODEX 국고채3년,bond,safe,false
 kr,153130,KODEX 단기채권,bond,safe,false
