@@ -108,9 +108,13 @@ def test_etf_has_no_financial_or_event_and_total_is_mean_of_rest(spark):
     # is_etf 종목: s_financial, s_event None, total == mean(s_vol, s_drawdown, s_liquidity)
 def test_without_vol_forecast_total_uses_four(spark):
     # vol=None → 모든 종목 s_vol None, total == 나머지 갈래 평균
-def test_insufficient_and_new_listing(spark):
-    # 거래일 59일 종목: insufficient True, total·모든 s_* None, 다른 종목의 N에 들어가지 않는다(나머지 5개로 [0,25,50,75,100])
-    # 거래일 200일 종목: new_listing True, 점수는 있음
+def test_insufficient_excluded_from_n(spark):
+    # A~E(300일)에 거래일 59일 종목을 더함: 그 종목은 insufficient True, total·모든 s_* None,
+    # 다른 종목의 N에 들어가지 않는다(A~E 5개로 [0,25,50,75,100])
+def test_new_listing_flag(spark):
+    # A~E 중 E를 거래일 200일 종목으로 바꿈: E는 new_listing True이고 점수가 있다(종목 5개 그대로)
+def test_n_days_counts_only_traded_days(spark):
+    # 일봉 행 70개 중 15개가 volume=0 인 종목: n_days == 55 → insufficient True
 def test_grade_boundaries(spark):
     # total [0, 19.99, 20.0, 79.99, 80.0, 100] → grade [1, 1, 2, 4, 5, 5]
 def test_output_columns(spark):
@@ -124,7 +128,7 @@ Expected: FAIL (`ModuleNotFoundError: risk_score`)
 
 - [ ] **Step 3: `risk_score.py`의 원값 함수 구현**
 
-`price_values`: `date ≤ as_of` 행만, 종목별 최근 252행에서 `1 − close / 누적최대(close)`의 최댓값, 최근 60행 `avg(value)`의 `ln`, `n_days` = 그 종목의 `as_of`까지 전체 행 수. `financial_values`: 종목별 `period_end ≤ as_of`인 행을 최근순으로 정렬해 첫 행의 `liabilities / equity`(`equity ≤ 0`이면 `debt_ratio` 비우고 `equity_nonpos = True`), `op_income < 0`이 첫 행부터 끊기지 않고 이어진 수(첫 행의 `op_income`이 비면 `None`). 첫 행의 `period_end`가 `add_months(as_of, -18)`보다 앞서면 그 종목은 뺀다. `event_counts`: `event_type == "dilution"`이고 `as_of − 365일 < filed_at ≤ as_of`인 건수.
+`price_values`: `date ≤ as_of` 행만, 종목별 최근 252행에서 `1 − close / 누적최대(close)`의 최댓값, 최근 60행 `avg(value)`의 `ln`, `n_days` = 그 종목의 `as_of`까지 **유효 거래일 수**(`close`가 있고 `volume > 0`인 행). A1 `features`가 60일 미만 종목을 거르는 기준과 같아야, 피처에서 빠져 예측이 없는 종목이 점수에서는 정상 종목으로 순위에 드는 일이 없다. `financial_values`: 종목별 `period_end ≤ as_of`인 행을 최근순으로 정렬해 첫 행의 `liabilities / equity`(`equity ≤ 0`이면 `debt_ratio` 비우고 `equity_nonpos = True`), `op_income < 0`이 첫 행부터 끊기지 않고 이어진 수(첫 행의 `op_income`이 비면 `None`). 첫 행의 `period_end`가 `add_months(as_of, -18)`보다 앞서면 그 종목은 뺀다. `event_counts`: `event_type == "dilution"`이고 `as_of − 365일 < filed_at ≤ as_of`인 건수.
 
 - [ ] **Step 4: `risk_score.score` 구현**
 
