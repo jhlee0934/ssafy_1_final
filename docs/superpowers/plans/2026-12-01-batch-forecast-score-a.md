@@ -66,12 +66,12 @@
 **Interfaces:**
 - Produces:
   - `common.GOLD: str` = `f"{HDFS_URL}/lake/gold"`, `common.MODEL: str` = `f"{HDFS_URL}/lake/model"`
-  - `common.latest_partition(spark, path: str, key: str = "as_of", require: str | None = None) -> str | None`: `path` 바로 아래 `key=…` 폴더 중 가장 큰 값. `require`(예: `"market=kr"`)를 주면 그 하위 폴더가 있는 것만 본다. 경로가 없거나 맞는 폴더가 없으면 `None`
+  - `common.latest_partition(spark, path: str, key: str = "as_of", require: str | None = None) -> str | None`: `path` 바로 아래 `key=…` 폴더 중 가장 큰 값. `require`(예: `"market=kr"`)를 주면 그 하위 폴더가 있는 것만 본다. 쓰기를 마친 폴더(맨 아래 폴더에 `_SUCCESS`가 있는 것)만 센다. 경로가 없거나 맞는 폴더가 없으면 `None`
   - `features.market_as_of(prices: DataFrame) -> str`: 한 시장분 일봉을 받아, 그 시장 silver 일봉에서 `volume > 0`인 행이 있는 최대 `date`(`YYYY-MM-DD`). 미국 일봉을 한국 낮에 받으면 거래량 0인 자리표시 행이 마지막에 붙으므로(`pipelines/collect/CLAUDE.md`) 단순 최대 날짜를 쓰지 않는다. `features`의 격자 끝, `train`·`predict`·`risk_score`의 기본 `as_of`가 모두 이 값이다
   - `features.build(prices: DataFrame, calendar: DataFrame, as_of: str) -> DataFrame`: 입력 `prices`는 한 시장분 silver `price_daily`의 열(`market, symbol, date, close, volume` 사용), `calendar`는 `market, date`(date는 문자열 `YYYY-MM-DD` 또는 date). 출력 열 `market, symbol, date, r, rv5, rv20, rv60, y, y_valid`. `as_of`는 격자의 끝이고 `main`이 `market_as_of(prices)`를 넘긴다(계산 함수는 HDFS·`common`에 기대지 않는다)
   - gold 경로: `{GOLD}/features/market={m}/` (덮어쓰기)
   - `load_service_db` 로더 시그니처 `(spark, market: str, full: bool, as_of: str | None) -> None`, `main`의 `--as-of YYYY-MM-DD`
-  - `load_service_db._gold_as_of(spark, table: str, market: str, as_of: str | None) -> str | None`: `as_of`가 있으면 그 날짜의 `market={market}` 경로가 있을 때 그대로, 없으면 `latest_partition(spark, f"{GOLD}/{table}", require=f"market={market}")`. 두 시장의 최신 거래일은 흔히 하루씩 달라서, 시장을 가리지 않고 최신 `as_of`를 고르면 한 시장이 조용히 건너뛰어진다. 맞는 경로가 없으면 `None`
+  - `load_service_db._gold_as_of(spark, table: str, market: str, as_of: str | None) -> str | None`: `as_of`를 줬으면 그 날짜의 `market={market}/_SUCCESS`가 있을 때 그대로, 없으면 `None`(다른 날짜로 바꾸지 않는다). `as_of`가 없으면 `latest_partition(spark, f"{GOLD}/{table}", require=f"market={market}")`. 두 시장의 최신 거래일은 흔히 하루씩 달라서, 시장을 가리지 않고 최신 `as_of`를 고르면 한 시장이 조용히 건너뛰어진다. 맞는 경로가 없으면 `None`
 
 - [ ] **Step 1: 실패하는 피처 테스트 작성** (`tests/test_features.py`)
 

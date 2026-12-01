@@ -1,7 +1,7 @@
 """silver → PostgreSQL batch_* (명세서 2.5, 4.2). 표마다 함수 하나를 LOADERS에 등록한다.
 
     spark-submit --master $SPARK_MASTER_URL --jars $JDBC_JAR \
-        /opt/project/pipelines/spark/load_service_db.py [--table 이름] [--market kr] [--full]
+        /opt/project/pipelines/spark/load_service_db.py [--table 이름] [--market kr] [--full] [--as-of YYYY-MM-DD]
 
 Spark는 임시 표 stg_*에만 overwrite로 쓰고, batch_* 표에는 드라이버에서 SQL로 병합한다.
 batch_*를 overwrite하면 표가 다시 만들어져 batch_instrument의 id와 Django가 건 제약이 사라진다.
@@ -13,7 +13,7 @@ from typing import Callable
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-from common import RAW, SILVER, get_spark, jdbc_props, jdbc_url, pg_connect
+from common import GOLD, RAW, SILVER, get_spark, jdbc_props, jdbc_url, latest_partition, pg_connect
 from silver import MARKETS, _latest_csv
 
 # 증분 적재가 다시 들여다보는 기간. 이 안에서 종가가 달라진 종목을 수정주가 변경으로 본다.
@@ -27,7 +27,17 @@ def _stage(df: DataFrame, stg: str, mode: str = "overwrite") -> None:
     )
 
 
-def instrument(spark: SparkSession, market: str, full: bool) -> None:
+def _gold_as_of(spark: SparkSession, table: str, market: str, as_of: str | None) -> str | None:
+    """gold 표에서 적재할 as_of. 맞는 경로가 없으면 None이고, 로더는 실패하지 않고 건너뛴다(설계 5.6)."""
+    if as_of is None:
+        # 두 시장의 최신 거래일은 흔히 하루씩 달라서 그 시장 폴더가 있는 as_of만 본다
+        return latest_partition(spark, f"{GOLD}/{table}", require=f"market={market}")
+    # --as-of를 줬는데 그날 gold가 없으면 다른 날짜로 바꿔 넣지 않는다
+    path = spark._jvm.org.apache.hadoop.fs.Path(f"{GOLD}/{table}/as_of={as_of}/market={market}/_SUCCESS")
+    return as_of if path.getFileSystem(spark._jsc.hadoopConfiguration()).exists(path) else None
+
+
+def instrument(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
     # 시장마다 임시 표를 따로 둔다: 두 시장의 적재가 동시에 돌아도 서로 덮어쓰지 않는다
     stg = f"stg_instrument_{market}"
     df = spark.read.parquet(f"{SILVER}/instrument/market={market}")
@@ -63,7 +73,7 @@ def instrument(spark: SparkSession, market: str, full: bool) -> None:
     print(f"instrument market={market} staged={n} deactivated={deactivated}")
 
 
-def price_daily(spark: SparkSession, market: str, full: bool) -> None:
+def price_daily(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
     stg = f"stg_price_daily_{market}"
     silver = spark.read.parquet(f"{SILVER}/price_daily/market={market}")
 
@@ -114,7 +124,7 @@ def price_daily(spark: SparkSession, market: str, full: bool) -> None:
     print(f"price_daily market={market} inserted={inserted} reloaded_symbols={len(changed)}")
 
 
-def fx_daily(spark: SparkSession, market: str, full: bool) -> None:
+def fx_daily(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
     # 원/달러 환율은 ECOS 계열(market=kr 파티션)에서만 온다. 시장과 무관한 표라 kr 차례에 한 번만 넣는다
     if market != "kr":
         return
@@ -143,7 +153,7 @@ def fx_daily(spark: SparkSession, market: str, full: bool) -> None:
 MARKET_TZ = {"kr": "Asia/Seoul", "us": "America/New_York"}
 
 
-def disclosure(spark: SparkSession, market: str, full: bool) -> None:
+def disclosure(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
     stg = f"stg_disclosure_{market}"
     silver = spark.read.parquet(f"{SILVER}/disclosure/market={market}")
     # batch_disclosure의 event_type은 한 칸이다. 한 공시에 유형이 여럿이면 위험 점수가 세는 dilution을 남긴다(명세서 2.3)
@@ -187,7 +197,7 @@ def disclosure(spark: SparkSession, market: str, full: bool) -> None:
     print(f"disclosure market={market} upserted={upserted}")
 
 
-def calendar(spark: SparkSession, market: str, full: bool) -> None:
+def calendar(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
     # 캘린더는 silver를 거치지 않는다. raw_upload --ref가 올린 기준표 중 가장 최근 dt의 것을 그대로 넣는다.
     # cols를 주지 않는다: 기준표가 HDFS에 없으면 0행으로 지나가지 않고 실패해야 한다
     stg = f"stg_calendar_{market}"
@@ -207,7 +217,7 @@ def calendar(spark: SparkSession, market: str, full: bool) -> None:
     print(f"calendar market={market} upserted={upserted}")
 
 
-LOADERS: dict[str, Callable[[SparkSession, str, bool], None]] = {
+LOADERS: dict[str, Callable[[SparkSession, str, bool, str | None], None]] = {
     "instrument": instrument,
     "price_daily": price_daily,
     "fx_daily": fx_daily,
@@ -223,12 +233,14 @@ def main() -> None:
     p.add_argument("--table", choices=LOAD_ORDER)
     p.add_argument("--market", choices=MARKETS)
     p.add_argument("--full", action="store_true", help="price_daily·disclosure를 증분이 아니라 silver 전체로 넣는다")
+    p.add_argument("--as-of", help="gold 표(vol_forecast·risk_score)에서 넣을 날짜. 없으면 시장별 최신. "
+                   "두 시장의 최신일은 보통 달라서 --market과 함께 쓴다(그날 gold가 없는 시장은 건너뛴다)")
     args = p.parse_args()
 
     spark = get_spark("load_service_db")
     for market in [args.market] if args.market else MARKETS:
         for table in [args.table] if args.table else LOAD_ORDER:
-            LOADERS[table](spark, market, args.full)
+            LOADERS[table](spark, market, args.full, args.as_of)
     spark.stop()
 
 
