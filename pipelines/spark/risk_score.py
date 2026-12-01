@@ -1,0 +1,162 @@
+"""silver·gold → gold/risk_score (명세서 3.2).
+
+    spark-submit --master $SPARK_MASTER_URL /opt/project/pipelines/spark/risk_score.py [--market kr] [--as-of YYYY-MM-DD]
+
+갈래별 원값을 만드는 함수와 백분위·총점을 매기는 함수는 순수 함수로 두고, main만 읽고 쓴다.
+{GOLD}/risk_score/as_of={as_of}/market={market}/ 에 그날 한 벌을 덮어쓴다.
+"""
+import argparse
+
+from pyspark.sql import Column, DataFrame, Window
+from pyspark.sql import functions as F
+
+from features import MIN_TRADING_DAYS, market_as_of
+from silver import MARKETS
+
+METHOD = "pct4@1"
+# s_event는 batch_risk_score에 열이 있어 남겨 두고 비운다. 명세서 3.2: 이벤트는 검증 뒤 페널티 항으로 넣는다
+OUT_COLS = ["market", "symbol", "as_of", "total", "grade", "s_vol", "s_drawdown", "s_liquidity", "s_financial",
+            "s_event", "new_listing", "insufficient", "method"]
+KEY = ["market", "symbol"]
+NEW_LISTING_DAYS = 252
+FINANCIAL_SECTOR = "금융"
+DRAWDOWN_DAYS = 252
+LIQUIDITY_DAYS = 60
+# 명세서 3.2: 가장 최근 분기가 이보다 오래되면 재무 자료가 없는 것으로 본다
+STALE_MONTHS = 18
+
+
+def price_values(prices: DataFrame, as_of: str) -> DataFrame:
+    p = prices.where((F.col("date") <= F.to_date(F.lit(as_of))) & F.col("close").isNotNull())
+    # 거래량 0인 행도 창에 센다: 그날 종가는 대개 전날 종가라 낙폭에 거의 영향이 없고(12/01 실데이터에서 97.5%),
+    # 거래대금 0은 유동성이 없는 날로 들어가야 한다
+    recent = p.withColumn("rn", F.row_number().over(Window.partitionBy(*KEY).orderBy(F.col("date").desc()))).where(
+        F.col("rn") <= DRAWDOWN_DAYS
+    )
+    peak = F.max("close").over(Window.partitionBy(*KEY).orderBy("date").rowsBetween(Window.unboundedPreceding, 0))
+    windowed = recent.withColumn("dd", 1 - F.col("close") / peak).groupBy(*KEY).agg(
+        F.max("dd").alias("drawdown"),
+        # 명세서 3.2: ln이 아니라 ln(1 + x)다. ln(0)은 null이라 거래대금이 0인(가장 위험한) 종목이 갈래에서 빠진다.
+        # 백분위는 순위만 쓰므로 둘의 결과는 같다
+        F.log1p(F.avg(F.when(F.col("rn") <= LIQUIDITY_DAYS, F.col("value")))).alias("liquidity"),
+    )
+    # 명세서 3.2: 플래그의 거래일은 피처(features.py)와 같은 유효 거래일로 센다
+    n_days = p.groupBy(*KEY).agg(F.count(F.when(F.col("volume") > 0, 1)).alias("n_days"))
+    return n_days.join(windowed, KEY).select(*KEY, "n_days", "drawdown", "liquidity")
+
+
+def financial_values(fin: DataFrame, as_of: str) -> DataFrame:
+    f = fin.where(F.col("period_end") <= F.to_date(F.lit(as_of))).withColumn(
+        "rn", F.row_number().over(Window.partitionBy(*KEY).orderBy(F.col("period_end").desc()))
+    )
+    # 영업이익이 비어 있는 분기도 연속 적자를 끊는다(적자인지 모르는 분기를 적자로 세지 않는다)
+    streak = f.groupBy(*KEY).agg(
+        (F.coalesce(F.min(F.when(~F.coalesce(F.col("op_income") < 0, F.lit(False)), F.col("rn"))), F.count("*") + 1) - 1)
+        .alias("streak")
+    )
+    latest = f.where(F.col("rn") == 1).where(
+        F.col("period_end") >= F.add_months(F.to_date(F.lit(as_of)), -STALE_MONTHS)
+    )
+    return latest.join(streak, KEY).select(
+        *KEY,
+        F.when(F.col("equity") > 0, F.col("liabilities") / F.col("equity")).alias("debt_ratio"),
+        F.coalesce(F.col("equity") <= 0, F.lit(False)).alias("equity_nonpos"),
+        F.when(F.col("op_income").isNotNull(), F.col("streak")).cast("int").alias("loss_quarters"),
+    )
+
+
+def pct(raw: Column, *groups: str, average: bool = False) -> Column:
+    """average=True면 동점에 최소 순위 대신 평균 순위를 준다."""
+    # rank()는 null을 앞에 세워 순위를 밀어내므로 null을 다른 창으로 떼어 낸다
+    rank = F.rank().over(Window.partitionBy(*groups, raw.isNull()).orderBy(raw))
+    if average:
+        rank = rank + (F.count(F.lit(1)).over(Window.partitionBy(*groups, raw)) - 1) / 2
+    n = F.count(raw).over(Window.partitionBy(*groups))
+    return F.when(raw.isNotNull(), F.when(n > 1, (rank - 1) / (n - 1) * 100).otherwise(F.lit(0.0)))
+
+
+def grade_of(total: Column) -> Column:
+    # 등급 경계는 위 등급으로 올린다(20.0 → 2). 갈래 평균의 부동소수 오차로 40이 39.999…가 되어 내려가지 않게 반올림한다
+    g = F.least(F.lit(5), F.floor(F.round(total, 6) / 20) + 1)
+    return F.when(total.isNotNull(), g).cast("int")
+
+
+def _mean(cols: list[Column]) -> Column:
+    n = sum(F.when(c.isNotNull(), 1).otherwise(0) for c in cols)
+    return F.when(n > 0, sum(F.coalesce(c, F.lit(0.0)) for c in cols) / n)
+
+
+def score(instrument: DataFrame, price_vals: DataFrame, fin_vals: DataFrame, vol: DataFrame | None,
+          as_of: str) -> DataFrame:
+    # 명세서 3.2: 대상은 현재 유니버스 전부. instrument에 없는 일봉(상장폐지 종목의 옛 파일)은 left 조인으로 빠진다
+    df = instrument.select(*KEY, "sector", "is_etf").join(price_vals, KEY, "left").join(fin_vals, KEY, "left")
+    if vol is None:
+        # A2(vol_forecast)보다 먼저 병합돼도 돌게 가격 변동 갈래만 비운다
+        df = df.withColumn("sigma_ann", F.lit(None).cast("double"))
+    else:
+        df = df.join(vol.select(*KEY, "sigma_ann"), KEY, "left")
+
+    # 일봉이 하나도 없는 종목(수집 실패)도 insufficient로 둔다. 두 플래그는 DB에서 NOT NULL이다
+    n_days = F.coalesce(F.col("n_days"), F.lit(0))
+    df = df.withColumn("insufficient", n_days < MIN_TRADING_DAYS).withColumn("new_listing", n_days < NEW_LISTING_DAYS)
+    ok = ~F.col("insufficient")
+    stock = ok & ~F.coalesce(F.col("is_etf"), F.lit(False))
+    # insufficient 종목의 원값을 지워야 N에서 빠진다. ETF는 재무 순위에 들지 않는다
+    df = (
+        df.withColumn("is_fin", F.coalesce(F.col("sector") == FINANCIAL_SECTOR, F.lit(False)))
+        .withColumn("s_vol", pct(F.when(ok, F.col("sigma_ann")), "market"))
+        .withColumn("s_drawdown", pct(F.when(ok, F.col("drawdown")), "market"))
+        # 유동성은 낮을수록 위험이라 부호를 뒤집어 순위를 매긴다
+        .withColumn("s_liquidity", pct(F.when(ok, -F.col("liquidity")), "market"))
+        # 자본 0 이하는 가장 높은 부채비율로 순위에 넣어 다른 종목의 N에 들게 하고, 자기 점수는 100으로 덮는다
+        .withColumn("_debt", pct(F.when(stock, F.when(F.col("equity_nonpos"), F.lit(float("inf")))
+                                        .otherwise(F.col("debt_ratio"))), "market", "is_fin"))
+        .withColumn("_debt", F.when(stock & F.col("equity_nonpos"), F.lit(100.0)).otherwise(F.col("_debt")))
+        # 명세서 3.2: 흑자 기업이 모두 0분기로 동점이라 최소 순위면 0점에 몰려 재무 갈래가 아래로 쏠린다
+        .withColumn("_loss", pct(F.when(stock, F.col("loss_quarters")), "market", "is_fin", average=True))
+        .withColumn("s_financial", _mean([F.col("_debt"), F.col("_loss")]))
+        .withColumn("s_event", F.lit(None).cast("double"))
+    )
+    total = _mean([F.col(c) for c in ["s_vol", "s_drawdown", "s_liquidity", "s_financial"]])
+    return (
+        df.withColumn("total", total)
+        .withColumn("grade", grade_of(F.col("total")))
+        .withColumn("as_of", F.to_date(F.lit(as_of)))
+        .withColumn("method", F.lit(METHOD))
+        .select(*OUT_COLS)
+    )
+
+
+def main() -> None:
+    # common은 import할 때 HDFS_URL을 읽으므로 main 안에서 가져온다(계산 함수 테스트가 환경변수에 묶이지 않게)
+    from common import GOLD, SILVER, get_spark
+    from load_service_db import _gold_as_of
+
+    p = argparse.ArgumentParser()
+    p.add_argument("--market", choices=MARKETS)
+    p.add_argument("--as-of")
+    args = p.parse_args()
+
+    spark = get_spark("risk_score")
+    for market in [args.market] if args.market else MARKETS:
+        def silver(table: str) -> DataFrame:
+            return spark.read.parquet(f"{SILVER}/{table}/market={market}")
+
+        prices = silver("price_daily")
+        as_of = args.as_of or market_as_of(prices)
+        has_vol = _gold_as_of(spark, "vol_forecast", market, as_of) is not None
+        vol = spark.read.parquet(f"{GOLD}/vol_forecast/as_of={as_of}/market={market}") if has_vol else None
+        out = score(silver("instrument"), price_values(prices, as_of), financial_values(silver("financial_q"), as_of),
+                    vol, as_of)
+        path = f"{GOLD}/risk_score/as_of={as_of}/market={market}"
+        out.write.mode("overwrite").parquet(path)
+        written = spark.read.parquet(path)
+        grades = dict(sorted((r.grade or 0, r["count"]) for r in written.groupBy("grade").count().collect()))
+        insufficient = written.where("insufficient").count()
+        print(f"risk_score market={market} as_of={as_of} grades={grades} insufficient={insufficient} "
+              f"vol={'yes' if has_vol else 'no'}")
+    spark.stop()
+
+
+if __name__ == "__main__":
+    main()

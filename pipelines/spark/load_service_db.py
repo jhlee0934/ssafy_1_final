@@ -217,15 +217,65 @@ def calendar(spark: SparkSession, market: str, full: bool, as_of: str | None) ->
     print(f"calendar market={market} upserted={upserted}")
 
 
+RISK_SCORE_COLS = ["total", "grade", "s_vol", "s_drawdown", "s_liquidity", "s_financial", "s_event",
+                   "new_listing", "insufficient", "method"]
+# 명세서 2.5: 30일보다 오래된 as_of는 지운다
+RISK_SCORE_KEEP_DAYS = 30
+
+
+def _merge_risk_score(cur, stg: str, market: str, as_of: str) -> tuple[int, int]:
+    """stg에 쓴 한 시장·한 as_of 점수를 batch_risk_score에 병합한다. (넣거나 고친 행 수, 지운 행 수)
+
+    Spark 없이 커서만으로 시험할 수 있게 SQL만 따로 둔다(tests/test_load_risk_score.py).
+    """
+    cur.execute(
+        f"""
+        INSERT INTO batch_risk_score (instrument_id, as_of, {", ".join(RISK_SCORE_COLS)})
+        SELECT i.id, s.as_of, {", ".join(f"s.{c}" for c in RISK_SCORE_COLS)}
+        FROM {stg} s JOIN batch_instrument i ON i.market = s.market AND i.symbol = s.symbol
+        ON CONFLICT (instrument_id, as_of) DO UPDATE
+        SET {", ".join(f"{c} = EXCLUDED.{c}" for c in RISK_SCORE_COLS)}
+        """
+    )
+    upserted = cur.rowcount
+    # 같은 as_of를 다시 넣을 때 그사이 gold에서 빠진 종목(유니버스 이탈)의 그날 행도 지운다
+    cur.execute(
+        f"""
+        DELETE FROM batch_risk_score r USING batch_instrument i
+        WHERE i.id = r.instrument_id AND i.market = %s
+          AND (r.as_of < %s::date - %s
+               OR (r.as_of = %s::date
+                   AND NOT EXISTS (SELECT 1 FROM {stg} s WHERE s.market = i.market AND s.symbol = i.symbol)))
+        """,
+        [market, as_of, RISK_SCORE_KEEP_DAYS, as_of],
+    )
+    return upserted, cur.rowcount
+
+
+def risk_score(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
+    as_of = _gold_as_of(spark, "risk_score", market, as_of)
+    if as_of is None:
+        print(f"risk_score market={market} skipped: no gold")
+        return
+    stg = f"stg_risk_score_{market}"
+    _stage(spark.read.parquet(f"{GOLD}/risk_score/as_of={as_of}/market={market}"), stg)
+    # upsert와 삭제를 한 트랜잭션에 둔다: 중간에 실패해도 그 시장의 점수가 비지 않는다
+    with pg_connect() as conn, conn.cursor() as cur:
+        upserted, deleted = _merge_risk_score(cur, stg, market, as_of)
+        cur.execute(f"DROP TABLE {stg}")
+    print(f"risk_score market={market} as_of={as_of} upserted={upserted} deleted={deleted}")
+
+
 LOADERS: dict[str, Callable[[SparkSession, str, bool, str | None], None]] = {
     "instrument": instrument,
     "price_daily": price_daily,
     "fx_daily": fx_daily,
     "disclosure": disclosure,
     "calendar": calendar,
+    "risk_score": risk_score,
 }
 # 다른 표가 batch_instrument의 id를 외래키로 가지므로 instrument를 먼저 넣는다(설계 5.3)
-LOAD_ORDER = ["instrument", "price_daily", "fx_daily", "disclosure", "calendar"]
+LOAD_ORDER = ["instrument", "price_daily", "fx_daily", "disclosure", "calendar", "risk_score"]
 
 
 def main() -> None:
