@@ -93,3 +93,15 @@ def us_daily(symbol: str, excd: str, end: str = "", adj: bool = True) -> list[di
     j = get("/uapi/overseas-price/v1/quotations/dailyprice", "HHDFS76240000", {
         "AUTH": "", "EXCD": excd, "SYMB": symbol, "GUBN": "0", "BYMD": end, "MODP": "1" if adj else "0"})
     return [x for x in j.get("output2", []) if x.get("xymd")]
+
+
+def kr_quote(code: str) -> dict:
+    """국내주식 현재가 시세. 상장주수(lstn_stcn)·시가총액(hts_avls, 억원)·PER·PBR·EPS·BPS 현재값."""
+    return get("/uapi/domestic-stock/v1/quotations/inquire-price", "FHKST01010100", {
+        "FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code})["output"]
+
+
+def us_quote(symbol: str, excd: str) -> dict:
+    """해외주식 현재가상세. 상장주수(shar)·시가총액(tomv)·PER·PBR·EPS·BPS 현재값. 클래스주는 클래스별 주수다."""
+    return get("/uapi/overseas-price/v1/quotations/price-detail", "HHDFS76200200", {
+        "AUTH": "", "EXCD": excd, "SYMB": symbol})["output"]

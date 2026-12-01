@@ -72,11 +72,11 @@
 | --- | --- | --- |
 | 일봉 증분 갱신 | `kis_prices.py`에 `update` 모드 | 종목 파일의 마지막 날짜에서 30일 전부터 오늘까지 다시 받는다. 겹치는 구간의 종가가 기존 값과 하나라도 다르면(분할 등 수정주가 변경) 그 종목은 2016년부터 다시 받는다. 아니면 새 날짜만 붙인다. 저장된 마지막 행은 장중·장 전에 받은 확정 전 값일 수 있어 비교에서 빼고 새 값으로 덮어쓴다 |
 | 국내 ETF 일봉 | `kis_prices.py`에 `KR_ETF` 목록과 `kr_etf` 모드 | `US_ETF`와 같은 구조. 1차 목록: KODEX 200(069500)과 `etf_category.csv`에 있는 국내 ETF. 출력 `data/raw/kr/kis_etf_daily/` |
-| ETF 분류표 | `pipelines/collect/etf_category.csv` (git에 넣는다) | 열: `market, symbol, name, asset_class, risk_bucket, leveraged`. 수집 중인 미국 ETF 12개와 국내 ETF 목록을 손으로 채운다 |
+| ETF 분류표 | `pipelines/collect/etf_category.csv` (git에 넣는다) | 열: `market, symbol, name, asset_class, risk_bucket, leveraged`. 수집 중인 미국 ETF 16개(채권 구역 '안전'용 SHY·IEF·AGG와 현금성 BIL 포함)와 국내 ETF 목록을 손으로 채운다 |
 | 업종 매핑표 | `pipelines/collect/sector_map.csv` (git에 넣는다) | 열: `market, code_prefix, sector`. 국내는 DART `induty_code`(KSIC), 미국은 SIC를 같은 자체 업종 15개에 매핑한다. 기본은 앞 2자리이고, 2자리 안에 업종이 섞인 곳만 더 긴 행을 더해 **가장 긴 접두어**가 이긴다(예: 미국 `35`→산업재, `357`→반도체·전자). 코드로 나눌 수 없는 종목은 `sector_override.csv`(`market, symbol, sector, name`. `name`은 사람이 알아보기 위한 열)가 먼저다(예: 지주회사 `64992`는 산업재, 그중 금융지주는 금융, 제약 지주는 헬스케어). 금융업 여부는 `sector == '금융'`으로 판단한다 |
 | 거래일 캘린더 | `pipelines/collect/calendar_{kr,us}.csv` (git에 넣는다) | 과거 거래일은 일봉 날짜에서 뽑는다. 프로젝트 기간의 휴장일과 장 시간만 손으로 적는다 |
 | 뉴스 | `news_naver.py` | NAVER API HUB 뉴스 검색(`pipelines/collect/CLAUDE.md`의 엔드포인트). 종목명으로 검색해 `title, description, link, originallink, pubDate`만 저장한다. 본문은 받지 않는다. 문서 ID는 `link`의 SHA-1. 인자로 종목 목록을 받는다 |
-| 상장주식수 | 7장 확인 후 결정 | PER·PBR의 시가총액 계산에 필요하다 |
+| 상장주식수 | `kr_fsc.py`, `kis_quotes.py`, `us_sec.py`(기존 `dei`) | PER·PBR의 시가총액 계산에 필요하다. 국내 과거값은 공공데이터포털 금융위원회_주식시세정보(`kr_fsc.py`, 2020년부터 일별 `lstgStCnt`·`mrktTotAmt`. 그날의 실제 주식수·시가총액이라 수정주가와 섞이지 않는다). 미국 과거값은 `facts_major.csv.gz`의 `dei:EntityCommonStockSharesOutstanding`(분기, 유니버스의 약 78%. 클래스가 나뉜 회사는 차원 값이라 빠진다). 두 시장의 현재값은 KIS 현재가 스냅샷(`kis_quotes.py`, 국내 `lstn_stcn`, 미국 `shar`는 클래스별 주수)으로 메운다 |
 
 뉴스 호출 예산(하루 25,000회): 보유·관심 종목은 1시간마다, 국내 나머지 종목은 하루 1회, 미국은 총자산 상위 300종목만 하루 1회.
 
@@ -598,7 +598,6 @@ $$
 
 | 항목 | 왜 필요한가 | 그때까지 |
 | --- | --- | --- |
-| 상장주식수 출처(KIS 시세 응답, SEC `dei` 항목 중 무엇을 쓸지) | PER·PBR의 시가총액 | 가격 수준 카드를 비워 둔다 |
 | KIS 실시간 시세의 약관상 표시 범위, WebSocket 세션당 구독 한도 | 4.5의 표시 범위, 2.6의 구독 수 | 알림 안에서만 보여 주고 구독은 보수적으로 잡는다 |
 | 네이버 뉴스 키(NAVER API HUB) 발급 | 뉴스, 피드, 관심도 랭킹, 뉴스 피처 | 공시만으로 피드를 만들고 랭킹은 거래대금 기준으로 대신한다 |
 | KRX 승인 | 종목 마스터·ETF 정보 보강 | DART `company_info`와 `etf_category.csv`를 쓴다 |

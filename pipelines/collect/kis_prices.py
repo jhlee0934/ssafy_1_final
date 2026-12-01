@@ -37,6 +37,10 @@ US_ETF = {  # symbol: (KIS 거래소, 설명)
     "SOXX": ("NAS", "반도체(SOX 대체)"), "SMH": ("NAS", "반도체"), "XLK": ("AMS", "기술"),
     "XLF": ("AMS", "금융"), "XLE": ("AMS", "에너지"), "XLV": ("AMS", "헬스케어"),
     "TLT": ("NAS", "미 장기국채"), "GLD": ("AMS", "금"), "EWY": ("AMS", "한국 MSCI"),
+    # 안전자산(명세서 3.7): SHY·IEF는 단기·중기 국채, AGG는 중기 종합채권이라 bond·safe,
+    # BIL(1~3개월 국채)은 머니마켓 ETF처럼 cash·safe로 분류한다(etf_category.csv)
+    "SHY": ("NAS", "미 단기국채 1~3년"), "IEF": ("NAS", "미 중기국채 7~10년"),
+    "AGG": ("AMS", "미 종합채권"), "BIL": ("AMS", "미 초단기국채 1~3개월"),
 }
 KIS_EXCD = {"NASDAQ": "NAS", "NYSE": "NYS", "NYSE American": "AMS", "NYSE Arca": "AMS"}
 ETF_CATEGORY = Path(__file__).with_name("etf_category.csv")

@@ -15,9 +15,11 @@ python us_fred.py            # FRED: 미국 금리·VIX·환율·지수
 python us_sec.py all         # SEC EDGAR 벌크: 재무·공시 이력 (zip 약 3GB)
 python kis_prices.py all     # KIS 일봉 백필: 국내·국내 ETF·미국 ETF·미국 (2016~, 국내 약 9시간·미국 약 5.5시간)
 python kis_prices.py update  # KIS 일봉 증분 갱신 (국내 약 10분·미국 약 25분). 대상만 고르려면 update kr us_etf처럼 쓴다
+python kis_quotes.py all     # KIS 현재가 스냅샷: 상장주식수·시가총액·PER·PBR 현재값 (국내 약 5분·미국 약 10분)
+python kr_fsc.py             # 공공데이터포털 주식시세정보: 국내 일별 상장주식수·시가총액 (2020~, 거래일당 1회 호출)
 ```
 
-필요한 `.env` 값: `ECOS_API_KEY`, `DART_API_KEY`, `SEC_USER_AGENT`(“이름 이메일” 형식, SEC 규정), KIS는 `KIS_APP_KEY`·`KIS_APP_SECRET`(시세 조회만 한다).
+필요한 `.env` 값: `ECOS_API_KEY`, `DART_API_KEY`, `SEC_USER_AGENT`(“이름 이메일” 형식, SEC 규정), KIS는 `KIS_APP_KEY`·`KIS_APP_SECRET`(시세 조회만 한다), `kr_fsc.py`는 `DATA_GO_KR_KEY`(data.go.kr에서 '금융위원회_주식시세정보' 활용신청 필요).
 
 ## 출처별 내용
 
@@ -26,9 +28,11 @@ python kis_prices.py update  # KIS 일봉 증분 갱신 (국내 약 10분·미�
 | KR | `kr_ecos.py` | 한국은행 ECOS | `base_rate`, `cd91`, `ktb3y`, `ktb10y`, `usdkrw`, `kospi`, `kosdaq` | 현금 기대수익률, 샤프, 원화 환산, 시장 지수 |
 | KR | `kr_dart.py` | DART Open API | `company_info.csv`(시장·업종), `disclosures_AB.csv.gz`, `events_dilution.csv`, `financials_major.csv.gz` | 종목 마스터, 이벤트 갈래, 재무 갈래, PER 계산 |
 | KR | (복사) | 공공데이터포털 관세청 | `customs/hs8542_*.csv` | 반도체 업황 지표 |
+| KR | `kr_fsc.py` | 공공데이터포털 금융위원회_주식시세정보 | `fsc_stock/YYYYMM.csv.gz` (일별 `lstgStCnt` 상장주식수, `mrktTotAmt` 시가총액, 원천 필드 그대로) | PER·PBR 시가총액과 5년 범위 |
+| KR·US | `kis_quotes.py` | KIS 현재가 시세 | `kis_quote/quote_YYYYMMDD.csv` (국내 `lstn_stcn`·`hts_avls`(억원), 미국 `shar`·`tomv`, PER·PBR·EPS·BPS) | 상장주식수 현재값. 미국 클래스주처럼 `dei`가 없는 종목을 메운다 |
 | US | `us_symbols.py` | Nasdaq Trader, SEC | `universe.csv` (보통주 후보 + CIK, 시장·통화 필드 포함) | 미국 종목 마스터 |
 | US | `us_fred.py` | FRED | `DFF`, `DGS3MO`, `DGS10`, `VIXCLS`, `DEXKOUS`, `SP500` 등 | 현금 기대수익률, 시장 피처, 지수 |
-| US | `us_sec.py` | SEC EDGAR 벌크 | `facts_major.csv.gz`, `company_profile.csv`(SIC 업종), `filings.csv.gz`, `events.csv` | 재무 갈래, 이벤트 갈래(증자·상장폐지 경고 등) |
+| US | `us_sec.py` | SEC EDGAR 벌크 | `facts_major.csv.gz`, `company_profile.csv`(SIC 업종), `filings.csv.gz`, `events.csv` | 재무 갈래, 이벤트 갈래(증자·상장폐지 경고 등), 과거 상장주식수(`dei:EntityCommonStockSharesOutstanding`, 클래스가 나뉜 회사는 빠짐) |
 
 ## 기준표 (git에 넣는다)
 
@@ -36,7 +40,7 @@ python kis_prices.py update  # KIS 일봉 증분 갱신 (국내 약 10분·미�
 
 | 파일 | 열 | 내용 |
 |---|---|---|
-| `etf_category.csv` | `market, symbol, name, asset_class, risk_bucket, leveraged` | 수집하는 ETF의 자산 분류(명세서 3.7). 미국 12개, 국내 5개. `kis_prices.py kr_etf`(국내 ETF 일봉)가 국내 목록을 여기서 읽는다 |
+| `etf_category.csv` | `market, symbol, name, asset_class, risk_bucket, leveraged` | 수집하는 ETF의 자산 분류(명세서 3.7). 미국 16개(채권 '안전' SHY·IEF·AGG와 현금성 BIL 포함), 국내 5개. 미국 행을 더하면 `kis_prices.py`의 `US_ETF`에도 거래소와 함께 더한다. `kis_prices.py kr_etf`(국내 ETF 일봉)가 국내 목록을 여기서 읽는다 |
 | `sector_map.csv` | `market, code_prefix, sector` | 국내 KSIC(`induty_code`)·미국 SIC를 자체 업종 15개에 매핑. 기본은 앞 2자리, 섞인 곳만 3~5자리 행이 있고 가장 긴 접두어가 이긴다 |
 | `sector_override.csv` | `market, symbol, sector, name` | 업종 코드로는 나눌 수 없는 종목의 업종. `sector_map.csv`보다 먼저 쓴다. 지금은 지주회사(KSIC `64992`, 기본 산업재) 중 금융지주 9곳을 '금융'으로, 제약 지주 3곳을 '헬스케어'로 둔다 |
 | `calendar_kr.csv`, `calendar_us.csv` | `market, date, open_utc, close_utc` | 거래일만 행이 있다. 과거는 대표 종목 일봉 날짜, 이후는 `make_calendar.py`의 휴장일 표로 만든다 |
