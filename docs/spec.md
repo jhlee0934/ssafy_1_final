@@ -87,7 +87,7 @@
 | raw | `/lake/raw/{market}/{source}/dt=YYYY-MM-DD/` | 수집 스크립트 출력 그대로(csv, csv.gz). 그날 받은 파일만 올린다 |
 | raw(참조표) | `/lake/raw/ref/dt=YYYY-MM-DD/` | git에 있는 `pipelines/collect/*.csv`(분류표, 매핑표, 캘린더). 몇 KB라 매번 전부 올린다. silver는 가장 최근 `dt`를 읽는다 |
 | silver | `/lake/silver/{table}/market={kr,us}/` | 정제한 Parquet. 열 이름 통일 |
-| gold | `/lake/gold/{table}/as_of=YYYY-MM-DD/` | 피처, 예측, 점수, 군집. 서비스 DB에 싣기 직전 형태 |
+| gold | `/lake/gold/{table}/as_of=YYYY-MM-DD/market={kr,us}/` | 피처, 예측, 점수, 군집. 서비스 DB에 싣기 직전 형태. 적재가 시장별 최신 `as_of`를 고르도록 `as_of=` 아래에 `market=` 폴더를 둔다. 예외: `features`와 `model_eval`은 매일 전 기간을 다시 계산하므로 `as_of` 없이 `/lake/gold/{table}/market={kr,us}/` 한 벌을 덮어쓴다 |
 | tick | `/lake/tick/market={kr,us}/dt=YYYY-MM-DD/` | 녹화한 틱(jsonl.gz) |
 
 silver 표:
@@ -130,7 +130,7 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 | 잡 | 입력 → 출력 | 구현 |
 | --- | --- | --- |
 | `silver.py` | raw → silver | 열 이름 통일, 형 변환, 중복 제거(일봉 `(market, symbol, date)`, 이벤트 `(symbol, source_id, event_type)`, 공시 `(symbol, source_id)`. 같은 키는 가장 최근 `dt`). 티커 CSV는 빈 문자열을 결측으로 바꾸지 않게 읽는다(`NA` 티커) |
-| `features.py` | silver → `gold/features` | 종목별 윈도 함수로 3.1의 피처를 만든다. 전 기간을 다시 계산한다(일 1회, 약 2천만 행) |
+| `features.py` | silver → `gold/features` | 종목별 윈도 함수로 3.1의 피처를 만든다. 전 기간을 다시 계산한다(일 1회, 약 1,500만 행) |
 | `train.py` | `gold/features` → 모델 파일(`/lake/model/{market}/{method}/`)과 검증표 | 드라이버에서 LightGBM 네이티브로 시장별 학습. HAR은 같은 피처로 OLS. 3.1의 워크포워드 지표를 `gold/model_eval`에 쓴다 |
 | `predict.py` | `as_of` 날짜의 피처 → `gold/vol_forecast` | `current` 모델로 전 종목 예측. 모델이 없으면 HAR, 그것도 없으면 직전 20일 실현 변동성 |
 | `risk_score.py` | 예측·시세·재무·이벤트 → `gold/risk_score` | 3.2 |
@@ -211,6 +211,8 @@ y_t = \sqrt{\frac{252}{20}\sum_{i=1}^{20} r_{t+i}^2}
 $$
 
 - 대상: 거래일 60일 이상인 종목. 거래정지일은 수익률 0으로 채우지 않고 결측으로 둔다(재개일의 갭이 가짜 점프가 되지 않게). 정답 창 20일 중 결측이 5일을 넘는 행은 학습과 평가에서 뺀다.
+- 거래정지일: `ref`의 시장 캘린더상 거래일인데 그 종목의 일봉 행이 없거나 거래량이 0인 날. 그다음 재개일의 수익률도 결측으로 둔다(직전 종가가 정지 전 날짜라 여러 날 변동이 한 날에 몰린다). 거래일 수는 거래정지일을 뺀 유효 거래일로 센다.
+- `RV_n`(n = 5, 20, 60)은 최근 n거래일 창에서 결측이 아닌 수익률 `n_valid`개로 `sqrt(252 / n_valid × Σ r²)`를 낸다. `n_valid`가 n의 75%보다 적으면 비운다. 정답 `y_t`도 같은 식이고, 앞쪽 20거래일이 모두 있고 그중 결측이 5일 이하일 때만 만든다(그렇지 않으면 `y`를 비우고 `y_valid`는 거짓). 시장 캘린더가 `as_of`보다 먼저 끝나면 피처 계산을 실패시킨다(새 거래일이 조용히 빠지지 않게).
 
 | 방법 | `method` | 구현 |
 | --- | --- | --- |

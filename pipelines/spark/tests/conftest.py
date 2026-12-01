@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 
@@ -5,6 +6,8 @@ import pytest
 from pyspark.sql import SparkSession
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+# common은 import할 때 HDFS_URL을 읽는다. 컨테이너 밖이나 값이 없는 셸에서도 test_common이 import되게 한다
+os.environ.setdefault("HDFS_URL", "file:///tmp")
 
 
 @pytest.fixture(scope="session")
