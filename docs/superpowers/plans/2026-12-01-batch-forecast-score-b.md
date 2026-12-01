@@ -37,11 +37,11 @@ JMC-34(상장주식수)와는 의존이 없다.
 
 ## Review Focus
 
-1. **동점**: 이벤트 0건 종목이 여럿이면 모두 0점, 같은 값의 종목은 같은 점수 → Task 1 테스트.
-2. **금융업과 자본 0 이하**: 금융업은 금융업끼리 재무 백분위를 매기고, 자본이 0 이하면 부채비율 백분위가 100이다 → Task 1 테스트.
-3. **갈래가 빠진 종목**: ETF는 재무·이벤트가 비고 나머지 셋의 평균이 총점이다. `vol_forecast`가 없으면 `s_vol`이 비고 네 갈래로 총점을 낸다 → Task 1 테스트.
-4. **짧은 이력**: 거래일 60일 미만은 `insufficient`이고 점수가 모두 비며 다른 종목의 `N`에 들어가지 않는다. 252일 미만은 `new_listing` → Task 1 테스트.
-5. **DAG 순서**: `bootstrap`에만 `train`이 있고, 일일 DAG는 `silver` 뒤 `features → predict → risk_score → load_service_db` 순서다 → Task 2 테스트.
+1. **`as_of` 뒤의 자료**: 미국 일봉 끝의 자리표시 행(거래량 0), `as_of` 뒤에 낸 공시, `as_of` 뒤 분기 재무가 점수에 섞이지 않는다 → Task 1 `test_rows_after_as_of_are_ignored`, `test_event_counts_window_and_type`, `test_financial_uses_latest_quarter_up_to_as_of`.
+2. **거래대금 0·거래정지 종목**: 최근 60일 거래대금이 0인 종목은 유동성 갈래에서 빠지지 않고 가장 위험한 쪽이다 → Task 1 `test_zero_value_liquidity_is_lowest_not_null`.
+3. **동점과 자본 0 이하 여럿**: 같은 값은 같은 점수, 이벤트 0건은 0점, 자본 0 이하 종목은 여럿이어도 모두 100점이고 다른 종목의 `N`에 든다 → Task 1 `test_pct_formula_and_ties`, `test_event_zero_is_zero_score`, `test_equity_nonpositive_is_100_and_counted_in_n`.
+4. **갈래가 빠진 종목**: ETF·재무 없는 주식·`vol_forecast` 없음은 있는 갈래만으로 총점, `insufficient`는 점수가 모두 비고 `N`에서 빠진다, 유니버스 밖 일봉은 결과와 `N`에 없다 → Task 1 해당 테스트.
+5. **같은 날 다시 돌리기**: 점수 잡과 적재를 두 번 돌려도 행이 늘지 않고, 30일 지난 `as_of`만 그 시장에서 지워진다 → Task 1 Step 10. DAG 순서는 Task 2 Step 1의 테스트가 맡는다.
 
 ## File Structure
 
@@ -58,67 +58,62 @@ JMC-34(상장주식수)와는 의존이 없다.
 
 ### Task 1: 위험 점수와 `risk_score` 적재 (B1, JMC-37, `feature/model-risk-score`)
 
+> **12/01 구현 뒤 변경(사용자 결정):** 실제 데이터에서 주식의 62~79%가 이벤트 0건이라 0점에 몰려 2등급이 최빈이었다. 그래서 ① 이벤트 갈래를 총점에서 빼고 `s_event`를 비운다(검증 뒤 페널티 항으로 넣는 일은 백로그 카드), ② 총점은 변동·하락·유동성·재무 네 갈래 평균, ③ 연속 영업적자 분기 수만 동점에 평균 순위, ④ ETF 재무는 계속 비운다, ⑤ `method = "pct4@1"`. 아래 본문의 `event_counts`·이벤트 시험·`pct5@1`은 이 변경 전 내용이다. 지운 `event_counts` 코드는 JMC-39 카드에 옮겨 두었다(MR은 squash 병합이라 브랜치 커밋이 남지 않는다).
+
+**시작 전 상태 (12/01 확인):** A1(JMC-35)은 `develop`에 병합됐다(`be4cd4d`). 아래 Consumes의 이름·열은 `origin/develop` 코드에서 확인한 것이다. A2(JMC-36)는 아직이라 `gold/vol_forecast`가 없고, 이 태스크는 그 상태로 끝까지 돈다. 시작할 때 `notion-task-link`로 JMC-37을 연결하고 `develop`에서 `feature/model-risk-score`를 딴다.
+
 **Files:**
 - Create: `pipelines/spark/risk_score.py`
 - Modify: `pipelines/spark/load_service_db.py` (`risk_score` 함수, `LOADERS`·`LOAD_ORDER`)
 - Test: `pipelines/spark/tests/test_risk_score.py`
-- Modify: `docs/spec.md` 3.2(등급 경계, 재무 하위 지표 하나만 있을 때, 18개월 넘은 재무, 대상 종목·`N` 정의)
+- Modify: `docs/spec.md` 3.2
 
 **Interfaces:**
 - Consumes:
-  - A1: `common.GOLD`, `common.latest_partition(spark, path, key="as_of", require=None) -> str | None`, `features.market_as_of(prices) -> str`(한 시장분 일봉에서 거래량 > 0인 행이 있는 최대 날짜), `load_service_db._gold_as_of(spark, table, market, as_of) -> str | None`(시장별 최신 `as_of`), 로더 시그니처 `(spark, market, full, as_of)`
+  - `common`: `GOLD`, `SILVER`, `get_spark(app)`. `silver.MARKETS`. `features.market_as_of(prices) -> str`, `features.MIN_TRADING_DAYS`(= 60. `insufficient` 기준으로 그대로 import해 피처와 같은 값을 쓴다)
+  - `load_service_db`: `_gold_as_of(spark, table, market, as_of) -> str | None`, `_stage(df, stg)`, `pg_connect()`, `LOADERS`, `LOAD_ORDER`, 로더 시그니처 `(spark, market, full, as_of)`
   - A2(없어도 된다): `{GOLD}/vol_forecast/as_of={as_of}/market={m}/`, 열 `market, symbol, as_of, sigma_ann, method`
-  - silver: `instrument`(`market, symbol, sector, is_etf`), `price_daily`(`market, symbol, date, close, value`), `financial_q`(`market, symbol, period_end, op_income, liabilities, equity`), `event`(`market, symbol, filed_at, event_type`)
-- Produces:
-  - `risk_score.price_values(prices: DataFrame, as_of: str) -> DataFrame`: `market, symbol, n_days, drawdown, liquidity` (`as_of`까지 최근 252행의 최대 낙폭은 양수 비율, `liquidity` = 최근 60행 평균 `value`의 자연로그)
-  - `risk_score.financial_values(fin: DataFrame, as_of: str) -> DataFrame`: `market, symbol, debt_ratio, equity_nonpos, loss_quarters` (`period_end ≤ as_of`이고 `as_of`로부터 18개월 이내인 가장 최근 분기 기준. 그런 분기가 없으면 행 없음)
-  - `risk_score.event_counts(events: DataFrame, as_of: str) -> DataFrame`: `market, symbol, dilution_365`
-  - `risk_score.score(instrument, price_vals, fin_vals, event_cnt, vol: DataFrame | None, as_of: str) -> DataFrame`: 열은 설계 5.2의 `gold/risk_score`와 같은 `market, symbol, as_of, total, grade, s_vol, s_drawdown, s_liquidity, s_financial, s_event, new_listing, insufficient, method`
+  - silver 열: `instrument`(`market, symbol, sector, is_etf`. ETF의 `sector`는 null, 금융업은 두 시장 모두 `'금융'` — `pipelines/collect/sector_map.csv`), `price_daily`(`market, symbol, date, close, volume, value`), `financial_q`(`market, symbol, period_end, op_income, liabilities, equity`), `event`(`market, symbol, filed_at, event_type, source_id`)
+- Produces (`risk_score.py`):
+  - `price_values(prices: DataFrame, as_of: str) -> DataFrame`: `market, symbol, n_days, drawdown, liquidity`
+  - `financial_values(fin: DataFrame, as_of: str) -> DataFrame`: `market, symbol, debt_ratio, equity_nonpos, loss_quarters`
+  - `event_counts(events: DataFrame, as_of: str) -> DataFrame`: `market, symbol, dilution_365`
+  - `pct(raw: Column, *groups: str) -> Column`: 백분위 0~100. `raw`가 null이면 null이고 `N`에 들지 않는다. `N = 1`이면 0
+  - `grade_of(total: Column) -> Column`: 1~5, `total`이 null이면 null
+  - `score(instrument, price_vals, fin_vals, event_cnt, vol: DataFrame | None, as_of: str) -> DataFrame`: 열은 `OUT_COLS`
+  - `OUT_COLS = ["market", "symbol", "as_of", "total", "grade", "s_vol", "s_drawdown", "s_liquidity", "s_financial", "s_event", "new_listing", "insufficient", "method"]`, `METHOD = "pct5@1"`
   - gold 경로 `{GOLD}/risk_score/as_of={as_of}/market={m}/`
   - `load_service_db.risk_score(spark, market, full, as_of) -> None`
 
-- [ ] **Step 1: 실패하는 테스트 작성** (`tests/test_risk_score.py`)
+- [ ] **Step 1: 원값 함수의 실패하는 테스트 작성** (`tests/test_risk_score.py`)
 
-작은 손 계산 입력을 쓴다. 한 시장 `kr`에 주식 5개(`A`~`E`), 모두 거래일 300일.
+시험 입력은 손으로 만든 몇 행짜리 DataFrame이다. `as_of = "2026-11-30"`.
 
 ```python
-def test_percentile_formula_and_ties(spark):
-    # 원값 [1, 2, 2, 3, 4] → 점수 [0, 25, 25, 75, 100]
-def test_event_zero_is_zero_score(spark):
-    # dilution_365 [0, 0, 0, 1, 3] → s_event [0, 0, 0, 75, 100]
-def test_liquidity_lower_is_riskier(spark):
-    # liquidity가 가장 낮은 종목의 s_liquidity == 100, 가장 높은 종목 == 0
 def test_drawdown_of_known_series(spark):
-    # 종가 100 → 120 → 60 → 90 이면 drawdown == 0.5
-def test_null_sector_is_ranked_with_non_financials(spark):
-    # sector가 None인 주식은 비금융 무리에 들어간다(따로 한 무리가 되지 않는다)
-def test_no_price_rows_is_insufficient(spark):
-    # instrument에만 있고 일봉이 하나도 없는 종목: insufficient True, new_listing True, 점수 모두 None (플래그가 null이 아님)
-def test_financial_sector_ranked_separately(spark):
-    # 금융업 2개(debt_ratio 10, 20)와 비금융 3개 → 금융업의 부채비율 백분위는 [0, 100] (전체 순위와 무관)
-def test_equity_nonpositive_debt_pct_is_100(spark):
-    # equity <= 0 인 종목의 부채비율 백분위 == 100
-def test_financial_with_only_one_submetric(spark):
-    # op_income 전부 None인 종목은 loss_quarters None, s_financial == 부채비율 백분위
-def test_stale_financial_is_missing(spark):
-    # period_end가 as_of보다 19개월 앞선 종목은 s_financial None
-def test_loss_quarters_counts_consecutive_from_latest(spark):
-    # op_income 최근부터 [-1, -2, +3, -4] → loss_quarters == 2
-def test_etf_has_no_financial_or_event_and_total_is_mean_of_rest(spark):
-    # is_etf 종목: s_financial, s_event None, total == mean(s_vol, s_drawdown, s_liquidity)
-def test_without_vol_forecast_total_uses_four(spark):
-    # vol=None → 모든 종목 s_vol None, total == 나머지 갈래 평균
-def test_insufficient_excluded_from_n(spark):
-    # A~E(300일)에 거래일 59일 종목을 더함: 그 종목은 insufficient True, total·모든 s_* None,
-    # 다른 종목의 N에 들어가지 않는다(A~E 5개로 [0,25,50,75,100])
-def test_new_listing_flag(spark):
-    # A~E 중 E를 거래일 200일 종목으로 바꿈: E는 new_listing True이고 점수가 있다(종목 5개 그대로)
+    # 종가 100 → 120 → 60 → 90: drawdown == 0.5
+def test_drawdown_uses_last_252_rows(spark):
+    # 첫 행 종가 200, 나머지 299행 100: 전체로는 0.5지만 최근 252행만 보므로 drawdown == 0.0
+def test_rows_after_as_of_are_ignored(spark):
+    # 100, 100 다음에 as_of+1일 자리표시 행(종가 50, volume 0): drawdown == 0.0, n_days == 2
 def test_n_days_counts_only_traded_days(spark):
-    # 일봉 행 70개 중 15개가 volume=0 인 종목: n_days == 55 → insufficient True
-def test_grade_boundaries(spark):
-    # total [0, 19.99, 20.0, 79.99, 80.0, 100] → grade [1, 1, 2, 4, 5, 5]
-def test_output_columns(spark):
-    # 열 이름·순서가 Produces와 같고 method == "pct5@1"
+    # 일봉 70행 중 15행이 volume 0: n_days == 55
+def test_zero_value_liquidity_is_lowest_not_null(spark):
+    # 최근 60행 value가 모두 0인 종목: liquidity == 0.0(null 아님), value가 있는 다른 종목보다 작다
+def test_financial_uses_latest_quarter_up_to_as_of(spark):
+    # 2026-09-30(부채 200, 자본 100), 2026-06-30(부채 50, 자본 100), 2026-12-31(as_of 뒤): debt_ratio == 2.0
+def test_equity_nonpositive_flag(spark):
+    # 최근 분기 자본 0: debt_ratio None, equity_nonpos True
+def test_loss_quarters_counts_consecutive_from_latest(spark):
+    # op_income 최근부터 [-1, -2, +3, -4]: loss_quarters == 2
+def test_loss_quarters_null_when_latest_op_income_missing(spark):
+    # 최근 분기 op_income None: loss_quarters None, debt_ratio는 그대로 계산
+def test_stale_financial_is_dropped(spark):
+    # 최근 분기 period_end가 2025-04-30(19개월 전): 그 종목은 결과에 행이 없다
+def test_event_counts_window_and_type(spark):
+    # dilution filed_at: as_of−365일(제외), as_of−364일, as_of, as_of+1일(제외), 그리고 restatement 1건(제외): dilution_365 == 2
+def test_event_counts_one_filing_once(spark):
+    # 같은 source_id가 event_type만 다르게 두 행(둘 다 dilution으로 매핑된 경우): dilution_365 == 1
 ```
 
 - [ ] **Step 2: 실행해 실패 확인**
@@ -126,49 +121,125 @@ def test_output_columns(spark):
 Run: `dc exec -w /opt/project/pipelines/spark airflow-scheduler pytest tests/test_risk_score.py -q`
 Expected: FAIL (`ModuleNotFoundError: risk_score`)
 
-- [ ] **Step 3: `risk_score.py`의 원값 함수 구현**
+- [ ] **Step 3: 원값 함수 구현**
 
-`price_values`: `date ≤ as_of` 행만, 종목별 최근 252행에서 `1 − close / 누적최대(close)`의 최댓값, 최근 60행 `avg(value)`의 `ln`, `n_days` = 그 종목의 `as_of`까지 **유효 거래일 수**(`close`가 있고 `volume > 0`인 행). A1 `features`가 60일 미만 종목을 거르는 기준과 같아야, 피처에서 빠져 예측이 없는 종목이 점수에서는 정상 종목으로 순위에 드는 일이 없다. `financial_values`: 종목별 `period_end ≤ as_of`인 행을 최근순으로 정렬해 첫 행의 `liabilities / equity`(`equity ≤ 0`이면 `debt_ratio` 비우고 `equity_nonpos = True`), `op_income < 0`이 첫 행부터 끊기지 않고 이어진 수(첫 행의 `op_income`이 비면 `None`). 첫 행의 `period_end`가 `add_months(as_of, -18)`보다 앞서면 그 종목은 뺀다. `event_counts`: `event_type == "dilution"`이고 `as_of − 365일 < filed_at ≤ as_of`인 건수.
+- `price_values`: `date ≤ as_of`이고 `close`가 있는 행만. 창은 종목별 최근 252행·60행이다(거래량 0인 행도 행으로 센다. 그날 종가는 전날 종가라 낙폭에 영향이 없고, 거래대금 0은 유동성이 없는 날로 들어가야 한다). `drawdown` = 최근 252행에서 `1 − close / 누적최대(close)`의 최댓값. `liquidity` = 최근 60행 `avg(value)`의 `log1p`. `n_days` = `volume > 0`인 행 수(피처의 유효 거래일과 같은 기준).
+- `financial_values`: `period_end ≤ as_of`인 행을 종목별 최근순으로 놓고 첫 행 기준. 첫 행의 `period_end < add_months(as_of, -18)`이면 그 종목은 뺀다. `equity ≤ 0`이면 `debt_ratio = None`, `equity_nonpos = True`. `loss_quarters` = 첫 행부터 `op_income < 0`이 끊기지 않고 이어진 행 수(첫 행 `op_income`이 null이면 null).
+- `event_counts`: `event_type == "dilution"`이고 `date_sub(as_of, 365) < filed_at ≤ as_of`인 `countDistinct(source_id)`.
 
-- [ ] **Step 4: `risk_score.score` 구현**
+```python
+# 명세서 3.2 원값은 ln(평균 거래대금)이지만 백분위는 순위만 쓰므로 log1p와 결과가 같다. ln(0)이 null이 되어
+# 거래대금이 0인(가장 위험한) 종목이 유동성 갈래에서 빠지는 것을 막는다.
+```
 
-대상은 `instrument`의 그 시장 종목 전부(left 조인). `n_days`는 `coalesce(n_days, 0)`으로 둔다(KIS 수집에 실패해 일봉이 없는 종목도 있고, 두 플래그는 DB에서 NOT NULL이다). `n_days < 60`이면 `insufficient`, 점수 모두 비움. `n_days < 252`면 `new_listing`. 백분위는 `insufficient`가 아니고 그 원값이 있는 종목만으로 `rank()` 창(`partitionBy market`, 위험한 쪽이 큰 순위가 되게 정렬)에서 계산하고, `N = 1`이면 0점. 재무는 `is_fin = coalesce(sector = '금융', false)`로 두고 부채비율 백분위와 연속 적자 분기 백분위를 **둘 다** `partitionBy market, is_fin`으로 매긴다(명세서 3.2 "재무 갈래를 금융업끼리"). `equity_nonpos`이면 부채비율 백분위 100. 둘의 평균, 하나만 있으면 그것. ETF는 재무·이벤트를 비운다. `total` = 값이 있는 갈래의 평균, `grade = least(5, floor(round(total, 6) / 20) + 1)`(평균의 부동소수 오차로 40이 39.999…가 되어 아래 등급으로 떨어지지 않게 반올림한다).
+- [ ] **Step 4: 실행해 통과 확인**
 
-`main`: `--market`, `--as-of`(없으면 `features.market_as_of`. 미국 자리표시 행 날짜를 피한다). `common`은 `silver.py`처럼 `main` 안에서 import한다. `vol_forecast`는 `{GOLD}/vol_forecast/as_of={as_of}/market={m}`이 있으면 읽고 없으면 `None`. `{GOLD}/risk_score/as_of={as_of}/market={m}`에 `overwrite`, 등급별 종목 수를 찍는다.
+Run: `dc exec -w /opt/project/pipelines/spark airflow-scheduler pytest tests/test_risk_score.py -q`
+Expected: 12 passed
 
-- [ ] **Step 5: 실행해 통과 확인**
+- [ ] **Step 5: 점수 함수의 실패하는 테스트 추가**
+
+점수 시험은 silver 모양이 아니라 원값 DataFrame(`price_vals`, `fin_vals`, `event_cnt`)을 직접 만들어 `score`에 넣는다. 기본 입력은 `kr` 비금융 주식 `A`~`E`, 모두 `n_days = 300`.
+
+```python
+def test_pct_formula_and_ties(spark):
+    # raw [1, 2, 2, 3, 4, None] → [0, 25, 25, 75, 100, None] (None은 N에 들지 않는다)
+def test_pct_single_value_is_zero(spark):
+    # 값이 하나뿐인 무리: 0
+def test_grade_boundaries(spark):
+    # total [0, 19.99, 20.0, 40 - 1e-9, 79.99, 80.0, 100, None] → [1, 1, 2, 3, 4, 5, 5, None]
+    # 40 - 1e-9: 갈래 평균의 부동소수 오차가 아래 등급으로 떨어지지 않는지
+def test_event_zero_is_zero_score(spark):
+    # dilution_365 [0, 0, 0, 1, 3] → s_event [0, 0, 0, 75, 100]
+def test_liquidity_lower_is_riskier(spark):
+    # liquidity가 가장 낮은 종목 s_liquidity == 100, 가장 높은 종목 == 0
+def test_financial_sector_ranked_separately(spark):
+    # 금융 2개(debt_ratio 10, 20) + 비금융 3개(1, 2, 3): 금융의 부채비율 백분위 [0, 100], 비금융 [0, 50, 100]
+    # loss_quarters도 같은 무리로 나뉜다
+def test_null_sector_is_ranked_with_non_financials(spark):
+    # sector None인 주식이 비금융 무리의 N에 들어간다
+def test_equity_nonpositive_is_100_and_counted_in_n(spark):
+    # debt_ratio [1, 2, 3] + equity_nonpos 2개, loss_quarters 모두 None → s_financial [0, 25, 50, 100, 100]
+def test_financial_with_only_one_submetric(spark):
+    # loss_quarters가 None인 종목: s_financial == 부채비율 백분위
+def test_stock_without_financial(spark):
+    # fin_vals에 행이 없는 주식: s_financial None, total == 나머지 갈래 평균
+def test_etf_has_no_financial_or_event(spark):
+    # is_etf 종목(fin·event 행이 있어도): s_financial, s_event None, total == mean(s_vol, s_drawdown, s_liquidity)
+def test_without_vol_forecast_total_uses_four(spark):
+    # vol=None: 모든 s_vol None, total == 나머지 네 갈래 평균
+def test_vol_forecast_ranked(spark):
+    # sigma_ann [0.1, 0.2, 0.3, 0.4, 0.5] → s_vol [0, 25, 50, 75, 100]
+def test_insufficient_excluded_from_n(spark):
+    # A~E에 n_days 59 종목 F를 더함: F는 insufficient True, total·모든 s_* None, new_listing True,
+    # A~E의 s_drawdown은 F가 없을 때와 같다([0, 25, 50, 75, 100])
+def test_no_price_rows_is_insufficient(spark):
+    # instrument에만 있는 종목: insufficient True, new_listing True(둘 다 null 아님), 점수 모두 None
+def test_new_listing_flag(spark):
+    # E의 n_days 200: E는 new_listing True, insufficient False, 점수가 있다
+def test_symbol_not_in_instrument_is_dropped(spark):
+    # price_vals에만 있는 Z(상장폐지 옛 파일): 결과에 없고 A~E의 N에도 들지 않는다
+def test_output_columns(spark):
+    # df.columns == OUT_COLS, method == "pct5@1", as_of == 입력 as_of(date 형)
+```
+
+- [ ] **Step 6: 실행해 실패 확인**
+
+Run: `dc exec -w /opt/project/pipelines/spark airflow-scheduler pytest tests/test_risk_score.py -q`
+Expected: 새 테스트 19개 FAIL (`AttributeError: module 'risk_score' has no attribute 'score'` 등). 구현하면서 `test_stock_without_event_rows_scores_zero`(이벤트 행이 없는 주식은 0점)를 더해 19개가 됐다
+
+- [ ] **Step 7: `pct`, `grade_of`, `score`, `main` 구현**
+
+- `pct`: `rank()`가 null을 앞에 두면 순위가 밀리므로 창을 `partitionBy(*groups, raw.isNull())`로 나눈다. `N = count(raw).over(partitionBy(*groups))`.
+- `grade_of`: `least(5, floor(round(total, 6) / 20) + 1)`.
+- `score`: `instrument`를 기준으로 원값들을 left 조인한다(`instrument`에 없는 종목은 저절로 빠진다). `n_days = coalesce(n_days, 0)`, `insufficient = n_days < MIN_TRADING_DAYS`, `new_listing = n_days < 252`. `insufficient` 종목은 원값을 모두 null로 바꾼 뒤 백분위를 매긴다(그래야 `N`에서 빠진다). 순위 방향은 큰 값이 위험이 되게 `liquidity`만 부호를 뒤집는다. 재무: `is_fin = coalesce(sector = '금융', false)`, 두 하위 지표 모두 `pct(…, "market", "is_fin")`. 부채비율은 `equity_nonpos`를 `+∞`로 넣어 순위를 매기고(`N`에 든다) 그 종목의 백분위를 100으로 덮는다. 두 하위 백분위의 평균, 하나만 있으면 그것. ETF는 `s_financial`·`s_event`를 null로 덮는다. `total` = 값이 있는 갈래의 평균(`(합) / (null 아닌 수)`), 다섯 갈래가 모두 null이면 null.
+- `main`: `--market`, `--as-of`(없으면 시장마다 `features.market_as_of(prices)`). `common`·`load_service_db`는 `main` 안에서 import한다(`features.py`와 같은 이유). `_gold_as_of(spark, "vol_forecast", m, as_of)`가 `None`이 아니면 읽고 아니면 `vol=None`. `{GOLD}/risk_score/as_of={as_of}/market={m}`에 `overwrite`하고 `risk_score market=… as_of=… grades={1: n, …} insufficient=n vol=yes|no`를 찍는다.
+
+- [ ] **Step 8: 실행해 통과 확인 후 커밋**
 
 Run: `dc exec -w /opt/project/pipelines/spark airflow-scheduler pytest tests -q`
-Expected: 모두 passed
+Expected: 모두 passed(기존 시험 포함)
 
-- [ ] **Step 6: `load_service_db.risk_score` 구현**
+```bash
+git add pipelines/spark/risk_score.py pipelines/spark/tests/test_risk_score.py
+git commit -m "feat(model): 종목 위험 점수 계산 추가"
+```
 
-`_gold_as_of(spark, "risk_score", market, as_of)`가 `None`이면 `print(f"risk_score market={market} skipped: no gold")` 후 반환. 아니면 `stg_risk_score_{market}`에 쓰고 `batch_instrument`와 조인해 `INSERT … ON CONFLICT (instrument_id, as_of) DO UPDATE`로 모든 점수 열을 덮는다. 같은 트랜잭션에서 그 시장의 `as_of < 이번 as_of − 30일` 행을 지운다(명세서 2.5). `stg` 삭제. `LOADERS`에 등록하고 `LOAD_ORDER` 끝에 `"risk_score"`를 더한다. A2가 먼저 병합돼 `"vol_forecast"`가 있으면 그 뒤에 둔다.
+- [ ] **Step 9: `load_service_db.risk_score` 구현**
 
-- [ ] **Step 7: 실제 데이터로 실행**
+`_gold_as_of(spark, "risk_score", market, as_of)`가 `None`이면 `print(f"risk_score market={market} skipped: no gold")` 후 반환. 아니면 gold를 `stg_risk_score_{market}`에 `_stage`하고, 한 트랜잭션에서 `batch_instrument`와 `(market, symbol)`로 조인해 `INSERT … ON CONFLICT (instrument_id, as_of) DO UPDATE SET`(키를 뺀 모든 열)로 넣는다. 이어서 `DELETE FROM batch_risk_score r USING batch_instrument i WHERE i.id = r.instrument_id AND i.market = %s AND r.as_of < %s::date - 30`(명세서 2.5), `DROP TABLE stg`. `upserted=`, `deleted=`를 찍는다. `LOADERS`에 등록하고 `LOAD_ORDER` 끝에 `"risk_score"`(A2가 먼저 병합돼 `"vol_forecast"`가 있으면 그 뒤).
+
+- [ ] **Step 10: 실제 데이터로 실행**
 
 ```bash
 dc exec airflow-scheduler spark-submit --master spark://spark-master:7077 --jars /opt/jars/postgresql-42.7.4.jar /opt/project/pipelines/spark/risk_score.py
 dc exec airflow-scheduler spark-submit --master spark://spark-master:7077 --jars /opt/jars/postgresql-42.7.4.jar /opt/project/pipelines/spark/load_service_db.py --table risk_score
 ```
 
-확인 쿼리:
+확인 쿼리(`dc exec postgres psql …`):
 
 ```sql
 select i.market, r.as_of, r.grade, count(*) from batch_risk_score r
 join batch_instrument i on i.id = r.instrument_id group by 1, 2, 3 order by 1, 3;
-select i.market, count(*) filter (where not r.insufficient and r.total is null) as no_total
+select i.market, count(*) filter (where not r.insufficient and r.total is null) as no_total,
+       count(*) filter (where r.insufficient) as insufficient, count(*) filter (where r.s_vol is not null) as with_vol
 from batch_risk_score r join batch_instrument i on i.id = r.instrument_id group by 1;
 ```
 
-Expected: 두 시장 모두 최신 `as_of`에 등급 1~5가 고루 있고(백분위 평균이라 가운데 등급이 많다), `no_total`이 0. A2가 아직 없으면 `s_vol`이 모두 비어 있는 것이 정상이다.
+Expected: 두 시장 모두 최신 `as_of`에 등급 1~5가 있고(백분위 평균이라 가운데 등급이 많다), `no_total = 0`, `with_vol = 0`(A2 전).
 
-- [ ] **Step 8: 명세서 3.2 수정 후 커밋**
+재실행·삭제 확인: 적재를 한 번 더 돌려 위 첫 쿼리의 수가 그대로인지 본다. 그다음 `insert into batch_risk_score (instrument_id, as_of, method) select instrument_id, as_of - 40, method from batch_risk_score limit 1;`로 오래된 행 하나를 만들고 적재를 다시 돌리면 출력에 `deleted=1`이 나오고 그 행이 없다. 다른 시장의 행 수는 바뀌지 않는다.
+
+- [ ] **Step 11: 명세서 3.2 수정 후 커밋**
+
+3.2에 더할 것(설계 9절 B1과 이 태스크의 결정): 등급 경계는 위 등급(20.0 → 2), 순위 대상은 주식·ETF를 한 순위로 하고 `insufficient`는 `N`에서 뺀다, 재무 자료가 없거나 18개월 넘은 주식은 재무 갈래를 비운다, 재무 하위 지표가 하나만 있으면 그것으로 낸다, 금융업은 두 하위 지표 모두 금융업끼리(업종 null은 비금융), 자본 0 이하 종목은 부채비율 순위의 `N`에 들고 100점, 플래그의 거래일은 유효 거래일(거래량 > 0), 이벤트는 공시 건수(같은 공시는 한 번), 거래대금이 0이어도 유동성 갈래에 들어가 가장 위험한 쪽이 된다.
 
 ```bash
-git add pipelines/spark/risk_score.py pipelines/spark/load_service_db.py pipelines/spark/tests/test_risk_score.py docs/spec.md
-git commit -m "feat(model): 종목 위험 점수와 risk_score 적재 추가"
+git add pipelines/spark/load_service_db.py docs/spec.md
+git commit -m "feat(model): risk_score 서비스 DB 적재와 명세서 3.2 기준 추가"
 ```
+
+그 뒤 `self-review` → MR(대상 `develop`) → `notion-task-finish`(리뷰).
 
 ---
 
@@ -251,6 +322,7 @@ git commit -m "feat(collect): bootstrap·daily DAG에 피처·예측·위험 점
 - 원값 함수와 점수 함수를 나눠 순수 함수로 둔다. 갈래마다 손 계산 시험을 하기 위해서다.
 - 최대 낙폭은 양수 비율(0.5 = 50% 하락)로 둔다. 클수록 위험이라 순위 방향이 다른 갈래와 같다.
 - 원값이 있는 종목이 하나뿐인 갈래는 0점.
+- (12/01 Task 1 보강) 낙폭·유동성 창은 거래량 0인 행도 센다. 유동성 원값은 `log1p`(순위가 `ln`과 같고 거래대금 0을 null로 만들지 않는다). 이벤트는 `source_id` 기준 공시 건수. 자본 0 이하 종목은 부채비율 순위의 `N`에 든다. `risk_score.main`은 `vol_forecast` 유무를 `load_service_db._gold_as_of`로 본다.
 - 실제 실행의 `bootstrap` 날짜(`2026-12-02`)는 예시다. 실행하는 날로 바꾼다.
 
 ## 이 계획에 없는 것
