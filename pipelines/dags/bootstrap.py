@@ -1,7 +1,9 @@
-"""초기 적재: 호스트 data/raw 전체 → HDFS raw → silver → 서비스 DB (명세서 2.4, 설계 5.5). 수동으로 한 번 돌린다."""
+"""초기 적재: 호스트 data/raw 전체 → HDFS raw → silver → 피처 → 학습 → 예측 → 위험 점수 → 서비스 DB
+(명세서 2.4, 설계 5.5·5.7). 수동으로 한 번 돌린다."""
 from datetime import datetime
 
 from airflow import DAG
+from airflow.models.baseoperator import chain
 from airflow.operators.bash import BashOperator
 
 from common import DEFAULT_ARGS, MARKETS, spark_submit
@@ -31,5 +33,11 @@ with DAG(
         )
     ]
     silver = BashOperator(task_id="silver", bash_command=spark_submit("silver.py"))
+    # 학습은 여기서 한 번만 돈다. 매월 재학습은 6단계 monthly_train이 맡는다(설계 7절)
+    jobs = [
+        BashOperator(task_id=job, bash_command=spark_submit(f"{job}.py"))
+        for job in ("features", "train", "predict", "risk_score")
+    ]
     load = BashOperator(task_id="load_service_db", bash_command=spark_submit("load_service_db.py", "--full"))
-    uploads >> silver >> load
+    uploads >> silver
+    chain(silver, *jobs, load)

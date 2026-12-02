@@ -24,8 +24,20 @@ def test_bootstrap_order(bag):
     assert dag.schedule_interval is None and dag.catchup is False
     assert {t.task_id for t in dag.roots} == {"raw_upload_kr", "raw_upload_us", "raw_upload_ref"}
     assert dag.get_task("silver").upstream_task_ids == {"raw_upload_kr", "raw_upload_us", "raw_upload_ref"}
-    assert dag.get_task("load_service_db").upstream_task_ids == {"silver"}
-    assert len(dag.tasks) == 5
+    assert dag.get_task("features").upstream_task_ids == {"silver"}
+    assert dag.get_task("train").upstream_task_ids == {"features"}
+    assert dag.get_task("predict").upstream_task_ids == {"train"}
+    assert dag.get_task("risk_score").upstream_task_ids == {"predict"}
+    assert dag.get_task("load_service_db").upstream_task_ids == {"risk_score"}
+    assert len(dag.tasks) == 9
+
+
+def test_bootstrap_model_jobs_run_both_markets(bag):
+    dag = bag.dags["bootstrap"]
+    for job in ("features", "train", "predict", "risk_score"):
+        assert dag.get_task(job).bash_command == (
+            f"spark-submit --master $SPARK_MASTER_URL --jars $JDBC_JAR /opt/project/pipelines/spark/{job}.py"
+        )
 
 
 def test_bootstrap_retries(bag):

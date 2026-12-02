@@ -16,9 +16,9 @@ KST = "Asia/Seoul"
 
 ORDER = {
     "daily_kr": ["trading_day", "kis_update", "kr_ecos", "kr_dart", "raw_upload", "raw_upload_ref", "silver",
-                 "load_service_db"],
+                 "features", "predict", "risk_score", "load_service_db"],
     "daily_us": ["trading_day", "kis_update", "us_fred", "us_sec", "raw_upload", "raw_upload_ref", "silver",
-                 "load_service_db"],
+                 "features", "predict", "risk_score", "load_service_db"],
 }
 
 
@@ -41,6 +41,18 @@ def test_chain_and_retries(bag, dag_id):
     for up, down in zip(ids, ids[1:]):
         assert dag.get_task(down).upstream_task_ids == {up}
     assert all(t.retries == 2 for t in dag.tasks)
+
+
+@pytest.mark.parametrize("dag_id,market", [("daily_kr", "kr"), ("daily_us", "us")])
+def test_model_jobs_take_own_market(bag, dag_id, market):
+    # --market이 빠져도 오류 없이 두 시장을 다 돌아, 그날 수집하지 않은 시장의 gold까지 덮어쓴다
+    dag = bag.dags[dag_id]
+    for job in ("features", "predict", "risk_score"):
+        assert dag.get_task(job).bash_command == (
+            "spark-submit --master $SPARK_MASTER_URL --jars $JDBC_JAR "
+            f"/opt/project/pipelines/spark/{job}.py --market {market}"
+        )
+    assert "train" not in dag.task_ids
 
 
 def test_raw_upload_dt_and_changed_since(bag):
