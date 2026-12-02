@@ -24,3 +24,6 @@ data/
 Thumbs.db
 .idea/
 .vscode/
+
+# model/ 실험의 중간 산출물(표본 CSV 등). 결과 요약만 커밋한다
+model/*/out/

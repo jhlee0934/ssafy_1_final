@@ -24,7 +24,7 @@
 | 예상 월 손실 | 95%, 20거래일, 정규 가정 | 3.4 |
 | 투자성향 기준선(초기값) | 목표 변동성 8 / 14 / 22%, 자산 위험 기여 한도 20 / 30 / 40%, 군집 한도 40 / 50 / 60% (안정·중립·공격) | 3.6 |
 | 위험 분류 | 2단계(안전/위험). 장기채·하이일드 ETF는 위험 | 3.7 |
-| 위험 점수 | 같은 시장 백분위, 네 갈래 균등(이벤트는 검증 뒤 페널티 항), 20점 단위 5등급 | 3.2 |
+| 위험 점수 | 같은 시장 백분위, 네 갈래 균등 + 희석성 공시 페널티(검증해 정한 값), 20점 단위 5등급 | 3.2 |
 | 편상관 군집 | 일별 수익률 252거래일, 시장 지수 잔차 상관, 계층 군집, 국내 25개·미국 30개(초기값) | 3.5 |
 | 큐레이션 | 미보유 군집 후보를 10% 편입했을 때 위험도 감소폭 순, 군집당 1개, 5개 | 3.5 |
 | 수익률 계산 | 시간가중수익률(스냅숏 구간 연결) | 3.8 |
@@ -102,7 +102,7 @@ silver 표:
 | `disclosure` | market, symbol, filed_at, form, title, source_id, url | DART `disclosures_AB`, SEC `filings` |
 | `news` | doc_id, market, symbol, title, description, link, published_at | `news_naver.py` |
 
-`event_type`은 자체 분류다: `dilution`(국내 유상증자·CB·BW·EB, 미국 `offering`·`unregistered_equity`), `shelf`, `delisting_notice`, `bankruptcy`, `restatement`, `auditor_change`, `late_filing`. 위험 점수의 이벤트 페널티 항(3.2, 검증 뒤 도입)은 `dilution`만 센다.
+`event_type`은 자체 분류다: `dilution`(국내 유상증자·CB·BW·EB, 미국 `offering`·`unregistered_equity`), `shelf`, `delisting_notice`, `bankruptcy`, `restatement`, `auditor_change`, `late_filing`. 위험 점수의 희석성 공시 페널티(3.2)는 `dilution`만 센다.
 
 ### 2.4 Airflow DAG (`pipelines/dags/`)
 
@@ -254,14 +254,22 @@ LightGBM 피처(모두 `t` 시점까지의 값만 쓴다):
 | 유동성 | 최근 60거래일 평균 거래대금의 로그(`ln(1 + x)`. 거래대금 0도 값이 있어 가장 위험한 쪽이 된다) | 낮을수록 위험 |
 | 재무 | 부채비율(부채 ÷ 자본) 백분위와 연속 영업적자 분기 수 백분위의 평균 | 높을수록 위험 |
 
-- 희석성 공시(`dilution`)는 갈래 평균에 넣지 않는다. 효과를 검증한 뒤 총점에 더하는 페널티 항으로 넣는다(그때 `method`를 올린다). 그전까지 `s_event`는 비워 둔다. 대부분 종목이 0건이라 평균 갈래로 넣으면 0점에 몰려 총점이 아래로 쏠렸다.
+- 희석성 공시(`dilution`)는 갈래 평균에 넣지 않고 총점에 더하는 페널티 항으로 넣는다. 대부분 종목이 0건이라 평균 갈래로 넣으면 0점에 몰려 총점이 아래로 쏠렸다. 건수는 `as_of`까지 최근 365일의 공시 수(`source_id` 기준)이고, 주식만 받는다(ETF·`insufficient`는 `s_event`를 비운다).
+
+| 시장 | 0건 | 1건 | 2건 이상 |
+| --- | --- | --- | --- |
+| `kr` | 0 | 7.4 | 13.5 |
+| `us` | 0 | 10.5 | 11.9 |
+
+값은 `model/dilution`에서 검증해 정했다(`RESULT.md`): 같은 총점대 안에서 공시가 있던 종목의 이후 60거래일 최대 낙폭이 2017~2026년 모든 해에 더 컸고(국내 1.0~4.4%p, 미국 3.6~6.1%p), 네 갈래를 통제한 회귀에서도 유의했다. 페널티 = 그 낙폭 차이 ÷ 총점 1점당 낙폭(앞 기간 2017~2021), 뒤 기간에서 총점과 이후 낙폭의 순위 상관이 나빠지지 않음을 확인했다. 값을 바꾸면 같은 절차로 다시 정한다.
+
 - 모든 원값은 `as_of`까지의 자료로만 만든다. 하락·유동성의 창은 일봉 행 기준이고 거래량 0인 행도 센다.
 - 순위 대상은 `batch_instrument`의 현재 유니버스로, 주식과 ETF(레버리지 포함)를 한 순위에 넣는다. 유니버스 밖 일봉은 쓰지 않는다. `as_of`에 일봉이 없는 종목(거래정지 중)도 그날까지의 자료로 점수를 낸다.
 - 갈래 점수 = 같은 시장(`kr` / `us`) 종목 중 백분위: `(최소 순위 − 1) ÷ (N − 1) × 100`. `N`은 그 갈래에 값이 있는 종목 수이고 `insufficient` 종목은 넣지 않는다. 같은 값은 같은 점수를 받는다. 값이 있는 종목이 하나뿐이면 0점.
 - 예외: 연속 영업적자 분기 수는 동점에 평균 순위(`(최소 순위 + 최대 순위) ÷ 2`)를 쓴다. 흑자 기업이 모두 0분기로 동점이라 최소 순위면 0점에 몰려 재무 갈래가 아래로 쏠린다.
 - 금융업(`sector = '금융'`)은 재무 갈래의 두 하위 지표 모두 금융업끼리의 백분위로 계산한다. 업종이 비어 있으면 비금융으로 본다. 자본이 0 이하면 부채비율 백분위를 100으로 두고, 그 종목은 다른 종목의 부채비율 `N`에 든다.
 - 재무는 `period_end ≤ as_of`인 가장 최근 분기를 쓴다. 그 분기가 `as_of`보다 18개월 넘게 앞서거나 재무 자료가 없는 주식은 재무 갈래를 비운다. 두 하위 지표 중 하나만 있으면(미국 금융사는 영업이익이 대개 비어 있다) 있는 것으로 낸다. 연속 영업적자는 영업이익이 빈 분기에서 끊는다.
-- 총점 = 네 갈래 중 값이 있는 갈래의 평균(균등 가중). 없는 갈래는 빼고 나눈다. ETF는 재무 갈래가 없다(지어낼 근거가 없고, ETF의 위험은 가격 갈래에 드러난다). 예측 변동성이 아직 없으면 가격 변동 갈래를 비운다. `method = "pct4@1"`.
+- 총점 = min(100, 네 갈래 중 값이 있는 갈래의 평균(균등 가중) + 희석성 공시 페널티). 없는 갈래는 빼고 나눈다. ETF는 재무 갈래가 없다(지어낼 근거가 없고, ETF의 위험은 가격 갈래에 드러난다). 예측 변동성이 아직 없으면 가격 변동 갈래를 비운다. `method = "pct4+dil@1"`.
 - 등급: 0~20 매우 낮음, 20~40 낮음, 40~60 보통, 60~80 높음, 80~100 매우 높음. 경계값은 위 등급으로 올린다(20.0은 낮음).
 - 표시 플래그: `new_listing`(거래일 252일 미만, 가용 기간으로 계산), `insufficient`(60일 미만, 점수 없음. 일봉이 하나도 없는 종목도 든다). 거래일은 3.1 피처와 같은 유효 거래일(종가가 있고 거래량이 0보다 큰 날)로 센다.
 - 예비 후보는 모두 하락 갈래의 후보다. 가격 변동 갈래는 대칭인 변동성 그대로 둔다.
@@ -430,7 +438,7 @@ $$
 | `batch_price_daily` | instrument, date, open, high, low, close, volume, value | (instrument, date) |
 | `batch_fx_daily` | date, usdkrw (ECOS `usdkrw`) | date |
 | `batch_vol_forecast` | instrument, as_of, sigma_ann, method | (instrument, as_of) |
-| `batch_risk_score` | instrument, as_of, total, grade, s_vol, s_drawdown, s_liquidity, s_financial, s_event(페널티 항 전까지 비움), new_listing, insufficient, method | (instrument, as_of) |
+| `batch_risk_score` | instrument, as_of, total, grade, s_vol, s_drawdown, s_liquidity, s_financial, s_event(희석성 공시 페널티 점수, ETF·insufficient는 비움), new_listing, insufficient, method | (instrument, as_of) |
 | `batch_fundamentals` | instrument, as_of, per, pbr, per_sector_pct, per_5y_pct, pbr_sector_pct, pbr_5y_pct, op_income_yoy, ma200_gap, ma200_days | (instrument, as_of) |
 | `batch_cluster` | instrument, as_of, cluster_id, cluster_name, method | (instrument, as_of) |
 | `batch_cluster_candidate` | cluster_id, as_of, instrument, rank | (cluster_id, as_of, instrument) |
@@ -462,7 +470,7 @@ $$
 | `POST /auth/signup` | email, password, nickname, risk_profile |
 | `POST /auth/login`, `POST /auth/logout` | 세션 |
 | `GET / PATCH / DELETE /auth/me` | 조회, 수정(닉네임·비밀번호·투자성향), 탈퇴 |
-| `GET /instruments` | `market, sector, grade, sort(score / value / attention), order`. 행마다 총점·등급·네 갈래 점수 |
+| `GET /instruments` | `market, sector, grade, sort(score / value / attention), order`. 행마다 총점·등급·네 갈래 점수·희석성 공시 페널티(`s_event`, 3.2) |
 | `GET /instruments/search?q=` | Elasticsearch 자동완성. 한글, 초성, 종목코드, 티커. 최대 10건 |
 | `GET /instruments/{market}/{symbol}` | 대시보드 한 번에: 기본 정보, 위험 점수, 예측 변동성과 가격 범위, 추세, 가격 수준, 업황·실적, `method`와 `as_of` |
 | `GET /instruments/{market}/{symbol}/prices?from=` | 일봉과 200일 이동평균 |
@@ -574,7 +582,7 @@ $$
 
 ### 5.4 종목 대시보드
 
-카드: 위험 점수(총점·등급·네 갈래 막대, 플래그) / 주가와 200일선 차트, 추세 문장("200일선보다 12% 아래, 7개월째"), 가격 범위("90% 확률 범위 61,200~74,800원") / 가격 수준(PER·PBR이 업종 안에서, 최근 5년 안에서 어디인지 위치 막대. 적자면 "산출하지 않음", 경기순환 업종 안내) / 업황·실적(영업이익 증가율, 업종 지표) / 공시 / 뉴스. 관심 종목 버튼과 '포트폴리오에 넣어 보기' 버튼.
+카드: 위험 점수(총점·등급·네 갈래 막대, 희석성 공시 페널티가 있으면 "최근 1년 희석성 공시 +x점"처럼 네 갈래 평균과 총점의 차이를 밝힘, 플래그) / 주가와 200일선 차트, 추세 문장("200일선보다 12% 아래, 7개월째"), 가격 범위("90% 확률 범위 61,200~74,800원") / 가격 수준(PER·PBR이 업종 안에서, 최근 5년 안에서 어디인지 위치 막대. 적자면 "산출하지 않음", 경기순환 업종 안내) / 업황·실적(영업이익 증가율, 업종 지표) / 공시 / 뉴스. 관심 종목 버튼과 '포트폴리오에 넣어 보기' 버튼.
 
 ### 5.5 표현 규칙
 
