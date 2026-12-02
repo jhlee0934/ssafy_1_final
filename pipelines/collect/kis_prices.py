@@ -21,7 +21,8 @@ from __future__ import annotations
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -52,6 +53,26 @@ KR_COLS = ("stck_bsop_date", "stck_clpr")  # (날짜 열, 종가 열)
 US_COLS = ("xymd", "clos")
 
 
+@lru_cache(maxsize=None)
+def _close_utc(market: str) -> dict[str, str]:
+    cal = pd.read_csv(Path(__file__).with_name(f"calendar_{market}.csv"), dtype=str)
+    return dict(zip(cal["date"].str.replace("-", ""), cal["close_utc"]))
+
+
+def drop_unfinished(df: pd.DataFrame, market: str, date_col: str, now: datetime | None = None) -> pd.DataFrame:
+    """받는 시각에 장이 아직 안 끝난 날(캘린더 close_utc 이전)의 봉을 뺀다(명세서 2.4).
+
+    장중 봉은 거래량이 쌓이는 중이고, 미국은 장 전에 받으면 거래량 0인 자리표시 행이 온다.
+    계산 단계에서 실행 시각으로 거르면 장중에 받아 둔 raw를 마감 뒤에 돌릴 때 새어 들므로 받을 때 거른다.
+    now는 요청 전에 잰 시각을 넘긴다. 받은 뒤에 재면 마감 직전에 받은 봉이 판정 때 마감을 넘겨 남는다.
+    """
+    if df.empty:
+        return df
+    now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # 캘린더에 없는 날(빈 문자열)은 남긴다. 캘린더가 짧으면 features가 실패로 알린다
+    return df[~(df[date_col].map(_close_utc(market)).fillna("") > now_utc)]
+
+
 # ---------------------------------------------------------------- 국내
 def kr_universe() -> pd.DataFrame:
     info = pd.read_csv(raw_dir("kr", "dart") / "company_info.csv", dtype=str)
@@ -63,7 +84,7 @@ def kr_universe() -> pd.DataFrame:
 
 
 def kr_one(code: str) -> pd.DataFrame:
-    rows, end, empty = [], date.today(), 0
+    rows, end, empty, asked = [], date.today(), 0, datetime.now(timezone.utc)
     while end >= START and empty < 2:
         start = max(START, end - timedelta(days=140))  # 140일 ≈ 영업일 100일 이하
         got = kis.kr_daily(code, f"{start:%Y%m%d}", f"{end:%Y%m%d}")
@@ -71,7 +92,7 @@ def kr_one(code: str) -> pd.DataFrame:
         rows += got
         end = start - timedelta(days=1)
     df = pd.DataFrame(rows).drop_duplicates("stck_bsop_date") if rows else pd.DataFrame()
-    return df.sort_values("stck_bsop_date") if not df.empty else df
+    return drop_unfinished(df.sort_values("stck_bsop_date"), "kr", KR_COLS[0], asked) if not df.empty else df
 
 
 def kr_jobs(out, codes) -> list:
@@ -161,7 +182,7 @@ def retry(market: str, rounds: int = 3) -> None:
 
 # ---------------------------------------------------------------- 미국
 def us_one(symbol: str, excd: str) -> pd.DataFrame:
-    rows, bymd = [], ""
+    rows, bymd, asked = [], "", datetime.now(timezone.utc)
     while True:
         got = kis.us_daily(symbol, excd, bymd)
         if not got:
@@ -173,7 +194,7 @@ def us_one(symbol: str, excd: str) -> pd.DataFrame:
         bymd = (datetime.strptime(oldest, "%Y%m%d") - timedelta(days=1)).strftime("%Y%m%d")
     df = pd.DataFrame(rows).drop_duplicates("xymd") if rows else pd.DataFrame()
     if not df.empty:
-        df = df[df["xymd"] >= f"{START:%Y%m%d}"].sort_values("xymd")
+        df = drop_unfinished(df[df["xymd"] >= f"{START:%Y%m%d}"].sort_values("xymd"), "us", US_COLS[0], asked)
     return df
 
 
@@ -261,7 +282,7 @@ def merge_update(old: pd.DataFrame, new: pd.DataFrame, date_col: str, close_col:
     return old if merged.equals(old) else merged
 
 
-def _update_one(path, recent, full, cols, stats: list[str]) -> pd.DataFrame:
+def _update_one(path, recent, full, cols, market: str, stats: list[str]) -> pd.DataFrame:
     """종목 하나를 갱신한 표를 돌려준다. stats에 결과 종류를 남긴다(append는 스레드 안전)."""
     if not path.exists() or path.stat().st_size < 10:  # 새 상장·빈 파일은 처음부터
         stats.append("new")
@@ -271,12 +292,14 @@ def _update_one(path, recent, full, cols, stats: list[str]) -> pd.DataFrame:
     if datetime.strptime(last, "%Y%m%d").date() < date.today() - timedelta(days=STALE_DAYS):
         stats.append("refetched")
         return full()
+    asked = datetime.now(timezone.utc)
     merged = merge_update(old, recent(last), *cols)
     if merged is None:
         stats.append("refetched")
         return full()
     stats.append("unchanged" if merged is old else "appended")
-    return merged
+    # 이 규칙 전에 장중에 받아 저장된 미완성 봉도 여기서 빠진다
+    return drop_unfinished(merged, market, cols[0], asked)
 
 
 def _kr_recent(code: str):
@@ -315,7 +338,7 @@ def update(target: str) -> None:
             kis_sym = name.replace(".", "/")  # KIS 미국 클래스주 표기는 BRK/B
             recent, full, cols = _us_recent(kis_sym, excd), (lambda s=kis_sym, e=excd: us_one(s, e)), US_COLS
         path = out / f"{stem}.csv"
-        jobs.append((name, path, lambda p=path, r=recent, f=full, c=cols: _update_one(p, r, f, c, stats)))
+        jobs.append((name, path, lambda p=path, r=recent, f=full, c=cols: _update_one(p, r, f, c, market, stats)))
     log(f"{target} 증분 갱신: {len(jobs)}종목")
     fails = run_parallel(f"{target} 갱신", jobs, every=max(1, len(jobs) // 10), fail_file=out / FAILED)
     counts = {k: stats.count(k) for k in ("appended", "unchanged", "refetched", "new")}

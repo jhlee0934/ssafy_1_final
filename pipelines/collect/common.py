@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote, quote_plus
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -14,7 +16,6 @@ from urllib3.util.retry import Retry
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 RAW = DATA / "raw"
-
 
 def load_env() -> dict[str, str]:
     env: dict[str, str] = {}
@@ -46,6 +47,22 @@ def session(headers: dict | None = None) -> requests.Session:
     if headers:
         s.headers.update(headers)
     return s
+
+
+def get_with_key(s: requests.Session, url: str, params: dict | None, key: str, **kw) -> requests.Response:
+    """키를 URL에 넣는 API(DART·공공데이터포털은 쿼리, ECOS는 경로)용 GET. 요청 예외 메시지에서 키를 가린다."""
+    # urllib3는 다시 시도할 때마다 키가 든 URL을 WARNING으로 남긴다. 키를 URL에 넣는 요청을 하는 프로세스에서만 끈다
+    # (수집 스크립트는 따로 실행되므로 KIS·SEC 스크립트의 재시도 경고는 남는다)
+    logging.getLogger("urllib3.connectionpool").setLevel(logging.ERROR)
+    try:
+        return s.get(url, params=params, **kw)
+    except requests.RequestException as e:
+        # 연결 실패·재시도 소진 예외는 메시지에 키가 든 URL을 담아 Airflow 로그에 남긴다.
+        # 원 예외를 잇지 않는다(from None): 이으면 traceback에 원래 메시지가 그대로 찍힌다
+        msg = str(e)
+        for k in {key, quote(key, safe=""), quote_plus(key)}:
+            msg = msg.replace(k, "***")
+        raise requests.RequestException(msg) from None
 
 
 class RateLimiter:

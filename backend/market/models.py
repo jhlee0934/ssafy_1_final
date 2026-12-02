@@ -74,6 +74,7 @@ class RiskScore(models.Model):
     s_event = models.FloatField(null=True)
     new_listing = models.BooleanField(db_default=False)
     insufficient = models.BooleanField(db_default=False)
+    suspended = models.BooleanField(db_default=False)  # as_of에 거래량 있는 일봉이 없음(명세서 3.2)
     method = models.CharField(max_length=30)
 
     class Meta:

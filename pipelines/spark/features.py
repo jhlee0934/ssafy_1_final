@@ -22,6 +22,7 @@ MIN_TRADING_DAYS = 60
 def market_as_of(prices: DataFrame) -> str:
     # 장이 열리기 전에 받은 일봉에는 거래량 0인 그날 자리표시 행이 붙으므로(pipelines/collect/CLAUDE.md) 단순 최대 날짜를 쓰지 않는다.
     # 미국은 한국 낮에 받을 때마다, 국내도 개장 전에 받으면 생긴다(2026-11-09 국내 24종목)
+    # 장 마감 전 봉은 수집(kis_prices.py)이 거른다(명세서 2.4). 계산 시각으로 거르면 장중에 받아 둔 raw를 마감 뒤에 돌릴 때 새어 든다
     last = prices.where(F.col("volume") > 0).agg(F.max("date")).first()[0]
     if last is None:
         raise ValueError("거래량이 있는 일봉이 없다")

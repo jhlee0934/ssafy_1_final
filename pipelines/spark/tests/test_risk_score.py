@@ -37,6 +37,22 @@ def test_drawdown_uses_last_252_rows(spark):
     assert r.drawdown == 0.0
 
 
+def test_drawdown_window_skips_zero_volume_rows(spark):
+    # 장기 정지: 정지 전 낙폭(200→100)이 거래량 0인 300행에 밀려나지 않는다
+    closes = [200, 100] + [100] * 300
+    vols = [100, 100] + [0] * 300
+    r = _by_symbol(risk_score.price_values(_prices(spark, {"A": closes}, volume={"A": vols}), AS_OF))["A"]
+    assert abs(r.drawdown - 0.5) < 1e-12
+    assert r.suspended is True
+
+
+def test_suspended_only_when_as_of_has_no_traded_bar(spark):
+    p = _prices(spark, {"A": [100] * 3, "B": [100] * 3}, volume={"B": [100, 100, 0]})
+    rows = _by_symbol(risk_score.price_values(p, AS_OF))
+    assert rows["A"].suspended is False
+    assert rows["B"].suspended is True
+
+
 def test_rows_after_as_of_are_ignored(spark):
     p = _prices(spark, {"A": [100, 100]}).unionByName(
         spark.createDataFrame([("kr", "A", D_AS_OF + timedelta(days=1), 50.0, 0, 0.0)], PRICE_SCHEMA)
@@ -109,7 +125,7 @@ def test_stale_financial_is_dropped(spark):
 # ---- 점수: silver 모양이 아니라 원값 DataFrame을 직접 만들어 score에 넣는다 ----
 
 INST_SCHEMA = "market string, symbol string, sector string, is_etf boolean"
-PV_SCHEMA = "market string, symbol string, n_days long, drawdown double, liquidity double"
+PV_SCHEMA = "market string, symbol string, n_days long, drawdown double, liquidity double, suspended boolean"
 FV_SCHEMA = "market string, symbol string, debt_ratio double, equity_nonpos boolean, loss_quarters int"
 VOL_SCHEMA = "market string, symbol string, as_of date, sigma_ann double, method string"
 SYMS = ["A", "B", "C", "D", "E"]
@@ -124,7 +140,8 @@ def _score(spark, inst=None, pv=None, fv=(), vol=None, dilution=None):
     pv = pv if pv is not None else [(s, 300, 0.1 * (i + 1), 5.0 - i) for i, s in enumerate(SYMS)]
     df = risk_score.score(
         spark.createDataFrame([("kr", *r) for r in inst], INST_SCHEMA),
-        spark.createDataFrame([("kr", *r) for r in pv], PV_SCHEMA),
+        # pv 행은 (종목, n_days, drawdown, liquidity[, suspended]). suspended를 빼면 거짓
+        spark.createDataFrame([("kr", *r, *(() if len(r) == 5 else (False,))) for r in pv], PV_SCHEMA),
         spark.createDataFrame([("kr", *r) for r in fv], FV_SCHEMA),
         None if vol is None else spark.createDataFrame(
             [("kr", s, D_AS_OF, v, "har@1") for s, v in vol], VOL_SCHEMA
@@ -336,7 +353,7 @@ def test_no_price_rows_is_insufficient(spark):
     inst = [(s, "제조", False) for s in SYMS + ["G"]]
     _, rows = _score(spark, inst=inst)
     g = rows["G"]
-    assert g.insufficient is True and g.new_listing is True
+    assert g.insufficient is True and g.new_listing is True and g.suspended is True
     assert [g.total, g.s_drawdown, g.s_liquidity, g.s_event] == [None] * 4
 
 
@@ -358,5 +375,5 @@ def test_symbol_not_in_instrument_is_dropped(spark):
 def test_output_columns(spark):
     df, rows = _score(spark)
     assert df.columns == risk_score.OUT_COLS
-    assert {r.method for r in rows.values()} == {"pct4+dil@1"}
+    assert {r.method for r in rows.values()} == {"pct4+dil@2"}
     assert {r.as_of for r in rows.values()} == {D_AS_OF}

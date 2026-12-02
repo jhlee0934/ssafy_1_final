@@ -16,12 +16,13 @@ data.go.kr에서 '금융위원회_주식시세정보' 활용신청이 되어 있
 from __future__ import annotations
 
 import sys
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pandas as pd
 
-from common import load_env, log, raw_dir, session, write_meta
+from common import get_with_key, load_env, log, raw_dir, session, write_meta
+from make_calendar import END as CALENDAR_END
 
 URL = "https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService/getStockPriceInfo"
 CALENDAR = Path(__file__).with_name("calendar_kr.csv")
@@ -31,8 +32,8 @@ PAGE = 5000  # 하루 전 종목(약 2,800행)이 한 쪽에 들어오게
 def fetch_day(s, key: str, day: str) -> list[dict]:
     rows, page = [], 1
     while True:
-        j = s.get(URL, params={"serviceKey": key, "resultType": "json", "numOfRows": PAGE,
-                               "pageNo": page, "basDt": day}, timeout=60).json()
+        j = get_with_key(s, URL, {"serviceKey": key, "resultType": "json", "numOfRows": PAGE,
+                                  "pageNo": page, "basDt": day}, key, timeout=60).json()
         if "response" not in j:  # 키 미등록·한도 초과는 OpenAPI_ServiceResponse로 온다
             head = j.get("OpenAPI_ServiceResponse", {}).get("cmmMsgHeader", j)
             raise RuntimeError(f"{head.get('errMsg', head)} {head.get('returnAuthMsg', '')}")
@@ -59,11 +60,20 @@ def is_complete(path: Path, days: list[str]) -> bool:
     return not have.empty and have.max() >= days[-1]
 
 
-def trading_days(start: str) -> dict[str, list[str]]:
+def trading_days(start: str, today: date | None = None) -> dict[str, list[str]]:
     """{YYYYMM: [YYYYMMDD, ...]} 오늘까지의 거래일."""
     cal = pd.read_csv(CALENDAR, dtype=str)
     days = cal["date"].str.replace("-", "")
-    days = days[(days >= f"{start}01") & (days <= f"{date.today():%Y%m%d}")]
+    day = today or date.today()
+    end = f"{day:%Y%m%d}"
+    # 캘린더 끝을 지나면 새 거래일이 목록에 없어 아무것도 받지 않고 성공한다. 캘린더를 늘리라고 실패시킨다.
+    # 캘린더에는 거래일만 있어 마지막 행 대신 만든 범위 끝(make_calendar.END)과 비교한다(끝이 휴장일이어도 그날까지는 정상)
+    if day > CALENDAR_END:
+        raise RuntimeError(f"{CALENDAR.name}가 {CALENDAR_END}까지만 있다. make_calendar.py의 END를 늘려야 한다")
+    # END만 늘리고 CSV를 다시 만들지 않은 경우를 잡는다. 10일은 가장 긴 연휴(추석·대체휴일)보다 길게 잡은 여유다
+    if days.max() < f"{CALENDAR_END - timedelta(days=10):%Y%m%d}":
+        raise RuntimeError(f"{CALENDAR.name}가 {days.max()}에서 끝나 END({CALENDAR_END})보다 짧다. make_calendar.py를 다시 돌려야 한다")
+    days = days[(days >= f"{start}01") & (days <= end)]
     return {m: list(g) for m, g in days.groupby(days.str[:6])}
 
 

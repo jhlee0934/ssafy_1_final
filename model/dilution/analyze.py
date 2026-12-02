@@ -62,7 +62,7 @@ def forward_path(prices, as_of: str, days: int = FWD_DAYS):
     base = (p.where(F.col("date") <= d)
             .withColumn("k", F.row_number().over(Window.partitionBy(*key).orderBy(F.col("date").desc())))
             .where("k = 1").withColumn("k", F.lit(0)))
-    # 하락 갈래(명세서 3.2)와 같게 일봉 행 기준으로 센다
+    # 분석 당시 하락 갈래(pct4@1)와 같게 일봉 행 기준으로 센다. 하락 갈래는 뒤에 유효 거래일 기준(pct4+dil@2)으로 바뀌었다
     ahead = (p.where(F.col("date") > d)
              .withColumn("k", F.row_number().over(Window.partitionBy(*key).orderBy("date")))
              .where(F.col("k") <= days))
@@ -111,7 +111,9 @@ def build_sample(spark, market: str):
                                   risk_score.financial_values(fin, as_of), vol, as_of)
         stocks = instrument.where(~F.coalesce(F.col("is_etf"), F.lit(False))).select("market", "symbol")
         rows = (scored.join(stocks, ["market", "symbol"])
-                .where(~F.col("insufficient"))
+                # 거래정지 중인 종목은 이후 일봉이 같은 종가의 거래량 0 행이라 낙폭이 0으로 잡힌다(관측할 수 없다).
+                # 하락 창을 유효 거래일로 바꾼 뒤(pct4+dil@2) 이들의 총점이 높아져 1점당 낙폭을 끌어내렸으므로 뺀다
+                .where(~F.col("insufficient") & ~F.col("suspended"))
                 .join(risk_score.event_counts(events, as_of), ["market", "symbol"], "left")
                 .join(forward_path(prices, as_of), ["market", "symbol"])
                 .select("market", "symbol", F.col("as_of").cast("string"), *SCORE_COLS, "total",
