@@ -115,8 +115,11 @@ VOL_SCHEMA = "market string, symbol string, as_of date, sigma_ann double, method
 SYMS = ["A", "B", "C", "D", "E"]
 
 
-def _score(spark, inst=None, pv=None, fv=(), vol=None):
-    """기본: 비금융 주식 A~E, n_days 300, drawdown 0.1~0.5, liquidity 5~1(E가 가장 낮다)."""
+def _score(spark, inst=None, pv=None, fv=(), vol=None, dilution=None):
+    """기본: 비금융 주식 A~E, n_days 300, drawdown 0.1~0.5, liquidity 5~1(E가 가장 낮다).
+
+    dilution: (종목, 건수) 목록. None이면 페널티 없이 부른다.
+    """
     inst = inst if inst is not None else [(s, "제조", False) for s in SYMS]
     pv = pv if pv is not None else [(s, 300, 0.1 * (i + 1), 5.0 - i) for i, s in enumerate(SYMS)]
     df = risk_score.score(
@@ -127,6 +130,9 @@ def _score(spark, inst=None, pv=None, fv=(), vol=None):
             [("kr", s, D_AS_OF, v, "har@1") for s, v in vol], VOL_SCHEMA
         ),
         AS_OF,
+        None if dilution is None else spark.createDataFrame(
+            [("kr", s, n) for s, n in dilution], "market string, symbol string, dilution_365 long"
+        ),
     )
     return df, _by_symbol(df)
 
@@ -177,9 +183,61 @@ def test_loss_quarters_uses_average_rank(spark):
     assert _approx(_col(rows, "s_financial"), [25, 25, 25, 75, 100])
 
 
-def test_event_branch_is_empty(spark):
+def test_without_dilution_counts_event_is_empty(spark):
     _, rows = _score(spark)
     assert _col(rows, "s_event") == [None] * 5
+
+
+def test_dilution_penalty_tiers_added_to_total(spark):
+    base = _by_symbol(_score(spark)[0])
+    # A는 행이 없어 0건, B 0건, C 1건, D 2건, E 5건
+    _, rows = _score(spark, dilution=[("B", 0), ("C", 1), ("D", 2), ("E", 5)])
+    p0, p1, p2 = risk_score.DILUTION_PENALTY["kr"]
+    assert _approx(_col(rows, "s_event"), [p0, p0, p1, p2, p2])
+    # 페널티는 갈래 순위를 바꾸지 않고 총점에만 더한다
+    assert _col(rows, "s_drawdown") == _col(base, "s_drawdown")
+    assert _approx([rows[s].total for s in "ABCD"], [base[s].total + p for s, p in zip("ABCD", [p0, p0, p1, p2])])
+
+
+def test_dilution_penalty_total_capped_at_100(spark):
+    # E는 하락·유동성 모두 100점이라 페널티를 더해도 100에서 멈춘다
+    _, rows = _score(spark, dilution=[("E", 3)])
+    assert rows["E"].total == 100.0 and rows["E"].grade == 5
+
+
+def test_dilution_penalty_skips_etf_and_insufficient(spark):
+    inst = [(s, "제조", s == "E") for s in SYMS] + [("F", "제조", False)]
+    pv = [(s, 300, 0.1 * (i + 1), 5.0 - i) for i, s in enumerate(SYMS)] + [("F", 59, 0.5, 1.0)]
+    _, rows = _score(spark, inst=inst, pv=pv, dilution=[("E", 2), ("F", 2)])
+    assert rows["E"].s_event is None
+    assert rows["F"].s_event is None and rows["F"].total is None
+
+
+def test_market_without_penalty_leaves_event_empty(spark, monkeypatch):
+    monkeypatch.setattr(risk_score, "DILUTION_PENALTY", {"us": (0.0, 1.0, 2.0)})
+    base = _by_symbol(_score(spark)[0])
+    _, rows = _score(spark, dilution=[("C", 2)])
+    assert rows["C"].s_event is None and rows["C"].total == base["C"].total
+
+
+EV_SCHEMA = "market string, symbol string, filed_at date, event_type string, source_id string"
+
+
+def test_event_counts_window_and_distinct_filings(spark):
+    ev = spark.createDataFrame([
+        ("kr", "A", D_AS_OF, "dilution", "1"),
+        # 같은 공시가 유형 둘로 들어와도 한 건
+        ("kr", "A", D_AS_OF - timedelta(days=10), "dilution", "2"),
+        ("kr", "A", D_AS_OF - timedelta(days=10), "dilution", "2"),
+        # 365일 경계: 364일 전은 들고 365일 전은 빠진다
+        ("kr", "A", D_AS_OF - timedelta(days=364), "dilution", "3"),
+        ("kr", "A", D_AS_OF - timedelta(days=365), "dilution", "4"),
+        ("kr", "A", D_AS_OF + timedelta(days=1), "dilution", "5"),
+        ("kr", "A", D_AS_OF, "shelf", "6"),
+        ("kr", "B", D_AS_OF, "late_filing", "7"),
+    ], EV_SCHEMA)
+    out = {r.symbol: r.dilution_365 for r in risk_score.event_counts(ev, AS_OF).collect()}
+    assert out == {"A": 3}
 
 
 def test_liquidity_lower_is_riskier(spark):
@@ -300,5 +358,5 @@ def test_symbol_not_in_instrument_is_dropped(spark):
 def test_output_columns(spark):
     df, rows = _score(spark)
     assert df.columns == risk_score.OUT_COLS
-    assert {r.method for r in rows.values()} == {"pct4@1"}
+    assert {r.method for r in rows.values()} == {"pct4+dil@1"}
     assert {r.as_of for r in rows.values()} == {D_AS_OF}

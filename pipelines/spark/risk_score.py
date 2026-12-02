@@ -13,8 +13,11 @@ from pyspark.sql import functions as F
 from features import MIN_TRADING_DAYS, market_as_of
 from silver import MARKETS
 
-METHOD = "pct4@1"
-# s_event는 batch_risk_score에 열이 있어 남겨 두고 비운다. 명세서 3.2: 이벤트는 검증 뒤 페널티 항으로 넣는다
+METHOD = "pct4+dil@1"
+# 명세서 3.2: 희석성 공시 페널티(최근 365일 0건, 1건, 2건 이상). 값은 model/dilution/RESULT.md에서 앞 기간(2017~2021)으로 정했다.
+# 시장을 빼면 그 시장은 페널티 없이(s_event 빈 값) 돈다
+DILUTION_PENALTY = {"kr": (0.0, 7.4, 13.5), "us": (0.0, 10.5, 11.9)}
+DILUTION_DAYS = 365
 OUT_COLS = ["market", "symbol", "as_of", "total", "grade", "s_vol", "s_drawdown", "s_liquidity", "s_financial",
             "s_event", "new_listing", "insufficient", "method"]
 KEY = ["market", "symbol"]
@@ -65,6 +68,24 @@ def financial_values(fin: DataFrame, as_of: str) -> DataFrame:
     )
 
 
+def event_counts(events: DataFrame, as_of: str) -> DataFrame:
+    """as_of까지 최근 365일 희석성 공시 건수. 공시가 없는 종목은 행이 없다."""
+    d = F.to_date(F.lit(as_of))
+    e = events.where(
+        (F.col("event_type") == "dilution") & (F.col("filed_at") > F.date_sub(d, DILUTION_DAYS)) & (F.col("filed_at") <= d)
+    )
+    # 미국 공시 하나가 dilution으로 묶이는 유형을 둘 가질 수 있어 행이 아니라 공시 건수를 센다
+    return e.groupBy(*KEY).agg(F.countDistinct("source_id").alias("dilution_365"))
+
+
+def penalty_of(market: Column, n: Column) -> Column:
+    expr = None
+    for m, (p0, p1, p2) in DILUTION_PENALTY.items():
+        value = F.when(n >= 2, p2).when(n == 1, p1).otherwise(p0)
+        expr = F.when(market == m, value) if expr is None else expr.when(market == m, value)
+    return F.lit(None).cast("double") if expr is None else expr.cast("double")
+
+
 def pct(raw: Column, *groups: str, average: bool = False) -> Column:
     """average=True면 동점에 최소 순위 대신 평균 순위를 준다."""
     # rank()는 null을 앞에 세워 순위를 밀어내므로 null을 다른 창으로 떼어 낸다
@@ -87,9 +108,12 @@ def _mean(cols: list[Column]) -> Column:
 
 
 def score(instrument: DataFrame, price_vals: DataFrame, fin_vals: DataFrame, vol: DataFrame | None,
-          as_of: str) -> DataFrame:
+          as_of: str, dilution: DataFrame | None = None) -> DataFrame:
+    """dilution(event_counts 결과)이 None이면 페널티 없이 네 갈래 평균만 낸다(model/dilution 검증이 이 값을 쓴다)."""
     # 명세서 3.2: 대상은 현재 유니버스 전부. instrument에 없는 일봉(상장폐지 종목의 옛 파일)은 left 조인으로 빠진다
     df = instrument.select(*KEY, "sector", "is_etf").join(price_vals, KEY, "left").join(fin_vals, KEY, "left")
+    if dilution is not None:
+        df = df.join(dilution.select(*KEY, "dilution_365"), KEY, "left")
     if vol is None:
         # A2(vol_forecast)보다 먼저 병합돼도 돌게 가격 변동 갈래만 비운다
         df = df.withColumn("sigma_ann", F.lit(None).cast("double"))
@@ -115,9 +139,15 @@ def score(instrument: DataFrame, price_vals: DataFrame, fin_vals: DataFrame, vol
         # 명세서 3.2: 흑자 기업이 모두 0분기로 동점이라 최소 순위면 0점에 몰려 재무 갈래가 아래로 쏠린다
         .withColumn("_loss", pct(F.when(stock, F.col("loss_quarters")), "market", "is_fin", average=True))
         .withColumn("s_financial", _mean([F.col("_debt"), F.col("_loss")]))
-        .withColumn("s_event", F.lit(None).cast("double"))
     )
-    total = _mean([F.col(c) for c in ["s_vol", "s_drawdown", "s_liquidity", "s_financial"]])
+    if dilution is None:
+        df = df.withColumn("s_event", F.lit(None).cast("double"))
+    else:
+        # 공시가 없는 종목은 event_counts에 행이 없어 0건이다. ETF는 희석성 공시가 없어 페널티 대상이 아니다
+        df = df.withColumn("s_event", F.when(stock, penalty_of(F.col("market"), F.coalesce(F.col("dilution_365"), F.lit(0)))))
+    mean4 = _mean([F.col(c) for c in ["s_vol", "s_drawdown", "s_liquidity", "s_financial"]])
+    # 명세서 3.2: 페널티는 평균 갈래가 아니라 총점에 더하고 100에서 자른다. least는 null을 건너뛰므로 평균이 없으면 비운다
+    total = F.when(mean4.isNotNull(), F.least(F.lit(100.0), mean4 + F.coalesce(F.col("s_event"), F.lit(0.0))))
     return (
         df.withColumn("total", total)
         .withColumn("grade", grade_of(F.col("total")))
@@ -147,7 +177,7 @@ def main() -> None:
         has_vol = _gold_as_of(spark, "vol_forecast", market, as_of) is not None
         vol = spark.read.parquet(f"{GOLD}/vol_forecast/as_of={as_of}/market={market}") if has_vol else None
         out = score(silver("instrument"), price_values(prices, as_of), financial_values(silver("financial_q"), as_of),
-                    vol, as_of)
+                    vol, as_of, event_counts(silver("event"), as_of))
         path = f"{GOLD}/risk_score/as_of={as_of}/market={market}"
         out.write.mode("overwrite").parquet(path)
         written = spark.read.parquet(path)

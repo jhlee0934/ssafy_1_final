@@ -30,6 +30,9 @@ x-airflow: &airflow
     # 수집 스크립트가 data/raw와 data/.kis_token.json에 쓰므로 읽기·쓰기로 붙인다
     - ../data:/opt/project/data
     - ../.env:/opt/project/.env:ro
+    # model/ 실험 스크립트를 이 컨테이너에서 spark-submit(드라이버)하고 결과를 model/ 아래에 쓴다.
+    # 워커에는 붙이지 않는다: 실험은 파이썬 UDF 없이 DataFrame 연산만 써서 워커가 그 코드를 읽을 일이 없다
+    - ../model:/opt/project/model
     - ./hadoop:/opt/hadoop-conf:ro
     # 웹서버가 스케줄러가 쓴 태스크 로그를 파일로 읽는다(LocalExecutor라 로그가 스케줄러 컨테이너에 생긴다)
     - airflow-logs:/opt/airflow/logs
