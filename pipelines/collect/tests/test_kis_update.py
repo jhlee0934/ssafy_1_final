@@ -1,6 +1,6 @@
 import pandas as pd
 
-from kis_prices import merge_update
+from kis_prices import drop_unfinished, merge_update
 
 K = dict(date_col="stck_bsop_date", close_col="stck_clpr")
 
@@ -67,5 +67,16 @@ def test_stale_file_is_refetched_without_partial_request(tmp_path):
         raise AssertionError("오래된 파일에 최근 구간을 요청하면 안 된다")
 
     stats = []
-    got = _update_one(path, recent, lambda: full, ("stck_bsop_date", "stck_clpr"), stats)
+    got = _update_one(path, recent, lambda: full, ("stck_bsop_date", "stck_clpr"), "kr", stats)
     assert stats == ["refetched"] and got is full
+
+
+def test_bar_before_close_is_dropped():
+    # 장중(12-02 15:00 KST, 마감 15:30 전)에 받은 그날 봉은 저장하지 않는다. 마감 뒤에 받으면 남는다
+    from datetime import datetime, timedelta, timezone
+    got = df([("20261201", "100"), ("20261202", "101")])
+    kst = timezone(timedelta(hours=9))
+    during = drop_unfinished(got, "kr", "stck_bsop_date", now=datetime(2026, 12, 2, 15, 0, tzinfo=kst))
+    after = drop_unfinished(got, "kr", "stck_bsop_date", now=datetime(2026, 12, 2, 15, 31, tzinfo=kst))
+    assert list(during["stck_bsop_date"]) == ["20261201"]
+    assert list(after["stck_bsop_date"]) == ["20261201", "20261202"]

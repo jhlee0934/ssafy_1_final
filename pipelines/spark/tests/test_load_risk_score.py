@@ -8,7 +8,7 @@ pytestmark = pytest.mark.skipif("POSTGRES_HOST" not in os.environ, reason="Postg
 AS_OF = "2026-12-01"
 OLD = "2026-10-22"  # AS_OF - 40일
 SCORE_COLS = """total float8, grade smallint, s_vol float8, s_drawdown float8, s_liquidity float8,
-    s_financial float8, s_event float8, new_listing boolean, insufficient boolean, method text"""
+    s_financial float8, s_event float8, new_listing boolean, insufficient boolean, suspended boolean, method text"""
 
 
 @pytest.fixture

@@ -5,13 +5,13 @@
 포트폴리오 리밸런싱·추천 사이트(SSAFY 파이널, 2인). 주가 대신 **변동성 예측으로 포트폴리오 위험을 평가**한다.
 - 종목별 위험 점수(4갈래 + 희석성 공시 페널티 항)와 포트폴리오 위험도를 산출하고, 리밸런싱 조정안·분산 보완 종목·관련 공시를 추천한다.
 - 스택: Vue, Django(Channels), Kafka, Flink, Spark, Elasticsearch, Airflow, Kibana, HDFS. 배치 경로와 실시간 경로가 Django에서 만난다. 전체 그림은 `docs/architecture.html`.
-- 현재 코드는 `pipelines/collect/`의 수집 스크립트뿐이고 나머지 폴더는 빈 뼈대다. 수집 작업 규칙은 `pipelines/collect/CLAUDE.md`에 있다.
+- 현재 코드는 수집(`pipelines/collect/`), 배치(`pipelines/spark/`·`pipelines/dags/`, raw→silver→피처·예측·위험 점수→서비스 DB), 서비스 DB 모델(`backend/market`), Docker Compose(`infra/`), 희석성 공시 검증·갈래 상관 분석(`model/dilution/`, `model/branch_corr/`)까지다. `frontend/`, `pipelines/flink/`, `pipelines/stream/`은 아직 빈 뼈대다. 수집 작업 규칙은 `pipelines/collect/CLAUDE.md`에 있다.
 - 제안서는 `docs/proposal.md`(약 200줄)에 있다. 세션 시작 때 읽지 않고, 기능 범위·위험 점수와 변동성 모델 정의·화면과 알림 요구를 판단할 때 해당 `##` 섹션만 읽는다.
 - 명세서는 `docs/spec.md`(약 600줄)에 있다. 계산식·기준값·데이터 모델·API·화면을 정한 문서이고, 세션 시작 때 읽지 않고 작업하는 영역의 절만 읽는다(1 공통 규약, 2 데이터 파이프라인, 3 위험 모델, 4 백엔드, 5 프론트엔드). 구현이 명세서와 달라지면 명세서도 함께 고친다. 제안서에 나오는 '과제 명세서'는 SSAFY가 준 요구사항이며 이 명세서와 다르다.
 - **미국 주식도 1차 범위**다. 종목·재무·공시는 SEC EDGAR와 Nasdaq Trader, 주가는 KIS 해외시세.
 - 할 일과 진행 상황은 노션 작업 보드에서 관리한다(아래 '노션').
 
-**수집 현황**: ECOS, DART(기업·공시·희석성 이벤트·분기 재무), 관세청 HS8542, 미국 종목 마스터, FRED, SEC(재무·공시·이벤트), KIS 국내·미국 일봉(2016~)과 미국 ETF는 받았다(`data/raw/`, 약 4.7GB, git 제외). 뉴스(네이버 키)와 KRX(승인 대기)는 아직이다. `data/`, `.env`, `.venv`가 없으면 README의 '환경 준비'를 안내한다.
+**수집 현황**: ECOS, DART(기업·공시·희석성 이벤트·분기 재무), 관세청 HS8542, 미국 종목 마스터, FRED, SEC(재무·공시·이벤트), KIS 국내·미국 일봉(2016~)과 국내·미국 ETF(미국 채권·현금성 포함), 상장주식수(공공데이터포털 주식시세정보, KIS 현재가)는 받았다(`data/raw/`, 약 4.7GB, git 제외). 뉴스(네이버 키)와 KRX(승인 대기)는 아직이다. `data/`, `.env`, `.venv`가 없으면 README의 '환경 준비'를 안내한다.
 
 **새 코드를 둘 곳**
 - 수집 스크립트 → `pipelines/collect/`, 상시 실행 Kafka 프로듀서 → `pipelines/stream/`

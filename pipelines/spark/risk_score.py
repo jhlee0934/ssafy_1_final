@@ -13,13 +13,13 @@ from pyspark.sql import functions as F
 from features import MIN_TRADING_DAYS, market_as_of
 from silver import MARKETS
 
-METHOD = "pct4+dil@1"
+METHOD = "pct4+dil@2"
 # 명세서 3.2: 희석성 공시 페널티(최근 365일 0건, 1건, 2건 이상). 값은 model/dilution/RESULT.md에서 앞 기간(2017~2021)으로 정했다.
 # 시장을 빼면 그 시장은 페널티 없이(s_event 빈 값) 돈다
-DILUTION_PENALTY = {"kr": (0.0, 7.4, 13.5), "us": (0.0, 10.5, 11.9)}
+DILUTION_PENALTY = {"kr": (0.0, 7.4, 17.3), "us": (0.0, 10.5, 11.8)}
 DILUTION_DAYS = 365
 OUT_COLS = ["market", "symbol", "as_of", "total", "grade", "s_vol", "s_drawdown", "s_liquidity", "s_financial",
-            "s_event", "new_listing", "insufficient", "method"]
+            "s_event", "new_listing", "insufficient", "suspended", "method"]
 KEY = ["market", "symbol"]
 NEW_LISTING_DAYS = 252
 FINANCIAL_SECTOR = "금융"
@@ -30,22 +30,31 @@ STALE_MONTHS = 18
 
 
 def price_values(prices: DataFrame, as_of: str) -> DataFrame:
-    p = prices.where((F.col("date") <= F.to_date(F.lit(as_of))) & F.col("close").isNotNull())
-    # 거래량 0인 행도 창에 센다: 그날 종가는 대개 전날 종가라 낙폭에 거의 영향이 없고(12/01 실데이터에서 97.5%),
-    # 거래대금 0은 유동성이 없는 날로 들어가야 한다
-    recent = p.withColumn("rn", F.row_number().over(Window.partitionBy(*KEY).orderBy(F.col("date").desc()))).where(
+    d = F.to_date(F.lit(as_of))
+    p = prices.where((F.col("date") <= d) & F.col("close").isNotNull())
+    latest_first = Window.partitionBy(*KEY).orderBy(F.col("date").desc())
+    # 유동성 창은 거래량 0인 행도 센다: 거래대금 0은 유동성이 없는 날로 들어가야 한다
+    liquidity = p.withColumn("rn", F.row_number().over(latest_first)).where(F.col("rn") <= LIQUIDITY_DAYS).groupBy(*KEY).agg(
+        # 명세서 3.2: ln이 아니라 ln(1 + x)다. ln(0)은 null이라 거래대금이 0인(가장 위험한) 종목이 갈래에서 빠진다.
+        # 백분위는 순위만 쓰므로 둘의 결과는 같다
+        F.log1p(F.avg("value")).alias("liquidity"),
+    )
+    # 명세서 3.2: 하락 창은 유효 거래일로 센다. 행 기준이면 장기 정지 종목의 창이 같은 종가의 거래량 0 행으로 채워져 낙폭이 0이 됐다
+    traded = p.where(F.col("volume") > 0).withColumn("rn", F.row_number().over(latest_first)).where(
         F.col("rn") <= DRAWDOWN_DAYS
     )
     peak = F.max("close").over(Window.partitionBy(*KEY).orderBy("date").rowsBetween(Window.unboundedPreceding, 0))
-    windowed = recent.withColumn("dd", 1 - F.col("close") / peak).groupBy(*KEY).agg(
-        F.max("dd").alias("drawdown"),
-        # 명세서 3.2: ln이 아니라 ln(1 + x)다. ln(0)은 null이라 거래대금이 0인(가장 위험한) 종목이 갈래에서 빠진다.
-        # 백분위는 순위만 쓰므로 둘의 결과는 같다
-        F.log1p(F.avg(F.when(F.col("rn") <= LIQUIDITY_DAYS, F.col("value")))).alias("liquidity"),
-    )
+    drawdown = traded.withColumn("dd", 1 - F.col("close") / peak).groupBy(*KEY).agg(F.max("dd").alias("drawdown"))
     # 명세서 3.2: 플래그의 거래일은 피처(features.py)와 같은 유효 거래일로 센다
-    n_days = p.groupBy(*KEY).agg(F.count(F.when(F.col("volume") > 0, 1)).alias("n_days"))
-    return n_days.join(windowed, KEY).select(*KEY, "n_days", "drawdown", "liquidity")
+    stats = p.groupBy(*KEY).agg(
+        F.count(F.when(F.col("volume") > 0, 1)).alias("n_days"),
+        F.max(F.when(F.col("volume") > 0, F.col("date"))).alias("last_traded"),
+    )
+    return stats.join(liquidity, KEY).join(drawdown, KEY, "left").select(
+        *KEY, "n_days", "drawdown", "liquidity",
+        # 명세서 3.2: as_of에 거래량이 있는 일봉이 없으면 거래정지 중으로 본다
+        F.coalesce(F.col("last_traded") < d, F.lit(True)).alias("suspended"),
+    )
 
 
 def financial_values(fin: DataFrame, as_of: str) -> DataFrame:
@@ -122,7 +131,12 @@ def score(instrument: DataFrame, price_vals: DataFrame, fin_vals: DataFrame, vol
 
     # 일봉이 하나도 없는 종목(수집 실패)도 insufficient로 둔다. 두 플래그는 DB에서 NOT NULL이다
     n_days = F.coalesce(F.col("n_days"), F.lit(0))
-    df = df.withColumn("insufficient", n_days < MIN_TRADING_DAYS).withColumn("new_listing", n_days < NEW_LISTING_DAYS)
+    df = (
+        df.withColumn("insufficient", n_days < MIN_TRADING_DAYS)
+        .withColumn("new_listing", n_days < NEW_LISTING_DAYS)
+        # 일봉이 없는 종목도 as_of에 거래가 없으니 정지로 둔다(insufficient라 점수는 어차피 비어 있다)
+        .withColumn("suspended", F.coalesce(F.col("suspended"), F.lit(True)))
+    )
     ok = ~F.col("insufficient")
     stock = ok & ~F.coalesce(F.col("is_etf"), F.lit(False))
     # insufficient 종목의 원값을 지워야 N에서 빠진다. ETF는 재무 순위에 들지 않는다
@@ -145,9 +159,10 @@ def score(instrument: DataFrame, price_vals: DataFrame, fin_vals: DataFrame, vol
     else:
         # 공시가 없는 종목은 event_counts에 행이 없어 0건이다. ETF는 희석성 공시가 없어 페널티 대상이 아니다
         df = df.withColumn("s_event", F.when(stock, penalty_of(F.col("market"), F.coalesce(F.col("dilution_365"), F.lit(0)))))
-    mean4 = _mean([F.col(c) for c in ["s_vol", "s_drawdown", "s_liquidity", "s_financial"]])
+    # 명세서 3.2: 미국은 가격 변동–하락 상관이 0.8을 넘지만 둘 다 남긴다(빼면 이후 낙폭 설명력이 떨어진다, model/branch_corr)
+    mean = _mean([F.col(c) for c in ["s_vol", "s_drawdown", "s_liquidity", "s_financial"]])
     # 명세서 3.2: 페널티는 평균 갈래가 아니라 총점에 더하고 100에서 자른다. least는 null을 건너뛰므로 평균이 없으면 비운다
-    total = F.when(mean4.isNotNull(), F.least(F.lit(100.0), mean4 + F.coalesce(F.col("s_event"), F.lit(0.0))))
+    total = F.when(mean.isNotNull(), F.least(F.lit(100.0), mean + F.coalesce(F.col("s_event"), F.lit(0.0))))
     return (
         df.withColumn("total", total)
         .withColumn("grade", grade_of(F.col("total")))
@@ -175,6 +190,11 @@ def main() -> None:
         prices = silver("price_daily")
         as_of = args.as_of or market_as_of(prices)
         has_vol = _gold_as_of(spark, "vol_forecast", market, as_of) is not None
+        if args.as_of and not has_vol:
+            # 손으로 준 날짜에 그 시장 예측이 없으면(그 시장은 그날 장이 없었거나 predict 전) 가격 변동 갈래가 빈 점수를 남기지 않는다.
+            # --market 없이 돌리면 다른 시장도 같은 날짜로 돌기 때문이다. 예측 없이 내는 대체 경로는 기본 as_of에만 남긴다
+            print(f"risk_score market={market} as_of={as_of} skipped: no vol_forecast")
+            continue
         vol = spark.read.parquet(f"{GOLD}/vol_forecast/as_of={as_of}/market={market}") if has_vol else None
         out = score(silver("instrument"), price_values(prices, as_of), financial_values(silver("financial_q"), as_of),
                     vol, as_of, event_counts(silver("event"), as_of))
@@ -183,8 +203,11 @@ def main() -> None:
         written = spark.read.parquet(path)
         grades = dict(sorted((r.grade or 0, r["count"]) for r in written.groupBy("grade").count().collect()))
         insufficient = written.where("insufficient").count()
+        # 예측이 없는 종목(대개 거래정지)은 가격 변동 갈래 없이 총점을 받으므로 그 수를 남긴다
+        no_vol = written.where("NOT insufficient AND s_vol IS NULL").count()
+        suspended = written.where("NOT insufficient AND suspended").count()
         print(f"risk_score market={market} as_of={as_of} grades={grades} insufficient={insufficient} "
-              f"vol={'yes' if has_vol else 'no'}")
+              f"vol={'yes' if has_vol else 'no'} no_vol={no_vol} suspended={suspended}")
     spark.stop()
 
 

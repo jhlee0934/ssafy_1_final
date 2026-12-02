@@ -21,7 +21,7 @@ from xml.etree import ElementTree as ET
 
 import pandas as pd
 
-from common import RateLimiter, load_env, log, raw_dir, session, write_meta
+from common import RateLimiter, get_with_key, load_env, log, raw_dir, session, write_meta
 
 API = "https://opendart.fss.or.kr/api"
 OUT = raw_dir("kr", "dart")
@@ -44,7 +44,7 @@ class DartError(RuntimeError):
 
 def call(path: str, **params) -> dict:
     RL.wait()
-    r = S.get(f"{API}/{path}", params={"crtfc_key": KEY, **params}, timeout=60)
+    r = get_with_key(S, f"{API}/{path}", {"crtfc_key": KEY, **params}, KEY, timeout=60)
     j = r.json()
     status = j.get("status")
     if status == "020":  # 요청 제한 초과
@@ -57,7 +57,7 @@ def call(path: str, **params) -> dict:
 # ---------------------------------------------------------------- corps
 def corps() -> pd.DataFrame:
     RL.wait()
-    r = S.get(f"{API}/corpCode.xml", params={"crtfc_key": KEY}, timeout=120)
+    r = get_with_key(S, f"{API}/corpCode.xml", {"crtfc_key": KEY}, KEY, timeout=120)
     with zipfile.ZipFile(io.BytesIO(r.content)) as z:
         xml = z.read(z.namelist()[0])
     rows = [{c.tag: (c.text or "").strip() for c in el} for el in ET.fromstring(xml).iter("list")]

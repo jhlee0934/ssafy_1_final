@@ -224,7 +224,9 @@ def vol_forecast(spark: SparkSession, market: str, full: bool, as_of: str | None
         print(f"vol_forecast market={market} skipped: no gold")
         return
     stg = f"stg_vol_forecast_{market}"
-    _stage(spark.read.parquet(f"{GOLD}/vol_forecast/as_of={picked}/market={market}"), stg)
+    df = spark.read.parquet(f"{GOLD}/vol_forecast/as_of={picked}/market={market}")
+    staged = df.count()
+    _stage(df, stg)
     with pg_connect() as conn, conn.cursor() as cur:
         # 명세서 2.5: 예측값은 차트에 쓰므로 오래된 as_of를 지우지 않는다. 같은 날을 다시 돌리면 새 값으로 바꾼다
         cur.execute(
@@ -239,11 +241,12 @@ def vol_forecast(spark: SparkSession, market: str, full: bool, as_of: str | None
         )
         upserted = cur.rowcount
         cur.execute(f"DROP TABLE {stg}")
-    print(f"vol_forecast market={market} as_of={picked} upserted={upserted}")
+    # batch_instrument에 없는 종목은 조인에서 조용히 빠지므로 그 수를 남긴다
+    print(f"vol_forecast market={market} as_of={picked} staged={staged} upserted={upserted} unmatched={staged - upserted}")
 
 
 RISK_SCORE_COLS = ["total", "grade", "s_vol", "s_drawdown", "s_liquidity", "s_financial", "s_event",
-                   "new_listing", "insufficient", "method"]
+                   "new_listing", "insufficient", "suspended", "method"]
 # 명세서 2.5: 30일보다 오래된 as_of는 지운다
 RISK_SCORE_KEEP_DAYS = 30
 
@@ -283,12 +286,15 @@ def risk_score(spark: SparkSession, market: str, full: bool, as_of: str | None) 
         print(f"risk_score market={market} skipped: no gold")
         return
     stg = f"stg_risk_score_{market}"
-    _stage(spark.read.parquet(f"{GOLD}/risk_score/as_of={as_of}/market={market}"), stg)
+    df = spark.read.parquet(f"{GOLD}/risk_score/as_of={as_of}/market={market}")
+    staged = df.count()
+    _stage(df, stg)
     # upsert와 삭제를 한 트랜잭션에 둔다: 중간에 실패해도 그 시장의 점수가 비지 않는다
     with pg_connect() as conn, conn.cursor() as cur:
         upserted, deleted = _merge_risk_score(cur, stg, market, as_of)
         cur.execute(f"DROP TABLE {stg}")
-    print(f"risk_score market={market} as_of={as_of} upserted={upserted} deleted={deleted}")
+    print(f"risk_score market={market} as_of={as_of} staged={staged} upserted={upserted} "
+          f"unmatched={staged - upserted} deleted={deleted}")
 
 
 LOADERS: dict[str, Callable[[SparkSession, str, bool, str | None], None]] = {

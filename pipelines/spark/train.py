@@ -12,9 +12,9 @@ import numpy as np
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 
+from features import HORIZON
 from silver import MARKETS
 
-HORIZON = 20
 METHOD = "har@1"
 BASELINE = "rv20@1"
 FIRST_TEST_YEAR = 2019
