@@ -85,7 +85,7 @@ silver/event ───────┘                               │
 | `features` | `gold/features/market={kr,us}/` | market, symbol, date, r, rv5, rv20, rv60, y, y_valid |
 | `vol_forecast` | `gold/vol_forecast/as_of=YYYY-MM-DD/market={kr,us}/` | market, symbol, as_of, sigma_ann, method |
 | `risk_score` | `gold/risk_score/as_of=YYYY-MM-DD/market={kr,us}/` | market, symbol, as_of, total, grade, s_vol, s_drawdown, s_liquidity, s_financial, s_event, new_listing, insufficient, method |
-| `model_eval` | `gold/model_eval/market={kr,us}/` | market, method, test_year, train_end, n, qlike, rmse, trained_at |
+| `model_eval` | `gold/model_eval/market={kr,us}/` | market, method, test_year, train_end, n, qlike, qlike_med, rmse, trained_at |
 
 - **`vol_forecast`가 A와 B의 약속이다.** 열 이름·형(sigma_ann은 연환산 소수, 예: 0.32)·경로를 바꾸려면 상대와 먼저 정하고 이 문서를 고친다.
 - `features`는 명세서 2.3의 `gold/{table}/as_of=…`를 따르지 않는다. 매일 전 기간을 다시 계산하는 2천만 행을 날짜마다 복사하면 HDFS가 빠르게 찬다. silver처럼 시장별 한 벌을 덮어쓴다(9절).

@@ -174,7 +174,7 @@ git commit -m "feat(model): 변동성 피처 생성과 gold 경로 추가"
   - `train.walk_forward(rows: DataFrame, first_test_year: int = 2019, gap: int = 20) -> list[dict]`: 입력은 `training_rows`의 출력. 원소 `{"method", "test_year", "train_end", "n", "qlike", "rmse"}`, `method`는 `har@1`·`rv20@1`, `train_end`는 그 시험 연도 학습 표본의 마지막 `date`(문자열)
   - `train.training_rows(feat: DataFrame, instrument: DataFrame, cutoff: str) -> DataFrame`: `y_valid`, `rv5·rv20·rv60·y`가 모두 0보다 큰 행(종가가 며칠 같으면 0이 나오고 `log(0)`은 null이라 `XᵀX`가 깨진다), `leveraged`가 아닌 종목, `date`가 `cutoff`보다 20거래일 이상 앞선 행. 거래일은 그 시장 `features`의 고유 날짜로 센다
   - 모델 파일 `{MODEL}/{market}/har/current.json` = `{"b": [b0,b1,b2,b3], "trained_through": "YYYY-MM-DD", "method": "har@1"}`
-  - `gold/model_eval/market={m}/` 열 `market, method, test_year, train_end, n, qlike, rmse, trained_at` (덮어쓰기)
+  - `gold/model_eval/market={m}/` 열 `market, method, test_year, train_end, n, qlike, qlike_med, rmse, trained_at` (덮어쓰기)
   - `predict.predict(feat_day: DataFrame, coef: list[float] | None, as_of: str) -> DataFrame`: 출력 열 `market, symbol, as_of, sigma_ann, method` (**B와의 약속**)
   - `gold/vol_forecast/as_of={as_of}/market={m}/`
   - `load_service_db.vol_forecast(spark, market, full, as_of) -> None`

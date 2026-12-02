@@ -51,3 +51,11 @@ def test_gold_as_of(spark, tmp_path, monkeypatch):
     assert f(spark, "vol_forecast", "kr", "2026-11-27") is None
     # gold가 아직 없으면 None(로더가 건너뛴다)
     assert f(spark, "risk_score", "kr", None) is None
+
+
+def test_text_roundtrip_and_missing(spark, tmp_path):
+    path = (tmp_path / "m" / "har" / "current.json").as_uri()
+    assert common.read_text(spark, path) is None
+    common.write_text(spark, path, '{"b": [1.0]}')
+    common.write_text(spark, path, '{"b": [2.0]}')  # 덮어쓴다
+    assert common.read_text(spark, path) == '{"b": [2.0]}'
