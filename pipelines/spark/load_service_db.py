@@ -217,6 +217,31 @@ def calendar(spark: SparkSession, market: str, full: bool, as_of: str | None) ->
     print(f"calendar market={market} upserted={upserted}")
 
 
+def vol_forecast(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
+    picked = _gold_as_of(spark, "vol_forecast", market, as_of)
+    if picked is None:
+        # 설계 5.6: predict가 아직 안 돈 날에도 daily DAG의 다른 적재는 돌아야 한다
+        print(f"vol_forecast market={market} skipped: no gold")
+        return
+    stg = f"stg_vol_forecast_{market}"
+    _stage(spark.read.parquet(f"{GOLD}/vol_forecast/as_of={picked}/market={market}"), stg)
+    with pg_connect() as conn, conn.cursor() as cur:
+        # 명세서 2.5: 예측값은 차트에 쓰므로 오래된 as_of를 지우지 않는다. 같은 날을 다시 돌리면 새 값으로 바꾼다
+        cur.execute(
+            f"""
+            INSERT INTO batch_vol_forecast (instrument_id, as_of, sigma_ann, method)
+            SELECT i.id, s.as_of, s.sigma_ann, s.method
+            FROM {stg} s
+            JOIN batch_instrument i ON i.market = s.market AND i.symbol = s.symbol
+            ON CONFLICT (instrument_id, as_of) DO UPDATE
+            SET sigma_ann = EXCLUDED.sigma_ann, method = EXCLUDED.method
+            """
+        )
+        upserted = cur.rowcount
+        cur.execute(f"DROP TABLE {stg}")
+    print(f"vol_forecast market={market} as_of={picked} upserted={upserted}")
+
+
 RISK_SCORE_COLS = ["total", "grade", "s_vol", "s_drawdown", "s_liquidity", "s_financial", "s_event",
                    "new_listing", "insufficient", "method"]
 # 명세서 2.5: 30일보다 오래된 as_of는 지운다
@@ -272,10 +297,11 @@ LOADERS: dict[str, Callable[[SparkSession, str, bool, str | None], None]] = {
     "fx_daily": fx_daily,
     "disclosure": disclosure,
     "calendar": calendar,
+    "vol_forecast": vol_forecast,
     "risk_score": risk_score,
 }
 # 다른 표가 batch_instrument의 id를 외래키로 가지므로 instrument를 먼저 넣는다(설계 5.3)
-LOAD_ORDER = ["instrument", "price_daily", "fx_daily", "disclosure", "calendar", "risk_score"]
+LOAD_ORDER = ["instrument", "price_daily", "fx_daily", "disclosure", "calendar", "vol_forecast", "risk_score"]
 
 
 def main() -> None:
