@@ -1,6 +1,8 @@
-"""미국 일일 배치: 휴장일 확인 → 수집(증분) → HDFS raw → silver → 서비스 DB (명세서 2.4, 설계 5.5)."""
+"""미국 일일 배치: 휴장일 확인 → 수집(증분) → HDFS raw → silver → 피처 → 예측 → 위험 점수 → 서비스 DB
+(명세서 2.4, 설계 5.5·5.7)."""
 import pendulum
 from airflow import DAG
+from airflow.models.baseoperator import chain
 from airflow.operators.bash import BashOperator
 from airflow.operators.python import ShortCircuitOperator
 
@@ -34,6 +36,11 @@ with DAG(
         task_id="raw_upload_ref", bash_command=spark_submit("raw_upload.py", "--ref", "--dt", RAW_DT, local=True)
     )
     silver = BashOperator(task_id="silver", bash_command=spark_submit("silver.py", "--market", "us"))
+    # train은 돌지 않는다: 계수는 bootstrap이나 monthly_train에서만 바뀐다(설계 7절)
+    jobs = [
+        BashOperator(task_id=job, bash_command=spark_submit(f"{job}.py", "--market", "us"))
+        for job in ("features", "predict", "risk_score")
+    ]
     load = BashOperator(task_id="load_service_db", bash_command=spark_submit("load_service_db.py", "--market", "us"))
 
-    trading_day >> kis_update >> us_fred >> us_sec >> raw_upload >> raw_upload_ref >> silver >> load
+    chain(trading_day, kis_update, us_fred, us_sec, raw_upload, raw_upload_ref, silver, *jobs, load)

@@ -245,18 +245,32 @@ git commit -m "feat(model): risk_score 서비스 DB 적재와 명세서 3.2 기�
 
 ### Task 2: DAG 연결 (B2, JMC-38, `feature/collect-forecast-dags`)
 
+**시작 전 상태 (12/02 확인):** A2(JMC-36, `d072e54`)와 Task 1(JMC-37, `a37a3dd`)이 `develop`에 병합됐다. 브랜치는 `origin/develop`(`97b0cd1`)에서 땄다. 지금 코드에서 확인한 것:
+- `features`·`train`·`predict`·`risk_score`는 모두 `--market`(없으면 두 시장)을 받고, `--as-of`가 없으면 시장마다 `features.market_as_of`(거래량 > 0인 최신 거래일)로 같은 날을 고른다. 그래서 DAG는 `--as-of`를 넘기지 않는다.
+- `load_service_db.LOAD_ORDER`가 이미 `… "vol_forecast", "risk_score"`로 끝난다. 적재 쪽은 고칠 것이 없다.
+- `predict`는 `/lake/model/{market}/har/current.json`이 없으면 rv20으로 낸다. `daily_*`를 `bootstrap` 전에 돌려도 실패하지 않는다.
+- `predict`는 그날 `gold/features` 행이 없으면 `ValueError`로 실패한다. 체인이 한 줄이라 `features`가 실패하면 뒤 태스크는 돌지 않는다.
+- `raw_upload`는 파일 단위로 덮어쓴다(`copyFromLocalFile(overwrite=True)`). 같은 날 `bootstrap` 뒤에 `daily_*`를 돌려도 같은 `dt`의 다른 파일이 지워지지 않는다.
+
 **Files:**
 - Modify: `pipelines/dags/bootstrap.py`, `pipelines/dags/daily_kr.py`, `pipelines/dags/daily_us.py`
 - Test: `pipelines/dags/tests/test_bootstrap.py`, `pipelines/dags/tests/test_daily.py`
-- Modify: `docs/spec.md` 2.4(`bootstrap`이 `train`을 한 번 돈다, `publish_ref`·`index_es`는 해당 단계에서 붙인다)
+- Modify: `docs/spec.md` 2.4
 
 **Interfaces:**
-- Consumes: `features.py`, `train.py`, `predict.py`(A), `risk_score.py`(Task 1)의 `--market` 인자, `common.spark_submit(job, *args, local=False) -> str`
-- Produces: 태스크 id `features`, `train`(bootstrap만), `predict`, `risk_score`
+- Consumes: `common.spark_submit(job, *args, local=False) -> str`(클러스터 모드면 `spark-submit --master $SPARK_MASTER_URL --jars $JDBC_JAR /opt/project/pipelines/spark/{job} {args}`), 잡 파일 `features.py`, `train.py`, `predict.py`, `risk_score.py`의 `--market`
+- Produces: 태스크 id `features`, `train`(`bootstrap`만), `predict`, `risk_score`. 5단계 `publish_ref`는 `daily_*`의 `load_service_db` 뒤에 붙고, 6단계 `monthly_train`은 같은 `train.py`를 부르는 별도 DAG다.
+
+**Review Focus (이 태스크):** 순서 테스트만으로는 못 잡는 것.
+1. `daily_*`의 잡에 `--market`이 빠짐: 오류 없이 두 시장을 다 계산해 시간이 두 배가 되고, 그날 수집하지 않은 시장의 gold까지 덮어쓴다 → `test_model_jobs_take_own_market`.
+2. `bootstrap`의 잡에 `--market`이 붙음: 한 시장만 점수가 생긴다 → `test_bootstrap_model_jobs_run_both_markets`.
+3. `daily_*`에 `train`이 끼어듦: 매일 학습해 계수가 바뀐다(설계 7절은 `bootstrap`에서만) → `test_model_jobs_take_own_market`의 `"train" not in dag.task_ids`.
+4. 시장마다 세 날짜(일봉·예측·점수)가 어긋남 → Step 6 확인 쿼리.
+5. 같은 회차를 다시 돌림(clear·재시도): 행이 늘지 않는다 → Step 6에서 `daily_kr`을 두 번 돌려 수를 비교.
 
 - [ ] **Step 1: 실패하는 테스트로 바꾸기**
 
-`test_daily.py`의 `ORDER`를 바꾼다.
+`test_daily.py`의 `ORDER`를 바꾸고 테스트 하나를 더한다.
 
 ```python
 ORDER = {
@@ -265,9 +279,19 @@ ORDER = {
     "daily_us": ["trading_day", "kis_update", "us_fred", "us_sec", "raw_upload", "raw_upload_ref", "silver",
                  "features", "predict", "risk_score", "load_service_db"],
 }
+
+@pytest.mark.parametrize("dag_id,market", [("daily_kr", "kr"), ("daily_us", "us")])
+def test_model_jobs_take_own_market(bag, dag_id, market):
+    dag = bag.dags[dag_id]
+    for job in ("features", "predict", "risk_score"):
+        assert dag.get_task(job).bash_command == (
+            "spark-submit --master $SPARK_MASTER_URL --jars $JDBC_JAR "
+            f"/opt/project/pipelines/spark/{job}.py --market {market}"
+        )
+    assert "train" not in dag.task_ids
 ```
 
-`test_bootstrap.py`의 `test_bootstrap_order`를 바꾼다.
+`test_bootstrap.py`의 `test_bootstrap_order` 아래쪽을 바꾸고 테스트 하나를 더한다.
 
 ```python
     assert dag.get_task("features").upstream_task_ids == {"silver"}
@@ -276,43 +300,80 @@ ORDER = {
     assert dag.get_task("risk_score").upstream_task_ids == {"predict"}
     assert dag.get_task("load_service_db").upstream_task_ids == {"risk_score"}
     assert len(dag.tasks) == 9
+
+def test_bootstrap_model_jobs_run_both_markets(bag):
+    dag = bag.dags["bootstrap"]
+    for job in ("features", "train", "predict", "risk_score"):
+        assert dag.get_task(job).bash_command == (
+            f"spark-submit --master $SPARK_MASTER_URL --jars $JDBC_JAR /opt/project/pipelines/spark/{job}.py"
+        )
 ```
+
+기존 `test_bootstrap_commands`(`load_service_db --full`)와 `test_raw_upload_dt_and_changed_since`(daily는 `--full` 없음)는 그대로 둔다.
 
 - [ ] **Step 2: 실행해 실패 확인**
 
 Run: `dc exec -w /opt/project/pipelines/dags airflow-scheduler pytest tests -q`
-Expected: FAIL (태스크 수와 순서가 다름)
+Expected: FAIL. `test_chain_and_retries` 2개, `test_bootstrap_order`, 새 테스트 3개(`TaskNotFound` 등)
 
 - [ ] **Step 3: DAG 세 개에 태스크 연결**
 
-`bootstrap`: `silver >> features >> train >> predict >> risk_score >> load`. 잡은 시장 인자 없이 부른다(두 시장을 한 번에 돈다). `daily_kr`·`daily_us`: `silver >> features >> predict >> risk_score >> load`, 각 잡에 `"--market", "kr"`(또는 `"us"`). 모두 `spark_submit(...)`으로 부르고 클러스터 모드(`local=False`)다.
+- `bootstrap.py`: `silver >> features >> train >> predict >> risk_score >> load`. 잡은 시장 인자 없이 부른다(두 시장을 한 번에 돈다).
+- `daily_kr.py`·`daily_us.py`: `silver >> features >> predict >> risk_score >> load`, 각 잡에 `"--market", "kr"`(또는 `"us"`).
+- 모두 `spark_submit(f"{job}.py", ...)`, 클러스터 모드(`local=False`). 잡 세 개(`bootstrap`은 네 개)는 튜플을 도는 리스트 컴프리헨션으로 만들고 `airflow.models.baseoperator.chain(silver, *jobs, load)`로 잇는다.
+- 모듈 독스트링의 흐름(`… → silver → 서비스 DB`)에 새 단계를 넣는다.
+- 이유 주석 한 줄씩: `bootstrap`의 잡 위에 `# 학습은 여기서 한 번만 돈다. 매월 재학습은 6단계 monthly_train이 맡는다(설계 7절)`, `daily_*`의 잡 위에 `# train은 돌지 않는다: 계수는 bootstrap이나 monthly_train에서만 바뀐다(설계 7절)`.
 
 - [ ] **Step 4: 실행해 통과 확인**
 
 Run: `dc exec -w /opt/project/pipelines/dags airflow-scheduler pytest tests -q`
-Expected: 모두 passed
+Expected: 모두 passed(기존 `test_trading_day.py` 포함)
 
-- [ ] **Step 5: 실제 실행으로 설계 완료 기준 확인**
-
-Run: `dc exec airflow-scheduler airflow dags test bootstrap 2026-12-02`
-그 뒤 `dc exec airflow-scheduler airflow dags test daily_kr <다음 거래일 18:30 KST의 UTC 시각>`
-
-확인 쿼리:
-
-```sql
-select i.market, max(v.as_of) from batch_vol_forecast v join batch_instrument i on i.id = v.instrument_id group by 1;
-select i.market, max(r.as_of) from batch_risk_score r join batch_instrument i on i.id = r.instrument_id group by 1;
-select i.market, max(p.date) from batch_price_daily p join batch_instrument i on i.id = p.instrument_id group by 1;
-```
-
-Expected: 시장마다 세 날짜가 같다(설계 2절 목표 1·2).
-
-- [ ] **Step 6: 명세서 2.4 수정 후 커밋**
+- [ ] **Step 5: 커밋**
 
 ```bash
-git add pipelines/dags docs/spec.md
+git add pipelines/dags
 git commit -m "feat(collect): bootstrap·daily DAG에 피처·예측·위험 점수 태스크 추가"
 ```
+
+- [ ] **Step 6: 실제 실행으로 설계 완료 기준 확인**
+
+`bootstrap`은 raw 전체 업로드·피처 전 기간·학습까지 돌아 오래 걸린다. 백그라운드로 돌리고 끝난 뒤 로그를 본다.
+
+Run: `dc exec airflow-scheduler airflow dags test bootstrap`
+Expected: 9개 태스크 success. 로그에 `train market=kr … b=[…]`, `train market=us …`, `predict market=… model=yes`, `risk_score market=… vol=yes`, `vol_forecast market=… upserted=…`, `risk_score market=… upserted=… deleted=…`가 두 시장 모두 있다.
+
+확인 쿼리(`dc exec postgres psql …`):
+
+```sql
+select i.market, max(p.date) from batch_price_daily p join batch_instrument i on i.id = p.instrument_id group by 1;
+select i.market, max(v.as_of) from batch_vol_forecast v join batch_instrument i on i.id = v.instrument_id group by 1;
+select i.market, max(r.as_of) from batch_risk_score r join batch_instrument i on i.id = r.instrument_id group by 1;
+select i.market, r.as_of, count(*), count(*) filter (where r.s_vol is not null) as with_vol
+from batch_risk_score r join batch_instrument i on i.id = r.instrument_id group by 1, 2 order by 1, 2;
+```
+
+Expected: 시장마다 세 날짜가 같다(설계 2절 목표 1). 단, 미국 일봉 끝에 거래량 0인 자리표시 행이 있으면 `batch_price_daily`의 최신 날짜만 하루 뒤일 수 있다. 그때는 `max(p.date) filter (where p.volume > 0)`로 비교한다. 최신 `as_of`의 `with_vol`은 0보다 크다(Task 1 확인 때는 0이었다).
+
+그다음 `daily_kr`과 `daily_us`를 날짜 없이 한 번씩 돌린다. 손으로 돌린 실행처럼 거래일은 직전 정기 회차의 끝, raw `dt`는 오늘(KST)이 되어 `bootstrap`의 `dt`보다 앞서지 않는다(명세서 2.4). 정기 시각을 날짜로 주면 `dt`가 그 회차 날짜라 오늘 `bootstrap` 뒤에서는 앞선 `dt`에 올라가 silver에서 가려진다(12/02 실행에서 확인).
+
+Run: `dc exec airflow-scheduler airflow dags test daily_kr` → 같은 명령으로 `daily_us`
+Expected: 11개 태스크 success(그날이 휴장일이면 `trading_day` 뒤가 모두 skipped. 그러면 날짜를 직전 거래일로 바꾼다). 위 확인 쿼리의 세 날짜가 시장마다 여전히 같다.
+
+재실행 확인: `daily_kr`을 한 번 더 돌리고 마지막 쿼리의 `count(*)`가 그대로인지 본다.
+
+- [ ] **Step 7: 명세서 2.4 수정 후 커밋**
+
+2.4 표에서 바꿀 것(설계 9절 B2):
+- `bootstrap` 행: "호스트 `data/raw` 전체를 HDFS raw로 올리고 `silver` → `features` → `train` → `predict` → `risk_score` → `load_service_db`를 한 번 돈다. 학습은 `monthly_train`을 붙이기 전까지 여기서만 돈다".
+- 표 아래 줄 하나: "`daily_*`의 `publish_ref`는 5단계, `index_es`는 Elasticsearch를 붙일 때 더한다. 지금은 `load_service_db`에서 끝난다".
+
+```bash
+git add docs/spec.md docs/superpowers/plans/2026-12-01-batch-forecast-score-b.md
+git commit -m "docs(docs): 명세서 2.4에 bootstrap 학습과 아직 없는 태스크 명시"
+```
+
+그 뒤 `self-review` → MR(대상 `develop`) → `notion-task-finish`(리뷰).
 
 ---
 
@@ -323,7 +384,7 @@ git commit -m "feat(collect): bootstrap·daily DAG에 피처·예측·위험 점
 - 최대 낙폭은 양수 비율(0.5 = 50% 하락)로 둔다. 클수록 위험이라 순위 방향이 다른 갈래와 같다.
 - 원값이 있는 종목이 하나뿐인 갈래는 0점.
 - (12/01 Task 1 보강) 낙폭·유동성 창은 거래량 0인 행도 센다. 유동성 원값은 `log1p`(순위가 `ln`과 같고 거래대금 0을 null로 만들지 않는다). 이벤트는 `source_id` 기준 공시 건수. 자본 0 이하 종목은 부채비율 순위의 `N`에 든다. `risk_score.main`은 `vol_forecast` 유무를 `load_service_db._gold_as_of`로 본다.
-- 실제 실행의 `bootstrap` 날짜(`2026-12-02`)는 예시다. 실행하는 날로 바꾼다.
+- (12/02 Task 2 보강) DAG는 `--as-of`를 넘기지 않고 각 잡의 기본값(시장별 최신 유효 거래일)에 맡긴다. 잡마다 같은 `market_as_of`를 써서 날짜가 저절로 맞는다. 명세서 2.4 수정은 DAG 커밋과 나눠 `docs` 커밋으로 둔다.
 
 ## 이 계획에 없는 것
 
