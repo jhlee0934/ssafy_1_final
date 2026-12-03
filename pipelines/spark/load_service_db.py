@@ -247,54 +247,65 @@ def vol_forecast(spark: SparkSession, market: str, full: bool, as_of: str | None
 
 RISK_SCORE_COLS = ["total", "grade", "s_vol", "s_drawdown", "s_liquidity", "s_financial", "s_event",
                    "new_listing", "insufficient", "suspended", "method"]
+FUNDAMENTALS_COLS = ["per", "pbr", "per_sector_pct", "per_5y_pct", "pbr_sector_pct", "pbr_5y_pct",
+                     "op_income_yoy", "ma200_gap", "ma200_days"]
 # 명세서 2.5: 30일보다 오래된 as_of는 지운다
-RISK_SCORE_KEEP_DAYS = 30
+AS_OF_KEEP_DAYS = 30
 
 
-def _merge_risk_score(cur, stg: str, market: str, as_of: str) -> tuple[int, int]:
-    """stg에 쓴 한 시장·한 as_of 점수를 batch_risk_score에 병합한다. (넣거나 고친 행 수, 지운 행 수)
+def _merge_as_of(cur, table: str, stg: str, cols: list[str], market: str, as_of: str) -> tuple[int, int]:
+    """stg에 쓴 한 시장·한 as_of 행을 (instrument_id, as_of) 유일한 batch 표에 병합한다. (넣거나 고친 행 수, 지운 행 수)
 
     Spark 없이 커서만으로 시험할 수 있게 SQL만 따로 둔다(tests/test_load_risk_score.py).
     """
     cur.execute(
         f"""
-        INSERT INTO batch_risk_score (instrument_id, as_of, {", ".join(RISK_SCORE_COLS)})
-        SELECT i.id, s.as_of, {", ".join(f"s.{c}" for c in RISK_SCORE_COLS)}
+        INSERT INTO {table} (instrument_id, as_of, {", ".join(cols)})
+        SELECT i.id, s.as_of, {", ".join(f"s.{c}" for c in cols)}
         FROM {stg} s JOIN batch_instrument i ON i.market = s.market AND i.symbol = s.symbol
         ON CONFLICT (instrument_id, as_of) DO UPDATE
-        SET {", ".join(f"{c} = EXCLUDED.{c}" for c in RISK_SCORE_COLS)}
+        SET {", ".join(f"{c} = EXCLUDED.{c}" for c in cols)}
         """
     )
     upserted = cur.rowcount
     # 같은 as_of를 다시 넣을 때 그사이 gold에서 빠진 종목(유니버스 이탈)의 그날 행도 지운다
     cur.execute(
         f"""
-        DELETE FROM batch_risk_score r USING batch_instrument i
+        DELETE FROM {table} r USING batch_instrument i
         WHERE i.id = r.instrument_id AND i.market = %s
           AND (r.as_of < %s::date - %s
                OR (r.as_of = %s::date
                    AND NOT EXISTS (SELECT 1 FROM {stg} s WHERE s.market = i.market AND s.symbol = i.symbol)))
         """,
-        [market, as_of, RISK_SCORE_KEEP_DAYS, as_of],
+        [market, as_of, AS_OF_KEEP_DAYS, as_of],
     )
     return upserted, cur.rowcount
 
 
-def risk_score(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
-    as_of = _gold_as_of(spark, "risk_score", market, as_of)
+def _load_as_of(spark: SparkSession, name: str, cols: list[str], market: str, as_of: str | None) -> None:
+    """gold/{name}의 한 as_of를 batch_{name}에 병합한다(risk_score·fundamentals)."""
+    as_of = _gold_as_of(spark, name, market, as_of)
     if as_of is None:
-        print(f"risk_score market={market} skipped: no gold")
+        print(f"{name} market={market} skipped: no gold")
         return
-    stg = f"stg_risk_score_{market}"
-    df = spark.read.parquet(f"{GOLD}/risk_score/as_of={as_of}/market={market}")
+    stg = f"stg_{name}_{market}"
+    df = spark.read.parquet(f"{GOLD}/{name}/as_of={as_of}/market={market}")
     staged = df.count()
     _stage(df, stg)
-    # upsert와 삭제를 한 트랜잭션에 둔다: 중간에 실패해도 그 시장의 점수가 비지 않는다
+    # upsert와 삭제를 한 트랜잭션에 둔다: 중간에 실패해도 그 시장의 행이 비지 않는다
     with pg_connect() as conn, conn.cursor() as cur:
-        upserted, deleted = _merge_risk_score(cur, stg, market, as_of)
+        upserted, deleted = _merge_as_of(cur, f"batch_{name}", stg, cols, market, as_of)
         cur.execute(f"DROP TABLE {stg}")
-    print(f"risk_score market={market} as_of={as_of} staged={staged} upserted={upserted} "
+    print(f"{name} market={market} as_of={as_of} staged={staged} upserted={upserted} "
           f"unmatched={staged - upserted} deleted={deleted}")
+
+
+def risk_score(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
+    _load_as_of(spark, "risk_score", RISK_SCORE_COLS, market, as_of)
+
+
+def fundamentals(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
+    _load_as_of(spark, "fundamentals", FUNDAMENTALS_COLS, market, as_of)
 
 
 LOADERS: dict[str, Callable[[SparkSession, str, bool, str | None], None]] = {
@@ -305,17 +316,19 @@ LOADERS: dict[str, Callable[[SparkSession, str, bool, str | None], None]] = {
     "calendar": calendar,
     "vol_forecast": vol_forecast,
     "risk_score": risk_score,
+    "fundamentals": fundamentals,
 }
 # 다른 표가 batch_instrument의 id를 외래키로 가지므로 instrument를 먼저 넣는다(설계 5.3)
 LOAD_ORDER = ["instrument", "price_daily", "fx_daily", "disclosure", "calendar", "vol_forecast", "risk_score"]
+# fundamentals는 DAG 곁가지(load_fundamentals)에서 --table로만 넣는다: 실패해도 본 적재를 막지 않게
 
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--table", choices=LOAD_ORDER)
+    p.add_argument("--table", choices=list(LOADERS))
     p.add_argument("--market", choices=MARKETS)
     p.add_argument("--full", action="store_true", help="price_daily·disclosure를 증분이 아니라 silver 전체로 넣는다")
-    p.add_argument("--as-of", help="gold 표(vol_forecast·risk_score)에서 넣을 날짜. 없으면 시장별 최신. "
+    p.add_argument("--as-of", help="gold 표(vol_forecast·risk_score·fundamentals)에서 넣을 날짜. 없으면 시장별 최신. "
                    "두 시장의 최신일은 보통 달라서 --market과 함께 쓴다(그날 gold가 없는 시장은 건너뛴다)")
     args = p.parse_args()
 

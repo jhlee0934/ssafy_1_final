@@ -11,7 +11,12 @@ urlpatterns = [
     path("api/csrf", api.csrf),
     path("api/auth/", include("accounts.urls")),
     path("api/portfolio/evaluate", risk_views.evaluate),
+    path("api/watchlist", market_views.watchlist),
+    path("api/instruments", market_views.instrument_list),
     path("api/instruments/search", market_views.search_view),
+    path("api/instruments/<str:market>/<str:symbol>", market_views.instrument_detail),
+    path("api/instruments/<str:market>/<str:symbol>/prices", market_views.instrument_prices),
+    path("api/instruments/<str:market>/<str:symbol>/disclosures", market_views.instrument_disclosures),
     # 앱별 API는 이 줄 위에 include로 더한다. 맨 끝에 둬야 다른 경로를 가리지 않는다
     re_path(r"^api/", api.not_found),
 ]

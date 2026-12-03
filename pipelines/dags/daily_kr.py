@@ -25,12 +25,20 @@ with DAG(
     kr_ecos = BashOperator(task_id="kr_ecos", bash_command=collect("kr_ecos.py"))
     # disclosures 끝에 events()가 같이 돌아 events_dilution.csv도 새로 만든다
     kr_dart = BashOperator(task_id="kr_dart", bash_command=collect("kr_dart.py", "disclosures"))
+    # 상장주식수·시가총액(명세서 2.2). 월 파일이라 7일 전이 속한 달부터 다시 받는다: 그날 값은 다음 영업일 오후에 올라와
+    # 하루 늦어서, 지난달 마지막 거래일은 다음 달 초 회차에야 들어온다. 이미 다 찬 달은 kr_fsc.py가 건너뛴다.
+    # data.go.kr 장애가 일봉 반영을 막지 않게 곁가지로 둔다. 받은 파일은 다음 회차 raw_upload(--changed-since)가 올린다
+    kr_fsc = BashOperator(
+        task_id="kr_fsc",
+        bash_command=collect("kr_fsc.py", "{{ data_interval_end.in_timezone('Asia/Seoul').subtract(days=7).strftime('%Y%m') }}"),
+    )
     raw_upload = BashOperator(
         task_id="raw_upload",
-        # 직전 정기 회차 뒤에 바뀐 파일만 올린다
+        # 직전 정기 회차 뒤에 바뀐 파일을 올리되 14일을 되돌아본다: 곁가지 kr_fsc는 raw_upload 뒤에 월 파일을 바꾸므로,
+        # 그다음 회차들이 연휴로 건너뛰면 data_interval_start가 그 뒤로 밀려 지난달 완성본이 영영 안 올라간다
         bash_command=spark_submit(
             "raw_upload.py", "--market", "kr", "--dt", RAW_DT,
-            "--changed-since", "{{ data_interval_start.isoformat() }}", local=True,
+            "--changed-since", "{{ data_interval_start.subtract(days=14).isoformat() }}", local=True,
         ),
     )
     # silver의 instrument와 캘린더 적재가 HDFS ref의 가장 최근 dt를 읽는다. 분류표를 고치면 다음 회차에 반영되게 매번 올린다
@@ -44,7 +52,16 @@ with DAG(
         for job in ("features", "predict", "risk_score")
     ]
     load = BashOperator(task_id="load_service_db", bash_command=spark_submit("load_service_db.py", "--market", "kr"))
+    # 가격 수준 카드는 부가 기능이라 곁가지로 둔다: 실패해도 위험 점수 적재·색인을 막지 않는다.
+    # 적재는 batch_instrument의 새 종목이 먼저 들어간 뒤(load_service_db 다음)여야 조인에서 빠지지 않는다
+    fundamentals = BashOperator(task_id="fundamentals", bash_command=spark_submit("fundamentals.py", "--market", "kr"))
+    load_fundamentals = BashOperator(
+        task_id="load_fundamentals", bash_command=spark_submit("load_service_db.py", "--market", "kr", "--table", "fundamentals")
+    )
     # 별칭 하나에 두 시장이 들어가므로 --market 없이 두 시장을 함께 색인한다(index_es.py)
     index_es = BashOperator(task_id="index_es", bash_command=spark_submit("index_es.py"))
 
     chain(trading_day, kis_update, kr_ecos, kr_dart, raw_upload, raw_upload_ref, silver, *jobs, load, index_es)
+    jobs[-1] >> fundamentals
+    [load, fundamentals] >> load_fundamentals
+    kr_dart >> kr_fsc

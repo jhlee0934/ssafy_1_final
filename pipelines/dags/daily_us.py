@@ -42,7 +42,15 @@ with DAG(
         for job in ("features", "predict", "risk_score")
     ]
     load = BashOperator(task_id="load_service_db", bash_command=spark_submit("load_service_db.py", "--market", "us"))
+    # 가격 수준 카드는 부가 기능이라 곁가지로 둔다: 실패해도 위험 점수 적재·색인을 막지 않는다.
+    # 적재는 batch_instrument의 새 종목이 먼저 들어간 뒤(load_service_db 다음)여야 조인에서 빠지지 않는다
+    fundamentals = BashOperator(task_id="fundamentals", bash_command=spark_submit("fundamentals.py", "--market", "us"))
+    load_fundamentals = BashOperator(
+        task_id="load_fundamentals", bash_command=spark_submit("load_service_db.py", "--market", "us", "--table", "fundamentals")
+    )
     # 별칭 하나에 두 시장이 들어가므로 --market 없이 두 시장을 함께 색인한다(index_es.py)
     index_es = BashOperator(task_id="index_es", bash_command=spark_submit("index_es.py"))
 
     chain(trading_day, kis_update, us_fred, us_sec, raw_upload, raw_upload_ref, silver, *jobs, load, index_es)
+    jobs[-1] >> fundamentals
+    [load, fundamentals] >> load_fundamentals

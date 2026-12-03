@@ -35,10 +35,10 @@ def _fs(spark: SparkSession, path: str):
     return hpath.getFileSystem(spark._jsc.hadoopConfiguration()), hpath
 
 
-def _latest_files(spark: SparkSession, path: str) -> list[str]:
+def _latest_files(spark: SparkSession, path: str, name: str = "*.csv") -> list[str]:
     # 일봉 파일은 종목 전체 이력이고 kis_prices update가 매일 파일 전체를 다시 쓰므로 거래일마다 사본이 쌓인다.
     # 파일마다 가장 최근 dt 사본만 읽어야 읽는 양이 날마다 늘지 않는다(MR !27 리뷰 지적, 미국 약 860MB/일).
-    fs, pattern = _fs(spark, f"{path}/dt=*/*.csv")
+    fs, pattern = _fs(spark, f"{path}/dt=*/{name}")
     latest: dict[str, str] = {}
     for s in fs.globStatus(pattern) or []:
         name, full = s.getPath().getName(), str(s.getPath())
@@ -405,6 +405,68 @@ def _financial_us(spark: SparkSession, raw_root: str) -> DataFrame:
     return long.join(_universe_us(spark, raw_root), "cik").select("symbol", "period_end", "metric", "value")
 
 
+SHARE_COLS = ["market", "symbol", "date", "shares", "market_cap", "source"]
+# 원천 열 이름: KIS 현재가 스냅샷의 상장주식수(미국은 클래스별 주수)
+QUOTE_SHARES = {"kr": "lstn_stcn", "us": "shar"}
+QUOTE_PRICE = {"kr": "stck_prpr", "us": "last"}
+
+
+def _csv_files(spark: SparkSession, paths: list[str]) -> DataFrame | None:
+    # 파일마다 이름(월·날짜)이 달라 경로를 그대로 다 읽는다. 원천이 아직 없으면(수집 전) None
+    return spark.read.option("header", True).csv(paths).withColumn("_path", F.input_file_name()) if paths else None
+
+
+def share_count(spark: SparkSession, raw_root: str, market: str) -> DataFrame:
+    """상장주식수 관측치(명세서 2.2). 시가총액 계산(fundamentals.py)의 기준점이 된다."""
+    parts = []
+    if market == "kr":
+        # 월 파일은 그 달이 끝날 때까지 날마다 다시 받아 올라오므로 파일마다 가장 최근 dt 사본만 읽는다
+        fsc = _csv_files(spark, _latest_files(spark, f"{raw_root}/kr/fsc_stock", "*.csv*"))
+        if fsc is not None:
+            parts.append(fsc.select(
+                F.col("srtnCd").alias("symbol"), F.to_date("basDt", "yyyyMMdd").alias("date"),
+                F.col("lstgStCnt").cast("double").alias("shares"),
+                # 명세서 2.2: 그날의 실제 주식수 × 실제 종가라 수정주가와 섞지 않고 그대로 쓴다
+                F.col("mrktTotAmt").cast("double").alias("market_cap"), F.lit("fsc").alias("source"),
+            ))
+    quote = _csv_files(spark, _latest_files(spark, f"{raw_root}/{market}/kis_quote", "quote_*.csv"))
+    if quote is not None:
+        file_day = F.to_date(F.regexp_extract("_path", r"quote_(\d{8})", 1), "yyyyMMdd")
+        # 가격이 속한 거래일(kis_quotes.session_day). 모든 스냅샷 파일에 이 열이 있다고 전제한다: 여러 파일을 함께 읽으면
+        # 한 파일의 헤더가 전체 열을 정해, 열이 없는 옛 파일이 섞이면 새 파일의 날짜까지 조용히 어긋나기 때문이다.
+        # 값이 빈 행(장중에 받은 옛 국내 스냅샷)만 파일 이름(받은 한국 날짜)을 쓴다
+        day = F.coalesce(F.to_date("session_date"), file_day)
+        price = F.col(QUOTE_PRICE[market]).cast("double")
+        parts.append(quote.select(
+            "symbol", day.alias("date"),
+            F.col(QUOTE_SHARES[market]).cast("double").alias("shares"),
+            # 그날의 실제 종가로 실제 시가총액을 만든다: 스냅샷 뒤 분할로 일봉이 다시 수정돼도 기준점이 흔들리지 않는다.
+            # 가격 0(거래정지 종목에 오는 값)은 시가총액 0 기준점이 되어 PER을 0으로 만들므로 비운다
+            F.when(price > 0, F.col(QUOTE_SHARES[market]).cast("double") * price).alias("market_cap"),
+            F.lit("kis_quote").alias("source"),
+        ))
+    if market == "us":
+        facts = _raw_csv(spark, raw_root, "us", "sec", "facts_major.csv").where(
+            (F.col("taxonomy") == "dei") & (F.col("concept") == "EntityCommonStockSharesOutstanding")
+            & (F.col("unit") == "shares")
+        )
+        w = Window.partitionBy("cik", "end").orderBy(F.col("filed").desc(), F.col("dt").desc())
+        dei = facts.withColumn("_rn", F.row_number().over(w)).where("_rn = 1")
+        uni = _universe_us(spark, raw_root)
+        # dei는 회사 전체 주식수라 티커가 둘 이상인 CIK(BRK.A·BRK.B)는 클래스별로 나눌 수 없어 쓰지 않는다(KIS 스냅샷만 쓴다)
+        single = uni.groupBy("cik").count().where("count = 1").select("cik")
+        parts.append(dei.join(single, "cik").join(uni, "cik").select(
+            "symbol", F.to_date("end").alias("date"), F.col("val").cast("double").alias("shares"),
+            F.lit(None).cast("double").alias("market_cap"), F.lit("dei").alias("source"),
+        ))
+    if not parts:
+        return spark.createDataFrame([], "market string, symbol string, date date, shares double, "
+                                         "market_cap double, source string")
+    df = reduce(DataFrame.unionByName, parts)
+    # 값이 비거나 0인 행(우선주·SPAC 등 KIS no_shares)은 시가총액을 만들 수 없다
+    return df.where(F.col("shares") > 0).select(F.lit(market).alias("market"), *SHARE_COLS[1:])
+
+
 def financial_q(spark: SparkSession, raw_root: str, market: str) -> DataFrame:
     """손익 세 계정은 분기(3개월) 값, 재무상태표 세 계정은 분기 말 잔액."""
     long = _financial_kr(spark, raw_root) if market == "kr" else _financial_us(spark, raw_root)
@@ -417,6 +479,7 @@ TABLES: dict[str, Callable[[SparkSession, str, str], DataFrame]] = {
     "price_daily": price_daily,
     "macro_daily": macro_daily,
     "financial_q": financial_q,
+    "share_count": share_count,
     "event": event,
     "disclosure": disclosure,
 }

@@ -8,12 +8,14 @@
 현재값만 주는 API라 과거 주식수는 국내는 kr_fsc.py(공공데이터포털), 미국은 us_sec.py의 dei 값을 쓴다.
 이 스냅샷은 그 값이 없거나 오래된 종목(미국 클래스주 등)을 메우고 최신 주식수를 맞춰 보는 데 쓴다.
 출력: data/raw/{kr,us}/kis_quote/quote_YYYYMMDD.csv (같은 날 다시 돌리면 덮어쓴다)
+    session_date 열은 가격이 속한 거래일이다. 그 시장 장중에는 돌지 않는다(현재가가 종가가 아니다).
 """
 from __future__ import annotations
 
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timezone
+from pathlib import Path
 
 import pandas as pd
 
@@ -56,7 +58,22 @@ def _fetch(jobs, workers: int) -> tuple[list[dict], list[str]]:
     return rows, fails
 
 
+def session_day(market: str, now: datetime) -> str:
+    """now(UTC)에 받은 현재가가 속한 거래일(YYYY-MM-DD): 그 시각 전에 마감한 마지막 거래일.
+
+    파일 이름(한국 날짜)을 쓰면 한국 낮에 받은 미국 현재가(전날 미국 종가)가 다음 날 종가와 짝지어져
+    시가총액 기준점이 그날 수익률만큼 어긋난다. 장중이면 현재가가 어느 날 종가와도 맞지 않아 멈춘다.
+    """
+    cal = pd.read_csv(Path(__file__).with_name(f"calendar_{market}.csv"), dtype=str)
+    t = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if ((cal["open_utc"] <= t) & (t < cal["close_utc"])).any():
+        raise SystemExit(f"{market} 장중이라 현재가가 종가가 아닙니다. 장 마감 뒤에 다시 돌립니다")
+    return cal.loc[cal["close_utc"] <= t, "date"].max()
+
+
 def snapshot(market: str) -> None:
+    # 받기 전에 잰다: 받는 도중에 장이 열려도 첫 요청 시각 기준으로 거래일을 정한다
+    session = session_day(market, datetime.now(timezone.utc))
     kis.token()  # 스레드 시작 전에 토큰을 한 번 확보
     jobs = _targets(market)
     log(f"{market} 현재가 스냅샷: {len(jobs)}종목")
@@ -69,20 +86,33 @@ def snapshot(market: str) -> None:
     out = raw_dir(market, "kis_quote")
     day = f"{datetime.now():%Y%m%d}"
     df = pd.DataFrame(rows).reindex(columns=["symbol", *FIELDS[market]])
+    df["session_date"] = session
     df.to_csv(out / f"quote_{day}.csv", index=False)
     # 없는 종목·거래정지 종목은 오류 대신 0이나 빈 값이 온다
     shares = pd.to_numeric(df[FIELDS[market][1]], errors="coerce").fillna(0)
     empty = df.loc[shares == 0, "symbol"].tolist()
     write_meta(market, "kis_quote", {"source": "KIS 현재가 시세", "last_file": f"quote_{day}.csv",
                                      "rows": len(df), "no_shares": empty[:200], "no_shares_count": len(empty),
-                                     "failed": fails[:200], "failed_count": len(fails)})
+                                     "failed": fails[:200], "failed_count": len(fails),
+                                     "session_date": session})
     log(f"{market} 스냅샷 끝: {len(df)}행, 주식수 없음 {len(empty)}, 실패 {len(fails)}")
 
 
-if __name__ == "__main__":
-    what = sys.argv[1] if len(sys.argv) > 1 else "all"
+def main(what: str = "all") -> None:
     if what not in ("kr", "us", "all"):
         sys.exit("대상은 kr, us, all 중에서 고릅니다")
+    skipped = []
     for m in ("kr", "us"):
         if what in (m, "all"):
-            snapshot(m)
+            # 한국 장중은 미국 장 마감 뒤라 한 시장이 장중이어도 다른 시장은 받는다. 건너뛴 시장이 있으면 실패로 끝낸다
+            try:
+                snapshot(m)
+            except SystemExit as e:
+                log(str(e))
+                skipped.append(m)
+    if skipped:
+        sys.exit(f"장중이라 건너뛴 시장: {', '.join(skipped)}")
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:2])

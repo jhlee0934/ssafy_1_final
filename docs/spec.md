@@ -77,7 +77,7 @@
 | 업종 매핑표 | `pipelines/collect/sector_map.csv` (git에 넣는다) | 열: `market, code_prefix, sector`. 국내는 DART `induty_code`(KSIC), 미국은 SIC를 같은 자체 업종 15개에 매핑한다. 기본은 앞 2자리이고, 2자리 안에 업종이 섞인 곳만 더 긴 행을 더해 **가장 긴 접두어**가 이긴다(예: 미국 `35`→산업재, `357`→반도체·전자). 코드로 나눌 수 없는 종목은 `sector_override.csv`(`market, symbol, sector, name`. `name`은 사람이 알아보기 위한 열)가 먼저다(예: 지주회사 `64992`는 산업재, 그중 금융지주는 금융, 제약 지주는 헬스케어). 금융업 여부는 `sector == '금융'`으로 판단한다 |
 | 거래일 캘린더 | `pipelines/collect/calendar_{kr,us}.csv` (git에 넣는다) | 과거 거래일은 일봉 날짜에서 뽑는다. 프로젝트 기간의 휴장일과 장 시간만 손으로 적는다 |
 | 뉴스 | `news_naver.py` | NAVER API HUB 뉴스 검색(`pipelines/collect/CLAUDE.md`의 엔드포인트). 종목명으로 검색해 `title, description, link, originallink, pubDate`만 저장한다. 본문은 받지 않는다. 문서 ID는 `link`의 SHA-1. 인자로 종목 목록을 받는다 |
-| 상장주식수 | `kr_fsc.py`, `kis_quotes.py`, `us_sec.py`(기존 `dei`) | PER·PBR의 시가총액 계산에 필요하다. 국내 과거값은 공공데이터포털 금융위원회_주식시세정보(`kr_fsc.py`, 2020년부터 일별 `lstgStCnt`·`mrktTotAmt`. 그날의 실제 주식수·시가총액이라 수정주가와 섞이지 않는다). 미국 과거값은 `facts_major.csv.gz`의 `dei:EntityCommonStockSharesOutstanding`(분기, 유니버스의 약 78%. 클래스가 나뉜 회사는 차원 값이라 빠진다). 두 시장의 현재값은 KIS 현재가 스냅샷(`kis_quotes.py`, 국내 `lstn_stcn`, 미국 `shar`는 클래스별 주수)으로 메운다 |
+| 상장주식수 | `kr_fsc.py`, `kis_quotes.py`, `us_sec.py`(기존 `dei`) | PER·PBR의 시가총액 계산에 필요하다. 국내 과거값은 공공데이터포털 금융위원회_주식시세정보(`kr_fsc.py`, 2020년부터 일별 `lstgStCnt`·`mrktTotAmt`. 그날의 실제 주식수·시가총액이라 수정주가와 섞이지 않는다). 미국 과거값은 `facts_major.csv.gz`의 `dei:EntityCommonStockSharesOutstanding`(분기, 유니버스의 약 78%. 클래스가 나뉜 회사는 차원 값이라 빠진다). 두 시장의 현재값은 KIS 현재가 스냅샷(`kis_quotes.py`, 국내 `lstn_stcn`, 미국 `shar`는 클래스별 주수)으로 메운다. 스냅샷은 가격이 속한 거래일(캘린더 `close_utc` 기준으로 받은 시각 전에 마감한 마지막 거래일)을 `session_date` 열로 남기고, 그 시장 장중에는 현재가가 종가가 아니라 돌지 않는다(`all`이면 장중인 시장만 건너뛰고 실패로 끝낸다). 모든 스냅샷 파일에 `session_date` 열이 있어야 한다 |
 
 뉴스 호출 예산(하루 25,000회): 보유·관심 종목은 1시간마다, 국내 나머지 종목은 하루 1회, 미국은 총자산 상위 300종목만 하루 1회.
 
@@ -102,6 +102,7 @@ silver 표:
 | `event` | market, symbol, filed_at, event_type, source_id, title | DART `events_dilution`(`listed & ~is_correction`만), SEC `events.csv` |
 | `disclosure` | market, symbol, filed_at, form, title, source_id, url | DART `disclosures_AB`, SEC `filings` |
 | `news` | doc_id, market, symbol, title, description, link, published_at | `news_naver.py` |
+| `share_count` | market, symbol, date, shares, market_cap, source | 상장주식수 관측치. `fsc`(국내 `fsc_stock`의 `lstgStCnt`·`mrktTotAmt`, 일별), `kis_quote`(두 시장 현재가 스냅샷 `lstn_stcn`·`shar`, 날짜는 `session_date`(모든 스냅샷 파일에 열이 있어야 한다), 값이 빈 행만 파일 이름), `dei`(미국 `facts_major`의 `dei:EntityCommonStockSharesOutstanding`, 날짜는 `end`, 같은 `end`는 가장 늦은 `filed`). `dei`는 회사 전체 주식수라 유니버스 티커가 하나인 CIK에만 붙인다. `market_cap`은 그날의 실제 시가총액으로 `fsc`는 `mrktTotAmt`, `kis_quote`는 주식수 × 그 거래일 실제 종가(국내 `stck_prpr`, 미국 `last`. 가격이 0이면 비운다), `dei`는 비운다. 주식수가 비거나 0인 행은 뺀다 |
 
 `event_type`은 자체 분류다: `dilution`(국내 유상증자·CB·BW·EB, 미국 `offering`·`unregistered_equity`), `shelf`, `delisting_notice`, `bankruptcy`, `restatement`, `auditor_change`, `late_filing`. 위험 점수의 희석성 공시 페널티(3.2)는 `dilution`만 센다.
 
@@ -111,14 +112,14 @@ DAG는 `pipelines/collect/` 스크립트와 `spark-submit`을 부르기만 한�
 
 | DAG | 일정(KST) | 태스크 순서 |
 | --- | --- | --- |
-| `daily_kr` | 평일 18:30 | `kis_prices update(kr, kr_etf)` → `kr_ecos` → `kr_dart disclosures, events` → HDFS raw 적재 → `silver` → `features` → `predict` → `risk_score` → `load_service_db` → `publish_ref` → `index_es` |
-| `daily_us` | 화~토 08:00 | `kis_prices update(us, us_etf)` → `us_fred` → `us_sec`(공시·이벤트, `daily` 모드) → 이하 `daily_kr`과 같음. 새 공시는 `disclosure.new`로도 보낸다 |
+| `daily_kr` | 평일 18:30 | `kis_prices update(kr, kr_etf)` → `kr_ecos` → `kr_dart disclosures, events` → HDFS raw 적재(바뀐 파일, 곁가지 `kr_fsc`가 연휴 앞에 바꾼 파일을 놓치지 않게 14일을 되돌아본다) → `silver` → `features` → `predict` → `risk_score` → `load_service_db` → `publish_ref` → `index_es`. 곁가지: `kr_dart` 뒤 `kr_fsc`(7일 전이 속한 달부터. 하루 늦게 올라오는 지난달 마지막 거래일을 다음 달 초에 받는다. 받은 파일은 다음 회차가 올린다), `risk_score` 뒤 `fundamentals` → (`load_service_db`도 끝나면) `load_fundamentals`(`load_service_db --table fundamentals`). 곁가지가 실패해도 본 체인은 돈다 |
+| `daily_us` | 화~토 08:00 | `kis_prices update(us, us_etf)` → `us_fred` → `us_sec`(공시·이벤트, `daily` 모드) → 이하 `daily_kr`과 같음(`kr_fsc` 곁가지는 없다). 새 공시는 `disclosure.new`로도 보낸다 |
 | `monthly_cluster` | 매월 첫 토 10:00 | `cluster`(두 시장) → `cluster_candidates` → `load_service_db` |
 | `monthly_train` | 매월 첫 토 12:00 | `train`(두 시장) → 검증 지표 기록 → 채택 기준을 통과한 모델만 `current`로 지정 |
-| `quarterly_fin` | 분기 공시 마감 다음 주 | `kr_dart financials` → `us_sec`(재무) → `silver` → `fundamentals` → `load_service_db` |
+| `quarterly_fin` | 분기 공시 마감 다음 주 | `kr_dart financials` → `us_sec`(재무) → `kis_quotes`(두 시장) → `silver` → `fundamentals` → `load_service_db --table fundamentals`. 붙이기 전(6단계)까지 `kis_quotes.py`는 손으로 돌린다 |
 | `hourly_news` | 매시 5분 | 보유·관심 종목 목록을 서비스 DB에서 읽기 → `news_naver` → `index_es`. 01시 실행분은 전체 종목까지 돈다 |
 | `tick_archive` | 평일 16:00 | 프로듀서가 남긴 틱 파일을 HDFS `tick`으로 올린다 |
-| `bootstrap` | 수동 1회 | 호스트 `data/raw` 전체를 HDFS raw로 올리고 `silver` → `features` → `train` → `predict` → `risk_score` → `load_service_db` → `index_es`를 한 번 돈다. 학습은 `monthly_train`을 붙이기 전까지 여기서만 돈다 |
+| `bootstrap` | 수동 1회 | 호스트 `data/raw` 전체를 HDFS raw로 올리고 `silver` → `features` → `train` → `predict` → `risk_score` → `load_service_db` → `index_es`를 한 번 돈다(`fundamentals` → `load_fundamentals`는 `daily_kr`처럼 곁가지). 학습은 `monthly_train`을 붙이기 전까지 여기서만 돈다 |
 
 - `daily_*`의 `publish_ref`는 5단계에 더한다. 지금은 `load_service_db` → `index_es`에서 끝난다. `index_es`는 `--market` 없이 두 시장을 함께 색인한다(2.7의 별칭 하나에 두 시장이 들어간다). 그래서 `service` 프로필의 elasticsearch가 떠 있어야 한다.
 - 모든 태스크는 재시도 2회, 실패하면 2.7의 `pipeline-log` 색인에 기록한다(Elasticsearch를 붙이기 전에는 Airflow 로그만 쓴다).
@@ -137,14 +138,24 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 | `train.py` | `gold/features` → 모델 파일(`/lake/model/{market}/{method}/`)과 검증표 | 드라이버에서 LightGBM 네이티브로 시장별 학습. HAR은 같은 피처로 OLS. 3.1의 워크포워드 지표를 `gold/model_eval`에 쓴다 |
 | `predict.py` | `as_of` 날짜의 피처 → `gold/vol_forecast` | `current` 모델로 전 종목 예측. 모델이 없으면 HAR, 그것도 없으면 직전 20일 실현 변동성 |
 | `risk_score.py` | 예측·시세·재무 → `gold/risk_score` | 3.2 |
-| `fundamentals.py` | 재무·시세 → `gold/fundamentals` | PER, PBR, 업종 내·5년 내 백분위, 영업이익 전년 동기 대비 증가율, 200일선 이격과 지속 기간 |
+| `fundamentals.py` | 재무·시세·상장주식수 → `gold/fundamentals` | PER, PBR, 업종 내·5년 내 백분위, 영업이익 전년 동기 대비 증가율, 200일선 이격과 지속 기간. 정의는 표 아래 |
 | `cluster.py` | 252거래일 수익률 → `gold/cluster` | 3.5. 종목 수 × 종목 수 잔차 상관은 Spark로 잔차를 만든 뒤 드라이버에서 numpy·scipy로 군집한다 |
 | `cluster_candidates.py` | 군집·점수 → `gold/cluster_candidate` | 3.5의 후보 조건 |
-| `load_service_db.py` | gold·silver → PostgreSQL `batch_*` | 4.2의 표. `price_daily`는 새 날짜만 추가(수정주가가 바뀐 종목은 그 종목 행을 지우고 다시 넣는다), `disclosure`는 `(instrument, source_id)`로 병합(증분은 최근 45일과 아직 공시가 없는 종목, 한 공시에 이벤트 유형이 여럿이면 `dilution`), `calendar`는 가장 최근 `ref` 기준표로 병합, 나머지는 `as_of` 단위로 추가하고 30일보다 오래된 `as_of`는 지운다(`risk_score`는 같은 `as_of`를 다시 넣을 때 그날 gold에 없는 종목의 행도 지운다)(예측값은 차트에 쓰므로 남긴다) |
+| `load_service_db.py` | gold·silver → PostgreSQL `batch_*` | 4.2의 표. `price_daily`는 새 날짜만 추가(수정주가가 바뀐 종목은 그 종목 행을 지우고 다시 넣는다), `disclosure`는 `(instrument, source_id)`로 병합(증분은 최근 45일과 아직 공시가 없는 종목, 한 공시에 이벤트 유형이 여럿이면 `dilution`), `calendar`는 가장 최근 `ref` 기준표로 병합, `fundamentals`는 `--table fundamentals`로만(DAG 곁가지), 나머지는 `as_of` 단위로 추가하고 30일보다 오래된 `as_of`는 지운다(`risk_score`·`fundamentals`는 같은 `as_of`를 다시 넣을 때 그날 gold에 없는 종목의 행도 지운다)(예측값은 차트에 쓰므로 남긴다) |
 | `publish_ref.py` | `vol_forecast` → Kafka `ref.instrument` | 종목별 `sigma_ann`을 실시간 경로에 넘긴다 |
 | `index_es.py` | silver → Elasticsearch | 2.7. 두 시장 문서를 드라이버로 모아 파이썬 클라이언트로 새 색인 `instrument-<UTC 시각>`에 넣고, 건수가 맞으면 별칭 `instrument`를 옮긴 뒤 이전 색인을 지운다. 0건이거나 건수가 다르면 별칭을 그대로 두고 실패한다 |
 
-완료 기준: `bootstrap` DAG가 끝난 뒤 서비스 DB에 두 시장의 `batch_vol_forecast`, `batch_risk_score`, `batch_cluster`가 최신 거래일로 들어 있다.
+`fundamentals.py`의 정의:
+
+- **시가총액**: 기준점 `(날짜, 시가총액)`에서 수정종가 비율로 잇는다. `d`의 값 = 기준점 시가총액 × `close(d) ÷ close(기준점)`이고, 기준점은 `d` 이전 가장 가까운 것, 없으면 이후 가장 가까운 것. `d` 이전 마지막 종가가 365일보다 오래되면(장기 거래정지) 비운다(4.3 상세의 종가 규칙과 같다). 기준점은 `share_count`의 `market_cap`(`fsc`·스냅샷, 그날의 실제 값. 같은 날 둘이면 `fsc`, 0 이하는 없는 것으로 본다)이고, 미국 `dei`는 분할을 보정한 주식수 × 수정종가 × 단위 비율(실제 시가총액이 있는 가장 최근 관측의 `market_cap ÷ (주식수 × 수정종가)`. 마지막 관측 뒤 분할로 일봉이 다시 수정돼도 단위가 맞는다). KIS 일봉이 수정주가라 비율은 분할을 지나도 맞다. 한계: 마지막 스냅샷 뒤의 `dei`와 그사이 분할이 겹치면 단위가 어긋나고, 2배·3배 안팎(±5%)의 증자는 분할로 본다.
+- **미국 분할 감지**: 종목별 주식수 관측치를 날짜순으로 놓고 이웃한 두 값의 비율 `r`이 정수 `n ≥ 2`에서 `n`의 5% 안이면 `n:1` 분할, `1/r`이 그러면 `1:n` 병합으로 보고, 각 관측치에 그 뒤의 배수를 곱해 현재 단위로 바꾼다. 3:2 같은 정수가 아닌 분할은 증자와 구별할 수 없어 보정하지 않는다. `dei`(회사 전체 보통주)와 스냅샷 `shar`(상장 클래스)가 이웃하면 비상장 클래스가 있는 회사는 두 값의 차이가 분할로 잡힐 수 있다. 같은 출처끼리만 비교하면 마지막 `dei`와 스냅샷 사이의 실제 분할을 놓쳐 단위 비율이 틀어지므로 섞어 비교하고 이 한계를 둔다(클래스가 나뉜 회사의 `dei`는 차원 값이라 대부분 빠진다).
+- **PER·PBR**: 시가총액은 같은 `issuer_id`인 유니버스 종목의 합이다(재무가 회사 전체 값이다). 그중 하나라도 시가총액이 없으면 비운다. 유니버스 밖 클래스(미국 비상장 클래스, 국내 우선주. 삼성전자는 약 10%)는 빠져 그런 회사의 PER·PBR은 낮게 나온다. 분모는 국내 `당기순이익(손실)`·`자본총계`(비지배지분 포함), 미국 `NetIncomeLoss`·`StockholdersEquity`(지배주주 몫)라 비지배지분이 큰 국내 지주사는 PER·PBR이 낮게 나온다. PER = 시가총액 ÷ TTM 순이익(`period_end ≤ d`인 최근 4개 분기 합. 넷 다 값이 있고 첫째·넷째 분기 끝 차이가 260~290일이고 최근 분기가 18개월 안일 때만). TTM ≤ 0이면 비운다. PBR = 시가총액 ÷ 최근 분기 자본, 자본 ≤ 0이면 비운다. 공시 지연은 반영하지 않는다(3.2와 같다).
+- **업종 내 백분위**: `as_of`에 같은 시장·업종에서 값이 있는 종목끼리 3.2의 식. 같은 `issuer_id`의 클래스주(GOOG·GOOGL)는 값이 같아 한 표로 센다. 업종이 없거나 5개 미만이면 비운다.
+- **5년 내 백분위**: `as_of`와 그 전 60개월의 각 월 마지막 거래일에서 PER·PBR을 같은 방법으로 구하고, 그 종목 표본 안에서 `as_of` 값의 3.2 백분위. 값이 있는 표본이 24개 미만이면 비운다.
+- **영업이익 증가율**: (최근 분기 − 끝 날짜가 350~380일 앞선 분기) ÷ 앞선 분기. 앞선 분기가 없거나 0 이하이면, 또는 최근 분기가 18개월보다 오래되면 비운다.
+- **200일선**: 일봉 행 기준 200행 평균. `ma200_gap = close ÷ ma200 − 1`(`as_of` 이전 마지막 행), `ma200_days`는 지금과 같은 쪽(`close ≥ ma200`이면 위)에 연속으로 있던 행 수(오늘 포함). 200행이 안 되거나 마지막 행이 `as_of`보다 365일 넘게 앞서면 둘 다 비운다. ETF도 계산한다.
+
+완료 기준: `bootstrap` DAG가 끝난 뒤 서비스 DB에 두 시장의 `batch_vol_forecast`, `batch_risk_score`, `batch_fundamentals`, `batch_cluster`가 최신 거래일로 들어 있다.
 
 ### 2.6 실시간 경로 (`pipelines/stream/`, `pipelines/flink/`)
 
@@ -456,7 +467,7 @@ $$
 | 표 | 주요 열 |
 | --- | --- |
 | `User` (AbstractUser 확장) | email(로그인 ID), nickname, risk_profile(`stable / neutral / aggressive`), user_key(가명 ID, 가입 때 `HMAC-SHA256(SECRET_KEY, 소문자 email)` 앞 32자. API 응답에 내보내지 않는다). email은 소문자로 저장한다 |
-| `Watchlist` | user, instrument |
+| `Watchlist` | user, instrument, created_at. (user, instrument) 유일 |
 | `Portfolio` | user(1:1), updated_at |
 | `Holding` | portfolio, instrument(현금이면 null), cash_currency(현금일 때 `KRW / USD`), quantity(현금이면 금액), avg_price, stop_price(null 가능) |
 | `PortfolioSnapshot` | portfolio, taken_at, items(JSON: 자산별 수량과 현금), from_proposal |
@@ -476,12 +487,12 @@ $$
 | `POST /auth/signup` | email, password, nickname, risk_profile |
 | `POST /auth/login`, `POST /auth/logout` | 세션. 로그인 실패는 어느 쪽이 틀렸는지 밝히지 않는다. 로그인은 IP마다 분당 10회까지(넘으면 429), 가입·로그인도 CSRF 토큰을 확인한다 |
 | `GET / PATCH / DELETE /auth/me` | 조회, 수정(닉네임·비밀번호·투자성향), 탈퇴. 비밀번호 변경과 탈퇴는 `current_password`를 함께 받아 확인한다 |
-| `GET /instruments` | `market, sector, grade, sort(score / value / attention), order`. 행마다 총점·등급·네 갈래 점수·희석성 공시 페널티(`s_event`, 3.2) |
+| `GET /instruments` | `market, sector, grade(1~5), sort(score / value / attention), order(asc / desc)`. 로그인 없이 호출. 대상은 시장별 최신 점수 `as_of`의 현재 상장 종목. 행마다 `market, symbol, name, currency, sector, is_etf`, 총점·등급·네 갈래 점수·희석성 공시 페널티(`s_event`, 3.2), `flags`(참인 `new_listing / insufficient / suspended`). 응답 `{count, next, previous, results, as_of: {kr, us}, method}`(`method`는 필터에 맞는 행이 없어도 그 `as_of`의 방법). 정렬 기본은 `score`·`desc`, `value`는 그 `as_of` 당일 거래대금(미국은 최신 `usdkrw`로 원화 환산, 환율이 없으면 미국 행은 값 없음). 값이 없는 행은 순서와 상관없이 맨 뒤, 같은 값은 `market, symbol` 순. `attention`은 6단계(관심도 랭킹)에 더하고 그전에는 400. 점수가 아직 없으면 503 |
 | `GET /instruments/search?q=&zone=` | Elasticsearch 자동완성. 한글, 초성, 종목코드, 티커. 로그인 없이 호출. `zone`(선택)은 `stock / bond / etf`(3.7의 입력 구역). 최대 10건 `[{market, symbol, name, currency, exchange, is_etf, asset_class}]`, 점수 다음 `value_rank`(2.7) 순. 빈 검색어는 `[]`, 50자 초과와 다른 `zone`은 400 `fields`, ES에 닿지 않거나(5xx·429 포함) 색인이 없으면 503 |
-| `GET /instruments/{market}/{symbol}` | 대시보드 한 번에: 기본 정보, 위험 점수, 예측 변동성과 가격 범위, 추세, 가격 수준, 업황·실적, `method`와 `as_of` |
-| `GET /instruments/{market}/{symbol}/prices?from=` | 일봉과 200일 이동평균 |
-| `GET /instruments/{market}/{symbol}/disclosures`, `/news` | 최근 20건 |
-| `GET / POST / DELETE /watchlist` | 관심 종목 |
+| `GET /instruments/{market}/{symbol}` | 대시보드 한 번에: `{instrument, score, forecast, fundamentals, as_of, method}`. 로그인 없이 호출, `symbol`은 대소문자를 가리지 않는다. `instrument`는 `batch_instrument` 열, `score`는 목록 행의 점수 열과 `flags`(없으면 `null`), `forecast`는 `{sigma_ann, method, as_of, price_range: [lo, hi], price, range_method}`(예측이 없으면 `sigma_ann`·`method`·`price_range`가 `null`, `price`는 기준일 전 365일 안의 최신 종가이고 없으면 `null`), `fundamentals`는 그 시장 최신 `batch_fundamentals` 행과 그 `as_of`(없으면 `null`). `as_of`·`method`는 위험 점수의 것. 없는 종목·유니버스 밖 종목은 404 |
+| `GET /instruments/{market}/{symbol}/prices?from=` | 일봉과 200일 이동평균 `[{date, close, ma200}]`(날짜 오름차순). `from` 기본은 마지막 일봉 − 365일. `ma200`은 그 종목 일봉 행 기준 200행 평균이고 `from` 앞 행도 창에 들어간다. 200행이 안 되면 `null` |
+| `GET /instruments/{market}/{symbol}/disclosures`, `/news` | 최근 20건. 공시는 `[{filed_at, form, title, event_type, url}]`(`filed_at` 내림차순). `/news`는 6단계 |
+| `GET / POST / DELETE /watchlist` | 관심 종목. 로그인 필요(비로그인 403). `POST`·`DELETE`는 본문 `{market, symbol}`이고 바뀐 뒤 전체 목록 `[{market, symbol, name}]`(넣은 순서)을 준다. 새로 넣으면 201, 이미 있으면 200, 없는 종목 `DELETE`도 200. 없는 종목은 400 `fields.symbol`(`DELETE`는 상장폐지 종목도 찾는다). 동시에 같은 종목을 넣어도 한 행. 한 사람 100개까지 |
 | `GET /portfolio` | 저장된 보유 자산과 평가 결과 |
 | `PUT /portfolio` | 보유 자산 전체를 바꿔 저장하고 스냅숏을 남긴다. 손절선이 바뀌면 `rule.stoploss` 발행. `from_proposal` 표시 가능 |
 | `POST /portfolio/import-csv` | 파일을 읽어 행 목록과 행별 오류만 돌려준다. 저장하지 않고 파일도 남기지 않는다 |

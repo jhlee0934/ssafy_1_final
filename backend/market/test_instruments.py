@@ -1,0 +1,221 @@
+"""GET /api/instruments 목록·상세·일봉·공시. 로그인 없이 부른다."""
+from datetime import datetime, timedelta, timezone
+
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+
+from market import queries
+from market.fixtures import AS_OF, make_stock
+from market.models import Disclosure, Fundamentals, FxDaily, RiskScore, VolForecast
+from risk.calc import price_range
+
+LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+ROW_KEYS = {"market", "symbol", "name", "currency", "sector", "is_etf", "total", "grade", "s_vol", "s_drawdown",
+            "s_liquidity", "s_financial", "s_event", "flags"}
+
+
+@override_settings(CACHES=LOCMEM)
+class InstrumentListTests(TestCase):
+    URL = "/api/instruments"
+
+    def setUp(self):
+        cache.clear()
+
+    def results(self, **params):
+        r = self.client.get(self.URL, params)
+        assert r.status_code == 200, r.content
+        return r.json()["results"]
+
+    def test_shape(self):
+        make_stock("kr", "005930", new_listing=True, suspended=True)
+        body = self.client.get(self.URL).json()
+        assert set(body) == {"count", "next", "previous", "results", "as_of", "method"}
+        assert body["as_of"] == {"kr": "2026-12-01"} and body["method"] == "pct4+dil@2"
+        row = body["results"][0]
+        assert set(row) == ROW_KEYS
+        assert row["flags"] == ["new_listing", "suspended"] and row["currency"] == "KRW"
+
+    def test_latest_as_of_and_active_only(self):
+        inst = make_stock("kr", "005930", total=40.0)
+        RiskScore.objects.create(instrument=inst, as_of=AS_OF.replace(day=1, month=11), total=90.0, method="pct4+dil@2")
+        make_stock("kr", "000660", active=False)
+        rows = self.results()
+        assert [(r["symbol"], r["total"]) for r in rows] == [("005930", 40.0)]
+
+    def test_sort_score_nulls_last_both_orders(self):
+        make_stock("kr", "000001", total=30.0)
+        make_stock("kr", "000002", total=70.0)
+        make_stock("kr", "000003", total=None, grade=None, insufficient=True)
+        assert [r["total"] for r in self.results()] == [70.0, 30.0, None]
+        assert [r["total"] for r in self.results(order="asc")] == [30.0, 70.0, None]
+
+    def test_sort_value_converts_usd(self):
+        FxDaily.objects.create(date=AS_OF, usdkrw=1400.0)
+        make_stock("kr", "005930", value=2e9)
+        make_stock("us", "AAPL", value=1e6 * 2)  # 2백만 달러 = 28억 원
+        make_stock("us", "ZZZ", value=None)
+        assert [r["symbol"] for r in self.results(sort="value")] == ["AAPL", "005930", "ZZZ"]
+        assert [r["symbol"] for r in self.results(sort="value", order="asc")] == ["005930", "AAPL", "ZZZ"]
+
+    def test_sort_value_without_fx_puts_us_last(self):
+        # 환율이 아직 없으면 미국 거래대금을 원화로 바꿀 수 없어 값 없음으로 뒤에 선다
+        make_stock("kr", "005930", value=1.0)
+        make_stock("us", "AAPL", value=1e9)
+        assert [r["symbol"] for r in self.results(sort="value")] == ["005930", "AAPL"]
+        assert [r["symbol"] for r in self.results(sort="value", order="asc")] == ["005930", "AAPL"]
+
+    def test_method_when_filter_matches_nothing(self):
+        # 명세서 1장: 계산 결과 응답에는 항상 method. 필터에 맞는 행이 없어도 그 as_of의 방법을 준다
+        make_stock("kr", "005930", grade=3)
+        body = self.client.get(self.URL, {"grade": 5}).json()
+        assert body["results"] == [] and body["method"] == "pct4+dil@2"
+
+    def test_filters(self):
+        make_stock("kr", "005930", grade=3)
+        make_stock("us", "JPM", sector="금융", grade=4)
+        make_stock("us", "AAPL", grade=2)
+        assert [r["symbol"] for r in self.results(market="us", order="asc")] == ["AAPL", "JPM"]
+        assert [r["symbol"] for r in self.results(sector="금융")] == ["JPM"]
+        assert [r["symbol"] for r in self.results(grade=4)] == ["JPM"]
+
+    def test_bad_params_are_400(self):
+        make_stock("kr", "005930")
+        for key, value in [("sort", "attention"), ("order", "up"), ("grade", "6"), ("market", "jp")]:
+            r = self.client.get(self.URL, {key: value})
+            assert r.status_code == 400 and key in r.json()["fields"], (key, r.content)
+
+    def test_new_market_list_after_cache(self):
+        # 상세처럼 목록도, 캐시가 찬 뒤 처음 적재된 시장을 market으로 거르면 503이 아니라 그 시장 행을 준다
+        make_stock("kr", "005930")
+        assert self.client.get(self.URL).status_code == 200
+        make_stock("us", "AAPL")
+        assert [r["symbol"] for r in self.results(market="us")] == ["AAPL"]
+
+    def test_missing_market_is_not_reaggregated_every_request(self):
+        # 아직 적재되지 않은 시장을 찾을 때마다 표 전체를 집계하지 않는다(잠깐 '없음'을 기억한다)
+        inst = make_stock("kr", "005930")
+        Fundamentals.objects.create(instrument=inst, as_of=AS_OF)
+        assert "us" not in queries.fundamentals_as_of("us")
+        with self.assertNumQueries(0):
+            assert "us" not in queries.fundamentals_as_of("us")
+
+    def test_no_scores_is_503(self):
+        r = self.client.get(self.URL)
+        assert r.status_code == 503 and r.json()["detail"] == "배치 결과가 아직 없습니다."
+
+
+@override_settings(CACHES=LOCMEM)
+class InstrumentDetailTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def get(self, market, symbol):
+        return self.client.get(f"/api/instruments/{market}/{symbol}")
+
+    def test_shape_and_price_range(self):
+        inst = make_stock("kr", "005930", closes=[90.0, 100.0], s_event=7.4)
+        VolForecast.objects.create(instrument=inst, as_of=AS_OF, sigma_ann=0.3, method="har@1")
+        r = self.get("kr", "005930")
+        assert r.status_code == 200, r.content
+        body = r.json()
+        assert set(body) == {"instrument", "score", "forecast", "fundamentals", "as_of", "method"}
+        assert body["as_of"] == "2026-12-01" and body["method"] == "pct4+dil@2"
+        assert body["instrument"]["symbol"] == "005930" and body["instrument"]["currency"] == "KRW"
+        assert body["score"]["total"] == 50.0 and body["score"]["s_event"] == 7.4 and body["score"]["flags"] == []
+        f = body["forecast"]
+        assert f["price"] == 100.0 and f["sigma_ann"] == 0.3 and f["method"] == "har@1" and f["as_of"] == "2026-12-01"
+        assert f["range_method"] == "sym_normal"
+        for got, want in zip(f["price_range"], price_range(100.0, 0.3)):
+            self.assertAlmostEqual(got, want)
+
+    def test_new_market_after_cache_is_served(self):
+        # 한 시장만 적재된 상태에서 캐시가 찬 뒤 두 번째 시장이 처음 적재되면 그 시장 상세가 캐시 만료까지 503이면 안 된다
+        make_stock("kr", "005930")
+        assert self.get("kr", "005930").status_code == 200
+        make_stock("us", "AAPL")
+        r = self.get("us", "AAPL")
+        assert r.status_code == 200, r.content
+
+    def test_symbol_is_case_insensitive(self):
+        make_stock("us", "BRK.B")
+        r = self.get("us", "brk.b")
+        assert r.status_code == 200 and r.json()["instrument"]["symbol"] == "BRK.B"
+
+    def test_missing_forecast_keeps_price(self):
+        make_stock("kr", "005930")
+        f = self.get("kr", "005930").json()["forecast"]
+        assert f["sigma_ann"] is None and f["method"] is None and f["price_range"] is None
+        assert f["price"] == 100.0
+
+    def test_no_recent_price(self):
+        inst = make_stock("kr", "005930", score=False)
+        inst.pricedaily_set.update(date=AS_OF - timedelta(days=400))
+        RiskScore.objects.create(instrument=inst, as_of=AS_OF, total=50.0, method="pct4+dil@2")
+        VolForecast.objects.create(instrument=inst, as_of=AS_OF, sigma_ann=0.3, method="har@1")
+        f = self.get("kr", "005930").json()["forecast"]
+        assert f["price"] is None and f["price_range"] is None and f["sigma_ann"] == 0.3
+
+    def test_fundamentals_row_or_null(self):
+        inst = make_stock("kr", "005930")
+        make_stock("kr", "000660")
+        Fundamentals.objects.create(instrument=inst, as_of=AS_OF, per=12.5, ma200_days=30)
+        fund = self.get("kr", "005930").json()["fundamentals"]
+        assert fund["per"] == 12.5 and fund["ma200_days"] == 30 and fund["as_of"] == "2026-12-01"
+        assert fund["pbr"] is None
+        assert self.get("kr", "000660").json()["fundamentals"] is None
+
+    def test_unknown_inactive_bad_market_are_404(self):
+        make_stock("kr", "000660", active=False)
+        make_stock("kr", "005930")
+        for market, symbol in [("kr", "999999"), ("kr", "000660"), ("jp", "005930")]:
+            r = self.get(market, symbol)
+            assert r.status_code == 404 and r.json()["detail"] == "없는 종목입니다.", (market, symbol)
+
+
+class InstrumentSeriesTests(TestCase):
+    def prices(self, symbol="005930", **params):
+        return self.client.get(f"/api/instruments/kr/{symbol}/prices", params)
+
+    def test_ma200(self):
+        make_stock("kr", "005930", closes=list(range(1, 251)))
+        rows = self.prices().json()
+        assert len(rows) == 250 and set(rows[0]) == {"date", "close", "ma200"}
+        assert rows[-1]["date"] == "2026-12-01" and rows[-1]["close"] == 250.0
+        self.assertAlmostEqual(rows[-1]["ma200"], 150.5)
+        assert rows[198]["ma200"] is None
+        self.assertAlmostEqual(rows[199]["ma200"], 100.5)
+
+    def test_from_filters_after_window(self):
+        make_stock("kr", "005930", closes=list(range(1, 251)))
+        rows = self.prices(**{"from": "2026-12-01"}).json()
+        assert len(rows) == 1
+        self.assertAlmostEqual(rows[0]["ma200"], 150.5)
+
+    def test_from_default_is_one_year(self):
+        make_stock("kr", "005930", closes=[100.0] * 600)
+        rows = self.prices().json()
+        assert rows[0]["date"] >= (AS_OF - timedelta(days=365)).isoformat()
+        assert rows[-1]["date"] == "2026-12-01"
+
+    def test_bad_from_is_400(self):
+        make_stock("kr", "005930")
+        r = self.prices(**{"from": "2026-13-01"})
+        assert r.status_code == 400 and "from" in r.json()["fields"]
+
+    def test_disclosures_latest_20(self):
+        inst = make_stock("kr", "005930")
+        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        Disclosure.objects.bulk_create(
+            Disclosure(instrument=inst, filed_at=base + timedelta(days=n), form="A001", title=f"공시{n}",
+                       event_type="dilution" if n == 24 else None, source_id=f"2026{n:010d}", url=f"https://x/{n}")
+            for n in range(25)
+        )
+        rows = self.client.get("/api/instruments/kr/005930/disclosures").json()
+        assert len(rows) == 20 and set(rows[0]) == {"filed_at", "form", "title", "event_type", "url"}
+        assert rows[0]["title"] == "공시24" and rows[0]["event_type"] == "dilution"
+        assert rows[-1]["title"] == "공시5"
+
+    def test_series_404(self):
+        # api.not_found(경로 없음)도 404라 detail로 종목 없음인지 가린다
+        for r in [self.prices("999999"), self.client.get("/api/instruments/kr/999999/disclosures")]:
+            assert r.status_code == 404 and r.json()["detail"] == "없는 종목입니다."

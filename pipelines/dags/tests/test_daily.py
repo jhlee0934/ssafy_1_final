@@ -20,6 +20,9 @@ ORDER = {
     "daily_us": ["trading_day", "kis_update", "us_fred", "us_sec", "raw_upload", "raw_upload_ref", "silver",
                  "features", "predict", "risk_score", "load_service_db", "index_es"],
 }
+# 곁가지: 실패해도 위험 점수 적재(본 체인)를 막지 않는다
+FUND_SIDE = {"fundamentals": {"risk_score"}, "load_fundamentals": {"load_service_db", "fundamentals"}}
+SIDE = {"daily_kr": {"kr_fsc": {"kr_dart"}, **FUND_SIDE}, "daily_us": FUND_SIDE}
 
 
 @pytest.fixture(scope="module")
@@ -37,9 +40,12 @@ def test_schedule_in_kst(bag, dag_id, cron):
 def test_chain_and_retries(bag, dag_id):
     dag = bag.dags[dag_id]
     ids = ORDER[dag_id]
-    assert len(dag.tasks) == len(ids)
+    assert len(dag.tasks) == len(ids) + len(SIDE[dag_id])
     for up, down in zip(ids, ids[1:]):
         assert dag.get_task(down).upstream_task_ids == {up}
+    for task, ups in SIDE[dag_id].items():
+        assert dag.get_task(task).upstream_task_ids == ups and not dag.get_task(task).downstream_task_ids - {"load_fundamentals"}
+    assert dag.get_task("load_fundamentals").bash_command.endswith(f"load_service_db.py --market {dag_id[-2:]} --table fundamentals")
     assert all(t.retries == 2 for t in dag.tasks)
 
 
@@ -103,3 +109,20 @@ def test_scheduled_run_dt_is_interval_end_day(bag, dag_id, last):
     ctx = {"logical_date": info.logical_date, "data_interval_start": info.data_interval.start,
            "data_interval_end": info.data_interval.end}
     assert _dt(dag, "raw_upload", **ctx) == _dt(dag, "raw_upload_ref", **ctx) == "2026-11-20"
+
+
+@pytest.mark.parametrize("end,month", [(_kst(2, 18, 30).add(months=1), "202611"), (_kst(20, 18, 30), "202611"),
+                                       (_kst(20, 18, 30).add(months=1), "202612")])
+def test_kr_fsc_rechecks_last_month_early_in_month(bag, end, month):
+    # fsc는 하루 늦게 올라와 지난달 마지막 거래일이 다음 달 초 회차에야 들어온다. 이미 찬 달은 kr_fsc가 건너뛴다
+    dag = bag.dags["daily_kr"]
+    cmd = dag.get_template_env().from_string(dag.get_task("kr_fsc").bash_command).render(data_interval_end=end)
+    assert cmd.endswith(f"kr_fsc.py {month}")
+
+
+def test_kr_raw_upload_looks_back_over_holidays(bag):
+    # kr_fsc는 곁가지라 raw_upload 뒤에 파일을 바꾼다. 그다음 회차들이 연휴로 건너뛰어도 그 파일이 올라가게 넉넉히 되돌아본다
+    dag = bag.dags["daily_kr"]
+    cmd = dag.get_template_env().from_string(dag.get_task("raw_upload").bash_command).render(
+        data_interval_start=_kst(20, 18, 30), data_interval_end=_kst(23, 18, 30), logical_date=_kst(20, 18, 30))
+    assert "--changed-since 2026-11-06T18:30:00+09:00" in cmd
