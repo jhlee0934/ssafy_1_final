@@ -18,8 +18,9 @@ ENV JAVA_HOME=/opt/java \
     JDBC_JAR=/opt/jars/postgresql-${JDBC_VERSION}.jar
 
 USER airflow
-# pyspark와 pytest는 Airflow 제약 파일에 있는 버전(3.5.4, 8.3.4)과 같아서 제약을 걸고 설치한다
-RUN pip install --no-cache-dir pyspark==3.5.4 pytest \
+# pyspark와 pytest는 Airflow 제약 파일에 있는 버전(3.5.4, 8.3.4)과 같아서 제약을 걸고 설치한다.
+# elasticsearch(index_es.py의 드라이버가 쓴다)도 제약 파일의 8.17.1로 깔린다. 서버(infra/elasticsearch)는 8.17.4
+RUN pip install --no-cache-dir pyspark==3.5.4 pytest elasticsearch \
     --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-2.10.5/constraints-3.11.txt"
 # 수집 의존성은 제약 없이 설치한다. 제약 파일은 pandas 2.1.4인데 requirements.txt는 2.2.3이고,
 # 호스트 가상환경과 컨테이너의 수집 결과가 같으려면 requirements.txt 쪽을 따라야 한다.

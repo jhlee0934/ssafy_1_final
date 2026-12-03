@@ -49,7 +49,7 @@
 
 ### 2.1 인프라 (`infra/`)
 
-`infra/docker-compose.yml` 하나에 프로필 셋을 둔다. 고정한 버전: Airflow 2.10.5(Python 3.11), PySpark 3.5.4, OpenJDK 17, Hadoop 3.3.6, PostgreSQL 16, PostgreSQL JDBC 42.7.4. `batch` 프로필과 `service` 프로필의 postgres·redis·backend·frontend가 정의돼 있고, elasticsearch·kibana와 `realtime`은 6장의 단계에 맞춰 더한다.
+`infra/docker-compose.yml` 하나에 프로필 셋을 둔다. 고정한 버전: Airflow 2.10.5(Python 3.11), PySpark 3.5.4, OpenJDK 17, Hadoop 3.3.6, PostgreSQL 16, PostgreSQL JDBC 42.7.4. `batch` 프로필과 `service` 프로필의 postgres·redis·backend·frontend·elasticsearch(8.17.4)가 정의돼 있고, kibana와 `realtime`은 6장의 단계에 맞춰 더한다.
 
 | 프로필 | 서비스 | 비고 |
 | --- | --- | --- |
@@ -58,7 +58,7 @@
 | `realtime` | kafka(KRaft, 브로커 1), flink(jobmanager, taskmanager), stream 프로듀서들 | |
 
 - backend는 뜰 때 `migrate`를 적용하고 daphne로 호스트 8001번(컨테이너 8000, 호스트 8000은 Windows가 예약하는 경우가 있다)을, frontend는 Vite 개발 서버로 5173번을 연다. 둘 다 코드 폴더를 붙여 고치면 바로 반영된다(frontend는 Windows 바인드 마운트라 폴링).
-- Elasticsearch 이미지는 nori 플러그인을 설치한 것을 `infra/elasticsearch/Dockerfile`로 만든다. Kibana는 같은 버전.
+- Elasticsearch 이미지는 nori 플러그인을 설치한 것을 `infra/elasticsearch/Dockerfile`로 만든다. Kibana는 같은 버전. 개발용 단일 노드이고 보안(인증·TLS)을 꺼서 9200번을 `127.0.0.1`에만 연다. 색인 매핑은 `infra/elasticsearch/*.json`이고(2.7), airflow와 backend에 읽기 전용으로 붙인다. 접속 주소는 환경변수 `ELASTICSEARCH_URL`(컨테이너 안 `http://elasticsearch:9200`)이다.
 - Kafka 토픽은 `infra/kafka/create-topics.sh`로 만든다(2.6의 표).
 - Airflow와 Spark master·worker는 같은 이미지(`infra/airflow/Dockerfile`)를 쓴다. 드라이버와 워커의 PySpark·Python 버전을 맞추기 위해서다.
 - 저장소는 컨테이너의 `/opt/project`에 붙인다. airflow에는 `pipelines/`, `data/`(수집 스크립트가 쓰므로 읽기·쓰기), `.env`(읽기 전용)를, spark에는 `pipelines/`만 읽기 전용으로 붙인다. 이미 받은 원천(약 4.7GB)은 airflow 컨테이너에서 HDFS로 올린다.
@@ -118,9 +118,9 @@ DAG는 `pipelines/collect/` 스크립트와 `spark-submit`을 부르기만 한�
 | `quarterly_fin` | 분기 공시 마감 다음 주 | `kr_dart financials` → `us_sec`(재무) → `silver` → `fundamentals` → `load_service_db` |
 | `hourly_news` | 매시 5분 | 보유·관심 종목 목록을 서비스 DB에서 읽기 → `news_naver` → `index_es`. 01시 실행분은 전체 종목까지 돈다 |
 | `tick_archive` | 평일 16:00 | 프로듀서가 남긴 틱 파일을 HDFS `tick`으로 올린다 |
-| `bootstrap` | 수동 1회 | 호스트 `data/raw` 전체를 HDFS raw로 올리고 `silver` → `features` → `train` → `predict` → `risk_score` → `load_service_db`를 한 번 돈다. 학습은 `monthly_train`을 붙이기 전까지 여기서만 돈다 |
+| `bootstrap` | 수동 1회 | 호스트 `data/raw` 전체를 HDFS raw로 올리고 `silver` → `features` → `train` → `predict` → `risk_score` → `load_service_db` → `index_es`를 한 번 돈다. 학습은 `monthly_train`을 붙이기 전까지 여기서만 돈다 |
 
-- `daily_*`의 `publish_ref`는 5단계, `index_es`는 Elasticsearch를 붙일 때 더한다. 지금은 `load_service_db`에서 끝난다.
+- `daily_*`의 `publish_ref`는 5단계에 더한다. 지금은 `load_service_db` → `index_es`에서 끝난다. `index_es`는 `--market` 없이 두 시장을 함께 색인한다(2.7의 별칭 하나에 두 시장이 들어간다). 그래서 `service` 프로필의 elasticsearch가 떠 있어야 한다.
 - 모든 태스크는 재시도 2회, 실패하면 2.7의 `pipeline-log` 색인에 기록한다(Elasticsearch를 붙이기 전에는 Airflow 로그만 쓴다).
 - 휴장일에는 `calendar_*.csv`를 보고 건너뛴다(ShortCircuit).
 - `features`·`train`·`predict`·`risk_score`의 기본 `as_of`는 거래량이 있는 마지막 날이다. 미완성 봉은 받을 때 거른다: `kis_prices.py`는 받는 시각이 그날 캘린더 `close_utc` 전이면 그날 봉(미국 장 전 자리표시 행 포함)을 저장하지 않는다. 그래서 장중에 받은 raw를 언제 계산해도 그날은 `as_of`가 되지 않는다. 이 규칙 전에 장중에 받아 둔 봉은 다음 `update`가 뺀다.
@@ -142,7 +142,7 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 | `cluster_candidates.py` | 군집·점수 → `gold/cluster_candidate` | 3.5의 후보 조건 |
 | `load_service_db.py` | gold·silver → PostgreSQL `batch_*` | 4.2의 표. `price_daily`는 새 날짜만 추가(수정주가가 바뀐 종목은 그 종목 행을 지우고 다시 넣는다), `disclosure`는 `(instrument, source_id)`로 병합(증분은 최근 45일과 아직 공시가 없는 종목, 한 공시에 이벤트 유형이 여럿이면 `dilution`), `calendar`는 가장 최근 `ref` 기준표로 병합, 나머지는 `as_of` 단위로 추가하고 30일보다 오래된 `as_of`는 지운다(`risk_score`는 같은 `as_of`를 다시 넣을 때 그날 gold에 없는 종목의 행도 지운다)(예측값은 차트에 쓰므로 남긴다) |
 | `publish_ref.py` | `vol_forecast` → Kafka `ref.instrument` | 종목별 `sigma_ann`을 실시간 경로에 넘긴다 |
-| `index_es.py` | silver → Elasticsearch | 2.7 |
+| `index_es.py` | silver → Elasticsearch | 2.7. 두 시장 문서를 드라이버로 모아 파이썬 클라이언트로 새 색인 `instrument-<UTC 시각>`에 넣고, 건수가 맞으면 별칭 `instrument`를 옮긴 뒤 이전 색인을 지운다. 0건이거나 건수가 다르면 별칭을 그대로 두고 실패한다 |
 
 완료 기준: `bootstrap` DAG가 끝난 뒤 서비스 DB에 두 시장의 `batch_vol_forecast`, `batch_risk_score`, `batch_cluster`가 최신 거래일로 들어 있다.
 
@@ -188,13 +188,14 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 
 | 색인 | 문서 | 쓰는 쪽 | 매핑 요점 |
 | --- | --- | --- | --- |
-| `instrument` | 종목 1개 | `index_es.py` | `name`: nori 분석 + edge n-gram 하위 필드, `name_chosung`: 초성 문자열(색인할 때 파이썬으로 만든다)에 edge n-gram, `symbol`: keyword + edge n-gram, `value_rank`(거래대금 순위, 정렬 보조) |
+| `instrument` | 종목 1개 | `index_es.py` | 매핑은 `infra/elasticsearch/instrument.json`. `name`: nori 분석 + edge n-gram 하위 필드, `name_chosung`: 초성 문자열(색인할 때 파이썬으로 만든다, 한글이 없는 이름은 비운다)에 edge n-gram, `symbol`: keyword + edge n-gram, `value_rank`(거래대금 순위, 정렬 보조). 접두어·초성은 공백을 지우고 소문자로 맞춘다. 국내 종목명은 DART 법인명이라 `(주)`·`㈜`·`주식회사`를 검색 분석과 초성에서 뺀다(표시용 `name`은 그대로). 같은 그룹이 법인명에 따라 라틴(SK텔레콤)과 한글 음역(에스케이하이닉스)으로 갈리므로, `name.alias` 하위 필드는 그룹 이름 19개(sk·lg·kt·cj·gs·ls·kb·hd·hdc·hl·dl·dn·nh·kcc·kg·sd·sm·yg·jyp)를 한글 음역으로 바꿔 색인·검색한다(음역은 단어 경계를 보지 않아 Skyworks 같은 미국 종목명에도 걸리므로 이 필드는 국내 종목에만 맞춘다). 검색은 별칭 `instrument`를 읽는다 |
 | `news` | 기사 1건 | `index_es.py` | `title`, `description`: nori. `market`, `symbol`: keyword. `published_at`: date |
 | `disclosure` | 공시 1건 | `index_es.py`, `es_sink.py` | `title`: nori. `market`, `symbol`, `event_type`, `form`: keyword. `filed_at`: date |
 | `user-event` | 활동 1건 | `es_sink.py` | 전부 keyword·date |
 | `alert-event` | 알림 1건 | `es_sink.py` | 전부 keyword·date·숫자 |
 | `pipeline-log` | 태스크 실행 1건 | Airflow 콜백 | `dag, task, market, status, rows, seconds, error, ts` |
 
+- `instrument`의 `value_rank`: 시장별 기준일(거래량 있는 마지막 날) 전 365일 안, 거래량 > 0인 최근 20거래일 평균 거래대금의 시장 안 순위(1이 가장 크다). 이 기간에 일봉이 없는 종목은 evaluate가 받지 않으므로(4.3) 색인하지 않는다. 검색 점수는 가장 잘 맞은 필드 하나의 가중치다(종목코드·티커 일치 10, 코드·이름 접두어·초성·그룹 음역(국내 종목만) 4, 이름 형태소 1. `dis_max` + `constant_score`). 맞은 필드 수나 길이·빈도로 점수가 갈리지 않으므로 점수가 같으면 `value_rank`가 순서를 정한다. 한 시장이라도 문서가 0건이면 색인 잡은 별칭을 옮기지 않고 실패한다.
 - `pipelines/stream/es_sink.py`는 `user.event`, `alert.event`, `disclosure.new`, `price.stat`을 읽어 색인에 넣는 컨슈머 하나다.
 - Kibana 대시보드(`infra/kibana/`에 내보낸 파일을 둔다): 수집 실패율(`pipeline-log`), 처리 지연(`alert-event`의 `ts`와 색인 시각 차이), 알림 발송 건수, 사용자 활동.
 
@@ -476,7 +477,7 @@ $$
 | `POST /auth/login`, `POST /auth/logout` | 세션. 로그인 실패는 어느 쪽이 틀렸는지 밝히지 않는다. 로그인은 IP마다 분당 10회까지(넘으면 429), 가입·로그인도 CSRF 토큰을 확인한다 |
 | `GET / PATCH / DELETE /auth/me` | 조회, 수정(닉네임·비밀번호·투자성향), 탈퇴. 비밀번호 변경과 탈퇴는 `current_password`를 함께 받아 확인한다 |
 | `GET /instruments` | `market, sector, grade, sort(score / value / attention), order`. 행마다 총점·등급·네 갈래 점수·희석성 공시 페널티(`s_event`, 3.2) |
-| `GET /instruments/search?q=` | Elasticsearch 자동완성. 한글, 초성, 종목코드, 티커. 최대 10건 |
+| `GET /instruments/search?q=&zone=` | Elasticsearch 자동완성. 한글, 초성, 종목코드, 티커. 로그인 없이 호출. `zone`(선택)은 `stock / bond / etf`(3.7의 입력 구역). 최대 10건 `[{market, symbol, name, currency, exchange, is_etf, asset_class}]`, 점수 다음 `value_rank`(2.7) 순. 빈 검색어는 `[]`, 50자 초과와 다른 `zone`은 400 `fields`, ES에 닿지 않거나(5xx·429 포함) 색인이 없으면 503 |
 | `GET /instruments/{market}/{symbol}` | 대시보드 한 번에: 기본 정보, 위험 점수, 예측 변동성과 가격 범위, 추세, 가격 수준, 업황·실적, `method`와 `as_of` |
 | `GET /instruments/{market}/{symbol}/prices?from=` | 일봉과 200일 이동평균 |
 | `GET /instruments/{market}/{symbol}/disclosures`, `/news` | 최근 20건 |
