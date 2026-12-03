@@ -498,7 +498,8 @@ $$
 
 ```json
 {"holdings": [{"market": "kr", "symbol": "005930", "quantity": 10},
-              {"cash_currency": "KRW", "quantity": 1000000}]}
+              {"cash_currency": "KRW", "quantity": 1000000}],
+ "risk_profile": "neutral"}
 ```
 
 ```json
@@ -512,6 +513,13 @@ $$
              "cluster_id": "kr-7", "score": 38, "fallback": false}],
  "clusters": [{"cluster_id": "kr-7", "name": "반도체 · …", "weight": 0.42, "risk_share": 1.0}]}
 ```
+
+- 로그인 없이 호출한다. `risk_profile`(선택)이 없으면 로그인 사용자의 값, 비로그인이면 `neutral`.
+- `assets[]`에는 위 예시 외에 `currency`, `asset_class`, `risk_bucket`, `price`(최신 종가, 현지 통화), `quantity`가 있다. 현금 행은 `market`·`symbol`·`name`·`price`·`score` 대신 `cash_currency`를 가진다. 금액(`*_krw`)은 원 단위 정수다.
+- 군집(3.5)이 생기기 전에는 6번 대체 묶음을 쓴다. 업종이 있는 주식은 `"{market}-sector-{업종}"`(이름은 업종명), ETF·현금은 `"asset-{asset_class}"`(이름은 `null`, 화면이 붙인다). 이때 `method`에 `sector_fallback`이 붙는다.
+- 입력 오류는 400이고 `fields.holdings`의 같은 자리에 그 행의 오류를 둔다: `{"detail": "...", "fields": {"holdings": [{}, {"symbol": ["없는 종목입니다."]}]}}`. 같은 자산이 두 번 있으면 두 번째 행에 `symbol`(현금은 `cash_currency`) 오류를 둔다. 시장 기준일 전 1년 안에 종가가 없는 종목도 그 행의 `symbol` 오류(`시세가 없는 종목입니다.`)다. 목록 전체의 오류(목록이 아님, 빈 목록, 100행 초과)는 행 검사보다 먼저 하고 `{"holdings": ["..."]}`로 준다. 수량은 0보다 크고 10¹⁵ 이하인 유한한 수다. 수량이 아주 작아 평가액 합계가 0이 되면 `{"holdings": ["평가액 합계가 0입니다. 수량을 확인해 주세요."]}`.
+- `warnings`의 `asset_over_limit`은 종목이면 `market`·`symbol`, 현금(달러 현금은 환율 변동성이 있다)이면 `cash_currency`를 가진다.
+- 보유한 시장의 예측이나 환율이 아직 없으면 503 `{"detail": "배치 결과가 아직 없습니다."}`.
 
 - CSV 1차 형식은 자체 템플릿이다: `market,symbol,quantity,avg_price` (현금은 `market`에 `cash`, `symbol`에 통화). 표준 `csv` 모듈로 읽고 필요한 열만 쓴다. 증권사별 형식은 확장이다.
 - 계산 결과를 주는 응답에는 항상 `as_of`와 `method`를 넣는다.
