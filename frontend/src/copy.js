@@ -31,3 +31,49 @@ export const PROFILES = [
   { value: 'neutral', name: '중립형', target: 0.14, desc: '1년 동안 평가액이 오르내리는 폭을 14% 안팎까지 받아들이는 성향입니다.' },
   { value: 'aggressive', name: '공격형', target: 0.22, desc: '1년 동안 평가액이 오르내리는 폭을 22% 안팎까지 받아들이는 성향입니다.' },
 ]
+
+// 명세서 3.5의 대체 묶음 asset-<asset_class>는 이름이 없어 화면이 붙인다
+export const GROUP_NAMES = { equity: '주식 ETF', bond: '채권', commodity: '원자재', cash: '현금', other: '기타' }
+
+export function groupName(cluster) {
+  if (cluster.name) return cluster.name
+  return GROUP_NAMES[cluster.cluster_id.replace(/^asset-/, '')] ?? GROUP_NAMES.other
+}
+
+export function assetLabel(asset) {
+  if (asset.cash_currency) return asset.cash_currency === 'KRW' ? '원화 현금' : '달러 현금'
+  return asset.name || asset.symbol
+}
+
+const sameAsset = (w) => (a) => (w.cash_currency ? a.cash_currency === w.cash_currency : a.market === w.market && a.symbol === w.symbol)
+
+// evaluate의 warnings를 문장으로(명세서 5.3). 이름 뒤 조사가 받침에 따라 달라지지 않게 '한 자산이', '묶음이'로 받는다
+export function warningText(w, result, profileName) {
+  const p = result.profile
+  if (w.type === 'sigma_over_target') {
+    return `포트폴리오 위험도 ${formatPct(result.sigma_p)}가 ${profileName} 기준 ${formatPct(p.target_sigma)}를 넘습니다`
+  }
+  if (w.type === 'asset_over_limit') {
+    const a = result.assets.find(sameAsset(w))
+    return `'${assetLabel(a)}' 한 자산이 전체 위험의 ${formatPct(a.risk_share)}를 만듭니다(기준 ${formatPct(p.asset_limit)})`
+  }
+  const c = result.clusters.find((x) => x.cluster_id === w.cluster_id)
+  return `'${groupName(c)}' 묶음이 전체 위험의 ${formatPct(c.risk_share)}를 만듭니다(기준 ${formatPct(p.cluster_limit)})`
+}
+
+// 명세서 3.7: 안전 분류인데 예측 변동성이 10%를 넘으면 붙인다(판정어 '안전'을 쓰지 않는다)
+export const SAFE_HIGH_VOL_NOTE = '변동성이 낮은 편으로 분류된 자산인데 예측 변동성이 10%를 넘습니다'
+
+export function monthlyLossText(krw) {
+  return `95% 확률로 한 달 손실 ${formatKrw(krw)} 이내`
+}
+
+// 직전 저장과의 차이(명세서 5.3). 표시 자릿수로 0이 되면 생략한다
+export function formatDiff(delta, kind) {
+  const abs = Math.abs(delta)
+  const text = kind === 'krw' ? (Math.round(abs) === 0 ? '' : formatKrw(abs))
+    : kind === 'pct' ? ((abs * 100).toFixed(1) === '0.0' ? '' : `${(abs * 100).toFixed(1)}%p`)
+      : (abs.toFixed(2) === '0.00' ? '' : abs.toFixed(2))
+  if (text === '') return { arrow: '', text: '' }
+  return { arrow: delta > 0 ? '▲' : '▼', text }
+}

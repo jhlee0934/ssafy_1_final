@@ -1,0 +1,93 @@
+from functools import reduce
+from operator import or_
+
+from django.db import transaction
+from django.db.models import Q
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import ValidationError
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from market.models import Instrument
+from portfolio.csv_import import MAX_BYTES, CsvFileError, parse
+from portfolio.models import Holding, Portfolio, PortfolioSnapshot
+from portfolio.serializers import PortfolioSaveSerializer
+from risk.data import Unavailable
+from risk.views import evaluate_holdings
+
+
+def _row(h: Holding) -> dict:
+    if h.cash_currency:
+        return {"cash_currency": h.cash_currency, "quantity": h.quantity}
+    i = h.instrument
+    # DART 법인명 원문은 뒤에 공백이 붙어 온다(JMC-46 리뷰)
+    return {"market": i.market, "symbol": i.symbol, "name": (i.name or "").strip() or None, "currency": i.currency,
+            "is_etf": i.is_etf, "asset_class": i.asset_class, "quantity": h.quantity, "avg_price": h.avg_price,
+            "stop_price": h.stop_price}
+
+
+def _evaluation(rows: list[dict], profile_key: str) -> dict | None:
+    if not rows:
+        return None
+    holdings = [{k: r[k] for k in ("cash_currency", "quantity")} if "cash_currency" in r
+                else {k: r[k] for k in ("market", "symbol", "quantity")} for r in rows]
+    # 배치 결과가 아직 없거나 저장해 둔 종목의 시세가 끊겨도 보유 목록은 보여 준다. 화면이 evaluate를 다시 불러 행 오류를 띄운다
+    try:
+        return evaluate_holdings(holdings, profile_key)
+    except (Unavailable, ValidationError):
+        return None
+
+
+def _response(user, portfolio: Portfolio | None) -> Response:
+    rows = [_row(h) for h in portfolio.holdings.select_related("instrument")] if portfolio else []
+    return Response({"updated_at": portfolio.updated_at if portfolio else None, "holdings": rows,
+                     "evaluation": _evaluation(rows, user.risk_profile)})
+
+
+@api_view(["GET", "PUT"])
+@permission_classes([IsAuthenticated])
+def portfolio(request):
+    if request.method == "GET":
+        return _response(request.user, Portfolio.objects.filter(user=request.user).first())
+
+    s = PortfolioSaveSerializer(data=request.data)
+    s.is_valid(raise_exception=True)
+    rows = s.validated_data["holdings"]
+    stock_rows = [r for r in rows if "cash_currency" not in r]
+    found = {}
+    if stock_rows:
+        q = reduce(or_, (Q(market=r["market"], symbol=r["symbol"]) for r in stock_rows))
+        found = {(i.market, i.symbol): i for i in Instrument.objects.filter(q)}
+    errors = [{} if "cash_currency" in r or (r["market"], r["symbol"]) in found else {"symbol": ["없는 종목입니다."]}
+              for r in rows]
+    if any(errors):
+        raise ValidationError({"holdings": errors})
+
+    with transaction.atomic():
+        p, _ = Portfolio.objects.get_or_create(user=request.user)
+        p.holdings.all().delete()
+        Holding.objects.bulk_create(
+            Holding(portfolio=p, cash_currency=r["cash_currency"], quantity=r["quantity"]) if "cash_currency" in r
+            else Holding(portfolio=p, instrument=found[(r["market"], r["symbol"])], quantity=r["quantity"],
+                         avg_price=r.get("avg_price"), stop_price=r.get("stop_price"))
+            for r in rows
+        )
+        PortfolioSnapshot.objects.create(portfolio=p, items=rows, from_proposal=s.validated_data["from_proposal"])
+        # auto_now는 save()에서만 갱신된다. 보유 행만 바꾼 저장도 저장 시각을 남긴다
+        p.save(update_fields=["updated_at"])
+    # 명세서 4.3의 rule.stoploss 발행은 Kafka가 생기는 5단계에 붙인다
+    return _response(request.user, p)
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def import_csv(request):
+    f = request.FILES.get("file")
+    if f is None:
+        raise ValidationError({"file": ["파일을 올려 주세요."]})
+    try:
+        # 1MB를 넘는지 알 만큼만 읽는다
+        rows, errors = parse(f.read(MAX_BYTES + 1))
+    except CsvFileError as e:
+        raise ValidationError({"file": [str(e)]}) from e
+    return Response({"rows": rows, "errors": errors})

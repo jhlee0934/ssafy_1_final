@@ -6,12 +6,15 @@ from risk.profiles import PROFILES
 
 
 class HoldingList(serializers.ListSerializer):
+    # 저장(PUT /portfolio)은 전부 지운 빈 목록도 받으므로 하위 클래스가 0으로 낮춘다
+    min_rows = 1
+
     # 목록 전체 검사는 행 검사보다 먼저 해야 1만 줄이 와도 행마다 검증하지 않는다.
     # DRF 기본 검사는 {"non_field_errors": [...]} dict를 줘서 명세서 4.3의 목록 오류 모양({"holdings": ["..."]})과 어긋난다
     def to_internal_value(self, data):
         if not isinstance(data, list):
             raise serializers.ValidationError(["보유 자산 목록이 아닙니다."])
-        if not data:
+        if len(data) < self.min_rows:
             raise serializers.ValidationError(["보유 자산을 한 줄 이상 넣어 주세요."])
         if len(data) > 100:
             raise serializers.ValidationError(["보유 자산은 100줄까지 넣을 수 있습니다."])
@@ -51,14 +54,18 @@ class EvaluateSerializer(serializers.Serializer):
     risk_profile = serializers.ChoiceField(list(PROFILES), required=False)
 
     def validate_holdings(self, rows):
-        # 편집 표는 같은 자산을 한 줄로만 두므로 중복은 화면 버그다. 합치면 위험 기여가 둘로 갈려 보인다
-        # 두 번째 이후 행에 오류를 둬서 화면이 고칠 줄을 가리킬 수 있게 한다
-        seen, errors = set(), []
-        for r in rows:
-            key = (r.get("market"), r.get("symbol"), r.get("cash_currency"))
-            field = "cash_currency" if "cash_currency" in r else "symbol"
-            errors.append({field: ["같은 자산이 두 번 들어 있습니다."]} if key in seen else {})
-            seen.add(key)
-        if any(errors):
-            raise serializers.ValidationError(errors)
-        return rows
+        return check_duplicates(rows)
+
+
+def check_duplicates(rows):
+    # 편집 표는 같은 자산을 한 줄로만 두므로 중복은 화면 버그다. 합치면 위험 기여가 둘로 갈려 보인다
+    # 두 번째 이후 행에 오류를 둬서 화면이 고칠 줄을 가리킬 수 있게 한다
+    seen, errors = set(), []
+    for r in rows:
+        key = (r.get("market"), r.get("symbol"), r.get("cash_currency"))
+        field = "cash_currency" if "cash_currency" in r else "symbol"
+        errors.append({field: ["같은 자산이 두 번 들어 있습니다."]} if key in seen else {})
+        seen.add(key)
+    if any(errors):
+        raise serializers.ValidationError(errors)
+    return rows

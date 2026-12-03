@@ -3,6 +3,7 @@ from django.urls import include, path, re_path
 
 from config import api
 from market import views as market_views
+from portfolio import views as portfolio_views
 from risk import views as risk_views
 
 urlpatterns = [
@@ -10,6 +11,8 @@ urlpatterns = [
     path("api/health", api.health),
     path("api/csrf", api.csrf),
     path("api/auth/", include("accounts.urls")),
+    path("api/portfolio", portfolio_views.portfolio),
+    path("api/portfolio/import-csv", portfolio_views.import_csv),
     path("api/portfolio/evaluate", risk_views.evaluate),
     path("api/watchlist", market_views.watchlist),
     path("api/instruments", market_views.instrument_list),

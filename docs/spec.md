@@ -469,7 +469,7 @@ $$
 | `User` (AbstractUser 확장) | email(로그인 ID), nickname, risk_profile(`stable / neutral / aggressive`), user_key(가명 ID, 가입 때 `HMAC-SHA256(SECRET_KEY, 소문자 email)` 앞 32자. API 응답에 내보내지 않는다). email은 소문자로 저장한다 |
 | `Watchlist` | user, instrument, created_at. (user, instrument) 유일 |
 | `Portfolio` | user(1:1), updated_at |
-| `Holding` | portfolio, instrument(현금이면 null), cash_currency(현금일 때 `KRW / USD`), quantity(현금이면 금액), avg_price, stop_price(null 가능) |
+| `Holding` | portfolio, instrument(현금이면 null), cash_currency(현금일 때 `KRW / USD`), quantity(현금이면 금액), avg_price, stop_price(null 가능). instrument와 cash_currency 중 정확히 하나, 한 포트폴리오에 같은 종목·같은 통화는 한 행 |
 | `PortfolioSnapshot` | portfolio, taken_at, items(JSON: 자산별 수량과 현금), from_proposal |
 | `Alert` | user, type(`surge / stoploss / disclosure`), instrument, payload(JSON), created_at, read_at |
 
@@ -493,9 +493,9 @@ $$
 | `GET /instruments/{market}/{symbol}/prices?from=` | 일봉과 200일 이동평균 `[{date, close, ma200}]`(날짜 오름차순). `from` 기본은 마지막 일봉 − 365일. `ma200`은 그 종목 일봉 행 기준 200행 평균이고 `from` 앞 행도 창에 들어간다. 200행이 안 되면 `null` |
 | `GET /instruments/{market}/{symbol}/disclosures`, `/news` | 최근 20건. 공시는 `[{filed_at, form, title, event_type, url}]`(`filed_at` 내림차순). `/news`는 6단계 |
 | `GET / POST / DELETE /watchlist` | 관심 종목. 로그인 필요(비로그인 403). `POST`·`DELETE`는 본문 `{market, symbol}`이고 바뀐 뒤 전체 목록 `[{market, symbol, name}]`(넣은 순서)을 준다. 새로 넣으면 201, 이미 있으면 200, 없는 종목 `DELETE`도 200. 없는 종목은 400 `fields.symbol`(`DELETE`는 상장폐지 종목도 찾는다). 동시에 같은 종목을 넣어도 한 행. 한 사람 100개까지 |
-| `GET /portfolio` | 저장된 보유 자산과 평가 결과 |
-| `PUT /portfolio` | 보유 자산 전체를 바꿔 저장하고 스냅숏을 남긴다. 손절선이 바뀌면 `rule.stoploss` 발행. `from_proposal` 표시 가능 |
-| `POST /portfolio/import-csv` | 파일을 읽어 행 목록과 행별 오류만 돌려준다. 저장하지 않고 파일도 남기지 않는다 |
+| `GET /portfolio` | 저장된 보유 자산과 평가 결과. 로그인 필요 |
+| `PUT /portfolio` | 보유 자산 전체를 바꿔 저장하고 스냅숏을 남긴다(빈 목록이면 전부 지운다). 손절선이 바뀌면 `rule.stoploss` 발행(5단계에 붙인다). `from_proposal` 표시 가능 |
+| `POST /portfolio/import-csv` | multipart `file`을 읽어 행 목록과 행별 오류만 돌려준다. 저장하지 않고 파일도 남기지 않는다 |
 | `POST /portfolio/evaluate` | 저장하지 않은 보유 목록을 받아 3.4의 결과를 준다(주 화면의 실시간 재계산) |
 | `POST /portfolio/proposal` | 보유 목록을 받아 3.6의 조정안을 준다 |
 | `POST /portfolio/curation` | 보유 목록을 받아 3.5의 큐레이션을 준다 |
@@ -533,7 +533,9 @@ $$
 - `warnings`의 `asset_over_limit`은 종목이면 `market`·`symbol`, 현금(달러 현금은 환율 변동성이 있다)이면 `cash_currency`를 가진다.
 - 보유한 시장의 예측이나 환율이 아직 없으면 503 `{"detail": "배치 결과가 아직 없습니다."}`.
 
-- CSV 1차 형식은 자체 템플릿이다: `market,symbol,quantity,avg_price` (현금은 `market`에 `cash`, `symbol`에 통화). 표준 `csv` 모듈로 읽고 필요한 열만 쓴다. 증권사별 형식은 확장이다.
+- `GET`·`PUT /portfolio` 응답: `{"updated_at", "holdings": [...], "evaluation"}`. 종목 행은 `market, symbol, name, currency, is_etf, asset_class, quantity, avg_price, stop_price`, 현금 행은 `cash_currency, quantity`. `evaluation`은 `POST /portfolio/evaluate` 응답과 같고, 저장한 것이 없거나 배치 결과가 없거나 저장한 종목을 평가할 수 없으면(시세 없음) `null`이다. 저장한 적이 없으면 `updated_at`도 `null`.
+- `PUT /portfolio` 요청: `{"holdings": [...], "from_proposal": false}`. 행 검사는 evaluate와 같고(빈 목록은 허용, 100행까지), 종목 행에 `avg_price`·`stop_price`(선택, null 가능, 0 이상 10¹⁵ 이하)를 더한다. 현금 행에는 둘을 넣을 수 없다. 없는 종목은 그 행의 `symbol` 오류. 스냅숏의 `items`는 검증한 `holdings` 그대로다.
+- CSV 1차 형식은 자체 템플릿이다: `market,symbol,quantity,avg_price` (현금은 `market`에 `cash`, `symbol`에 통화, `avg_price` 열은 선택). 표준 `csv` 모듈로 읽고 필요한 열만 쓴다(열 이름은 대소문자·앞뒤 공백 무시). 인코딩은 UTF-8(BOM 허용)을 먼저, 안 되면 CP949. 응답은 `{"rows": [{"line", ...GET의 종목·현금 행(stop_price 없음)}], "errors": [{"line", "message"}]}`이고 `line`은 파일 줄 번호(헤더가 1)다. 1MB 초과, 데이터 100줄 초과, 필수 열 없음, 해석할 수 없는 파일은 400 `fields.file`. 증권사별 형식은 확장이다.
 - 계산 결과를 주는 응답에는 항상 `as_of`와 `method`를 넣는다.
 
 ### 4.4 추천
@@ -596,10 +598,10 @@ $$
 
 ### 5.3 주 화면 `/portfolio`
 
-1. **편집 표**: 주식·채권·ETF·현금 4구역. 구역마다 검색으로 종목을 더하고(채권 구역은 채권 ETF만 나온다), 수량·평균단가·손절선을 고치고, 행을 지운다. CSV 올리기 버튼과 템플릿 내려받기.
-2. **실시간 재계산**: 표가 바뀌면 400ms 디바운스로 `POST /portfolio/evaluate`를 부르고, 응답이 오면 아래 영역을 모두 다시 그린다. 저장 전까지는 "저장하지 않은 변경" 표시를 둔다. 늦게 도착한 이전 응답은 버린다.
+1. **편집 표**: 주식·채권·ETF·현금 4구역. 구역마다 검색으로 종목을 더하고(채권 구역은 채권 ETF만 나온다), 수량·평균단가·손절선을 고치고, 행을 지운다. CSV 올리기 버튼과 템플릿 내려받기. 올린 CSV의 행은 편집 표를 바꿔 끼우고(좋은 행이 없으면 그대로 둔다) 저장은 사용자가 따로 한다.
+2. **실시간 재계산**: 표가 바뀌면 200ms 디바운스로 `POST /portfolio/evaluate`를 부르고, 응답이 오면 아래 영역을 모두 다시 그린다. 수량을 읽을 수 없는 행(빈칸, 0 이하)은 보내지 않고 그 행에 "수량을 넣어 주세요"를 띄운다. 저장 전까지는 "저장하지 않은 변경" 표시를 둔다. 늦게 도착한 이전 응답은 버린다.
 3. **요약 띠**: 평가액, 포트폴리오 위험도(%), 예상 월 손실("95% 확률로 한 달 손실 X원 이내"), 가격 범위, 실효 종목 수, 분산 효과. 직전 저장 상태와의 차이를 화살표와 숫자로 함께 보여 준다.
-4. **트리맵**: 칸 크기는 비중, 색은 `color_ratio`. 1.0을 중립색으로 두고 높을수록 붉게, 0.5~2.0에서 색을 고정한다. 칸 안에 종목명·비중·위험 기여 비율을 글자로도 쓴다(색만으로 전달하지 않는다). 칸을 누르면 종목 대시보드로 간다.
+4. **트리맵**: 칸 크기는 비중, 색은 `color_ratio`. 1.0을 중립색으로 두고 높을수록 붉게, 0.5~2.0에서 색을 고정한다. 칸 안에 종목명·비중·위험 기여 비율을 글자로도 쓴다(색만으로 전달하지 않는다). 칸을 누르면 종목 대시보드로 간다. "트리맵 / 표" 전환으로 같은 자리에 위험 기여 표(종목, 비중, 위험 기여. 비중·위험 기여 열로 오름·내림차순 정렬)를 볼 수 있다. 표는 칸 크기가 없으므로 행 색을 `비중 × 위험 기여 비율`로 칠한다: 종목 평균을 중립색으로 두고 높을수록 붉게, 평균의 0.5~2배에서 색을 고정한다. 두 보기 모두 범례에 색의 뜻을 쓰고, 칸·행 글자는 배경과 4.5:1(WCAG AA) 이상 대비가 나게 한다.
 5. **경고**: `warnings`를 문장으로 바꾼다. 예: "포트폴리오 위험도 15.2%가 중립형 기준 14%를 넘습니다", "'반도체' 묶음이 전체 위험의 58%를 만듭니다(기준 50%)".
 6. **집중 진단**: 군집별 비중과 위험 기여 비율 막대.
 7. **조정안**: 경고가 있을 때 버튼이 켜진다. `POST /portfolio/proposal` 결과를 자산별 "현재 → 제안" 표와 조정 전후 비교로 보여 준다. '편집 표에 반영'을 누르면 수량만 바뀌고, 저장은 사용자가 따로 한다.

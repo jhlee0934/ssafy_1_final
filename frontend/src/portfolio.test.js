@@ -1,0 +1,112 @@
+import test, { mock } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  CSV_TEMPLATE, HIGH, LOW, NEUTRAL, assetKey, debounce, evaluatePayload, latest, parseAmount, ratioColor,
+  cellColors, contrast, sameHoldings, savePayload, toHolding, toRow, zoneOf,
+} from './portfolio.js'
+
+const SAMSUNG = { market: 'kr', symbol: '005930', name: '삼성전자', currency: 'KRW', is_etf: false, asset_class: 'equity' }
+const row = (item, quantity, extra = {}) => ({ ...toRow({ ...item, quantity }), ...extra })
+
+test('zoneOf: 명세서 3.7 입력 구역', () => {
+  assert.equal(zoneOf(SAMSUNG), 'stock')
+  assert.equal(zoneOf({ is_etf: true, asset_class: 'bond' }), 'bond')
+  assert.equal(zoneOf({ is_etf: true, asset_class: 'equity' }), 'etf')
+  assert.equal(zoneOf({ cash_currency: 'USD' }), 'cash')
+})
+
+test('assetKey와 toRow', () => {
+  assert.equal(assetKey(SAMSUNG), 'kr:005930')
+  assert.equal(assetKey({ cash_currency: 'KRW' }), 'cash:KRW')
+  const r = toRow({ ...SAMSUNG, quantity: 10, avg_price: null, stop_price: 60000 })
+  assert.deepEqual([r.key, r.zone, r.quantity, r.avg_price, r.stop_price], ['kr:005930', 'stock', 10, '', 60000])
+  assert.equal(toRow(SAMSUNG).quantity, '')
+})
+
+test('parseAmount', () => {
+  assert.equal(parseAmount('10'), 10)
+  assert.equal(parseAmount('1,000'), 1000)
+  assert.equal(parseAmount(2.5), 2.5)
+  for (const v of ['', '0', '-1', '1e', 'abc', '1e16', Infinity, null, undefined]) assert.equal(parseAmount(v), null, String(v))
+})
+
+test('toHolding: 수량을 못 읽으면 null', () => {
+  assert.deepEqual(toHolding(row(SAMSUNG, '10')), { market: 'kr', symbol: '005930', quantity: 10 })
+  assert.deepEqual(toHolding(row({ cash_currency: 'KRW' }, '1,000')), { cash_currency: 'KRW', quantity: 1000 })
+  assert.equal(toHolding(row(SAMSUNG, '')), null)
+})
+
+test('evaluatePayload: 수량이 빈 행은 빼고 keys가 holdings 자리와 맞는다', () => {
+  const rows = [row(SAMSUNG, '1'), row({ ...SAMSUNG, symbol: '000660' }, ''), row({ cash_currency: 'KRW' }, '5')]
+  const p = evaluatePayload(rows)
+  assert.equal(p.holdings.length, 2)
+  assert.deepEqual(p.keys, ['kr:005930', 'cash:KRW'])
+  assert.deepEqual(evaluatePayload([]), { holdings: [], keys: [] })
+})
+
+test('savePayload: 빈 단가는 null, 현금에는 단가가 없고, 못 읽는 수량이 있으면 null', () => {
+  const p = savePayload([row(SAMSUNG, '10'), row({ cash_currency: 'KRW' }, '5')])
+  assert.deepEqual(p, [{ market: 'kr', symbol: '005930', quantity: 10, avg_price: null, stop_price: null },
+    { cash_currency: 'KRW', quantity: 5 }])
+  assert.deepEqual(savePayload([row(SAMSUNG, '1', { avg_price: '0' })])[0].avg_price, 0)
+  assert.equal(savePayload([row(SAMSUNG, '1', { avg_price: '-3' })]), null)
+  assert.equal(savePayload([row(SAMSUNG, '')]), null)
+  assert.deepEqual(savePayload([]), [])
+})
+
+test('sameHoldings', () => {
+  const a = [row(SAMSUNG, '10'), row({ cash_currency: 'KRW' }, 5)]
+  assert.ok(sameHoldings(a, [a[1], { ...a[0], quantity: 10 }]))
+  assert.ok(!sameHoldings(a, [a[0], { ...a[1], quantity: 6 }]))
+  assert.ok(!sameHoldings(a, [a[0]]))
+  assert.ok(!sameHoldings([row(SAMSUNG, '')], [row(SAMSUNG, '10')]))
+})
+
+test('latest: 마지막 토큰만 최신', () => {
+  const l = latest()
+  const a = l.next()
+  const b = l.next()
+  assert.equal(l.isLatest(a), false)
+  assert.equal(l.isLatest(b), true)
+})
+
+test('debounce: 마지막 호출만 ms 뒤에 한 번', () => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    const calls = []
+    const f = debounce((x) => calls.push(x), 400)
+    f(1); f(2); f(3)
+    mock.timers.tick(399)
+    assert.deepEqual(calls, [])
+    mock.timers.tick(1)
+    assert.deepEqual(calls, [3])
+    f(4); f.cancel()
+    mock.timers.tick(400)
+    assert.deepEqual(calls, [3])
+  } finally {
+    mock.timers.reset()
+  }
+})
+
+test('ratioColor: 1.0 중립, 0.5~2.0에서 고정', () => {
+  assert.equal(ratioColor(1), NEUTRAL)
+  assert.equal(ratioColor(2), HIGH)
+  assert.equal(ratioColor(9), HIGH)
+  assert.equal(ratioColor(0.5), LOW)
+  assert.equal(ratioColor(0.1), LOW)
+  const mid = ratioColor(1.5)
+  assert.match(mid, /^#[0-9a-f]{6}$/)
+  assert.ok(![NEUTRAL, HIGH, LOW].includes(mid))
+})
+
+test('CSV 템플릿은 backend가 읽는 열로 시작한다', () => {
+  assert.ok(CSV_TEMPLATE.startsWith('market,symbol,quantity,avg_price\n'))
+})
+
+test('cellColors: 0.5~2.0 어느 색에서도 글자 대비 4.5:1 이상(WCAG AA)', () => {
+  assert.ok(Math.abs(contrast('#ffffff', '#000000') - 21) < 0.01)
+  for (let r = 0.4; r <= 2.1; r += 0.05) {
+    const { bg, fg } = cellColors(ratioColor(r))
+    assert.ok(contrast(fg, bg) >= 4.5, `ratio ${r.toFixed(2)}: ${fg} on ${bg} = ${contrast(fg, bg).toFixed(2)}`)
+  }
+})
