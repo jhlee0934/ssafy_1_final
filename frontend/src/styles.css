@@ -38,7 +38,12 @@ h1 { font-size: 1.5rem; margin: 0 0 0.5rem; text-wrap: balance; }
 }
 .button:disabled { opacity: 0.6; cursor: default; }
 .button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--border); }
+.button.small { padding: 0.35rem 0.75rem; font-size: 0.85rem; }
 .button.danger { background: var(--grade-5); }
 .form-error { margin: 0; padding: 0.6rem 0.75rem; border-radius: 6px; background: #fdecea; color: var(--grade-5); font-size: 0.9rem; }
 .form-ok { margin: 0; font-size: 0.9rem; color: var(--text-muted); }
 .muted { color: var(--text-muted); font-size: 0.9rem; }
+/* 종목 대시보드 카드(명세서 5.4). 기준일은 계산값 옆에 늘 쓴다(5.5) */
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.25rem; }
+.card h2 { font-size: 1rem; margin: 0 0 0.75rem; }
+.as-of { margin: 0.6rem 0 0; font-size: 0.75rem; color: var(--text-muted); }

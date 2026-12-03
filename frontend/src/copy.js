@@ -1,3 +1,5 @@
+import { trendMonths } from './stocks.js'
+
 // 화면 문장 틀은 이 파일 한 곳에 모은다(명세서 5.5). 판정어를 쓰지 않는다: copy.test.js가 검사한다
 
 export const GRADE_NAMES = ['매우 낮음', '낮음', '보통', '높음', '매우 높음']
@@ -5,7 +7,15 @@ export const GRADE_NAMES = ['매우 낮음', '낮음', '보통', '높음', '매�
 // 명세서 3.2: 20점 단위 5등급, 경계값은 위 등급(20.0은 낮음). 100은 범위 밖으로 넘지 않게 5에 묶는다
 export function gradeOf(score) {
   if (score === null || score === undefined || Number.isNaN(score)) return null
-  return Math.min(5, Math.floor(score / 20) + 1)
+  return Math.min(5, Math.floor(clean(score) / 20) + 1)
+}
+
+// 네 갈래 평균은 39.9999999처럼 경계 바로 아래로 떨어진다. 배치 grade_of(risk_score.py)처럼 소수 여섯째 자리에서 반올림한다
+const clean = (score) => Math.round(score * 1e6) / 1e6
+
+// 화면의 점수 숫자. 반올림하면 39.6이 '40 낮음'처럼 등급과 어긋나므로 등급과 같은 기준으로 내린다
+export function displayScore(score) {
+  return Math.floor(clean(score))
 }
 
 export function gradeName(score) {
@@ -76,4 +86,44 @@ export function formatDiff(delta, kind) {
       : (abs.toFixed(2) === '0.00' ? '' : abs.toFixed(2))
   if (text === '') return { arrow: '', text: '' }
   return { arrow: delta > 0 ? '▲' : '▼', text }
+}
+
+// 명세서 5.5: 원화는 정수, 미국 종목 가격은 달러(소수 둘째)
+export function formatPrice(value, currency) {
+  return currency === 'USD' ? `$${value.toFixed(2)}` : formatKrw(value)
+}
+
+const won = (n) => Math.round(n).toLocaleString('ko-KR')
+
+// 명세서 3.3·5.4: 한 달 뒤 90% 확률 범위. 미국은 원화 환산을 괄호로 함께 쓴다(환율이 없으면 생략)
+export function priceRangeText([lo, hi], currency, usdkrw) {
+  if (currency !== 'USD') return `90% 확률 범위 ${won(lo)}~${won(hi)}원`
+  const krw = usdkrw ? `(약 ${won(lo * usdkrw)}~${won(hi * usdkrw)}원)` : ''
+  return `90% 확률 범위 ${formatPrice(lo, 'USD')}~${formatPrice(hi, 'USD')}${krw}`
+}
+
+export function trendText(gap, days) {
+  const { n, unit } = trendMonths(days)
+  return `200일선보다 ${(Math.abs(gap) * 100).toFixed(1)}% ${gap < 0 ? '아래' : '위'}, ${n}${unit}째`
+}
+
+// 명세서 3.2의 표시 플래그. 'suspended'는 거래정지 말고 그날 체결이 없던 종목도 든다
+export const FLAG_TEXT = {
+  new_listing: '상장 1년이 안 되어 있는 기간으로만 계산',
+  insufficient: '거래일이 60일보다 적어 점수를 내지 않음',
+  suspended: '기준일에 체결이 없음(거래정지 또는 거래 없음)',
+}
+
+export function penaltyText(points) {
+  return `최근 1년 희석성 공시 +${points.toFixed(1)}점`
+}
+
+// 명세서 3.2 갈래 간 상관: 미국은 가격 변동–하락 순위 상관이 평균 0.82
+export const US_PRICE_BRANCH_NOTE = '미국 종목은 가격 변동과 하락 두 갈래가 함께 움직이는 경우가 많습니다(순위 상관 평균 0.82). 둘 다 가격에서 나오므로 총점의 절반쯤이 가격 움직임을 반영합니다.'
+export const CYCLICAL_NOTE = '경기순환 업종은 이익이 경기에 따라 크게 오르내려, 같은 기업도 시점에 따라 PER 위치가 크게 달라질 수 있습니다.'
+export const NOT_COMPUTED = '산출하지 않음'
+export const PER_NOT_COMPUTED_NOTE = '적자이거나 재무 자료가 없으면 산출하지 않습니다.'
+
+export function opIncomeText(yoy) {
+  return `영업이익 전년 같은 분기 대비 ${yoy < 0 ? '−' : '+'}${(Math.abs(yoy) * 100).toFixed(1)}%`
 }

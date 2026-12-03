@@ -63,3 +63,13 @@ test('새로 만든 스토어의 디바운스 재계산은 그 스토어의 행�
   assert.equal(bodies.length, 1)
   assert.match(bodies[0], /000002/)
 })
+
+test('넣어 보기로 담은 종목은 주 화면을 열어 불러온 뒤에도 남는다', async () => {
+  const store = fresh(async () => json(200, { holdings: [stock('005930', '1')], evaluation: { assets: [], warnings: [] }, updated_at: 'x' }))
+  store.queueAdd(stock('000660', ''))
+  store.queueAdd(stock('005930', ''))
+  await store.load()
+  assert.deepEqual(store.rows.map((r) => r.key), ['kr:005930', 'kr:000660'])
+  assert.deepEqual(store.pending, [])
+  assert.equal(store.dirty, true)
+})

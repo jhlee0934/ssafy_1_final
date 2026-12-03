@@ -24,6 +24,8 @@ export const usePortfolioStore = defineStore('portfolio', {
     saving: false,
     error: null,
     rowErrors: {},
+    // 종목 대시보드의 '포트폴리오에 넣어 보기'(명세서 5.4). 주 화면 load()가 표를 저장본으로 덮으므로 그 뒤에 더한다
+    pending: [],
   }),
   getters: {
     dirty: (s) => !sameHoldings(s.rows, s.saved),
@@ -50,6 +52,7 @@ export const usePortfolioStore = defineStore('portfolio', {
       this.loading = true
       try {
         this.applySaved(await api('/portfolio'))
+        for (const item of this.pending.splice(0)) this.add(item)
       } catch (e) {
         this.error = e.detail ?? '보유 자산을 불러오지 못했습니다.'
       } finally {
@@ -68,6 +71,9 @@ export const usePortfolioStore = defineStore('portfolio', {
         this.changed()
       }
       return key
+    },
+    queueAdd(item) {
+      this.pending.push(item)
     },
     addCash(currency) {
       return this.add({ cash_currency: currency })

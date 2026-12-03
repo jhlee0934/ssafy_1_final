@@ -74,3 +74,32 @@ test('예상 월 손실 문장과 차이 표시', () => {
   assert.deepEqual(formatDiff(0, 'krw'), { arrow: '', text: '' })
   assert.deepEqual(formatDiff(0.0001, 'pct'), { arrow: '', text: '' })
 })
+
+test('종목 화면 가격·추세 문장', async () => {
+  const c = await import('./copy.js')
+  assert.equal(c.formatPrice(61200, 'KRW'), '61,200원')
+  assert.equal(c.formatPrice(182.3, 'USD'), '$182.30')
+  assert.equal(c.priceRangeText([61200, 74800], 'KRW', null), '90% 확률 범위 61,200~74,800원')
+  assert.equal(c.priceRangeText([180.2, 200.1], 'USD', 1400), '90% 확률 범위 $180.20~$200.10(약 252,280~280,140원)')
+  assert.ok(!c.priceRangeText([180.2, 200.1], 'USD', null).includes('약'))
+  assert.equal(c.trendText(-0.12, 150), '200일선보다 12.0% 아래, 7개월째')
+  assert.equal(c.trendText(0.034, 5), '200일선보다 3.4% 위, 5거래일째')
+  assert.equal(c.penaltyText(7.4), '최근 1년 희석성 공시 +7.4점')
+  assert.equal(c.opIncomeText(0.123), '영업이익 전년 같은 분기 대비 +12.3%')
+  assert.equal(c.opIncomeText(-0.05), '영업이익 전년 같은 분기 대비 −5.0%')
+})
+
+test('종목 화면 문구에 판정어가 없다', async () => {
+  const c = await import('./copy.js')
+  const all = [...Object.values(c.FLAG_TEXT), c.US_PRICE_BRANCH_NOTE, c.CYCLICAL_NOTE, c.NOT_COMPUTED, c.PER_NOT_COMPUTED_NOTE,
+    c.penaltyText(1), c.trendText(0.1, 30), c.opIncomeText(0.1), GLOSSARY.ma200.desc, GLOSSARY.per_position.desc].join(' ')
+  for (const w of ['좋', '나쁘', '안전', '싸', '비싸', '사라', '팔아라', '매수', '매도', '저평가', '고평가']) assert.ok(!all.includes(w), w)
+})
+
+test('점수 표시와 등급은 배치(risk_score.py grade_of)처럼 소수 여섯째 자리 반올림 뒤 내림', async () => {
+  const c = await import('./copy.js')
+  assert.equal(gradeOf(39.9999999), 3)
+  assert.equal(c.displayScore(39.9999999), 40)
+  assert.equal(c.displayScore(39.6), 39)
+  assert.equal(gradeOf(39.6), 2)
+})

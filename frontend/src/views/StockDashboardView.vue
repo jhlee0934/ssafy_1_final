@@ -1,0 +1,176 @@
+<script setup>
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { api } from '../api.js'
+import Disclaimer from '../components/Disclaimer.vue'
+import PriceChart from '../components/stocks/PriceChart.vue'
+import PriceLevelCard from '../components/stocks/PriceLevelCard.vue'
+import RiskScoreCard from '../components/stocks/RiskScoreCard.vue'
+import Term from '../components/Term.vue'
+import { NOT_COMPUTED, formatKrw, formatPrice, priceRangeText, trendText } from '../copy.js'
+import { latest } from '../portfolio.js'
+import { lastCloseDate } from '../stocks.js'
+import { useAuthStore } from '../stores/auth.js'
+import { usePortfolioStore } from '../stores/portfolio.js'
+
+const route = useRoute()
+const router = useRouter()
+const auth = useAuthStore()
+const portfolio = usePortfolioStore()
+const turn = latest()
+
+const detail = ref(null)
+const prices = ref(null)
+const disclosures = ref(null)
+const error = ref(null)
+const watched = ref(false)
+const watchBusy = ref(false)
+const watchError = ref(null)
+
+const inst = computed(() => detail.value?.instrument)
+const usdkrw = computed(() => detail.value?.fx?.usdkrw ?? null)
+const fund = computed(() => detail.value?.fundamentals)
+const priceText = computed(() => {
+  const p = detail.value?.forecast.price
+  if (p === null || p === undefined) return null
+  const base = formatPrice(p, inst.value.currency)
+  return inst.value.currency === 'USD' && usdkrw.value ? `${base}(약 ${formatKrw(p * usdkrw.value)})` : base
+})
+// 명세서 4.3: price는 기준일 전 365일 안의 최신 종가라 기준일 종가가 아닐 수 있다. 날짜는 일봉에서 찾는다
+const priceDate = computed(() => lastCloseDate(prices.value, detail.value.as_of))
+// 명세서 5.5: 계산값 옆에 기준일. 가격 범위·추세·환율은 기준일이 서로 다를 수 있어 따로 쓴다
+const priceAsOf = computed(() => {
+  const d = detail.value
+  return [
+    d.forecast.price_range && d.forecast.as_of && `가격 범위 기준일 ${d.forecast.as_of}`,
+    fund.value?.ma200_gap != null && `추세 기준일 ${fund.value.as_of}`,
+    inst.value.currency === 'USD' && d.fx && `환율 ${formatKrw(d.fx.usdkrw)}/달러 (${d.fx.date})`,
+  ].filter(Boolean).join(' · ')
+})
+const loginFirst = () => router.push({ path: '/login', query: { next: route.fullPath } })
+
+async function load() {
+  const { market, symbol } = route.params
+  const token = turn.next()
+  error.value = null
+  detail.value = prices.value = disclosures.value = null
+  const base = `/instruments/${market}/${encodeURIComponent(symbol)}`
+  // 차트는 최근 1년(200일선 추세를 볼 만큼)
+  const from = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10)
+  const [d, p, s, w] = await Promise.allSettled([
+    api(base), api(`${base}/prices?from=${from}`), api(`${base}/disclosures`), auth.user ? api('/watchlist') : Promise.resolve([]),
+  ])
+  if (!turn.isLatest(token)) return
+  if (d.status === 'rejected') {
+    const st = d.reason.status
+    error.value = st === 404 ? '없는 종목이거나 위험 점수를 매기지 않는 종목입니다.' : st === 503 ? '위험 점수 배치 결과가 아직 없습니다.' : (d.reason.detail ?? '종목 정보를 불러오지 못했습니다.')
+    return
+  }
+  detail.value = d.value
+  prices.value = p.status === 'fulfilled' ? p.value : 'error'
+  disclosures.value = s.status === 'fulfilled' ? s.value : 'error'
+  const i = d.value.instrument
+  watched.value = w.status === 'fulfilled' && w.value.some((x) => x.market === i.market && x.symbol === i.symbol)
+}
+watch(() => [route.params.market, route.params.symbol], load, { immediate: true })
+
+async function toggleWatch() {
+  if (!auth.user) return loginFirst()
+  watchBusy.value = true
+  watchError.value = null
+  try {
+    const { market, symbol } = inst.value
+    const list = await api('/watchlist', { method: watched.value ? 'DELETE' : 'POST', body: { market, symbol } })
+    watched.value = (list ?? []).some((x) => x.market === market && x.symbol === symbol)
+  } catch (e) {
+    watchError.value = e.detail ?? '관심 종목을 바꾸지 못했습니다.'
+  } finally {
+    watchBusy.value = false
+  }
+}
+
+function tryInPortfolio() {
+  // 주 화면이 열리며 저장본을 불러온 뒤 더한다. 비로그인이면 라우터 가드가 로그인으로 보냈다가 돌아온다
+  portfolio.queueAdd(inst.value)
+  router.push('/portfolio')
+}
+
+const fmtDate = (iso) => iso.slice(0, 10)
+</script>
+
+<template>
+  <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+  <p v-else-if="!detail" class="muted">불러오는 중…</p>
+  <article v-else class="dashboard">
+    <header class="head">
+      <div>
+        <h1>{{ inst.name }}</h1>
+        <p class="muted">
+          {{ inst.market === 'kr' ? '국내' : '미국' }} · {{ inst.symbol }} · {{ inst.is_etf ? 'ETF' : (inst.sector ?? '업종 없음') }}
+          <template v-if="inst.leveraged"> · <Term k="leverage" /></template>
+        </p>
+      </div>
+      <div class="actions">
+        <button type="button" class="button secondary" :aria-pressed="watched" :disabled="watchBusy" @click="toggleWatch">
+          {{ watched ? '관심 종목에서 빼기' : '관심 종목에 담기' }}
+        </button>
+        <button type="button" class="button" @click="tryInPortfolio">포트폴리오에 넣어 보기</button>
+      </div>
+      <p v-if="watchError" class="form-error" role="alert">{{ watchError }}</p>
+    </header>
+
+    <div class="grid">
+      <RiskScoreCard :score="detail.score" :market="inst.market" :as-of="detail.as_of" />
+
+      <section class="card wide" aria-labelledby="price-title">
+        <h2 id="price-title">주가와 <Term k="ma200" /></h2>
+        <p v-if="priceText" class="price">{{ priceText }} <span v-if="priceDate" class="muted">({{ priceDate }} 종가)</span></p>
+        <p v-if="prices === 'error'" class="muted">차트 자료를 불러오지 못했습니다.</p>
+        <PriceChart v-else-if="prices?.length" :prices="prices" :currency="inst.currency" />
+        <p v-else-if="prices" class="muted">최근 1년 일봉이 없습니다.</p>
+        <p v-if="fund?.ma200_gap != null && fund?.ma200_days != null" class="line">{{ trendText(fund.ma200_gap, fund.ma200_days) }}</p>
+        <p class="line">
+          <Term k="price_range" />:
+          {{ detail.forecast.price_range ? priceRangeText(detail.forecast.price_range, inst.currency, usdkrw) : NOT_COMPUTED }}
+        </p>
+        <p v-if="priceAsOf" class="as-of">{{ priceAsOf }}</p>
+        <Disclaimer />
+      </section>
+
+      <PriceLevelCard :fundamentals="fund" :sector="inst.sector" />
+
+      <section class="card wide" aria-labelledby="disc-title">
+        <h2 id="disc-title">최근 공시</h2>
+        <p v-if="disclosures === 'error'" class="muted">공시를 불러오지 못했습니다.</p>
+        <p v-else-if="!disclosures?.length" class="muted">최근 공시가 없습니다.</p>
+        <ul v-else class="disc">
+          <li v-for="(d, n) in disclosures" :key="n">
+            <span class="date">{{ fmtDate(d.filed_at) }}</span>
+            <a :href="d.url" target="_blank" rel="noopener noreferrer">{{ d.title }}</a>
+            <span v-if="d.event_type === 'dilution'" class="tag">희석성</span>
+          </li>
+        </ul>
+      </section>
+    </div>
+  </article>
+</template>
+
+<style scoped>
+.dashboard { display: flex; flex-direction: column; gap: 1rem; }
+.head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
+.head h1 { font-size: 1.4rem; margin: 0 0 0.2rem; }
+.head p { margin: 0; }
+.actions { display: flex; gap: 0.5rem; }
+.button[aria-pressed='true'] { background: var(--background); }
+.grid { display: grid; grid-template-columns: minmax(16rem, 1fr) 2fr; gap: 1rem; align-items: start; }
+.wide { min-width: 0; }
+@media (max-width: 48rem) { .grid { grid-template-columns: 1fr; } }
+.price { margin: 0 0 0.5rem; font-size: 1.1rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.line { margin: 0.5rem 0 0; font-size: 0.9rem; }
+.disc { list-style: none; margin: 0; padding: 0; font-size: 0.85rem; }
+.disc li { display: flex; gap: 0.6rem; align-items: baseline; padding: 0.35rem 0; border-top: 1px solid var(--border); }
+.disc li:first-child { border-top: 0; }
+.date { color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.disc a { color: var(--text); }
+.tag { padding: 0.05rem 0.35rem; border-radius: 4px; font-size: 0.7rem; background: #fdecea; color: var(--grade-5); white-space: nowrap; }
+</style>
