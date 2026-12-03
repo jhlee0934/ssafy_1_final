@@ -12,7 +12,8 @@ const routes = [
   { path: '/signup', name: 'signup', component: SignupView, meta: { title: '가입', guestOnly: true } },
   { path: '/login', name: 'login', component: LoginView, meta: { title: '로그인', guestOnly: true } },
   { path: '/me', name: 'me', component: MeView, meta: { title: '내 정보', requiresAuth: true } },
-  { path: '/portfolio', name: 'portfolio', meta: { title: '포트폴리오', requiresAuth: true } },
+  // 트리맵의 echarts가 첫 묶음에 들어가지 않게 이 화면에 들어갈 때 받는다
+  { path: '/portfolio', name: 'portfolio', component: () => import('../views/PortfolioView.vue'), meta: { title: '포트폴리오', requiresAuth: true } },
   { path: '/portfolio/performance', name: 'performance', meta: { title: '성과', requiresAuth: true } },
   { path: '/stocks', name: 'stocks', meta: { title: '전체 종목' } },
   { path: '/stocks/:market/:symbol', name: 'stock', meta: { title: '종목 대시보드' } },

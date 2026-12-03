@@ -28,11 +28,16 @@ def evaluate(request):
     s.is_valid(raise_exception=True)
     # 로그인 없이도 쓴다(주 화면 실시간 재계산). 투자성향은 요청값 → 로그인 사용자 값 → 중립형
     key = s.validated_data.get("risk_profile") or getattr(request.user, "risk_profile", None) or "neutral"
-    profile = PROFILES[key]
     try:
-        assets, meta = load_assets(s.validated_data["holdings"])
+        return Response(evaluate_holdings(s.validated_data["holdings"], key))
     except Unavailable:
         return Response({"detail": "배치 결과가 아직 없습니다."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+def evaluate_holdings(holdings: list[dict], profile_key: str) -> dict:
+    """명세서 3.4의 결과. GET·PUT /portfolio도 쓴다. Unavailable·ValidationError는 부르는 쪽이 처리한다."""
+    profile = PROFILES[profile_key]
+    assets, meta = load_assets(holdings)
 
     values = np.array([a["value_krw"] for a in assets], dtype=float)
     total = float(values.sum())
@@ -61,7 +66,7 @@ def evaluate(request):
             row["score"] = a["score"]
         rows.append(row)
 
-    return Response({
+    return {
         "as_of": meta["as_of"],
         "method": "+".join([*methods, "lw@1", "sector_fallback"]),
         "total_krw": round(total),
@@ -76,4 +81,4 @@ def evaluate(request):
         "assets": rows,
         "clusters": [{"cluster_id": c, "name": names[c], "weight": cluster_weight[c], "risk_share": share}
                      for c, share in cluster_share.items()],
-    })
+    }
