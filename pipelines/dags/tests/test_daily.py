@@ -16,9 +16,9 @@ KST = "Asia/Seoul"
 
 ORDER = {
     "daily_kr": ["trading_day", "kis_update", "kr_ecos", "kr_dart", "raw_upload", "raw_upload_ref", "silver",
-                 "features", "predict", "risk_score", "load_service_db"],
+                 "features", "predict", "risk_score", "load_service_db", "index_es"],
     "daily_us": ["trading_day", "kis_update", "us_fred", "us_sec", "raw_upload", "raw_upload_ref", "silver",
-                 "features", "predict", "risk_score", "load_service_db"],
+                 "features", "predict", "risk_score", "load_service_db", "index_es"],
 }
 
 

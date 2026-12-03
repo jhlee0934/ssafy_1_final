@@ -1,4 +1,4 @@
-"""초기 적재: 호스트 data/raw 전체 → HDFS raw → silver → 피처 → 학습 → 예측 → 위험 점수 → 서비스 DB
+"""초기 적재: 호스트 data/raw 전체 → HDFS raw → silver → 피처 → 학습 → 예측 → 위험 점수 → 서비스 DB → 검색 색인
 (명세서 2.4, 설계 5.5·5.7). 수동으로 한 번 돌린다."""
 from datetime import datetime
 
@@ -39,5 +39,7 @@ with DAG(
         for job in ("features", "train", "predict", "risk_score")
     ]
     load = BashOperator(task_id="load_service_db", bash_command=spark_submit("load_service_db.py", "--full"))
+    # 별칭 하나에 두 시장이 들어가므로 --market 없이 두 시장을 함께 색인한다(index_es.py)
+    index_es = BashOperator(task_id="index_es", bash_command=spark_submit("index_es.py"))
     uploads >> silver
-    chain(silver, *jobs, load)
+    chain(silver, *jobs, load, index_es)

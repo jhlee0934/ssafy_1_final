@@ -103,6 +103,9 @@ CACHES = {
     }
 }
 
+# compose 안에서는 http://elasticsearch:9200을 넣는다. 호스트에서 돌 때는 Compose가 연 127.0.0.1 포트로 붙는다
+ELASTICSEARCH_URL = env("ELASTICSEARCH_URL", "http://127.0.0.1:9200")
+
 REST_FRAMEWORK = {
     # 명세서 4.1: 인증은 Django 세션 쿠키와 CSRF 토큰
     "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.SessionAuthentication"],

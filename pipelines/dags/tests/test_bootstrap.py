@@ -29,7 +29,8 @@ def test_bootstrap_order(bag):
     assert dag.get_task("predict").upstream_task_ids == {"train"}
     assert dag.get_task("risk_score").upstream_task_ids == {"predict"}
     assert dag.get_task("load_service_db").upstream_task_ids == {"risk_score"}
-    assert len(dag.tasks) == 9
+    assert dag.get_task("index_es").upstream_task_ids == {"load_service_db"}
+    assert len(dag.tasks) == 10
 
 
 def test_bootstrap_model_jobs_run_both_markets(bag):
@@ -65,3 +66,11 @@ def test_bootstrap_commands(bag):
 
 def test_collect_command():
     assert collect("kr_ecos.py", "daily") == "cd /opt/project/pipelines/collect && python kr_ecos.py daily"
+
+
+@pytest.mark.parametrize("dag_id", ["bootstrap", "daily_kr", "daily_us"])
+def test_index_es_covers_both_markets(bag, dag_id):
+    # 별칭 하나에 두 시장이 들어가므로 --market을 주면 다른 시장 종목이 검색에서 사라진다
+    assert bag.dags[dag_id].get_task("index_es").bash_command == (
+        "spark-submit --master $SPARK_MASTER_URL --jars $JDBC_JAR /opt/project/pipelines/spark/index_es.py"
+    )

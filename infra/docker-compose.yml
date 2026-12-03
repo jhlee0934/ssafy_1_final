@@ -1,7 +1,8 @@
 # 실행(저장소 루트에서):
 #   docker compose -f infra/docker-compose.yml --env-file .env --profile batch up -d --build
 #   docker compose -f infra/docker-compose.yml --env-file .env --profile service up -d --build
-# service는 postgres·redis·backend·frontend까지 있다. elasticsearch·kibana와 realtime은 뒤 단계에 더한다(명세서 2.1, 6장).
+# service는 postgres·redis·backend·frontend·elasticsearch까지 있다. kibana와 realtime은 뒤 단계에 더한다(명세서 2.1, 6장).
+# 색인 적재(index_es)는 batch의 airflow가 service의 elasticsearch에 쓰므로 두 프로필을 함께 띄운다.
 name: jmc
 
 x-pipeline-image: &pipeline-image
@@ -25,6 +26,8 @@ x-airflow: &airflow
     HDFS_URL: hdfs://namenode:8020
     # HDFS 클라이언트(Spark 드라이버)가 hdfs-site.xml을 읽게 한다. 없으면 복제본 3으로 써서 블록이 복제 부족으로 남는다
     HADOOP_CONF_DIR: /opt/hadoop-conf
+    # index_es.py의 드라이버가 이 컨테이너에서 돌며 색인을 쓴다
+    ELASTICSEARCH_URL: http://elasticsearch:9200
   volumes:
     # pipelines/collect/common.py의 ROOT가 /opt/project가 되어 수집 스크립트가 고치지 않고 돈다
     - ../pipelines:/opt/project/pipelines
@@ -35,6 +38,8 @@ x-airflow: &airflow
     # 워커에는 붙이지 않는다: 실험은 파이썬 UDF 없이 DataFrame 연산만 써서 워커가 그 코드를 읽을 일이 없다
     - ../model:/opt/project/model
     - ./hadoop:/opt/hadoop-conf:ro
+    # 색인 매핑 파일. index_es.py와 백엔드 검색 테스트가 같은 파일을 읽는다
+    - ./elasticsearch:/opt/project/infra/elasticsearch:ro
     # 웹서버가 스케줄러가 쓴 태스크 로그를 파일로 읽는다(LocalExecutor라 로그가 스케줄러 컨테이너에 생긴다)
     - airflow-logs:/opt/airflow/logs
   depends_on:
@@ -100,6 +105,7 @@ services:
     env_file: ../.env
     environment:
       REDIS_URL: redis://redis:6379/0
+      ELASTICSEARCH_URL: http://elasticsearch:9200
     # 개발용: 표는 Django 마이그레이션으로만 만들므로(명세서 1장) 뜰 때마다 적용한다
     command: ["sh", "-c", "python manage.py migrate --noinput && exec daphne -b 0.0.0.0 -p 8000 config.asgi:application"]
     # 호스트 8000은 Windows가 예약해 둔 경우가 있어(netsh excludedportrange) 8001로 연다
@@ -108,6 +114,9 @@ services:
     volumes:
       - ../backend:/opt/project/backend
       - ../.env:/opt/project/.env:ro
+      # 검색 통합 테스트가 색인 잡과 같은 매핑으로 임시 색인을 만든다
+      - ./elasticsearch:/opt/project/infra/elasticsearch:ro
+    # elasticsearch에는 depends_on을 걸지 않는다. 꺼져 있으면 검색만 503이고 나머지 API는 돈다
     depends_on:
       postgres:
         condition: service_healthy
@@ -143,6 +152,29 @@ services:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:5173/"]
       interval: 10s
       timeout: 5s
+      retries: 18
+      start_period: 30s
+
+  elasticsearch:
+    build:
+      context: ./elasticsearch
+    image: jmc-elasticsearch:local
+    profiles: [service]
+    environment:
+      discovery.type: single-node
+      # 개발용: 인증·TLS를 끈다. 그래서 포트를 127.0.0.1에만 연다
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+      # 개발 PC 디스크 사용량이 95%를 넘으면 색인이 읽기 전용으로 바뀌어 index_es가 실패한다
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+    ports:
+      - "127.0.0.1:9200:9200"
+    volumes:
+      - esdata:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' > /dev/null"]
+      interval: 10s
+      timeout: 10s
       retries: 18
       start_period: 30s
 
@@ -258,3 +290,4 @@ volumes:
   dn:
   airflow-logs:
   frontend-node-modules:
+  esdata:

@@ -8,3 +8,5 @@ redis>=6.2,<6.3
 numpy>=2.1,<2.3
 pandas>=2.2,<2.3
 scikit-learn>=1.6,<1.7
+# 종목 검색(market/search.py). 서버가 8.17이라 그보다 높은 부 버전 클라이언트를 쓰지 않는다
+elasticsearch>=8.17,<8.18

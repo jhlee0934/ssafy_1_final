@@ -1,4 +1,4 @@
-"""미국 일일 배치: 휴장일 확인 → 수집(증분) → HDFS raw → silver → 피처 → 예측 → 위험 점수 → 서비스 DB
+"""미국 일일 배치: 휴장일 확인 → 수집(증분) → HDFS raw → silver → 피처 → 예측 → 위험 점수 → 서비스 DB → 검색 색인
 (명세서 2.4, 설계 5.5·5.7)."""
 import pendulum
 from airflow import DAG
@@ -42,5 +42,7 @@ with DAG(
         for job in ("features", "predict", "risk_score")
     ]
     load = BashOperator(task_id="load_service_db", bash_command=spark_submit("load_service_db.py", "--market", "us"))
+    # 별칭 하나에 두 시장이 들어가므로 --market 없이 두 시장을 함께 색인한다(index_es.py)
+    index_es = BashOperator(task_id="index_es", bash_command=spark_submit("index_es.py"))
 
-    chain(trading_day, kis_update, us_fred, us_sec, raw_upload, raw_upload_ref, silver, *jobs, load)
+    chain(trading_day, kis_update, us_fred, us_sec, raw_upload, raw_upload_ref, silver, *jobs, load, index_es)
