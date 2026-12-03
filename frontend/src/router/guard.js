@@ -1,0 +1,8 @@
+// 라우터 가드의 판단만 따로 둔다. 스토어·라우터 없이 node --test로 시험하기 위해서다
+
+export function resolveRoute(to, user) {
+  if (to.meta.requiresAuth && !user) return { path: '/login', query: { next: to.fullPath } }
+  // 명세서 5.2: 로그인한 사용자가 첫 화면에 오면 주 화면으로 보낸다
+  if (to.meta.guestOnly && user) return { path: '/portfolio' }
+  return true
+}

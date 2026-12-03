@@ -1,2 +1,6 @@
 Django>=5.2,<5.3
 psycopg[binary]>=3.2,<3.3
+djangorestframework>=3.16,<3.17
+daphne>=4.2,<4.3
+# Django 내장 RedisCache가 이 클라이언트를 쓴다
+redis>=6.2,<6.3

@@ -49,7 +49,7 @@
 
 ### 2.1 인프라 (`infra/`)
 
-`infra/docker-compose.yml` 하나에 프로필 셋을 둔다. 고정한 버전: Airflow 2.10.5(Python 3.11), PySpark 3.5.4, OpenJDK 17, Hadoop 3.3.6, PostgreSQL 16, PostgreSQL JDBC 42.7.4. 지금은 `batch` 프로필과 postgres만 정의돼 있고 나머지는 6장의 단계에 맞춰 더한다.
+`infra/docker-compose.yml` 하나에 프로필 셋을 둔다. 고정한 버전: Airflow 2.10.5(Python 3.11), PySpark 3.5.4, OpenJDK 17, Hadoop 3.3.6, PostgreSQL 16, PostgreSQL JDBC 42.7.4. `batch` 프로필과 `service` 프로필의 postgres·redis·backend·frontend가 정의돼 있고, elasticsearch·kibana와 `realtime`은 6장의 단계에 맞춰 더한다.
 
 | 프로필 | 서비스 | 비고 |
 | --- | --- | --- |
@@ -57,6 +57,7 @@
 | `batch` | airflow(webserver, scheduler), namenode, datanode, spark(master, worker 1) | postgres는 `batch`에도 속해 함께 뜬다. 색인 적재에는 `service`의 elasticsearch가 떠 있어야 한다 |
 | `realtime` | kafka(KRaft, 브로커 1), flink(jobmanager, taskmanager), stream 프로듀서들 | |
 
+- backend는 뜰 때 `migrate`를 적용하고 daphne로 호스트 8001번(컨테이너 8000, 호스트 8000은 Windows가 예약하는 경우가 있다)을, frontend는 Vite 개발 서버로 5173번을 연다. 둘 다 코드 폴더를 붙여 고치면 바로 반영된다(frontend는 Windows 바인드 마운트라 폴링).
 - Elasticsearch 이미지는 nori 플러그인을 설치한 것을 `infra/elasticsearch/Dockerfile`로 만든다. Kibana는 같은 버전.
 - Kafka 토픽은 `infra/kafka/create-topics.sh`로 만든다(2.6의 표).
 - Airflow와 Spark master·worker는 같은 이미지(`infra/airflow/Dockerfile`)를 쓴다. 드라이버와 워커의 PySpark·Python 버전을 맞추기 위해서다.
@@ -465,10 +466,12 @@ $$
 
 ### 4.3 REST API
 
-접두사 `/api`. 목록은 페이지 단위(`?page`, 기본 50건). 오류는 `{"detail": "..."}`.
+접두사 `/api`. 목록은 페이지 단위(`?page`, 기본 50건). 오류는 `{"detail": "..."}`. 입력 검증 오류는 `fields`에 필드별 메시지를 더한다(`{"detail": "...", "fields": {"email": ["..."]}}`).
 
 | 메서드·경로 | 설명 |
 | --- | --- |
+| `GET /health` | DB·Redis 상태. 로그인 없이 호출, 하나라도 실패면 503 |
+| `GET /csrf` | CSRF 쿠키 발급. 프론트가 첫 쓰기 요청 전에 부른다 |
 | `POST /auth/signup` | email, password, nickname, risk_profile |
 | `POST /auth/login`, `POST /auth/logout` | 세션 |
 | `GET / PATCH / DELETE /auth/me` | 조회, 수정(닉네임·비밀번호·투자성향), 탈퇴 |
