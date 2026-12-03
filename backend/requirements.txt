@@ -4,3 +4,7 @@ djangorestframework>=3.16,<3.17
 daphne>=4.2,<4.3
 # Django 내장 RedisCache가 이 클라이언트를 쓴다
 redis>=6.2,<6.3
+# risk 앱의 포트폴리오 위험 계산(명세서 3.4). LedoitWolf는 scikit-learn 것을 쓴다
+numpy>=2.1,<2.3
+pandas>=2.2,<2.3
+scikit-learn>=1.6,<1.7

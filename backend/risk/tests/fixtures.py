@@ -1,0 +1,32 @@
+"""risk 테스트용 배치 표 데이터. Spark가 넣는 행을 ORM으로 흉내 낸다."""
+from datetime import date
+
+import numpy as np
+import pandas as pd
+
+from market.models import FxDaily, Instrument, PriceDaily, RiskScore, VolForecast
+
+AS_OF = date(2026, 11, 17)
+
+
+def make_instrument(market, symbol, *, weeks=160, sigma=0.3, forecast=True, sector="반도체", is_etf=False,
+                    asset_class="equity", as_of=AS_OF, seed=0, score=50.0):
+    inst = Instrument.objects.create(
+        market=market, symbol=symbol, currency="KRW" if market == "kr" else "USD", name=f"종목{symbol}",
+        sector=sector, is_etf=is_etf, asset_class=asset_class, risk_bucket="risky",
+    )
+    days = pd.bdate_range(end=as_of, periods=weeks * 5)
+    closes = 100 * np.exp(np.cumsum(np.random.default_rng(seed).normal(0, 0.02, len(days))))
+    PriceDaily.objects.bulk_create(PriceDaily(instrument=inst, date=d.date(), close=float(c)) for d, c in zip(days, closes))
+    if forecast:
+        VolForecast.objects.create(instrument=inst, as_of=as_of, sigma_ann=sigma, method="har@1")
+        RiskScore.objects.create(instrument=inst, as_of=as_of, total=score, method="pct@1")
+    return inst
+
+
+def make_fx(last=AS_OF, days=1100, rate=1400.0, seed=99):
+    dates = pd.bdate_range(end=last, periods=days)
+    walk = np.exp(np.cumsum(np.random.default_rng(seed).normal(0, 0.005, len(dates))))
+    # 마지막 환율이 정확히 rate가 되게 맞춘다(평가액 테스트가 이 값을 쓴다)
+    rates = rate * walk / walk[-1]
+    FxDaily.objects.bulk_create(FxDaily(date=d.date(), usdkrw=float(r)) for d, r in zip(dates, rates))

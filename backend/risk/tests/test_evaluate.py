@@ -1,0 +1,147 @@
+import time
+
+import numpy as np
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+
+from market.models import PriceDaily
+from risk.tests.fixtures import make_fx, make_instrument
+
+LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+TOP_KEYS = {"as_of", "method", "total_krw", "sigma_p", "monthly_loss_krw", "price_range_krw", "effective_n",
+            "diversification", "profile", "warnings", "assets", "clusters"}
+STOCK_KEYS = {"market", "symbol", "name", "currency", "asset_class", "risk_bucket", "price", "quantity", "value_krw",
+              "weight", "sigma", "risk_share", "color_ratio", "cluster_id", "score", "fallback"}
+CASH_KEYS = {"cash_currency", "currency", "asset_class", "risk_bucket", "quantity", "value_krw", "weight", "sigma",
+             "risk_share", "color_ratio", "cluster_id", "fallback"}
+
+
+def stock(market, symbol, quantity=10):
+    return {"market": market, "symbol": symbol, "quantity": quantity}
+
+
+KRW = {"cash_currency": "KRW", "quantity": 1_000_000}
+
+
+@override_settings(CACHES=LOCMEM)
+class EvaluateTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def post(self, body):
+        return self.client.post("/api/portfolio/evaluate", body, content_type="application/json")
+
+    def test_response_shape_and_profile_defaults_to_neutral(self):
+        make_instrument("kr", "005930")
+        r = self.post({"holdings": [stock("kr", "005930"), KRW]})
+        body = r.json()
+        assert r.status_code == 200, body
+        assert set(body) == TOP_KEYS
+        assert set(body["assets"][0]) == STOCK_KEYS and set(body["assets"][1]) == CASH_KEYS
+        assert body["profile"] == {"target_sigma": 0.14, "asset_limit": 0.30, "cluster_limit": 0.50}
+        assert body["method"] == "har@1+lw@1+sector_fallback"
+        assert np.isclose(sum(a["risk_share"] for a in body["assets"]), 1.0)
+        assert isinstance(body["total_krw"], int) and isinstance(body["monthly_loss_krw"], int)
+
+    def test_risk_profile_param_overrides(self):
+        r = self.post({"holdings": [KRW], "risk_profile": "stable"})
+        assert r.json()["profile"]["target_sigma"] == 0.08
+
+    def test_unknown_risk_profile_is_400(self):
+        r = self.post({"holdings": [KRW], "risk_profile": "yolo"})
+        assert r.status_code == 400 and set(r.json()["fields"]) == {"risk_profile"}
+
+    def test_krw_cash_only(self):
+        # 경계 사례 3
+        r = self.post({"holdings": [KRW]})
+        body = r.json()
+        assert r.status_code == 200 and body["sigma_p"] == 0 and body["assets"][0]["color_ratio"] == 0
+        assert body["price_range_krw"] == [1_000_000, 1_000_000] and body["warnings"] == []
+
+    def test_empty_holdings_is_400(self):
+        r = self.post({"holdings": []})
+        assert r.status_code == 400 and r.json()["fields"] == {"holdings": ["보유 자산을 한 줄 이상 넣어 주세요."]}
+
+    def test_over_100_rows_is_400_as_list_error(self):
+        rows = [{"cash_currency": "KRW", "quantity": n + 1} for n in range(101)]
+        r = self.post({"holdings": rows})
+        assert r.status_code == 400 and r.json()["fields"] == {"holdings": ["보유 자산은 100줄까지 넣을 수 있습니다."]}
+
+    def test_over_100_rows_rejected_before_row_errors(self):
+        rows = [{"cash_currency": "KRW", "quantity": n + 1} for n in range(150)]
+        rows[3]["quantity"] = -1
+        r = self.post({"holdings": rows})
+        assert r.status_code == 400 and r.json()["fields"] == {"holdings": ["보유 자산은 100줄까지 넣을 수 있습니다."]}
+
+    def test_holdings_not_a_list_is_list_error(self):
+        for bad in ["x", {}]:
+            r = self.post({"holdings": bad})
+            assert r.status_code == 400 and r.json()["fields"] == {"holdings": ["보유 자산 목록이 아닙니다."]}, bad
+
+    def test_value_underflow_to_zero_is_400(self):
+        # 종가 0.3에 수량 5e-324를 곱하면 0으로 떨어져 비중이 NaN이 된다
+        inst = make_instrument("us", "PENNY")
+        PriceDaily.objects.filter(instrument=inst).update(close=0.3)
+        make_fx()
+        r = self.post({"holdings": [{"market": "us", "symbol": "PENNY", "quantity": 5e-324}]})
+        assert r.status_code == 400 and r.json()["fields"] == {"holdings": ["평가액 합계가 0입니다. 수량을 확인해 주세요."]}
+
+    def test_negative_quantity_is_400(self):
+        r = self.post({"holdings": [KRW, {"cash_currency": "USD", "quantity": -1}]})
+        assert r.status_code == 400
+        assert r.json()["fields"]["holdings"][0] == {} and "quantity" in r.json()["fields"]["holdings"][1]
+
+    def test_zero_quantity_is_400(self):
+        r = self.post({"holdings": [{"cash_currency": "KRW", "quantity": 0}]})
+        assert r.status_code == 400 and "quantity" in r.json()["fields"]["holdings"][0]
+
+    def test_duplicate_holding_is_400(self):
+        make_instrument("kr", "005930")
+        r = self.post({"holdings": [stock("kr", "005930"), KRW, stock("kr", "005930", 5)]})
+        assert r.status_code == 400
+        assert r.json()["fields"] == {"holdings": [{}, {}, {"symbol": ["같은 자산이 두 번 들어 있습니다."]}]}
+
+    def test_non_finite_or_huge_quantity_is_400(self):
+        for q in ["NaN", "inf", 1e16]:
+            r = self.post({"holdings": [{"cash_currency": "KRW", "quantity": q}]})
+            assert r.status_code == 400 and "quantity" in r.json()["fields"]["holdings"][0], q
+
+    def test_row_needs_symbol_or_cash_currency(self):
+        assert self.post({"holdings": [{"quantity": 1}]}).status_code == 400
+        assert self.post({"holdings": [{**KRW, "market": "kr", "symbol": "005930"}]}).status_code == 400
+
+    def test_unknown_symbol_is_400_with_row(self):
+        r = self.post({"holdings": [KRW, stock("kr", "000000")]})
+        assert r.status_code == 400 and r.json()["fields"] == {"holdings": [{}, {"symbol": ["없는 종목입니다."]}]}
+
+    def test_sector_fallback_groups(self):
+        make_instrument("kr", "005930", seed=1)
+        make_instrument("kr", "000660", seed=2)
+        make_instrument("kr", "114260", is_etf=True, asset_class="bond", sector=None, seed=3)
+        r = self.post({"holdings": [stock("kr", "005930"), stock("kr", "000660"), stock("kr", "114260")]})
+        clusters = {c["cluster_id"]: c for c in r.json()["clusters"]}
+        assert set(clusters) == {"kr-sector-반도체", "asset-bond"}
+        assert clusters["kr-sector-반도체"]["name"] == "반도체" and clusters["asset-bond"]["name"] is None
+        assert np.isclose(sum(c["weight"] for c in clusters.values()), 1.0)
+
+    def test_unavailable_is_503(self):
+        make_instrument("kr", "005930", forecast=False)
+        r = self.post({"holdings": [stock("kr", "005930")]})
+        assert r.status_code == 503 and r.json() == {"detail": "배치 결과가 아직 없습니다."}
+
+    def test_thirty_assets_under_300ms(self):
+        make_fx()
+        holdings = []
+        for n in range(30):
+            market = "kr" if n < 20 else "us"
+            symbol = f"{n:06d}" if market == "kr" else f"T{n}"
+            make_instrument(market, symbol, sector=f"업종{n % 6}", sigma=0.2 + n / 100, seed=n)
+            holdings.append(stock(market, symbol))
+        body = {"holdings": holdings}
+        assert self.post(body).status_code == 200
+        t = time.perf_counter()
+        r = self.post(body)
+        ms = (time.perf_counter() - t) * 1000
+        print(f"\n30 assets warm: {ms:.0f}ms")
+        assert r.status_code == 200 and ms < 300, ms
+        assert len(r.json()["assets"]) == 30
