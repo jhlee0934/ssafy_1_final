@@ -2,6 +2,8 @@
 import os
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 ROOT = BASE_DIR.parent
 
@@ -29,8 +31,11 @@ def env(key: str, default: str = "") -> str:
     return os.environ.get(key) or _FILE_ENV.get(key) or default
 
 
-# .env가 없는 개발 PC에서도 check·makemigrations가 돌게 둔 개발용 값이다. 배포 때는 반드시 .env에 넣는다
-SECRET_KEY = env("DJANGO_SECRET_KEY", "dev-only-insecure-key")
+# user_key(명세서 4.2)가 이 키의 HMAC이라, 저장소에 공개된 기본값으로 돌면 이메일만 알아도 가명 ID를 계산할 수 있다.
+# 그래서 기본값을 두지 않고 .env에 없으면 뜨지 않게 한다
+SECRET_KEY = env("DJANGO_SECRET_KEY")
+if not SECRET_KEY:
+    raise ImproperlyConfigured(".env에 DJANGO_SECRET_KEY를 넣어 주세요(README '환경 준비')")
 DEBUG = env("DJANGO_DEBUG", "1") == "1"
 ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
 
@@ -106,6 +111,11 @@ REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 50,
     "EXCEPTION_HANDLER": "config.api.exception_handler",
+    # 비밀번호 추측을 늦춘다. IP마다 셈하고 횟수는 CACHES(Redis)에 둔다
+    "DEFAULT_THROTTLE_RATES": {"login": "10/min", "signup": "10/min"},
+    # 0이면 X-Forwarded-For를 무시하고 접속 주소(REMOTE_ADDR)로 센다. 꾸민 헤더로 횟수를 피하지 못하게 한다.
+    # 배포 때 nginx 같은 프록시를 앞에 두면 그 수(1)로 바꿔야 사용자마다 따로 센다
+    "NUM_PROXIES": 0,
 }
 
 AUTH_USER_MODEL = "accounts.User"
