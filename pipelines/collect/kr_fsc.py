@@ -24,7 +24,8 @@ import pandas as pd
 from common import get_with_key, load_env, log, raw_dir, session, write_meta
 from make_calendar import END as CALENDAR_END
 
-URL = "https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService/getStockPriceInfo"
+# V2 주소. 구버전(…/service/GetStockSecuritiesInfoService/getStockPriceInfo)은 지금 활용신청한 키로 SERVICE_KEY_IS_NOT_REGISTERED_ERROR가 난다
+URL = "https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V2/getStockPriceInfo_V2"
 CALENDAR = Path(__file__).with_name("calendar_kr.csv")
 PAGE = 5000  # 하루 전 종목(약 2,800행)이 한 쪽에 들어오게
 

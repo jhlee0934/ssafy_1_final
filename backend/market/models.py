@@ -4,6 +4,7 @@ Spark는 Django 모델을 거치지 않고 SQL로 넣으므로 모델의 default
 그래서 키가 아닌 열은 비워 둘 수 있게 두고, 불리언은 DB 기본값(db_default)을 건다.
 표 이름은 Spark 잡이 그대로 쓰므로 db_table로 고정한다.
 """
+from django.conf import settings
 from django.db import models
 
 
@@ -149,3 +150,16 @@ class Calendar(models.Model):
     class Meta:
         db_table = "batch_calendar"
         constraints = [models.UniqueConstraint(fields=["market", "date"], name="uq_calendar_market_date")]
+
+
+class Watchlist(models.Model):
+    """사용자 표(명세서 4.2). batch_* 와 달리 Django만 쓴다."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    # 종목 행은 Spark가 지우지 않고 active=false로만 두므로(batch_instrument) 참조가 끊길 일이 없다
+    instrument = models.ForeignKey(Instrument, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "watchlist"
+        constraints = [models.UniqueConstraint(fields=["user", "instrument"], name="uq_watchlist_user_instrument")]

@@ -1,10 +1,33 @@
-from rest_framework import status
+from datetime import date, timedelta
+from functools import reduce
+from operator import or_
+
+from django.db.models import Avg, Case, Count, F, FloatField, OuterRef, Q, RowRange, Subquery, When, Window
+from rest_framework import serializers, status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import ValidationError
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from market import search
+from market.models import (Disclosure, Fundamentals, FxDaily, Instrument, PriceDaily, RiskScore, VolForecast,
+                           Watchlist)
+from market.queries import Unavailable, fundamentals_as_of, get_instrument, latest_close, score_as_of
+from risk.calc import price_range
+
+MARKETS = ["kr", "us"]
+SCORE_COLS = ["total", "grade", "s_vol", "s_drawdown", "s_liquidity", "s_financial", "s_event"]
+FLAG_COLS = ["new_listing", "insufficient", "suspended"]
+NO_BATCH = {"detail": "배치 결과가 아직 없습니다."}
+INSTRUMENT_COLS = ["market", "symbol", "name", "currency", "exchange", "sector", "is_etf", "asset_class",
+                   "risk_bucket", "leveraged", "listed_at"]
+FUNDAMENTAL_COLS = ["per", "pbr", "per_sector_pct", "per_5y_pct", "pbr_sector_pct", "pbr_5y_pct", "op_income_yoy",
+                    "ma200_gap", "ma200_days"]
+# 명세서 3.3: 가격 범위의 기본 방법
+RANGE_METHOD = "sym_normal"
+MA_DAYS = 200
+DISCLOSURE_LIMIT = 20
 
 # 종목명·코드 자동완성이라 이보다 긴 입력은 붙여 넣기 실수로 본다
 MAX_Q = 50
@@ -27,3 +50,179 @@ def search_view(request):
         return Response(search.search(q, zone))
     except search.SearchUnavailable as e:
         return Response({"detail": str(e)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+WATCHLIST_MAX = 100
+
+
+class WatchItemSerializer(serializers.Serializer):
+    market = serializers.ChoiceField(MARKETS, error_messages={"invalid_choice": "market은 kr, us 중 하나입니다."})
+    symbol = serializers.CharField(max_length=20)
+
+    def validate(self, data):
+        # 미국 티커는 대문자로 저장한다(BRK.B). 국내 숫자 코드는 바뀌지 않는다
+        insts = Instrument.objects.filter(market=data["market"], symbol=data["symbol"].upper())
+        # 지울 때는 상장폐지 종목(active=false)도 찾는다: 담아 둔 뒤 빠진 종목이 목록과 한도를 계속 차지하지 않게
+        if self.context.get("active_only", True):
+            insts = insts.filter(active=True)
+        inst = insts.first()
+        if inst is None:
+            raise ValidationError({"symbol": ["없는 종목입니다."]})
+        return inst
+
+
+def _watch_response(user, code=status.HTTP_200_OK) -> Response:
+    rows = Watchlist.objects.filter(user=user).order_by("created_at", "id").values(
+        "instrument__market", "instrument__symbol", "instrument__name")
+    rows = [{"market": r["instrument__market"], "symbol": r["instrument__symbol"], "name": r["instrument__name"]}
+            for r in rows]
+    return Response(rows, status=code)
+
+
+@api_view(["GET", "POST", "DELETE"])
+def watchlist(request):
+    if request.method == "GET":
+        return _watch_response(request.user)
+    s = WatchItemSerializer(data=request.data, context={"active_only": request.method == "POST"})
+    s.is_valid(raise_exception=True)
+    inst = s.validated_data
+    mine = Watchlist.objects.filter(user=request.user)
+    if request.method == "DELETE":
+        # 이미 없는 종목을 지워도 성공으로 본다: 두 탭에서 같은 종목을 지우는 경우가 있다
+        mine.filter(instrument=inst).delete()
+        return _watch_response(request.user)
+    if mine.filter(instrument=inst).exists():
+        return _watch_response(request.user)
+    if mine.count() >= WATCHLIST_MAX:
+        raise ValidationError(f"관심 종목은 {WATCHLIST_MAX}개까지 담을 수 있습니다.")
+    # 위 exists()와 여기 사이에 다른 탭이 같은 종목을 담을 수 있다. get_or_create가 유일 제약 충돌을 잡아 기존 행을 돌려준다
+    _, created = Watchlist.objects.get_or_create(user=request.user, instrument=inst)
+    return _watch_response(request.user, status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+
+
+def _score(rs: RiskScore) -> dict:
+    return {**{c: getattr(rs, c) for c in SCORE_COLS}, "flags": [c for c in FLAG_COLS if getattr(rs, c)]}
+
+
+class ListParams(serializers.Serializer):
+    market = serializers.ChoiceField(MARKETS, required=False)
+    sector = serializers.CharField(max_length=50, required=False)
+    grade = serializers.IntegerField(min_value=1, max_value=5, required=False)
+    # 명세서 4.3의 attention은 관심도 랭킹(6단계)이 생길 때 더한다
+    sort = serializers.ChoiceField(["score", "value"], default="score")
+    order = serializers.ChoiceField(["asc", "desc"], default="desc")
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def instrument_list(request):
+    p = ListParams(data=request.query_params)
+    p.is_valid(raise_exception=True)
+    p = p.validated_data
+    try:
+        as_of = score_as_of(p.get("market"))
+    except Unavailable:
+        return Response(NO_BATCH, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+    if "market" in p:
+        as_of = {m: d for m, d in as_of.items() if m == p["market"]}
+        if not as_of:
+            return Response(NO_BATCH, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    latest = RiskScore.objects.filter(reduce(or_, (Q(instrument__market=m, as_of=d) for m, d in as_of.items())))
+    # 명세서 1장: 계산 결과 응답에는 항상 method. 필터에 맞는 행이 없어도 그 as_of의 방법을 주도록 필터 전에 읽는다
+    method = ",".join(sorted(set(latest.order_by().values_list("method", flat=True).distinct())))
+    qs = latest.filter(instrument__active=True).select_related("instrument")
+    if "sector" in p:
+        qs = qs.filter(instrument__sector=p["sector"])
+    if "grade" in p:
+        qs = qs.filter(grade=p["grade"])
+    if p["sort"] == "value":
+        day_value = Subquery(PriceDaily.objects.filter(instrument=OuterRef("instrument"), date=OuterRef("as_of"))
+                             .values("value")[:1], output_field=FloatField())
+        fx = FxDaily.objects.order_by("-date").values_list("usdkrw", flat=True).first()
+        # 두 시장을 한 줄로 세우므로 미국 거래대금은 원화로 바꾼다. 환율이 아직 없으면 미국 행은 값 없음으로 뒤에 선다
+        key = Case(When(instrument__market="us", then=day_value * fx if fx else None), default=day_value,
+                   output_field=FloatField())
+    else:
+        key = F("total")
+    key = key.asc(nulls_last=True) if p["order"] == "asc" else key.desc(nulls_last=True)
+    qs = qs.order_by(key, "instrument__market", "instrument__symbol")
+
+    paginator = PageNumberPagination()
+    page = paginator.paginate_queryset(qs, request)
+    rows = [{"market": rs.instrument.market, "symbol": rs.instrument.symbol, "name": rs.instrument.name,
+             "currency": rs.instrument.currency, "sector": rs.instrument.sector, "is_etf": rs.instrument.is_etf,
+             **_score(rs)} for rs in page]
+    resp = paginator.get_paginated_response(rows)
+    resp.data["as_of"] = {m: d.isoformat() for m, d in as_of.items()}
+    resp.data["method"] = method
+    return resp
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def instrument_detail(request, market, symbol):
+    inst = get_instrument(market, symbol)
+    try:
+        as_of = score_as_of(inst.market)[inst.market]
+    except (Unavailable, KeyError):
+        return Response(NO_BATCH, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+    rs = RiskScore.objects.filter(instrument=inst, as_of=as_of).first()
+    vf = VolForecast.objects.filter(instrument=inst, as_of=as_of).first()
+    price = latest_close(inst, as_of)
+    fund_as_of = fundamentals_as_of(inst.market).get(inst.market)
+    fund = Fundamentals.objects.filter(instrument=inst, as_of=fund_as_of).first() if fund_as_of else None
+    instrument = {c: getattr(inst, c) for c in INSTRUMENT_COLS}
+    return Response({
+        "instrument": instrument,
+        "score": _score(rs) if rs else None,
+        "forecast": {
+            "sigma_ann": vf.sigma_ann if vf else None,
+            "method": vf.method if vf else None,
+            "as_of": as_of.isoformat(),
+            # 예측이 없어도(신규 상장·정지) 현재가는 대시보드 카드에 쓴다
+            "price_range": list(price_range(price, vf.sigma_ann)) if vf and price is not None else None,
+            "price": price,
+            "range_method": RANGE_METHOD,
+        },
+        "fundamentals": {**{c: getattr(fund, c) for c in FUNDAMENTAL_COLS}, "as_of": fund.as_of.isoformat()}
+        if fund else None,
+        "as_of": as_of.isoformat(),
+        "method": rs.method if rs else None,
+    })
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def instrument_prices(request, market, symbol):
+    inst = get_instrument(market, symbol)
+    try:
+        start = date.fromisoformat(request.query_params["from"]) if "from" in request.query_params else None
+    except ValueError:
+        raise ValidationError({"from": ["날짜는 YYYY-MM-DD 형식입니다."]})
+    rows = PriceDaily.objects.filter(instrument=inst)
+    if start is None:
+        last = rows.order_by("-date").values_list("date", flat=True).first()
+        start = last - timedelta(days=365) if last else None
+    if start:
+        # 일반 열 필터는 윈도 계산 전에 걸려 창을 줄이므로, from 앞 199행이 들어가게 하한을 당겨 읽고 파이썬에서 자른다
+        lead = rows.filter(date__lt=start).order_by("-date").values_list("date", flat=True)[MA_DAYS - 2:MA_DAYS - 1]
+        lead = lead.first()
+        if lead:
+            rows = rows.filter(date__gte=lead)
+    frame = RowRange(start=-(MA_DAYS - 1), end=0)
+    rows = rows.annotate(
+        ma=Window(Avg("close"), order_by="date", frame=frame),
+        n=Window(Count("close"), order_by="date", frame=frame),
+    ).order_by("date")
+    # 명세서 4.3: 200거래일이 안 되면 이동평균을 비운다(fundamentals.py의 ma200_gap과 같은 행 기준)
+    return Response([{"date": r.date, "close": r.close, "ma200": r.ma if r.n >= MA_DAYS else None}
+                     for r in rows if not start or r.date >= start])
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def instrument_disclosures(request, market, symbol):
+    inst = get_instrument(market, symbol)
+    rows = Disclosure.objects.filter(instrument=inst).order_by("-filed_at", "source_id")[:DISCLOSURE_LIMIT]
+    return Response(list(rows.values("filed_at", "form", "title", "event_type", "url")))

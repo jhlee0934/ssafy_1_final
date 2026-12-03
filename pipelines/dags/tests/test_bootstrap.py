@@ -30,12 +30,15 @@ def test_bootstrap_order(bag):
     assert dag.get_task("risk_score").upstream_task_ids == {"predict"}
     assert dag.get_task("load_service_db").upstream_task_ids == {"risk_score"}
     assert dag.get_task("index_es").upstream_task_ids == {"load_service_db"}
-    assert len(dag.tasks) == 10
+    # 곁가지: fundamentals가 실패해도 위험 점수 적재·색인은 돈다
+    assert dag.get_task("fundamentals").upstream_task_ids == {"risk_score"}
+    assert dag.get_task("load_fundamentals").upstream_task_ids == {"load_service_db", "fundamentals"}
+    assert len(dag.tasks) == 12
 
 
 def test_bootstrap_model_jobs_run_both_markets(bag):
     dag = bag.dags["bootstrap"]
-    for job in ("features", "train", "predict", "risk_score"):
+    for job in ("features", "train", "predict", "risk_score", "fundamentals"):
         assert dag.get_task(job).bash_command == (
             f"spark-submit --master $SPARK_MASTER_URL --jars $JDBC_JAR /opt/project/pipelines/spark/{job}.py"
         )
