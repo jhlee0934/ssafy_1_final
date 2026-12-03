@@ -95,7 +95,6 @@ const notes = (a) => [a?.fallback && FALLBACK_NOTE, a?.risk_bucket === 'safe' &&
 .count { color: var(--text-muted); font-weight: 400; font-size: 0.85rem; }
 .zone-search { flex: 1; min-width: 14rem; max-width: 24rem; }
 .cash-buttons { display: flex; gap: 0.5rem; }
-.button.small { padding: 0.35rem 0.75rem; font-size: 0.85rem; }
 .rows { width: 100%; border-collapse: collapse; margin-top: 0.75rem; font-size: 0.9rem; }
 .rows th, .rows td { padding: 0.4rem 0.5rem; text-align: left; vertical-align: top; border-top: 1px solid var(--border); }
 .rows thead th { border-top: 0; font-weight: 500; color: var(--text-muted); font-size: 0.8rem; }

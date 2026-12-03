@@ -1,5 +1,5 @@
 """GET /api/instruments 목록·상세·일봉·공시. 로그인 없이 부른다."""
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from django.core.cache import cache
 from django.test import TestCase, override_settings
@@ -112,13 +112,28 @@ class InstrumentDetailTests(TestCase):
     def get(self, market, symbol):
         return self.client.get(f"/api/instruments/{market}/{symbol}")
 
+    def test_detail_us_has_fx(self):
+        make_stock("us", "AAPL")
+        FxDaily.objects.create(date=date(2026, 11, 28), usdkrw=1400.0)
+        FxDaily.objects.create(date=date(2026, 12, 2), usdkrw=1450.0)
+        assert self.get("us", "AAPL").json()["fx"] == {"usdkrw": 1400.0, "date": "2026-11-28"}
+
+    def test_detail_kr_fx_null(self):
+        make_stock("kr", "005930")
+        FxDaily.objects.create(date=date(2026, 11, 28), usdkrw=1400.0)
+        assert self.get("kr", "005930").json()["fx"] is None
+
+    def test_detail_us_without_fx_is_null(self):
+        make_stock("us", "AAPL")
+        assert self.get("us", "AAPL").json()["fx"] is None
+
     def test_shape_and_price_range(self):
         inst = make_stock("kr", "005930", closes=[90.0, 100.0], s_event=7.4)
         VolForecast.objects.create(instrument=inst, as_of=AS_OF, sigma_ann=0.3, method="har@1")
         r = self.get("kr", "005930")
         assert r.status_code == 200, r.content
         body = r.json()
-        assert set(body) == {"instrument", "score", "forecast", "fundamentals", "as_of", "method"}
+        assert set(body) == {"instrument", "score", "forecast", "fundamentals", "fx", "as_of", "method"}
         assert body["as_of"] == "2026-12-01" and body["method"] == "pct4+dil@2"
         assert body["instrument"]["symbol"] == "005930" and body["instrument"]["currency"] == "KRW"
         assert body["score"]["total"] == 50.0 and body["score"]["s_event"] == 7.4 and body["score"]["flags"] == []

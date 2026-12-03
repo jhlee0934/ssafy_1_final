@@ -159,6 +159,12 @@ def instrument_list(request):
     return resp
 
 
+def _fx(as_of: date) -> dict | None:
+    # 명세서 5.5: 미국 종목 가격은 원화 환산을 같이 쓴다. 점수 기준일 이후 환율은 쓰지 않는다
+    row = FxDaily.objects.filter(date__lte=as_of).order_by("-date").values("usdkrw", "date").first()
+    return {"usdkrw": row["usdkrw"], "date": row["date"].isoformat()} if row else None
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def instrument_detail(request, market, symbol):
@@ -187,6 +193,7 @@ def instrument_detail(request, market, symbol):
         },
         "fundamentals": {**{c: getattr(fund, c) for c in FUNDAMENTAL_COLS}, "as_of": fund.as_of.isoformat()}
         if fund else None,
+        "fx": _fx(as_of) if inst.market == "us" else None,
         "as_of": as_of.isoformat(),
         "method": rs.method if rs else None,
     })

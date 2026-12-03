@@ -489,7 +489,7 @@ $$
 | `GET / PATCH / DELETE /auth/me` | 조회, 수정(닉네임·비밀번호·투자성향), 탈퇴. 비밀번호 변경과 탈퇴는 `current_password`를 함께 받아 확인한다 |
 | `GET /instruments` | `market, sector, grade(1~5), sort(score / value / attention), order(asc / desc)`. 로그인 없이 호출. 대상은 시장별 최신 점수 `as_of`의 현재 상장 종목. 행마다 `market, symbol, name, currency, sector, is_etf`, 총점·등급·네 갈래 점수·희석성 공시 페널티(`s_event`, 3.2), `flags`(참인 `new_listing / insufficient / suspended`). 응답 `{count, next, previous, results, as_of: {kr, us}, method}`(`method`는 필터에 맞는 행이 없어도 그 `as_of`의 방법). 정렬 기본은 `score`·`desc`, `value`는 그 `as_of` 당일 거래대금(미국은 최신 `usdkrw`로 원화 환산, 환율이 없으면 미국 행은 값 없음). 값이 없는 행은 순서와 상관없이 맨 뒤, 같은 값은 `market, symbol` 순. `attention`은 6단계(관심도 랭킹)에 더하고 그전에는 400. 점수가 아직 없으면 503 |
 | `GET /instruments/search?q=&zone=` | Elasticsearch 자동완성. 한글, 초성, 종목코드, 티커. 로그인 없이 호출. `zone`(선택)은 `stock / bond / etf`(3.7의 입력 구역). 최대 10건 `[{market, symbol, name, currency, exchange, is_etf, asset_class}]`, 점수 다음 `value_rank`(2.7) 순. 빈 검색어는 `[]`, 50자 초과와 다른 `zone`은 400 `fields`, ES에 닿지 않거나(5xx·429 포함) 색인이 없으면 503 |
-| `GET /instruments/{market}/{symbol}` | 대시보드 한 번에: `{instrument, score, forecast, fundamentals, as_of, method}`. 로그인 없이 호출, `symbol`은 대소문자를 가리지 않는다. `instrument`는 `batch_instrument` 열, `score`는 목록 행의 점수 열과 `flags`(없으면 `null`), `forecast`는 `{sigma_ann, method, as_of, price_range: [lo, hi], price, range_method}`(예측이 없으면 `sigma_ann`·`method`·`price_range`가 `null`, `price`는 기준일 전 365일 안의 최신 종가이고 없으면 `null`), `fundamentals`는 그 시장 최신 `batch_fundamentals` 행과 그 `as_of`(없으면 `null`). `as_of`·`method`는 위험 점수의 것. 없는 종목·유니버스 밖 종목은 404 |
+| `GET /instruments/{market}/{symbol}` | 대시보드 한 번에: `{instrument, score, forecast, fundamentals, fx, as_of, method}`. 로그인 없이 호출, `symbol`은 대소문자를 가리지 않는다. `instrument`는 `batch_instrument` 열, `score`는 목록 행의 점수 열과 `flags`(없으면 `null`), `forecast`는 `{sigma_ann, method, as_of, price_range: [lo, hi], price, range_method}`(예측이 없으면 `sigma_ann`·`method`·`price_range`가 `null`, `price`는 기준일 전 365일 안의 최신 종가이고 없으면 `null`), `fundamentals`는 그 시장 최신 `batch_fundamentals` 행과 그 `as_of`(없으면 `null`). `fx`는 미국 종목의 원화 환산용 `{usdkrw, date}`(점수 `as_of` 이하 가장 최근 환율, 국내이거나 환율이 없으면 `null`). `as_of`·`method`는 위험 점수의 것. 없는 종목·유니버스 밖 종목은 404 |
 | `GET /instruments/{market}/{symbol}/prices?from=` | 일봉과 200일 이동평균 `[{date, close, ma200}]`(날짜 오름차순). `from` 기본은 마지막 일봉 − 365일. `ma200`은 그 종목 일봉 행 기준 200행 평균이고 `from` 앞 행도 창에 들어간다. 200행이 안 되면 `null` |
 | `GET /instruments/{market}/{symbol}/disclosures`, `/news` | 최근 20건. 공시는 `[{filed_at, form, title, event_type, url}]`(`filed_at` 내림차순). `/news`는 6단계 |
 | `GET / POST / DELETE /watchlist` | 관심 종목. 로그인 필요(비로그인 403). `POST`·`DELETE`는 본문 `{market, symbol}`이고 바뀐 뒤 전체 목록 `[{market, symbol, name}]`(넣은 순서)을 준다. 새로 넣으면 201, 이미 있으면 200, 없는 종목 `DELETE`도 200. 없는 종목은 400 `fields.symbol`(`DELETE`는 상장폐지 종목도 찾는다). 동시에 같은 종목을 넣어도 한 행. 한 사람 100개까지 |
@@ -610,6 +610,13 @@ $$
 ### 5.4 종목 대시보드
 
 카드: 위험 점수(총점·등급·네 갈래 막대, 희석성 공시 페널티가 있으면 "최근 1년 희석성 공시 +x점"처럼 네 갈래 평균과 총점의 차이를 밝힘, 플래그) / 주가와 200일선 차트, 추세 문장("200일선보다 12% 아래, 7개월째"), 가격 범위("90% 확률 범위 61,200~74,800원") / 가격 수준(PER·PBR이 업종 안에서, 최근 5년 안에서 어디인지 위치 막대. 적자면 "산출하지 않음", 경기순환 업종 안내) / 업황·실적(영업이익 증가율, 업종 지표) / 공시 / 뉴스. 관심 종목 버튼과 '포트폴리오에 넣어 보기' 버튼.
+
+- 추세 기간: `ma200_days`가 21 미만이면 "n거래일째", 아니면 21거래일을 한 달로 보아 "n개월째"(내림).
+- 페널티 문장은 총점 − (값이 있는 갈래 평균)이 0.05점을 넘을 때만 쓴다.
+- 경기순환 업종: 소재·화학, 반도체·전자, 에너지, 자동차·운송장비, 건설, 운송, 경기소비재. 이 업종이면 가격 수준 카드에 PER 위치가 경기에 따라 크게 달라질 수 있다는 안내를 붙인다.
+- 미국 종목은 위험 점수 카드(목록은 미국 행이 있을 때 범례 아래)에 가격 변동–하락 두 갈래가 함께 움직인다는 안내(3.2 갈래 간 상관)를 붙인다.
+- 플래그 문구: `new_listing` 상장 1년이 안 되어 있는 기간으로만 계산, `insufficient` 거래일이 60일보다 적어 점수를 내지 않음, `suspended` 기준일에 체결이 없음(거래정지 또는 거래 없음).
+- 미국 종목 가격은 달러와 상세 응답 `fx`로 환산한 원화를 같이 쓴다(`fx`가 없으면 달러만).
 
 ### 5.5 표현 규칙
 
