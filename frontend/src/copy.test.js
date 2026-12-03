@@ -1,0 +1,26 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { DISCLAIMER, FALLBACK_NOTE, GRADE_NAMES, formatKrw, formatPct, gradeName, gradeOf } from './copy.js'
+import { GLOSSARY } from './glossary.js'
+
+test('gradeOf 경계', () => {
+  assert.equal(gradeOf(0), 1)
+  assert.equal(gradeOf(19.99), 1)
+  assert.equal(gradeOf(20), 2)
+  assert.equal(gradeOf(80), 5)
+  assert.equal(gradeOf(100), 5)
+  assert.equal(gradeOf(null), null)
+  assert.equal(gradeName(40), '보통')
+})
+
+test('금액·비율 형식', () => {
+  assert.equal(formatKrw(1730000), '1,730,000원')
+  assert.equal(formatKrw(1234.6), '1,235원')
+  assert.equal(formatPct(0.152), '15.2%')
+  assert.equal(formatPct(0.15), '15.0%')
+})
+
+test('문구에 판정어가 없다', () => {
+  const all = [DISCLAIMER, FALLBACK_NOTE, ...GRADE_NAMES, ...Object.values(GLOSSARY).map((g) => g.desc)].join(' ')
+  for (const w of ['좋', '나쁘', '안전', '싸', '비싸', '사라', '팔아라']) assert.ok(!all.includes(w), w)
+})

@@ -51,6 +51,17 @@ data/               수집 데이터와 산출물 (git 제외)
 
    내릴 때는 같은 명령에서 `up -d --build`를 `down`으로 바꾼다. `down -v`는 DB와 HDFS 볼륨까지 지운다.
 
+   서비스(Django·Vue)는 `service` 프로필로 띄운다. backend가 뜰 때 마이그레이션을 적용하므로 아래 5번은 batch만 쓸 때만 필요하다.
+
+   ```bash
+   docker compose -f infra/docker-compose.yml --env-file .env --profile service up -d --build
+   ```
+
+   | 화면 | 주소 |
+   | --- | --- |
+   | 웹 화면 (Vite 개발 서버) | http://localhost:5173 |
+   | API 상태 | http://localhost:8001/api/health |
+
 5. 서비스 DB 표를 만든다(Django 마이그레이션). postgres가 떠 있어야 한다. `.env`의 `POSTGRES_HOST=postgres`는 컨테이너 안 주소라 호스트에서는 `127.0.0.1`로 덮어쓴다(`localhost`는 Windows에서 IPv6를 먼저 시도해 접속이 멈춘다).
 
    ```bash

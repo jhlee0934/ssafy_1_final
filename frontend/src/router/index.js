@@ -1,0 +1,29 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { useAuthStore } from '../stores/auth.js'
+import PlaceholderView from '../views/PlaceholderView.vue'
+import { resolveRoute } from './guard.js'
+
+// 명세서 5.2의 화면 목록. 화면 카드가 component를 실제 화면으로 바꾼다
+const routes = [
+  { path: '/', name: 'home', meta: { title: '첫 화면', guestOnly: true } },
+  { path: '/signup', name: 'signup', meta: { title: '가입', guestOnly: true } },
+  { path: '/login', name: 'login', meta: { title: '로그인', guestOnly: true } },
+  { path: '/me', name: 'me', meta: { title: '내 정보', requiresAuth: true } },
+  { path: '/portfolio', name: 'portfolio', meta: { title: '포트폴리오', requiresAuth: true } },
+  { path: '/portfolio/performance', name: 'performance', meta: { title: '성과', requiresAuth: true } },
+  { path: '/stocks', name: 'stocks', meta: { title: '전체 종목' } },
+  { path: '/stocks/:market/:symbol', name: 'stock', meta: { title: '종목 대시보드' } },
+  { path: '/feed', name: 'feed', meta: { title: '뉴스·공시', requiresAuth: true } },
+  { path: '/alerts', name: 'alerts', meta: { title: '알림 내역', requiresAuth: true } },
+  { path: '/:pathMatch(.*)*', name: 'not-found', meta: { title: '없는 페이지' } },
+].map((r) => ({ component: PlaceholderView, ...r }))
+
+const router = createRouter({ history: createWebHistory(), routes })
+
+router.beforeEach(async (to) => {
+  const auth = useAuthStore()
+  if (!auth.loaded) await auth.fetchMe()
+  return resolveRoute(to, auth.user)
+})
+
+export default router
