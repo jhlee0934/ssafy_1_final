@@ -454,7 +454,7 @@ $$
 
 | 표 | 주요 열 |
 | --- | --- |
-| `User` (AbstractUser 확장) | email(로그인 ID), nickname, risk_profile(`stable / neutral / aggressive`), user_key(가명 ID, 가입 때 HMAC으로 만든다) |
+| `User` (AbstractUser 확장) | email(로그인 ID), nickname, risk_profile(`stable / neutral / aggressive`), user_key(가명 ID, 가입 때 `HMAC-SHA256(SECRET_KEY, 소문자 email)` 앞 32자. API 응답에 내보내지 않는다). email은 소문자로 저장한다 |
 | `Watchlist` | user, instrument |
 | `Portfolio` | user(1:1), updated_at |
 | `Holding` | portfolio, instrument(현금이면 null), cash_currency(현금일 때 `KRW / USD`), quantity(현금이면 금액), avg_price, stop_price(null 가능) |
@@ -473,8 +473,8 @@ $$
 | `GET /health` | DB·Redis 상태. 로그인 없이 호출, 하나라도 실패면 503 |
 | `GET /csrf` | CSRF 쿠키 발급. 프론트가 첫 쓰기 요청 전에 부른다 |
 | `POST /auth/signup` | email, password, nickname, risk_profile |
-| `POST /auth/login`, `POST /auth/logout` | 세션 |
-| `GET / PATCH / DELETE /auth/me` | 조회, 수정(닉네임·비밀번호·투자성향), 탈퇴 |
+| `POST /auth/login`, `POST /auth/logout` | 세션. 로그인 실패는 어느 쪽이 틀렸는지 밝히지 않는다. 로그인은 IP마다 분당 10회까지(넘으면 429), 가입·로그인도 CSRF 토큰을 확인한다 |
+| `GET / PATCH / DELETE /auth/me` | 조회, 수정(닉네임·비밀번호·투자성향), 탈퇴. 비밀번호 변경과 탈퇴는 `current_password`를 함께 받아 확인한다 |
 | `GET /instruments` | `market, sector, grade, sort(score / value / attention), order`. 행마다 총점·등급·네 갈래 점수·희석성 공시 페널티(`s_event`, 3.2) |
 | `GET /instruments/search?q=` | Elasticsearch 자동완성. 한글, 초성, 종목코드, 티커. 최대 10건 |
 | `GET /instruments/{market}/{symbol}` | 대시보드 한 번에: 기본 정보, 위험 점수, 예측 변동성과 가격 범위, 추세, 가격 수준, 업황·실적, `method`와 `as_of` |

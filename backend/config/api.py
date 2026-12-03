@@ -14,7 +14,12 @@ def exception_handler(exc, context):
     # 명세서 4.3: 오류는 {"detail": "..."}. 입력 검증 오류는 DRF가 필드별 dict를 주므로
     # 화면이 필드 옆에 띄울 수 있게 fields에 그대로 두고 detail을 덧붙인다
     response = drf_exception_handler(exc, context)
-    if response is not None and not (isinstance(response.data, dict) and "detail" in response.data):
+    if response is None or (isinstance(response.data, dict) and "detail" in response.data):
+        return response
+    if isinstance(response.data, list):
+        # ValidationError("메시지")처럼 필드 없이 던진 오류는 그 메시지가 곧 detail이다
+        response.data = {"detail": str(response.data[0])}
+    else:
         response.data = {"detail": "입력값을 확인해 주세요.", "fields": response.data}
     return response
 

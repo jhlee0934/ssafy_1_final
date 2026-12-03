@@ -6,3 +6,11 @@ export function resolveRoute(to, user) {
   if (to.meta.guestOnly && user) return { path: '/portfolio' }
   return true
 }
+
+// 로그인 뒤 ?next=로 돌아갈 곳. '//evil.com'·'/\evil.com'은 브라우저가 다른 사이트로 해석하므로 막는다
+export function safeNext(next) {
+  if (typeof next !== 'string' || !next.startsWith('/') || next.startsWith('//') || next.startsWith('/\\')) {
+    return '/portfolio'
+  }
+  return next
+}

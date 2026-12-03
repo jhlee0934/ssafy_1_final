@@ -1,14 +1,17 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '../stores/auth.js'
+import LoginView from '../views/LoginView.vue'
+import MeView from '../views/MeView.vue'
 import PlaceholderView from '../views/PlaceholderView.vue'
+import SignupView from '../views/SignupView.vue'
 import { resolveRoute } from './guard.js'
 
 // 명세서 5.2의 화면 목록. 화면 카드가 component를 실제 화면으로 바꾼다
 const routes = [
   { path: '/', name: 'home', meta: { title: '첫 화면', guestOnly: true } },
-  { path: '/signup', name: 'signup', meta: { title: '가입', guestOnly: true } },
-  { path: '/login', name: 'login', meta: { title: '로그인', guestOnly: true } },
-  { path: '/me', name: 'me', meta: { title: '내 정보', requiresAuth: true } },
+  { path: '/signup', name: 'signup', component: SignupView, meta: { title: '가입', guestOnly: true } },
+  { path: '/login', name: 'login', component: LoginView, meta: { title: '로그인', guestOnly: true } },
+  { path: '/me', name: 'me', component: MeView, meta: { title: '내 정보', requiresAuth: true } },
   { path: '/portfolio', name: 'portfolio', meta: { title: '포트폴리오', requiresAuth: true } },
   { path: '/portfolio/performance', name: 'performance', meta: { title: '성과', requiresAuth: true } },
   { path: '/stocks', name: 'stocks', meta: { title: '전체 종목' } },

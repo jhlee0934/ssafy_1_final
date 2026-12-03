@@ -34,3 +34,11 @@ class ApiErrorFormatTests(TestCase):
         from config.api import exception_handler
         r = exception_handler(ValidationError({"email": ["필수"]}), {})
         assert r.data == {"detail": "입력값을 확인해 주세요.", "fields": {"email": ["필수"]}}
+
+
+class ListValidationErrorTests(TestCase):
+    def test_list_validation_error_uses_first_message(self):
+        from rest_framework.exceptions import ValidationError
+
+        from config.api import exception_handler
+        assert exception_handler(ValidationError("메시지"), {}).data == {"detail": "메시지"}

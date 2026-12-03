@@ -51,7 +51,7 @@ data/               수집 데이터와 산출물 (git 제외)
 
    내릴 때는 같은 명령에서 `up -d --build`를 `down`으로 바꾼다. `down -v`는 DB와 HDFS 볼륨까지 지운다.
 
-   서비스(Django·Vue)는 `service` 프로필로 띄운다. backend가 뜰 때 마이그레이션을 적용하므로 아래 5번은 batch만 쓸 때만 필요하다.
+   서비스(Django·Vue)는 `service` 프로필로 띄운다. backend가 뜰 때 마이그레이션을 적용하므로 아래 5번은 batch만 쓸 때만 필요하다. `.env`에 `DJANGO_SECRET_KEY`가 없으면 backend가 뜨지 않는다(만드는 법은 `.env.example`).
 
    ```bash
    docker compose -f infra/docker-compose.yml --env-file .env --profile service up -d --build
