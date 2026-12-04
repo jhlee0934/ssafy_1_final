@@ -14,6 +14,7 @@ urlpatterns = [
     path("api/portfolio", portfolio_views.portfolio),
     path("api/portfolio/import-csv", portfolio_views.import_csv),
     path("api/portfolio/evaluate", risk_views.evaluate),
+    path("api/portfolio/proposal", risk_views.proposal),
     path("api/watchlist", market_views.watchlist),
     path("api/instruments", market_views.instrument_list),
     path("api/instruments/search", market_views.search_view),
