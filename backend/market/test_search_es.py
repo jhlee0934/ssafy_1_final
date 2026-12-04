@@ -52,13 +52,9 @@ class SearchQualityTests(SimpleTestCase):
             raise cls.skipTest(cls, "Elasticsearch나 매핑 파일이 없다")
         cls.index = f"test-instrument-{uuid.uuid4().hex[:8]}"
         cls.es.indices.create(index=cls.index, **json.loads(MAPPING.read_text(encoding="utf-8")))
+        # setUpClass가 여기서 실패하면 tearDownClass가 불리지 않아 임시 색인이 남는다. 만든 직후 정리를 걸어 둔다
+        cls.addClassCleanup(cls.es.indices.delete, index=cls.index)
         helpers.bulk(cls.es, ({"_index": cls.index, "_source": d} for d in DOCS), refresh=True)
-
-    @classmethod
-    def tearDownClass(cls):
-        if getattr(cls, "index", None):
-            cls.es.indices.delete(index=cls.index)
-        super().tearDownClass()
 
     def symbols(self, q, zone=None):
         return [r["symbol"] for r in search.search(q, zone, index=self.index)]

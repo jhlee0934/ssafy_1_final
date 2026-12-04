@@ -62,6 +62,14 @@ data/               수집 데이터와 산출물 (git 제외)
    | 웹 화면 (Vite 개발 서버) | http://localhost:5173 |
    | API 상태 | http://localhost:8001/api/health |
 
+   종목 검색은 Elasticsearch 색인 `instrument`를 읽는다. 색인은 `bootstrap`과 매일 `daily_us` DAG가 만든다. 색인은 HDFS silver를 읽으므로 `bootstrap`(최소 `silver` 단계)이 먼저 돌아 있어야 한다. 색인이 없으면 검색 API가 503("검색 색인이 아직 없습니다")을 준다.
+
+   `bootstrap` 때 `service` 프로필이 내려가 있어 `index_es`만 실패했다면, `service`·`batch` 프로필을 함께 띄우고 아래 명령으로 다시 만든다(또는 Airflow에서 그 태스크만 Clear).
+
+   ```bash
+   docker exec jmc-airflow-scheduler-1 sh -c 'spark-submit --master $SPARK_MASTER_URL /opt/project/pipelines/spark/index_es.py'
+   ```
+
 5. 서비스 DB 표를 만든다(Django 마이그레이션). postgres가 떠 있어야 한다. `.env`의 `POSTGRES_HOST=postgres`는 컨테이너 안 주소라 호스트에서는 `127.0.0.1`로 덮어쓴다(`localhost`는 Windows에서 IPv6를 먼저 시도해 접속이 멈춘다).
 
    ```bash

@@ -22,6 +22,8 @@ MAPPING_PATH = Path(__file__).resolve().parents[2] / "infra" / "elasticsearch" /
 CHOSUNG = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
 # infra/elasticsearch/instrument.json의 strip_corp와 같은 패턴이다. 한쪽을 고치면 다른 쪽도 고친다
 CORP_MARKERS = re.compile(r"\(주\)|㈜|주식회사")
+# 새 색인 건수가 이전 색인의 이 비율보다 적으면 별칭을 옮기지 않는다
+MIN_KEEP = 0.9
 DOC_FIELDS = ["market", "symbol", "name", "currency", "exchange", "is_etf", "asset_class"]
 
 
@@ -57,7 +59,8 @@ def documents(instrument: DataFrame, prices: DataFrame, as_of: str) -> list[dict
     # 별칭 하나에 두 시장이 들어가서 합계 0건 검사로는 못 잡는다. 한 시장만 비어도 그 시장 종목이 검색에서 사라진다
     if not rows:
         raise RuntimeError(f"as_of={as_of} 기준 시세가 있는 종목이 없다. silver instrument·price_daily를 확인한다")
-    return [{**r.asDict(), "name_chosung": chosung(r.name)} for r in rows]
+    # DART 법인명 원문은 뒤에 공백이 붙어 온다. 검색 응답의 표시용 이름이 그대로 나가지 않게 다듬는다(MR !46 리뷰)
+    return [{**r.asDict(), "name": r.name.strip() if r.name else r.name, "name_chosung": chosung(r.name)} for r in rows]
 
 
 def publish(es: Elasticsearch, docs: list[dict], alias: str = "instrument", stamp: str | None = None) -> str:
@@ -66,6 +69,14 @@ def publish(es: Elasticsearch, docs: list[dict], alias: str = "instrument", stam
         raise ValueError("색인할 문서가 없다")
     if es.indices.exists(index=alias) and not es.indices.exists_alias(name=alias):
         raise RuntimeError(f"{alias}가 별칭이 아니라 색인이다. 지우고 다시 돌린다")
+    # 상장 종목은 하루에 몇 개만 바뀐다. 크게 줄었으면 silver가 덜 쓰인 것이라 검색에서 종목이 사라지기 전에 멈춘다.
+    # 새 색인을 만들기 전에 문서 수로 본다
+    before = es.count(index=alias)["count"] if es.indices.exists_alias(name=alias) else 0
+    if len(docs) < before * MIN_KEEP:
+        raise RuntimeError(
+            f"문서 {len(docs)}건이 이전 색인 {before}건보다 {1 - MIN_KEEP:.0%} 넘게 줄었다. silver를 확인하고, "
+            f"의도한 감소(유니버스 규칙 변경 등)면 별칭 {alias}와 그 색인을 지운 뒤 다시 돌린다"
+        )
     new = f"{alias}-{stamp or datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
     es.indices.create(index=new, **json.loads(MAPPING_PATH.read_text(encoding="utf-8")))
     try:
