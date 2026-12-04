@@ -79,7 +79,7 @@ def evaluate_holdings(holdings: list[dict], profile_key: str) -> dict:
         row = {f: a[f] for f in (CASH_FIELDS if cash else STOCK_FIELDS)}
         row.update(value_krw=round(a["value_krw"]), weight=float(weights[n]), sigma=float(a["sigma"]),
                    risk_share=float(result.risk_share[n]), color_ratio=float(result.color_ratio[n]),
-                   cluster_id=ids[n], fallback=a["fallback"])
+                   cluster_id=ids[n], fallback=a["fallback"], role=groups.roles[n])
         if not cash:
             row["score"] = a["score"]
         rows.append(row)
@@ -97,7 +97,8 @@ def evaluate_holdings(holdings: list[dict], profile_key: str) -> dict:
                     "cluster_limit": profile.cluster_limit},
         "warnings": warnings(result, assets, cluster_share, profile),
         "assets": rows,
-        "clusters": [{"cluster_id": c, "name": names[c], "weight": cluster_weight[c], "risk_share": share}
+        "clusters": [{"cluster_id": c, "name": names[c], "weight": cluster_weight[c], "risk_share": share,
+                      "hub": groups.hubs[c], "parent_id": groups.parents[c][0], "parent_name": groups.parents[c][1]}
                      for c, share in cluster_share.items()],
     }
 

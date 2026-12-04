@@ -2,18 +2,21 @@ from datetime import date
 
 import cluster_candidates
 
-CLUSTER_SCHEMA = "market string, symbol string, as_of date, cluster_id string, cluster_name string, method string"
+CLUSTER_SCHEMA = ("market string, symbol string, as_of date, cluster_id string, cluster_name string, method string, "
+                  "role string")
 SCORE_SCHEMA = ("market string, symbol string, as_of date, total double, s_liquidity double, insufficient boolean, "
                 "suspended boolean")
 CLUSTER_AS_OF = date(2026, 12, 1)
 SCORE_AS_OF = date(2026, 12, 2)
 
 
-def _run(spark, members: dict, scores: list):
-    """members: 종목 → 군집 ID. scores: (종목, total, s_liquidity[, suspended])."""
+def _run(spark, members: dict, scores: list, roles: dict | None = None, markets: dict | None = None):
+    """members: 종목 → 군집 ID. scores: (종목, total, s_liquidity[, suspended]). roles·markets: 종목 → 값(없으면 core·kr)."""
+    roles, markets = roles or {}, markets or {}
     clusters = spark.createDataFrame(
-        [("kr", s, CLUSTER_AS_OF, c, "이름", "cluster@1") for s, c in members.items()], CLUSTER_SCHEMA)
-    risk = spark.createDataFrame([("kr", s, SCORE_AS_OF, t, liq, t is None, *(rest or [False]))
+        [(markets.get(s, "kr"), s, CLUSTER_AS_OF, c, "이름", "cluster@2", roles.get(s, "core")) for s, c in members.items()],
+        CLUSTER_SCHEMA)
+    risk = spark.createDataFrame([(markets.get(s, "kr"), s, SCORE_AS_OF, t, liq, t is None, *(rest or [False]))
                                  for s, t, liq, *rest in scores], SCORE_SCHEMA)
     return cluster_candidates.candidates(clusters, risk).orderBy("cluster_id", "rank").collect()
 
@@ -56,3 +59,17 @@ def test_suspended_excluded(spark):
     # 정지 전 거래대금으로 유동성 조건을 통과하고 점수도 낮지만, 지금 살 수 없는 종목은 후보가 아니다
     rows = _run(spark, {"HALT": "kr-1", "A": "kr-1"}, [("HALT", 1.0, 10.0, True), ("A", 30.0, 10.0)])
     assert [r.symbol for r in rows] == ["A"]
+
+
+def test_candidates_exclude_weak(spark):
+    # 설계 5.5: 후보는 핵심 소속(hub·core)만. 약한 소속은 군집과 느슨하게 엮여 "이 군집의 대표"로 보이면 안 된다
+    rows = _run(spark, {"W": "g-1", "H": "g-1", "C": "g-1"}, [("W", 1.0, 10.0), ("H", 30.0, 10.0), ("C", 20.0, 10.0)],
+                roles={"W": "weak", "H": "hub"})
+    assert [r.symbol for r in rows] == ["C", "H"]
+
+
+def test_candidates_rank_across_markets(spark):
+    # 설계 5.5: 위험 점수는 시장마다 백분위라 두 시장을 함께 줄 세운다
+    rows = _run(spark, {"005930": "g-1", "MU": "g-1"}, [("005930", 30.0, 10.0), ("MU", 20.0, 10.0)],
+                markets={"MU": "us"})
+    assert [(r.market, r.symbol, r.rank) for r in rows] == [("us", "MU", 1), ("kr", "005930", 2)]

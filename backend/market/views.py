@@ -13,6 +13,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from market import search
+from market.tree import cluster_tree
 from market.models import (Disclosure, Fundamentals, FxDaily, Instrument, PriceDaily, RiskScore, VolForecast,
                            Watchlist)
 from market.queries import Unavailable, fundamentals_as_of, get_instrument, latest_close, score_as_of
@@ -239,3 +240,13 @@ def instrument_disclosures(request, market, symbol):
     inst = get_instrument(market, symbol)
     rows = Disclosure.objects.filter(instrument=inst).order_by("-filed_at", "source_id")[:DISCLOSURE_LIMIT]
     return Response(list(rows.values("filed_at", "form", "title", "event_type", "url")))
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def clusters_tree(request):
+    # 군집 지도는 개인 보유와 무관한 시장 정보라 로그인 없이 준다
+    tree = cluster_tree()
+    if tree is None:
+        return Response(NO_BATCH, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+    return Response(tree)

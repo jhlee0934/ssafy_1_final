@@ -94,6 +94,21 @@ def test_sector_longest_prefix_wins(spark, tmp_path):
     assert silver.instrument(spark, raw_root(tmp_path), "us").collect()[0].sector == "반도체·전자"
 
 
+def test_instrument_keeps_industry_code(spark, tmp_path):
+    # 설계(합동 군집) 5.3의 3번: 군집 의미 검사가 세부 업종 lift에 쓴다
+    write_raw(tmp_path, "kr", "kis_daily", "2026-11-18", "_universe.csv",
+              "stock_code,corp_code,corp_name,market,induty_code\n005930,00126380,삼성전자,KOSPI,26110\n")
+    assert silver.instrument(spark, raw_root(tmp_path), "kr").collect()[0].industry_code == "26110"
+    write_raw(tmp_path, "us", "kis_daily", "2026-11-18", "_universe.csv",
+              UNI + "US,USD,NVDA,Nvidia,NASDAQ,False,0001045810,Nasdaq,1,NAS\n")
+    write_raw(tmp_path, "us", "kis_etf_daily", "2026-11-18", "TLT.csv", US_HDR + "20261117,90,1,1,1,10,900\n")
+    write_raw(tmp_path, "us", "sec", "2026-11-18", "company_profile.csv", "cik,sic\n0001045810,3674\n")
+    write_ref(tmp_path, "2026-11-18", "etf_category.csv",
+              "market,symbol,name,asset_class,risk_bucket,leveraged\nus,TLT,iShares 20+ Year Treasury,bond,risky,false\n")
+    got = {r.symbol: r.industry_code for r in silver.instrument(spark, raw_root(tmp_path), "us").collect()}
+    assert got == {"NVDA": "3674", "TLT": None}
+
+
 def test_sector_override_beats_prefix(spark, tmp_path):
     write_raw(tmp_path, "kr", "kis_daily", "2026-11-18", "_universe.csv",
               "stock_code,corp_code,corp_name,market,induty_code\n"
