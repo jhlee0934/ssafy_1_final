@@ -50,6 +50,17 @@ export function groupName(cluster) {
   return GROUP_NAMES[cluster.cluster_id.replace(/^asset-/, '')] ?? GROUP_NAMES.other
 }
 
+// 군집에 없는 종목은 시장별 업종 묶음(kr-sector-…, us-sector-…)이라 이름이 같을 수 있다.
+// 같은 응답 안에 이름이 겹치는 묶음이 있으면 시장을 붙여 경고·진단·조정안이 같은 이름을 쓰게 한다
+export const MARKET_NAMES = { kr: '국내', us: '미국' }
+
+export function groupLabel(cluster, clusters) {
+  const name = groupName(cluster)
+  const market = MARKET_NAMES[cluster.cluster_id.split('-')[0]]
+  const clash = clusters.some((x) => x.cluster_id !== cluster.cluster_id && groupName(x) === name)
+  return clash && market ? `${name} (${market})` : name
+}
+
 export function assetLabel(asset) {
   if (asset.cash_currency) return asset.cash_currency === 'KRW' ? '원화 현금' : '달러 현금'
   return asset.name || asset.symbol
@@ -68,11 +79,48 @@ export function warningText(w, result, profileName) {
     return `'${assetLabel(a)}' 한 자산이 전체 위험의 ${formatPct(a.risk_share)}를 만듭니다(기준 ${formatPct(p.asset_limit)})`
   }
   const c = result.clusters.find((x) => x.cluster_id === w.cluster_id)
-  return `'${groupName(c)}' 묶음이 전체 위험의 ${formatPct(c.risk_share)}를 만듭니다(기준 ${formatPct(p.cluster_limit)})`
+  return `'${groupLabel(c, result.clusters)}' 묶음이 전체 위험의 ${formatPct(c.risk_share)}를 만듭니다(기준 ${formatPct(p.cluster_limit)})`
 }
 
 // 명세서 3.7: 안전 분류인데 예측 변동성이 10%를 넘으면 붙인다(판정어 '안전'을 쓰지 않는다)
 export const SAFE_HIGH_VOL_NOTE = '변동성이 낮은 편으로 분류된 자산인데 예측 변동성이 10%를 넘습니다'
+
+// 조정안 수량(명세서 4.3): 소수 주식은 6자리, 달러 현금은 센트까지 온다
+export function formatQuantity(q) {
+  return q.toLocaleString('ko-KR', { maximumFractionDigits: 6 })
+}
+
+// 조정안 문장(명세서 5.3의 7번). '줄이세요'처럼 권유로 읽히지 않게 "~한 수량입니다"로 쓴다
+const STEP_TEXT = {
+  rebalance: '전체 비중을 같은 비율로 줄여 위험도를 기준에 맞춘 수량입니다',
+  concentration: '한 묶음에 쏠린 비중을 다른 위험 자산으로 옮긴 수량입니다',
+}
+
+export function proposalStepText(step) {
+  return STEP_TEXT[step]
+}
+
+export function proposalNote(proposal) {
+  // 표를 고친 직후처럼 경고가 없는 표로 요청하면 바꿀 것이 없는 응답이 온다
+  if (!proposal.unresolved) return proposal.steps.length ? null : '지금 표는 기준을 넘지 않아 바꿀 수량이 없습니다'
+  if (!proposal.steps.length) return '비중을 나눠 받을 다른 위험 자산이 없어 바꿀 수량이 없습니다'
+  // 원인(거래 단위, 받을 묶음 부족)은 경우마다 달라 짐작해 쓰지 않는다
+  return '이 수량으로 바꿔도 아래 항목은 기준을 넘습니다'
+}
+
+// proposal의 remaining은 evaluate warnings와 모양이 같지만 자산별 위험 기여가 없어 warningText를 쓸 수 없다.
+// 묶음 이름은 같은 ID를 쓰는 evaluate clusters에서 찾는다(분할표 약속 2)
+export function remainingText(w, proposal, result, profileName) {
+  const p = result.profile
+  if (w.type === 'sigma_over_target') {
+    return `조정 뒤 위험도 ${formatPct(proposal.after.sigma_p)}가 ${profileName} 기준 ${formatPct(p.target_sigma)}를 넘습니다`
+  }
+  if (w.type === 'asset_over_limit') {
+    return `'${assetLabel(proposal.assets.find(sameAsset(w)))}' 한 자산의 위험 기여가 기준 ${formatPct(p.asset_limit)}를 넘습니다`
+  }
+  const c = result.clusters.find((x) => x.cluster_id === w.cluster_id) ?? { cluster_id: w.cluster_id }
+  return `'${groupLabel(c, result.clusters)}' 묶음의 위험 기여가 기준 ${formatPct(p.cluster_limit)}를 넘습니다`
+}
 
 export function monthlyLossText(krw) {
   return `95% 확률로 한 달 손실 ${formatKrw(krw)} 이내`

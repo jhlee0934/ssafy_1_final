@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { formatDiff, formatKrw, formatPct, monthlyLossText } from '../../copy.js'
+import { MARKET_NAMES, formatDiff, formatKrw, formatPct, monthlyLossText } from '../../copy.js'
 import Term from '../Term.vue'
 
 // 명세서 5.3의 요약 띠. saved(직전 저장 상태의 평가)와의 차이를 화살표와 숫자로 함께 쓴다
@@ -19,8 +19,7 @@ const items = computed(() => {
     { k: 'diversification', label: '분산 효과', value: formatPct(r.diversification), diff: diff((x) => x.diversification, 'pct') },
   ]
 })
-const MARKET = { kr: '국내', us: '미국' }
-const asOf = computed(() => Object.entries(props.result.as_of).map(([m, d]) => `${MARKET[m]} ${d}`).join(' · '))
+const asOf = computed(() => Object.entries(props.result.as_of).map(([m, d]) => `${MARKET_NAMES[m]} ${d}`).join(' · '))
 </script>
 
 <template>

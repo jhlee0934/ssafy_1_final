@@ -2,7 +2,9 @@
 import { computed, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import Disclaimer from '../components/Disclaimer.vue'
+import DiagnosisBars from '../components/portfolio/DiagnosisBars.vue'
 import HoldingsEditor from '../components/portfolio/HoldingsEditor.vue'
+import ProposalPanel from '../components/portfolio/ProposalPanel.vue'
 import RiskTreemap from '../components/portfolio/RiskTreemap.vue'
 import SummaryBand from '../components/portfolio/SummaryBand.vue'
 import WarningList from '../components/portfolio/WarningList.vue'
@@ -75,6 +77,8 @@ function downloadTemplate() {
         <SummaryBand :result="store.result" :saved="store.savedResult" />
         <WarningList :result="store.result" :profile-name="profileName" />
         <RiskTreemap :result="store.result" />
+        <DiagnosisBars :result="store.result" :profile-name="profileName" />
+        <ProposalPanel :result="store.result" :profile-name="profileName" />
       </template>
       <HoldingsEditor />
       <Disclaimer v-if="store.result" />

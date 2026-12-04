@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   DISCLAIMER, FALLBACK_NOTE, GRADE_NAMES, GROUP_NAMES, PROFILES, SAFE_HIGH_VOL_NOTE, assetLabel, formatDiff, formatKrw,
-  formatPct, gradeName, gradeOf, groupName, monthlyLossText, warningText,
+  formatPct, formatQuantity, gradeName, gradeOf, groupName, monthlyLossText, proposalNote, proposalStepText, remainingText,
+  warningText,
 } from './copy.js'
 import { GLOSSARY } from './glossary.js'
 
@@ -102,4 +103,40 @@ test('점수 표시와 등급은 배치(risk_score.py grade_of)처럼 소수 여
   assert.equal(c.displayScore(39.9999999), 40)
   assert.equal(c.displayScore(39.6), 39)
   assert.equal(gradeOf(39.6), 2)
+})
+
+test('formatQuantity: 정수는 천 단위, 소수는 최대 6자리', () => {
+  assert.equal(formatQuantity(1600000), '1,600,000')
+  assert.equal(formatQuantity(1.5399411), '1.539941')
+})
+
+const PROP = { steps: ['rebalance'], unresolved: true, after: { sigma_p: 0.091 },
+  assets: [{ market: 'kr', symbol: '005930', name: '삼성전자' }] }
+const PROP_RESULT = { profile: { target_sigma: 0.08, asset_limit: 0.2, cluster_limit: 0.4 },
+  clusters: [{ cluster_id: 'kr-7', name: '반도체' }] }
+
+test('proposalNote: 빈 steps·남은 초과·모두 해소', () => {
+  assert.equal(proposalNote({ steps: [], unresolved: true }), '비중을 나눠 받을 다른 위험 자산이 없어 바꿀 수량이 없습니다')
+  assert.equal(proposalNote(PROP), '이 수량으로 바꿔도 아래 항목은 기준을 넘습니다')
+  assert.equal(proposalNote({ steps: ['rebalance'], unresolved: false }), null)
+  assert.equal(proposalNote({ steps: [], unresolved: false }), '지금 표는 기준을 넘지 않아 바꿀 수량이 없습니다')
+})
+
+test('remainingText: 세 종류, 묶음 이름은 evaluate clusters에서, 없으면 groupName', () => {
+  assert.equal(remainingText({ type: 'sigma_over_target' }, PROP, PROP_RESULT, '안정형'), '조정 뒤 위험도 9.1%가 안정형 기준 8.0%를 넘습니다')
+  assert.equal(remainingText({ type: 'asset_over_limit', market: 'kr', symbol: '005930' }, PROP, PROP_RESULT, '안정형'), "'삼성전자' 한 자산의 위험 기여가 기준 20.0%를 넘습니다")
+  assert.equal(remainingText({ type: 'cluster_over_limit', cluster_id: 'kr-7' }, PROP, PROP_RESULT, '안정형'), "'반도체' 묶음의 위험 기여가 기준 40.0%를 넘습니다")
+  assert.match(remainingText({ type: 'cluster_over_limit', cluster_id: 'asset-bond' }, PROP, PROP_RESULT, '안정형'), /'채권' 묶음/)
+})
+
+test('조정안 문장에 판정어·권유어가 없다', () => {
+  const texts = [proposalStepText('rebalance'), proposalStepText('concentration'), proposalNote({ steps: [], unresolved: true }), proposalNote(PROP)]
+  for (const t of texts) assert.doesNotMatch(t, /좋|나쁘|안전|싸다|비싸|사라|팔아|사세요|파세요|줄이세요/)
+})
+
+test('remainingText: 시장만 다른 같은 이름 묶음은 시장을 붙인다', () => {
+  const result = { ...PROP_RESULT, clusters: [
+    { cluster_id: 'kr-sector-반도체·전자', name: '반도체·전자' }, { cluster_id: 'us-sector-반도체·전자', name: '반도체·전자' },
+  ] }
+  assert.match(remainingText({ type: 'cluster_over_limit', cluster_id: 'us-sector-반도체·전자' }, PROP, result, '안정형'), /'반도체·전자 \(미국\)' 묶음/)
 })
