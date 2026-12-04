@@ -59,3 +59,12 @@ def test_text_roundtrip_and_missing(spark, tmp_path):
     common.write_text(spark, path, '{"b": [1.0]}')
     common.write_text(spark, path, '{"b": [2.0]}')  # 덮어쓴다
     assert common.read_text(spark, path) == '{"b": [2.0]}'
+
+
+def test_latest_partition_before_excludes_that_day(spark, tmp_path):
+    # 직전 군집을 찾을 때: 오늘 다시 돌려도 오늘 것이 아니라 그 앞 것을 고른다
+    for d in ("2026-11-07", "2026-12-05", "2026-12-12"):
+        _mk(tmp_path, "cluster", f"as_of={d}", "market=kr")
+    path = (tmp_path / "cluster").as_uri()
+    assert common.latest_partition(spark, path, require="market=kr", before="2026-12-05") == "2026-11-07"
+    assert common.latest_partition(spark, path, require="market=kr", before="2026-11-07") is None

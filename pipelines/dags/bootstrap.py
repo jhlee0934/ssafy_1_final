@@ -1,4 +1,4 @@
-"""초기 적재: 호스트 data/raw 전체 → HDFS raw → silver → 피처 → 학습 → 예측 → 위험 점수 → 서비스 DB → 검색 색인
+"""초기 적재: 호스트 data/raw 전체 → HDFS raw → silver → 피처 → 학습 → 예측 → 위험 점수 → 서비스 DB → 검색 색인, 곁가지로 군집
 (명세서 2.4, 설계 5.5·5.7). 수동으로 한 번 돌린다."""
 from datetime import datetime
 
@@ -45,9 +45,18 @@ with DAG(
         task_id="load_fundamentals", bash_command=spark_submit("load_service_db.py", "--table", "fundamentals")
     )
     load = BashOperator(task_id="load_service_db", bash_command=spark_submit("load_service_db.py", "--full"))
+    # 명세서 2.5 완료 기준이 bootstrap 뒤 batch_cluster를 요구한다. 곁가지라 실패해도 색인은 돈다.
+    # 군집 후보가 위험 점수를 읽고, 적재는 새 종목이 batch_instrument에 들어간 뒤여야 한다
+    cluster = BashOperator(task_id="cluster", bash_command=spark_submit("cluster.py"))
+    cluster_candidates = BashOperator(task_id="cluster_candidates", bash_command=spark_submit("cluster_candidates.py"))
+    load_cluster = BashOperator(
+        task_id="load_cluster", bash_command=spark_submit("load_service_db.py", "--table", "cluster")
+    )
     # 별칭 하나에 두 시장이 들어가므로 --market 없이 두 시장을 함께 색인한다(index_es.py)
     index_es = BashOperator(task_id="index_es", bash_command=spark_submit("index_es.py"))
     uploads >> silver
     chain(silver, *jobs, load, index_es)
     jobs[-1] >> fundamentals
     [load, fundamentals] >> load_fundamentals
+    jobs[-1] >> cluster >> cluster_candidates
+    [load, cluster_candidates] >> load_cluster

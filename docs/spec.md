@@ -88,7 +88,7 @@
 | raw | `/lake/raw/{market}/{source}/dt=YYYY-MM-DD/` | 수집 스크립트 출력 그대로(csv, csv.gz). 그날 받은 파일만 올린다 |
 | raw(참조표) | `/lake/raw/ref/dt=YYYY-MM-DD/` | git에 있는 `pipelines/collect/*.csv`(분류표, 매핑표, 캘린더). 몇 KB라 매번 전부 올린다. silver는 가장 최근 `dt`를 읽는다 |
 | silver | `/lake/silver/{table}/market={kr,us}/` | 정제한 Parquet. 열 이름 통일 |
-| gold | `/lake/gold/{table}/as_of=YYYY-MM-DD/market={kr,us}/` | 피처, 예측, 점수, 군집. 서비스 DB에 싣기 직전 형태. 적재가 시장별 최신 `as_of`를 고르도록 `as_of=` 아래에 `market=` 폴더를 둔다. 예외: `features`와 `model_eval`은 매일 전 기간을 다시 계산하므로 `as_of` 없이 `/lake/gold/{table}/market={kr,us}/` 한 벌을 덮어쓴다 |
+| gold | `/lake/gold/{table}/as_of=YYYY-MM-DD/market={kr,us}/` | 피처, 예측, 점수, 군집. 서비스 DB에 싣기 직전 형태. 적재가 시장별 최신 `as_of`를 고르도록 `as_of=` 아래에 `market=` 폴더를 둔다. 예외: `features`와 `model_eval`은 매일 전 기간을 다시 계산하므로 `as_of` 없이 `/lake/gold/{table}/market={kr,us}/` 한 벌을 덮어쓴다. 군집 일치도(3.5의 8번)는 `model_eval`이 아니라 `cluster_eval`에 `as_of`별로 둔다(`train.py`가 `model_eval/market=…`을 통째로 덮어쓴다) |
 | tick | `/lake/tick/market={kr,us}/dt=YYYY-MM-DD/` | 녹화한 틱(jsonl.gz) |
 
 silver 표:
@@ -114,12 +114,12 @@ DAG는 `pipelines/collect/` 스크립트와 `spark-submit`을 부르기만 한�
 | --- | --- | --- |
 | `daily_kr` | 평일 18:30 | `kis_prices update(kr, kr_etf)` → `kr_ecos` → `kr_dart disclosures, events` → HDFS raw 적재(바뀐 파일, 곁가지 `kr_fsc`가 연휴 앞에 바꾼 파일을 놓치지 않게 14일을 되돌아본다) → `silver` → `features` → `predict` → `risk_score` → `load_service_db` → `publish_ref`. 곁가지: `kr_dart` 뒤 `kr_fsc`(7일 전이 속한 달부터. 하루 늦게 올라오는 지난달 마지막 거래일을 다음 달 초에 받는다. 받은 파일은 다음 회차가 올린다), `risk_score` 뒤 `fundamentals` → (`load_service_db`도 끝나면) `load_fundamentals`(`load_service_db --table fundamentals`). 곁가지가 실패해도 본 체인은 돈다 |
 | `daily_us` | 화~토 08:00 | `kis_prices update(us, us_etf)` → `us_fred` → `us_sec`(공시·이벤트, `daily` 모드) → 이하 `daily_kr`과 같고 끝에 `index_es`를 더한다(`kr_fsc` 곁가지는 없다). 새 공시는 `disclosure.new`로도 보낸다 |
-| `monthly_cluster` | 매월 첫 토 10:00 | `cluster`(두 시장) → `cluster_candidates` → `load_service_db` |
+| `monthly_cluster` | 매월 첫 일 10:00 | `cluster`(두 시장) → `cluster_candidates` → `load_cluster`(`load_service_db --table cluster`). cron은 `0 10 * * 0#1`(일·요일을 함께 쓰면 OR가 된다). 토요일은 `daily_us`가 silver를 덮어쓰는 중이라(08:00 시작, 3시간 넘게 걸린다) 일간 DAG가 없는 일요일에 둔다 |
 | `monthly_train` | 매월 첫 토 12:00 | `train`(두 시장) → 검증 지표 기록 → 채택 기준을 통과한 모델만 `current`로 지정 |
 | `quarterly_fin` | 분기 공시 마감 다음 주 | `kr_dart financials` → `us_sec`(재무) → `kis_quotes`(두 시장) → `silver` → `fundamentals` → `load_service_db --table fundamentals`. 붙이기 전(6단계)까지 `kis_quotes.py`는 손으로 돌린다 |
 | `hourly_news` | 매시 5분 | 보유·관심 종목 목록을 서비스 DB에서 읽기 → `news_naver` → `index_es`. 01시 실행분은 전체 종목까지 돈다 |
 | `tick_archive` | 평일 16:00 | 프로듀서가 남긴 틱 파일을 HDFS `tick`으로 올린다 |
-| `bootstrap` | 수동 1회 | 호스트 `data/raw` 전체를 HDFS raw로 올리고 `silver` → `features` → `train` → `predict` → `risk_score` → `load_service_db` → `index_es`를 한 번 돈다(`fundamentals` → `load_fundamentals`는 `daily_kr`처럼 곁가지). 학습은 `monthly_train`을 붙이기 전까지 여기서만 돈다 |
+| `bootstrap` | 수동 1회 | 호스트 `data/raw` 전체를 HDFS raw로 올리고 `silver` → `features` → `train` → `predict` → `risk_score` → `load_service_db` → `index_es`를 한 번 돈다(`fundamentals` → `load_fundamentals`는 `daily_kr`처럼 곁가지, `risk_score` 뒤 `cluster` → `cluster_candidates` → (`load_service_db`도 끝나면) `load_cluster`도 곁가지). 학습은 `monthly_train`을 붙이기 전까지 여기서만 돈다 |
 
 - `daily_*`의 `publish_ref`는 5단계에 더한다. 지금은 `daily_kr`이 `load_service_db`에서, `daily_us`가 `load_service_db` → `index_es`에서 끝난다. `index_es`는 `--market` 없이 두 시장을 함께 색인한다(2.7의 별칭 하나에 두 시장이 들어간다). 색인은 하루 한 번 `daily_us`에서만 돈다: 거래대금 순위·상장 종목은 하루 사이에 크게 바뀌지 않고, 두 DAG가 같은 별칭을 동시에 색인하면 한쪽 정리 단계가 다른 쪽 새 색인을 지울 수 있다. 그래서 국내 거래대금 순위는 다음 날 아침에 반영되고, 미국 휴장일이거나 `daily_us`가 중간에 실패하면 그만큼 더 늦어진다. 새 색인 문서가 이전 색인보다 10% 넘게 적으면 실패하는데, 의도한 감소면 별칭과 그 색인을 지운 뒤 다시 돌린다. `bootstrap`·`daily_us`는 `service` 프로필의 elasticsearch가 떠 있어야 한다.
 - 모든 태스크는 재시도 2회, 실패하면 2.7의 `pipeline-log` 색인에 기록한다(Elasticsearch를 붙이기 전에는 Airflow 로그만 쓴다).
@@ -139,9 +139,9 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 | `predict.py` | `as_of` 날짜의 피처 → `gold/vol_forecast` | `current` 모델로 전 종목 예측. 모델이 없으면 HAR, 그것도 없으면 직전 20일 실현 변동성 |
 | `risk_score.py` | 예측·시세·재무 → `gold/risk_score` | 3.2 |
 | `fundamentals.py` | 재무·시세·상장주식수 → `gold/fundamentals` | PER, PBR, 업종 내·5년 내 백분위, 영업이익 전년 동기 대비 증가율, 200일선 이격과 지속 기간. 정의는 표 아래 |
-| `cluster.py` | 252거래일 수익률 → `gold/cluster` | 3.5. 종목 수 × 종목 수 잔차 상관은 Spark로 잔차를 만든 뒤 드라이버에서 numpy·scipy로 군집한다 |
-| `cluster_candidates.py` | 군집·점수 → `gold/cluster_candidate` | 3.5의 후보 조건 |
-| `load_service_db.py` | gold·silver → PostgreSQL `batch_*` | 4.2의 표. `price_daily`는 새 날짜만 추가(수정주가가 바뀐 종목은 그 종목 행을 지우고 다시 넣는다), `disclosure`는 `(instrument, source_id)`로 병합(증분은 최근 45일과 아직 공시가 없는 종목, 한 공시에 이벤트 유형이 여럿이면 `dilution`), `calendar`는 가장 최근 `ref` 기준표로 병합, `fundamentals`는 `--table fundamentals`로만(DAG 곁가지), 나머지는 `as_of` 단위로 추가하고 30일보다 오래된 `as_of`는 지운다(`risk_score`·`fundamentals`는 같은 `as_of`를 다시 넣을 때 그날 gold에 없는 종목의 행도 지운다)(예측값은 차트에 쓰므로 남긴다) |
+| `cluster.py` | 252거래일 수익률 → `gold/cluster`, `gold/cluster_eval` | 3.5. 종목 수 × 종목 수 잔차 상관은 Spark로 잔차를 만든 뒤 드라이버에서 numpy·scipy로 군집한다 |
+| `cluster_candidates.py` | 군집·점수 → `gold/cluster_candidate` | 3.5의 후보 조건. 출력 `as_of`는 군집 `as_of`이고 위험 점수는 그 시장 최신 `as_of`를 쓴다 |
+| `load_service_db.py` | gold·silver → PostgreSQL `batch_*` | 4.2의 표. `price_daily`는 새 날짜만 추가(수정주가가 바뀐 종목은 그 종목 행을 지우고 다시 넣는다), `disclosure`는 `(instrument, source_id)`로 병합(증분은 최근 45일과 아직 공시가 없는 종목, 한 공시에 이벤트 유형이 여럿이면 `dilution`), `calendar`는 가장 최근 `ref` 기준표로 병합, `fundamentals`는 `--table fundamentals`로만(DAG 곁가지), `cluster`는 `--table cluster`로만 `batch_cluster`와 같은 `as_of`의 `batch_cluster_candidate`를 한 트랜잭션에 넣는다(후보는 그 시장의 같은 `as_of` 행을 지우고 다시 넣는다), 나머지는 `as_of` 단위로 추가하고 30일보다 오래된 `as_of`는 지운다(`risk_score`·`fundamentals`는 같은 `as_of`를 다시 넣을 때 그날 gold에 없는 종목의 행도 지운다)(예측값은 차트에 쓰므로 남긴다) |
 | `publish_ref.py` | `vol_forecast` → Kafka `ref.instrument` | 종목별 `sigma_ann`을 실시간 경로에 넘긴다 |
 | `index_es.py` | silver → Elasticsearch | 2.7. 두 시장 문서를 드라이버로 모아 파이썬 클라이언트로 새 색인 `instrument-<UTC 시각>`에 넣고, 건수가 맞으면 별칭 `instrument`를 옮긴 뒤 이전 색인을 지운다. 0건이거나 건수가 다르거나 이전 색인보다 10% 넘게 줄었으면(급감은 새 색인을 만들기 전에 본다) 별칭을 그대로 두고 실패한다 |
 
@@ -334,16 +334,16 @@ $$
 
 **군집** (`cluster.py`, 월 1회, 시장별. 자주 다시 나누면 묶음 이름이 계속 바뀐다)
 
-1. 대상: 보통주 중 최근 252거래일에 거래일이 200일 이상인 종목.
-2. 종목별로 일별 수익률을 시장 지수 수익률(국내 KOSPI, 미국 SPY)에 회귀해 잔차를 구한다.
-3. 잔차의 상관 행렬 `ρ`(지수 하나를 통제한 편상관과 같다). t 검정(자유도 `n − 3`, 유의수준 5%)에서 유의하지 않은 계수는 0으로 둔다. 거리 `d = √(2(1 − ρ))`.
-4. 계층 군집(평균 연결, `scipy.cluster.hierarchy`)을 국내 25개, 미국 30개로 자른다(초기값). 연결 방식(average, complete, ward), 창 길이, 군집 수는 7번 실험으로 바꿀 수 있다.
-5. 군집 ID는 `"{market}-{번호}"`. 군집 이름은 그 군집에서 가장 많은 업종 이름과 거래대금 상위 3종목으로 만든다(예: "반도체 · 삼성전자, SK하이닉스, 한미반도체").
-6. 대상에서 빠진 주식은 업종을, ETF와 현금은 `asset_class`를 묶음으로 쓴다. 이 대체 묶음은 배치가 아니라 Django가 요청 때 붙이고 `method`에 `sector_fallback`을 붙인다(4.3).
+1. 대상: 보통주 중 최근 252거래일에 거래일이 200일 이상인 종목. 창은 `as_of`까지 지수 날짜 253개(수익률 252개)이고, 지수가 일봉보다 늦게 올라온 날(ECOS `kospi`는 하루 늦기도 한다)은 지수 마지막 날에서 끝나며 그날이 군집 `as_of`다. 종목 수익률은 그날과 바로 앞 지수 날짜에 모두 거래가 있을 때만 두고(사이가 비면 여러 날 수익률이라 뺀다), 200일은 이 수익률 일수로 센다.
+2. 종목별로 일별 수익률을 시장 지수 수익률(국내 KOSPI, 미국 SPY)에 회귀해 잔차를 구한다. 계수는 그 종목이 수익률을 가진 날로 추정하고, 상관을 구할 때 빈 날의 잔차는 0으로 둔다.
+3. 잔차의 상관 행렬 `ρ`(지수 하나를 통제한 편상관과 같다). t 검정(자유도 `n − 3`, 유의수준 5%)에서 유의하지 않은 계수는 0으로 둔다. `n`은 창 길이 252로 둔다(쌍마다 겹친 날을 세지 않는다. 대상이 200일 이상이라 차이가 작다). 거리 `d = √(2(1 − ρ))`.
+4. 계층 군집(Ward 연결, `scipy.cluster.hierarchy`)을 국내 25개, 미국 30개로 자른다(초기값, 대상이 더 적으면 대상 수). 연결 방식(average, complete, ward), 창 길이, 군집 수는 7번 실험으로 바꿀 수 있다. 처음 정한 평균 연결은 2026-12-01 첫 실행에서 한 군집에 국내 95%(2,336/2,447), 미국 50%를 몰아 군집 한도가 뜻을 잃었다(국내는 유의한 상관이 62%, 미국은 20%라 상관이 0인 종목끼리 거리가 모두 같아 사슬처럼 이어진다). 같은 잔차로 complete는 최대 12%·10%였지만 국내가 16개로만 나뉘었고, ward는 15%·34%라 ward를 쓴다. ward는 유클리드 거리를 전제하는데 유의하지 않은 상관을 0으로 바꾼 `d`는 그 보장이 없다. 7번 실험과 군집 크기로 판단한다. 연결 방식은 `gold/cluster_eval`의 `linkage` 열에 남긴다.
+5. 응집도: 군집마다 서로 다른 두 종목 잔차 상관(3번에서 0으로 바꾸기 전 값)의 평균을 구해, 0.1 미만인 군집은 버린다(그 종목은 `batch_cluster`에 넣지 않고 번호도 주지 않는다). 한 종목 군집은 응집도를 구할 수 없어 함께 버린다. 남는 군집이 하나도 없으면 배치를 실패시킨다(빈 채로 적재하면 Django가 30일 안의 지난 군집을 최신으로 읽는다). Ward는 서로 무관한 종목을 남은 덩어리로 모으는데, 2026-12-01에 국내 359종목(응집도 0.061), 미국 1,718종목(0.016)·597종목(0.057) 군집이 그랬고 이름에는 거래대금 상위 대형주가 붙어 뜻과 다른 묶음처럼 보였다. 그다음으로 낮은 군집은 국내 0.179, 미국 0.141이라 0.1은 그 사이에 있다. 이 기준으로 국내 2,447종목 중 359종목(15%), 미국 5,069종목 중 2,315종목(46%)이 대체 묶음으로 가고 군집은 국내 24개, 미국 28개가 남는다. 버린 종목 수는 `gold/cluster_eval`의 `n_unclustered`에 남긴다. 남은 군집의 ID는 `"{market}-{번호}"`. 군집 이름은 그 군집에서 가장 많은 업종 이름과 거래대금 상위 3종목으로 만든다(예: "반도체 · 삼성전자, SK하이닉스, 한미반도체"). 업종이 같은 수면 업종명 순으로 앞선 것, 업종이 모두 비면 종목 이름만, 이름이 없는 종목은 코드로 쓰고, 거래대금은 창 안 거래일 평균이다. 100자에서 자른다(`batch_cluster.cluster_name`).
+6. 대상에서 빠진 주식과 응집도 기준에 못 미친 군집의 주식은 업종을, ETF와 현금은 `asset_class`를 묶음으로 쓴다. 이 대체 묶음은 배치가 아니라 Django가 요청 때 붙이고 `method`에 `sector_fallback`을 붙인다(4.3).
 7. 비교 실험(`model/`): 종목 수가 같은 포트폴리오를 (a) 무작위, (b) 업종 분산, (c) 군집 분산으로 만들어 사후 실현 변동성, 최대 낙폭, 시장 급락일 동반 하락폭을 비교한다. 국내와 미국을 따로 보고 2020년 3월 같은 위기 구간은 따로 집계한다. (c)가 (b)보다 낫지 않으면 묶음 기준을 업종으로 바꾸고 군집은 설명으로만 남긴다(`method`만 바뀌고 표 구조는 같다).
-8. 안정성: 다시 나눌 때마다 직전 군집과의 일치도(Adjusted Rand Index)를 `gold/model_eval`에 남긴다. 군집 번호는 직전 군집과 가장 많이 겹치는 쪽의 번호를 물려받게 해서 이름이 뒤바뀌지 않게 한다.
+8. 안정성: 다시 나눌 때마다 직전 군집(`as_of`가 더 이른 가장 최근 것)과의 일치도(Adjusted Rand Index, 두 군집에 모두 있는 종목만, 그런 종목이 2개 미만이면 비운다)를 `gold/cluster_eval`에 남긴다. 군집 번호는 직전 군집과 가장 많이 겹치는 쪽의 번호를 물려받게 해서 이름이 뒤바뀌지 않게 한다: 새 군집 × 직전 군집의 겹친 종목 수가 큰 짝부터(같으면 번호가 작은 쪽) 둘 다 아직 쓰이지 않았으면 잇고, 짝이 없는 새 군집은 이번에 쓰지 않은 가장 작은 번호를 받는다. 2026-11-02 → 12-01 일치도는 국내 0.30, 미국 0.71이었다(ward, 응집도 기준 적용 후). 국내는 한 달 사이 묶음이 꽤 바뀌므로 7번 실험에서 창 길이와 함께 본다(평균 연결의 0.59는 거대 군집 하나가 그대로라 높았다).
 
-**후보** (`cluster_candidates.py`): 군집마다 거래대금 백분위 50 이상인 종목을 위험 점수 낮은 순으로 10개 저장한다.
+**후보** (`cluster_candidates.py`): 군집마다 거래대금 백분위 50 이상인 종목을 위험 점수 낮은 순으로 10개 저장한다. 거래대금 백분위는 위험 점수의 유동성 갈래로 대신한다(`s_liquidity ≤ 50`, 3.2의 60일 평균 거래대금 백분위를 뒤집은 값). 총점이 빈 종목과 `suspended` 종목(정지 전 거래대금으로 조건을 통과해도 지금 담을 수 없다)은 빼고, 같은 점수는 종목 코드 순이다. 조건을 넘는 종목이 10개보다 적은 군집은 있는 만큼만 둔다(2026-12-01 ward 군집에서 국내 24개 군집 모두에 후보 232개, 미국 28개 모두에 269개. 10개가 안 되는 군집은 국내 4개, 미국 2개).
 
 **큐레이션** (Django, 요청 시)
 
@@ -455,7 +455,7 @@ $$
 | `batch_vol_forecast` | instrument, as_of, sigma_ann, method | (instrument, as_of) |
 | `batch_risk_score` | instrument, as_of, total, grade, s_vol, s_drawdown, s_liquidity, s_financial, s_event(희석성 공시 페널티 점수, ETF·insufficient는 비움), new_listing, insufficient, suspended, method | (instrument, as_of) |
 | `batch_fundamentals` | instrument, as_of, per, pbr, per_sector_pct, per_5y_pct, pbr_sector_pct, pbr_5y_pct, op_income_yoy, ma200_gap, ma200_days | (instrument, as_of) |
-| `batch_cluster` | instrument, as_of, cluster_id, cluster_name(비우지 않는다), method. `cluster@1`이면 ID `"{market}-{번호}"`, 이름은 3.5의 5번 형식. 업종으로 대신하면(3.5의 7번) `sector@1`, ID `"{market}-sector-{업종}"`, 이름은 업종명이라 Django 대체 묶음과 같은 묶음이 된다. 군집 대상 종목만 넣는다 | (instrument, as_of) |
+| `batch_cluster` | instrument, as_of, cluster_id, cluster_name(비우지 않는다), method. `cluster@1`이면 ID `"{market}-{번호}"`, 이름은 3.5의 5번 형식. 업종으로 대신하면(3.5의 7번) `sector@1`, ID `"{market}-sector-{업종}"`, 이름은 업종명이라 Django 대체 묶음과 같은 묶음이 된다. 군집 대상 중 응집도 기준(3.5의 5번)을 넘는 군집의 종목만 넣는다 | (instrument, as_of) |
 | `batch_cluster_candidate` | cluster_id, as_of, instrument, rank(군집마다 1~10) | (cluster_id, as_of, instrument) |
 | `batch_disclosure` | instrument, filed_at, form, title, event_type, source_id, url | (instrument, source_id). 미국은 한 CIK의 티커마다 같은 공시가 들어간다 |
 | `batch_calendar` | market, date, open_utc, close_utc | (market, date) |

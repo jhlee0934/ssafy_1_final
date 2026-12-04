@@ -15,8 +15,10 @@ def get_spark(app: str) -> SparkSession:
     return SparkSession.builder.appName(app).getOrCreate()
 
 
-def latest_partition(spark: SparkSession, path: str, key: str = "as_of", require: str | None = None) -> str | None:
+def latest_partition(spark: SparkSession, path: str, key: str = "as_of", require: str | None = None,
+                     before: str | None = None) -> str | None:
     """path 바로 아래 key=… 폴더 중 가장 큰 값. require(예: "market=kr")를 주면 그 하위 폴더가 있는 것만 본다.
+    before를 주면 그보다 작은 값만 본다(직전 군집 찾기).
 
     쓰기를 마친 폴더(_SUCCESS가 있는 곳)만 센다.
     """
@@ -33,7 +35,7 @@ def latest_partition(spark: SparkSession, path: str, key: str = "as_of", require
         and fs.exists(spark._jvm.org.apache.hadoop.fs.Path(s.getPath(), f"{require}/_SUCCESS" if require else "_SUCCESS"))
     ]
     # 값이 YYYY-MM-DD라 문자열 비교가 날짜 비교다
-    return max(values, default=None)
+    return max((v for v in values if before is None or v < before), default=None)
 
 
 def read_text(spark: SparkSession, path: str) -> str | None:

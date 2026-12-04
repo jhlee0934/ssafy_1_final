@@ -29,14 +29,14 @@
 
 - `cluster_id`는 문자열 `"{market}-{번호}"`(예: `"kr-7"`)다. 명세서 3.5의 5번과 evaluate 응답 예시가 이미 문자열이고, 3단계 대체 묶음(`"kr-sector-반도체"`, `"asset-bond"`)도 문자열이라 화면은 그대로 받는다.
 - 지금 `backend/market/models.py`의 `Cluster.cluster_id`·`ClusterCandidate.cluster_id`는 `IntegerField`다. S4-1이 `CharField(max_length=60)`로 바꾸는 마이그레이션을 넣는다(두 표 모두 비어 있다).
-- `batch_cluster`에는 군집 대상(3.5의 1번) 종목만 넣는다. 대상에서 빠진 종목의 대체 묶음은 Django가 붙인다(약속 2).
+- `batch_cluster`에는 군집 대상(3.5의 1번) 중 응집도 기준(3.5의 5번)을 넘는 군집의 종목만 넣는다. 대상에서 빠지거나 기준에 못 미친 종목의 대체 묶음은 Django가 붙인다(약속 2).
 - S4-2 결과 군집이 업종보다 낫지 않으면, `cluster.py`가 같은 표에 업종 묶음(`"{market}-sector-{업종}"`, `method`는 `sector@1`)을 쓴다. 표 구조와 Django 코드는 바뀌지 않는다(명세서 3.5의 7번).
 - `cluster@1`이면 `cluster_name`은 3.5의 5번 형식(가장 많은 업종 · 거래대금 상위 3종목)이고 비우지 않는다. 비면 화면(`copy.js`의 `groupName`)이 '기타'로 보인다. `sector@1`이면 이름은 업종명이다(명세서 4.2).
 - `batch_cluster_candidate`는 군집마다 `rank` 1~10이고, 같은 `as_of`의 `batch_cluster`와 짝을 이룬다.
 
 **약속 2. 묶음 읽기** (명세서 4.3 evaluate 마지막 항목)
 
-- 시장마다 최신 `batch_cluster`를 읽고, 없는 자산은 3단계 대체 묶음(`backend/risk/views.py`의 `_group`)을 쓴다. `method` 규칙도 명세서 4.3에 있다.
+- 시장마다 최신 `batch_cluster`를 읽고, 없는 자산은 3단계 대체 묶음(`backend/risk/groups.py`의 `fallback_group`)을 쓴다. `method` 규칙도 명세서 4.3에 있다.
 - 묶음 읽기는 한 함수(S4-3)에 두고 evaluate·proposal·curation이 함께 쓴다. 세 API가 같은 보유 목록에 같은 `cluster_id`를 붙여야 화면의 경고·진단·조정안·큐레이션이 서로 맞는다.
 
 **약속 3. `POST /portfolio/proposal`** (명세서 3.6, 4.3)
@@ -51,5 +51,5 @@
 
 ## 열린 질문
 
-- 군집 대상 252거래일에 KOSPI 지수(ECOS `kospi`)와 SPY(KIS 미국 ETF)가 모두 있는지 S4-1이 먼저 확인한다.
+- 군집 대상 252거래일에 KOSPI 지수(ECOS `kospi`)와 SPY(KIS 미국 ETF)가 모두 있는지 S4-1이 먼저 확인한다. → 확인했다(12-04): SPY는 빠진 날이 없고, ECOS `kospi`는 KIS 일봉보다 하루 늦게 올라온 날이 있어 군집 창을 지수 마지막 날에서 끝낸다(명세서 3.5의 1번).
 - 조정안 반영 뒤 저장할 때 `PUT /portfolio`의 `from_proposal: true`는 S4-5가 붙인다(스냅숏 표시, 명세서 4.3).

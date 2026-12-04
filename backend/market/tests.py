@@ -49,3 +49,13 @@ class BatchContractTests(TestCase):
         sql(q, [b])
         with self.assertRaises(IntegrityError), transaction.atomic():
             sql(q, [a])
+
+    def test_cluster_id_is_string(self):
+        # 약속 1: 군집 ID는 "{market}-{번호}" 문자열이다(대체 묶음 "kr-sector-반도체"와 같은 칸)
+        i = add_instrument("kr", "005930", "KRW")
+        sql("insert into batch_cluster (instrument_id, as_of, cluster_id, cluster_name, method) "
+            "values (%s, '2026-12-01', 'kr-7', '반도체 · 삼성전자', 'cluster@1')", [i])
+        sql("insert into batch_cluster_candidate (cluster_id, as_of, instrument_id, rank) "
+            "values ('kr-7', '2026-12-01', %s, 1)", [i])
+        assert sql("select cluster_id from batch_cluster") == [("kr-7",)]
+        assert sql("select cluster_id from batch_cluster_candidate") == [("kr-7",)]

@@ -1,2 +1,4 @@
 pandas==2.2.3
 requests>=2.31,<3
+# 군집 배치(pipelines/spark/cluster.py)의 계층 군집·t 분포. Airflow·Spark 이미지가 이 파일로 깐다
+scipy>=1.14,<1.16
