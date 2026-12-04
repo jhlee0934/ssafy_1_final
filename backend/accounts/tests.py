@@ -154,6 +154,30 @@ class AuthSafetyTests(TestCase):
         codes = [self._wrong_logins(1, HTTP_X_FORWARDED_FOR=f"10.0.0.{i}")[0] for i in range(11)]
         assert codes[10] == 429
 
+    def test_inactive_user_cannot_login(self):
+        get_user_model().objects.filter(email="a@example.com").update(is_active=False)
+        r = self.client.post("/api/auth/login", {"email": "a@example.com", "password": "Qx7!market-vol"},
+                             content_type="application/json")
+        assert r.status_code == 400 and r.json()["detail"] == "이메일 또는 비밀번호가 맞지 않습니다."
+
+    def test_non_object_body_is_400_not_500(self):
+        for body in (["a@example.com"], "text", 1):
+            r = self.client.post("/api/auth/login", body, content_type="application/json")
+            assert r.status_code == 400, body
+        self.client.force_login(get_user_model().objects.get())
+        r = self.client.delete("/api/auth/me", ["x"], content_type="application/json")
+        assert r.status_code == 400 and "current_password" in r.json()["fields"]
+
+    def test_concurrent_duplicate_signup_is_400(self):
+        # 다른 요청이 validate_email 검사를 통과한 뒤 같은 이메일을 먼저 저장한 경우
+        from unittest import mock
+
+        from accounts.serializers import SignupSerializer
+        with mock.patch.object(SignupSerializer, "validate_email", lambda self, v: v):
+            r = self.client.post("/api/auth/signup", {"email": "a@example.com", "password": "Qx7!market-vol"},
+                                 content_type="application/json")
+        assert r.status_code == 400 and r.json()["fields"] == {"email": ["이미 가입한 이메일입니다."]}
+
     def test_signup_is_throttled(self):
         codes = [self.client.post("/api/auth/signup", {"email": "a@example.com", "password": "Qx7!market-vol"},
                                   content_type="application/json").status_code for _ in range(11)]

@@ -1,8 +1,10 @@
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 
-from market.models import Instrument
+from market.models import Instrument, PriceDaily
 from portfolio.models import Holding, PortfolioSnapshot
 from risk.tests.fixtures import make_instrument
 from risk.tests.test_evaluate import LOCMEM
@@ -72,6 +74,22 @@ class PortfolioApiTests(TestCase):
         r = self.put({"holdings": [{"market": "us", "symbol": "AAPL", "quantity": 1}]})
         assert r.status_code == 200 and r.json()["evaluation"] is None
         assert self.client.get(URL).json()["evaluation"] is None
+
+    def test_get_evaluation_null_when_saved_stock_lost_prices(self):
+        inst = make_instrument("kr", "005930")
+        assert self.put({"holdings": [STOCK]}).status_code == 200
+        # 저장한 뒤 시세가 끊기면 evaluate가 행 오류(ValidationError)를 내지만 GET은 목록을 그대로 준다
+        PriceDaily.objects.filter(instrument=inst).delete()
+        cache.clear()
+        body = self.client.get(URL).json()
+        assert body["evaluation"] is None and [h["symbol"] for h in body["holdings"]] == ["005930"]
+
+    def test_put_locks_user_row(self):
+        # 두 탭 동시 저장이 유일 제약 500을 내지 않게 사용자 행을 잠근다. 잠금 줄이 빠지면 여기서 잡힌다
+        with CaptureQueriesContext(connection) as q:
+            assert self.put({"holdings": [KRW]}).status_code == 200
+        user_table = get_user_model()._meta.db_table
+        assert any("FOR UPDATE" in x["sql"] and user_table in x["sql"] for x in q.captured_queries)
 
     def test_name_is_stripped(self):
         Instrument.objects.create(market="kr", symbol="005950", currency="KRW", name="(주)이수화학   ")

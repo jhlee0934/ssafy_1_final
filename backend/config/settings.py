@@ -93,6 +93,8 @@ DATABASES = {
         "PASSWORD": env("POSTGRES_PASSWORD"),
         "HOST": env("POSTGRES_HOST", "127.0.0.1"),
         "PORT": env("POSTGRES_PORT", "5432"),
+        # DB가 응답하지 않을 때 헬스체크와 요청이 무한정 붙잡히지 않게 한다(libpq 최소 2초)
+        "OPTIONS": {"connect_timeout": 3},
     }
 }
 
@@ -101,6 +103,8 @@ CACHES = {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
         # compose 안에서는 redis://redis:6379/0을 넣는다. 호스트에서 돌 때는 Compose가 연 127.0.0.1 포트로 붙는다
         "LOCATION": env("REDIS_URL", "redis://127.0.0.1:6379/0"),
+        # 기본값은 타임아웃이 없어 Redis가 응답하지 않으면 요청이 끝없이 붙잡힌다(일시정지로 재면 헬스체크 60초+ → 2초)
+        "OPTIONS": {"socket_connect_timeout": 1, "socket_timeout": 2},
     }
 }
 
@@ -116,7 +120,7 @@ REST_FRAMEWORK = {
     "PAGE_SIZE": 50,
     "EXCEPTION_HANDLER": "config.api.exception_handler",
     # 비밀번호 추측을 늦춘다. IP마다 셈하고 횟수는 CACHES(Redis)에 둔다
-    "DEFAULT_THROTTLE_RATES": {"login": "10/min", "signup": "10/min"},
+    "DEFAULT_THROTTLE_RATES": {"login": "10/min", "signup": "10/min", "evaluate": "300/min"},
     # 0이면 X-Forwarded-For를 무시하고 접속 주소(REMOTE_ADDR)로 센다. 꾸민 헤더로 횟수를 피하지 못하게 한다.
     # 배포 때 nginx 같은 프록시를 앞에 두면 그 수(1)로 바꿔야 사용자마다 따로 센다
     "NUM_PROXIES": 0,

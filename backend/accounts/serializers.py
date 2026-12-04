@@ -1,6 +1,7 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password as check_password_rules
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import IntegrityError, transaction
 from rest_framework import serializers
 
 User = get_user_model()
@@ -37,7 +38,12 @@ class SignupSerializer(serializers.ModelSerializer):
         return attrs
 
     def create(self, data):
-        return User.objects.create_user(**data)
+        # validate_email과 저장 사이에 같은 이메일 가입이 끼면 유일 제약이 막는다. 500 대신 같은 400으로 알린다
+        try:
+            with transaction.atomic():
+                return User.objects.create_user(**data)
+        except IntegrityError:
+            raise serializers.ValidationError({"email": ["이미 가입한 이메일입니다."]})
 
 
 class MeUpdateSerializer(serializers.ModelSerializer):

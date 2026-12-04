@@ -1,6 +1,7 @@
 from functools import reduce
 from operator import or_
 
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
 from rest_framework.decorators import api_view, permission_classes
@@ -64,6 +65,8 @@ def portfolio(request):
         raise ValidationError({"holdings": errors})
 
     with transaction.atomic():
+        # 두 탭이 동시에 저장하면 get_or_create와 지우고 다시 넣기가 엇갈려 유일 제약 500이 난다. 사용자 행을 잠가 차례로 저장한다
+        get_user_model().objects.select_for_update().filter(pk=request.user.pk).first()
         p, _ = Portfolio.objects.get_or_create(user=request.user)
         p.holdings.all().delete()
         Holding.objects.bulk_create(
