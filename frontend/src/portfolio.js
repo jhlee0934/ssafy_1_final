@@ -1,4 +1,5 @@
 // 주 화면(명세서 5.3)의 편집 행과 계산 없는 도우미. 스토어·컴포넌트는 이 함수만 부르고 node --test로 검사한다
+import { groupLabel } from './copy.js'
 
 // 명세서 3.7: 입력 4구역은 저장하지 않고 종목 속성에서 만든다
 export function zoneOf(item) {
@@ -22,7 +23,7 @@ export function toRow(item) {
   return { ...row, market, symbol, name: name?.trim() || name, currency, is_etf, asset_class, avg_price: blank(item.avg_price), stop_price: blank(item.stop_price) }
 }
 
-function toNumber(v) {
+export function toNumber(v) {
   if (v === null || v === undefined) return null
   const text = String(v).replaceAll(',', '').trim()
   if (text === '') return null
@@ -156,3 +157,22 @@ export function cellColors(bg) {
 
 // backend portfolio/csv_import.py가 읽는 형식(명세서 4.3)
 export const CSV_TEMPLATE = 'market,symbol,quantity,avg_price\nkr,005930,10,70000\nus,AAPL,5,190\ncash,KRW,1000000,\n'
+
+// 명세서 5.3의 6번 집중 진단 막대. 쏠림이 큰 묶음부터 보이게 위험 기여 내림차순
+export function clusterBars(result, clusterLimit) {
+  const sorted = [...result.clusters].sort((a, b) => b.risk_share - a.risk_share)
+  return { names: sorted.map((c) => groupLabel(c, sorted)), weight: sorted.map((c) => c.weight), risk: sorted.map((c) => c.risk_share), limit: clusterLimit }
+}
+
+// 명세서 5.3의 7번 '편집 표에 반영': 수량만 바꾼다(단가·손절선은 그대로).
+// 0주도 넣어 사용자가 보고 지우게 하고(4.3), 표에 없던 원화 현금은 끝에 더한다.
+// 수량을 못 읽어 요청에서 빠진 행은 조정안에 없으므로 손대지 않는다
+export function applyProposalRows(rows, assets) {
+  const byKey = new Map(assets.map((a) => [assetKey(a), a]))
+  const out = rows.map((r) => (byKey.has(r.key) ? { ...r, quantity: String(byKey.get(r.key).quantity_after) } : r))
+  const present = new Set(rows.map((r) => r.key))
+  for (const a of assets) {
+    if (a.cash_currency && !present.has(assetKey(a))) out.push(toRow({ cash_currency: a.cash_currency, quantity: String(a.quantity_after) }))
+  }
+  return out
+}

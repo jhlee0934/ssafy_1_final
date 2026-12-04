@@ -1,7 +1,7 @@
 import test, { mock } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  CSV_TEMPLATE, HIGH, LOW, NEUTRAL, assetKey, debounce, evaluatePayload, latest, parseAmount, ratioColor,
+  CSV_TEMPLATE, HIGH, LOW, NEUTRAL, applyProposalRows, assetKey, clusterBars, debounce, evaluatePayload, latest, parseAmount, ratioColor,
   cellColors, contrast, sameHoldings, savePayload, toHolding, toRow, zoneOf,
 } from './portfolio.js'
 
@@ -109,4 +109,43 @@ test('cellColors: 0.5~2.0 어느 색에서도 글자 대비 4.5:1 이상(WCAG AA
     const { bg, fg } = cellColors(ratioColor(r))
     assert.ok(contrast(fg, bg) >= 4.5, `ratio ${r.toFixed(2)}: ${fg} on ${bg} = ${contrast(fg, bg).toFixed(2)}`)
   }
+})
+
+test('clusterBars: 위험 기여 내림차순, 이름 없는 대체 묶음은 groupName', () => {
+  const result = { clusters: [
+    { cluster_id: 'asset-cash', name: null, weight: 0.5, risk_share: 0 },
+    { cluster_id: 'kr-7', name: '반도체', weight: 0.5, risk_share: 1 },
+  ] }
+  assert.deepEqual(clusterBars(result, 0.5), { names: ['반도체', '현금'], weight: [0.5, 0.5], risk: [1, 0], limit: 0.5 })
+})
+
+test('clusterBars: 시장만 다른 같은 업종 묶음은 국내·미국을 붙여 가른다', () => {
+  const result = { clusters: [
+    { cluster_id: 'kr-sector-반도체·전자', name: '반도체·전자', weight: 0.8, risk_share: 0.9 },
+    { cluster_id: 'us-sector-반도체·전자', name: '반도체·전자', weight: 0.2, risk_share: 0.1 },
+  ] }
+  assert.deepEqual(clusterBars(result, 0.4).names, ['반도체·전자 (국내)', '반도체·전자 (미국)'])
+})
+
+test('applyProposalRows: 수량만 바꾸고 0주는 남기고 새 원화 현금은 끝에, 못 읽는 행은 그대로', () => {
+  const rows = [row(SAMSUNG, '50', { avg_price: '70000' }), row({ ...SAMSUNG, symbol: '000660' }, '10'), row({ ...SAMSUNG, symbol: '035420' }, '')]
+  const assets = [
+    { market: 'kr', symbol: '005930', quantity_before: 50, quantity_after: 34 },
+    { market: 'kr', symbol: '000660', quantity_before: 10, quantity_after: 0 },
+    { cash_currency: 'KRW', quantity_before: 0, quantity_after: 1600000 },
+  ]
+  const out = applyProposalRows(rows, assets)
+  assert.deepEqual(out.map((r) => [r.key, r.quantity]), [['kr:005930', '34'], ['kr:000660', '0'], ['kr:035420', ''], ['cash:KRW', '1600000']])
+  assert.equal(rows[0].quantity, '50')
+  assert.equal(out[0].avg_price, '70000')
+  assert.equal(out[3].zone, 'cash')
+})
+
+test('applyProposalRows: 소수 수량과 기존 달러 현금', () => {
+  const rows = [row({ ...SAMSUNG, market: 'us', symbol: 'NVDA' }, '2.5'), toRow({ cash_currency: 'USD', quantity: 1000 })]
+  const out = applyProposalRows(rows, [
+    { market: 'us', symbol: 'NVDA', quantity_before: 2.5, quantity_after: 1.539941 },
+    { cash_currency: 'USD', quantity_before: 1000, quantity_after: 615.97 },
+  ])
+  assert.deepEqual(out.map((r) => r.quantity), ['1.539941', '615.97'])
 })

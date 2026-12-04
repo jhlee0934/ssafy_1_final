@@ -1,14 +1,18 @@
 import { defineStore } from 'pinia'
 import { ApiError, api } from '../api.js'
-import { assetKey, debounce, evaluatePayload, latest, parseAmount, sameHoldings, savePayload, toRow } from '../portfolio.js'
+import { applyProposalRows, assetKey, debounce, evaluatePayload, latest, parseAmount, sameHoldings, savePayload, toNumber, toRow } from '../portfolio.js'
 
 const QUANTITY_MISSING = '수량을 넣어 주세요.'
+// 조정안을 반영하면 0주 행이나 0원 현금 행이 남는다(명세서 4.3). 반영 안내는 조정안과 함께 지워지므로 행 오류로 이유를 알린다
+const QUANTITY_ZERO = '수량이 0인 행은 지워야 저장할 수 있습니다.'
 // 명세서 5.3: 표가 바뀌면 200ms 디바운스로 evaluate. 서버는 보유 20개에 약 80ms(캐시 찬 상태)라 지연은 대부분 이 대기다.
 // 더 줄이면 타자 한 글자마다 요청이 나간다(검색 자동완성도 200ms)
 const EVALUATE_DELAY = 200
 
 // 스토어 밖에 둔다: Pinia 상태에 넣으면 반응형 프록시가 되어 타이머·AbortController가 깨진다
 const turn = latest()
+// 조정안은 요청한 그때의 표와 짝이다. 표가 바뀌면 늦게 온 조정안을 버린다
+const proposalTurn = latest()
 let inflight = null
 let schedule = null
 
@@ -26,6 +30,12 @@ export const usePortfolioStore = defineStore('portfolio', {
     rowErrors: {},
     // 종목 대시보드의 '포트폴리오에 넣어 보기'(명세서 5.4). 주 화면 load()가 표를 저장본으로 덮으므로 그 뒤에 더한다
     pending: [],
+    // 명세서 5.3의 7번 조정안. 표가 바뀌면 지운다(다른 표로 계산한 '현재 → 제안'은 틀린 숫자다)
+    proposal: null,
+    proposing: false,
+    proposalError: null,
+    // 조정안을 반영한 뒤 첫 저장까지 참. 그 저장의 스냅숏에 from_proposal을 남긴다(명세서 4.3)
+    fromProposal: false,
   }),
   getters: {
     dirty: (s) => !sameHoldings(s.rows, s.saved),
@@ -38,11 +48,14 @@ export const usePortfolioStore = defineStore('portfolio', {
       this.savedResult = body.evaluation
       this.updatedAt = body.updated_at
       this.error = null
+      this.fromProposal = false
       if (keepRows) {
         this.changed()
         return
       }
       this.rows = this.saved.map((r) => ({ ...r }))
+      // 표가 저장본으로 바뀌므로 그 전 표로 계산한 조정안은 버린다(화면을 다시 열 때 load도 이 길이다)
+      this.clearProposal()
       this.result = body.evaluation
       this.rowErrors = {}
       // 저장해 둔 종목을 지금 평가할 수 없으면(evaluation: null) evaluate가 그 까닭을 행에 띄운다
@@ -59,7 +72,14 @@ export const usePortfolioStore = defineStore('portfolio', {
         this.loading = false
       }
     },
+    clearProposal() {
+      proposalTurn.next()
+      this.proposal = null
+      this.proposalError = null
+      this.proposing = false
+    },
     changed() {
+      this.clearProposal()
       // this를 묶지 않고 부를 때마다 지금 스토어를 찾는다: 테스트처럼 Pinia를 새로 만들면 처음 스토어가 불리지 않게
       if (!schedule) schedule = debounce(() => usePortfolioStore().evaluateNow(), EVALUATE_DELAY)
       schedule()
@@ -90,13 +110,17 @@ export const usePortfolioStore = defineStore('portfolio', {
     },
     replaceRows(items) {
       this.rows = items.map(toRow)
+      // CSV로 표를 통째로 바꾸면 조정안에서 출발한 저장이 아니다
+      this.fromProposal = false
       this.changed()
     },
     async evaluateNow() {
       schedule?.cancel()
       const { holdings, keys } = evaluatePayload(this.rows)
       const errors = {}
-      for (const r of this.rows) if (parseAmount(r.quantity) === null) errors[r.key] = { quantity: [QUANTITY_MISSING] }
+      for (const r of this.rows) {
+        if (parseAmount(r.quantity) === null) errors[r.key] = { quantity: [toNumber(r.quantity) === 0 ? QUANTITY_ZERO : QUANTITY_MISSING] }
+      }
       this.rowErrors = errors
       inflight?.abort()
       const token = turn.next()
@@ -147,7 +171,7 @@ export const usePortfolioStore = defineStore('portfolio', {
         schedule?.cancel()
         inflight?.abort()
         turn.next()
-        const body = await api('/portfolio', { method: 'PUT', body: { holdings } })
+        const body = await api('/portfolio', { method: 'PUT', body: { holdings, from_proposal: this.fromProposal } })
         this.applySaved(body, !sameHoldings(this.rows, sent))
       } catch (e) {
         const rows = e instanceof ApiError ? e.fields?.holdings : null
@@ -164,6 +188,30 @@ export const usePortfolioStore = defineStore('portfolio', {
       } finally {
         this.saving = false
       }
+    },
+    async propose() {
+      const { holdings } = evaluatePayload(this.rows)
+      if (!holdings.length) return
+      const token = proposalTurn.next()
+      this.proposing = true
+      this.proposalError = null
+      try {
+        const body = await api('/portfolio/proposal', { method: 'POST', body: { holdings } })
+        if (proposalTurn.isLatest(token)) this.proposal = body
+      } catch (e) {
+        if (!proposalTurn.isLatest(token)) return
+        const rows = e instanceof ApiError ? e.fields?.holdings : null
+        this.proposalError = (Array.isArray(rows) && typeof rows[0] === 'string' ? rows[0] : e.detail) ?? '조정안을 만들지 못했습니다.'
+      } finally {
+        if (proposalTurn.isLatest(token)) this.proposing = false
+      }
+    },
+    applyProposal() {
+      if (!this.proposal) return
+      this.rows = applyProposalRows(this.rows, this.proposal.assets)
+      this.fromProposal = true
+      // 재계산을 걸고 조정안을 지운다(반영한 표가 새 '현재'다)
+      this.changed()
     },
     // CSV는 편집 표를 바꿔 끼운다(저장은 사용자가 따로). 행별 오류를 돌려준다
     async importCsv(file) {
