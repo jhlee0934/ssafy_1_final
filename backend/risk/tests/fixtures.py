@@ -4,7 +4,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-from market.models import FxDaily, Instrument, PriceDaily, RiskScore, VolForecast
+from market.models import Cluster, FxDaily, Instrument, PriceDaily, RiskScore, VolForecast
 
 AS_OF = date(2026, 11, 17)
 
@@ -30,3 +30,7 @@ def make_fx(last=AS_OF, days=1100, rate=1400.0, seed=99):
     # 마지막 환율이 정확히 rate가 되게 맞춘다(평가액 테스트가 이 값을 쓴다)
     rates = rate * walk / walk[-1]
     FxDaily.objects.bulk_create(FxDaily(date=d.date(), usdkrw=float(r)) for d, r in zip(dates, rates))
+
+
+def make_cluster(inst, cluster_id, name="군집", *, as_of=AS_OF, method="cluster@1"):
+    return Cluster.objects.create(instrument=inst, as_of=as_of, cluster_id=cluster_id, cluster_name=name, method=method)

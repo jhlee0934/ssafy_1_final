@@ -162,7 +162,7 @@ def load_assets(holdings: list[dict]) -> tuple[list[dict], dict]:
         else:
             krw, value = local, price * h["quantity"]
         assets.append({
-            "market": i.market, "symbol": i.symbol, "name": i.name, "currency": i.currency,
+            "instrument_id": i.id, "market": i.market, "symbol": i.symbol, "name": i.name, "currency": i.currency,
             "asset_class": i.asset_class, "risk_bucket": i.risk_bucket, "is_etf": i.is_etf, "sector": i.sector,
             "price": price, "quantity": h["quantity"], "value_krw": value, "sigma": sigma,
             "fallback": forecast is None, "score": scores.get(i.id),
