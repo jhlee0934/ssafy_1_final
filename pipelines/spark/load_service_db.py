@@ -308,6 +308,58 @@ def fundamentals(spark: SparkSession, market: str, full: bool, as_of: str | None
     _load_as_of(spark, "fundamentals", FUNDAMENTALS_COLS, market, as_of)
 
 
+CLUSTER_COLS = ["cluster_id", "cluster_name", "method"]
+
+
+def _merge_candidates(cur, stg: str, market: str, as_of: str) -> tuple[int, int]:
+    """stg의 한 시장·한 as_of 후보로 batch_cluster_candidate를 바꾼다. (넣은 행 수, 지운 행 수)
+
+    키가 (cluster_id, as_of, instrument)라 _merge_as_of의 (instrument_id, as_of) 병합을 쓸 수 없다.
+    같은 as_of의 그 시장 행을 통째로 지우고 넣는다: 다시 돌려 순위가 바뀌면 옛 순위 행이 남지 않게.
+    """
+    cur.execute(
+        """
+        DELETE FROM batch_cluster_candidate c USING batch_instrument i
+        WHERE i.id = c.instrument_id AND i.market = %s
+          AND (c.as_of = %s::date OR c.as_of < %s::date - %s)
+        """,
+        [market, as_of, as_of, AS_OF_KEEP_DAYS],
+    )
+    deleted = cur.rowcount
+    cur.execute(
+        f"""
+        INSERT INTO batch_cluster_candidate (cluster_id, as_of, instrument_id, rank)
+        SELECT s.cluster_id, s.as_of, i.id, s.rank
+        FROM {stg} s JOIN batch_instrument i ON i.market = s.market AND i.symbol = s.symbol
+        """
+    )
+    return cur.rowcount, deleted
+
+
+def cluster(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
+    """gold/cluster와 같은 as_of의 gold/cluster_candidate를 한 트랜잭션에 넣는다(명세서 4.2)."""
+    as_of = _gold_as_of(spark, "cluster", market, as_of)
+    if as_of is None:
+        print(f"cluster market={market} skipped: no gold")
+        return
+    if _gold_as_of(spark, "cluster_candidate", market, as_of) is None:
+        # 짝이 없는 군집만 넣으면 큐레이션이 옛 후보를 새 군집 ID로 읽는다
+        raise RuntimeError(f"gold/cluster_candidate as_of={as_of} market={market} 이 없다. cluster_candidates.py를 먼저 돌린다")
+    stg, stg_cand = f"stg_cluster_{market}", f"stg_cluster_candidate_{market}"
+    clusters = spark.read.parquet(f"{GOLD}/cluster/as_of={as_of}/market={market}")
+    cands = spark.read.parquet(f"{GOLD}/cluster_candidate/as_of={as_of}/market={market}")
+    staged, staged_cand = clusters.count(), cands.count()
+    _stage(clusters, stg)
+    _stage(cands, stg_cand)
+    with pg_connect() as conn, conn.cursor() as cur:
+        upserted, deleted = _merge_as_of(cur, "batch_cluster", stg, CLUSTER_COLS, market, as_of)
+        inserted, deleted_cand = _merge_candidates(cur, stg_cand, market, as_of)
+        cur.execute(f"DROP TABLE {stg}")
+        cur.execute(f"DROP TABLE {stg_cand}")
+    print(f"cluster market={market} as_of={as_of} staged={staged} upserted={upserted} unmatched={staged - upserted} "
+          f"deleted={deleted} candidates staged={staged_cand} inserted={inserted} deleted={deleted_cand}")
+
+
 LOADERS: dict[str, Callable[[SparkSession, str, bool, str | None], None]] = {
     "instrument": instrument,
     "price_daily": price_daily,
@@ -317,10 +369,12 @@ LOADERS: dict[str, Callable[[SparkSession, str, bool, str | None], None]] = {
     "vol_forecast": vol_forecast,
     "risk_score": risk_score,
     "fundamentals": fundamentals,
+    "cluster": cluster,
 }
 # 다른 표가 batch_instrument의 id를 외래키로 가지므로 instrument를 먼저 넣는다(설계 5.3)
 LOAD_ORDER = ["instrument", "price_daily", "fx_daily", "disclosure", "calendar", "vol_forecast", "risk_score"]
 # fundamentals는 DAG 곁가지(load_fundamentals)에서 --table로만 넣는다: 실패해도 본 적재를 막지 않게
+# cluster는 월 1회 monthly_cluster와 bootstrap 곁가지에서 --table cluster로만 넣는다(명세서 2.4)
 
 
 def main() -> None:
@@ -328,7 +382,7 @@ def main() -> None:
     p.add_argument("--table", choices=list(LOADERS))
     p.add_argument("--market", choices=MARKETS)
     p.add_argument("--full", action="store_true", help="price_daily·disclosure를 증분이 아니라 silver 전체로 넣는다")
-    p.add_argument("--as-of", help="gold 표(vol_forecast·risk_score·fundamentals)에서 넣을 날짜. 없으면 시장별 최신. "
+    p.add_argument("--as-of", help="gold 표(vol_forecast·risk_score·fundamentals·cluster)에서 넣을 날짜. 없으면 시장별 최신. "
                    "두 시장의 최신일은 보통 달라서 --market과 함께 쓴다(그날 gold가 없는 시장은 건너뛴다)")
     args = p.parse_args()
 

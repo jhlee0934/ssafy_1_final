@@ -33,7 +33,12 @@ def test_bootstrap_order(bag):
     # 곁가지: fundamentals가 실패해도 위험 점수 적재·색인은 돈다
     assert dag.get_task("fundamentals").upstream_task_ids == {"risk_score"}
     assert dag.get_task("load_fundamentals").upstream_task_ids == {"load_service_db", "fundamentals"}
-    assert len(dag.tasks) == 12
+    # 곁가지: 명세서 2.5 완료 기준이 bootstrap 뒤 batch_cluster를 요구한다. 실패해도 색인은 돈다
+    assert dag.get_task("cluster").upstream_task_ids == {"risk_score"}
+    assert dag.get_task("cluster_candidates").upstream_task_ids == {"cluster"}
+    assert dag.get_task("load_cluster").upstream_task_ids == {"load_service_db", "cluster_candidates"}
+    assert dag.get_task("load_cluster").bash_command.endswith("load_service_db.py --table cluster")
+    assert len(dag.tasks) == 15
 
 
 def test_bootstrap_model_jobs_run_both_markets(bag):

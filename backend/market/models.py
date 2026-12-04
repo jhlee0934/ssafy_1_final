@@ -104,7 +104,7 @@ class Fundamentals(models.Model):
 class Cluster(models.Model):
     instrument = models.ForeignKey(Instrument, on_delete=models.PROTECT, db_index=False)  # (instrument, as_of) 인덱스가 맡는다
     as_of = models.DateField()
-    cluster_id = models.IntegerField()
+    cluster_id = models.CharField(max_length=60)  # 명세서 4.2: "kr-7". 업종 묶음 "kr-sector-반도체"도 같은 칸에 든다
     cluster_name = models.CharField(max_length=100, null=True)
     method = models.CharField(max_length=30)
 
@@ -114,7 +114,7 @@ class Cluster(models.Model):
 
 
 class ClusterCandidate(models.Model):
-    cluster_id = models.IntegerField()
+    cluster_id = models.CharField(max_length=60)  # 명세서 4.2: "kr-7". 업종 묶음 "kr-sector-반도체"도 같은 칸에 든다
     as_of = models.DateField()
     instrument = models.ForeignKey(Instrument, on_delete=models.PROTECT)
     rank = models.SmallIntegerField()
