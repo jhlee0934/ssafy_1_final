@@ -134,6 +134,10 @@ class WarningTests(SimpleTestCase):
         w = warnings(r, stocks(5), {"a": 0.35, "b": 0.35, "c": 0.3}, self.neutral)
         assert w == [{"type": "asset_over_limit", "market": "kr", "symbol": "000000"}]
 
+    def test_limit_boundary_uses_tolerance(self):
+        # 명세서 4.3: 부동소수 오차로 경계값이 흔들리지 않게 1e-9 허용 오차로 판정한다
+        assert warnings(risk_with_shares([1.0], 0.14 + 1e-12), stocks(1), {"a": 0.5 + 1e-12}, self.neutral) == []
+
     def test_sigma_over_target(self):
         assert {"type": "sigma_over_target"} in warnings(risk_with_shares([1.0], 0.15), stocks(1), {}, self.neutral)
         assert warnings(risk_with_shares([1.0], 0.14), stocks(1), {}, self.neutral) == []

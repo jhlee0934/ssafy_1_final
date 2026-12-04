@@ -92,19 +92,25 @@ def group_risk_share(values: np.ndarray, groups: list[str]) -> dict[str, float]:
     return out
 
 
-def warnings(result: PortfolioRisk, assets: list[dict], group_share: dict[str, float], profile: Profile) -> list[dict]:
+# 명세서 4.3: 한도 비교의 허용 오차. evaluate와 proposal이 같은 판정을 써야 경고가 뜬 포트폴리오에 조정안이 빈 채로 나오지 않는다
+TOL = 1e-9
+
+
+def warnings(result: PortfolioRisk, assets: list[dict], group_share: dict[str, float], profile: Profile,
+             check_assets: bool | None = None) -> list[dict]:
     out = []
-    if result.sigma_p > profile.target_sigma:
+    if result.sigma_p > profile.target_sigma + TOL:
         out.append({"type": "sigma_over_target"})
-    # 명세서 3.6: 자산이 5개 미만이면 자산 한도를 지킬 수 없으므로 자산 경고를 내지 않는다
-    if len(assets) >= 5:
+    # 명세서 3.6: 자산이 5개 미만이면 자산 한도를 지킬 수 없으므로 자산 경고를 내지 않는다.
+    # proposal은 계산용 현금 칸을 붙이므로 사용자가 보낸 행 수로 정해 넘긴다
+    if len(assets) >= 5 if check_assets is None else check_assets:
         for a, share in zip(assets, result.risk_share):
-            if share > profile.asset_limit:
+            if share > profile.asset_limit + TOL:
                 # 달러 현금은 환율 변동성이 있어 한도를 넘을 수 있다. 현금 행은 통화로 가리킨다
                 ident = ({"cash_currency": a["cash_currency"]} if "cash_currency" in a
                          else {"market": a["market"], "symbol": a["symbol"]})
                 out.append({"type": "asset_over_limit", **ident})
     for cluster_id, share in group_share.items():
-        if share > profile.cluster_limit:
+        if share > profile.cluster_limit + TOL:
             out.append({"type": "cluster_over_limit", "cluster_id": cluster_id})
     return out
