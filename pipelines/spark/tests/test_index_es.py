@@ -1,5 +1,6 @@
 import os
 import uuid
+from unittest import mock
 from datetime import date, timedelta
 
 import pytest
@@ -39,7 +40,8 @@ def _instrument(spark):
     def inst(symbol, name, is_etf=False, asset_class="equity"):
         return ("kr", symbol, "KRW", name, "KOSPI", None, is_etf, asset_class, "risky", False, None, None)
 
-    rows = [inst("A", "삼성전자"), inst("B", "KODEX 200", True), inst("C", "시세없음ETF", True, "bond"), inst("D", "오래된종목")]
+    # DART 법인명 원문처럼 뒤에 공백이 붙은 이름
+    rows = [inst("A", "삼성전자   "), inst("B", "KODEX 200", True), inst("C", "시세없음ETF", True, "bond"), inst("D", "오래된종목")]
     return spark.createDataFrame(rows, INSTRUMENT_SCHEMA)
 
 
@@ -67,7 +69,7 @@ def test_documents_drop_instruments_without_recent_prices(spark):
     assert {d["symbol"] for d in docs} == {"A", "B"}
     a = next(d for d in docs if d["symbol"] == "A")
     assert set(a) == DOC_KEYS
-    assert a["name_chosung"] == index_es.chosung(a["name"]) == "ㅅㅅㅈㅈ"
+    assert a["name"] == "삼성전자" and a["name_chosung"] == index_es.chosung(a["name"]) == "ㅅㅅㅈㅈ"
     assert a["value_rank"] == 1 and a["is_etf"] is False and a["currency"] == "KRW"
     b = next(d for d in docs if d["symbol"] == "B")
     assert b["name_chosung"] is None and b["is_etf"] is True
@@ -97,11 +99,24 @@ def es():
 
 def test_publish_replaces_previous_documents(es):
     client, alias = es
-    first = index_es.publish(client, [doc("kr", "A"), doc("kr", "X")], alias, stamp="1")
-    second = index_es.publish(client, [doc("kr", "A")], alias, stamp="2")
+    first = index_es.publish(client, [doc("kr", s) for s in "ABCDEFGHIX"], alias, stamp="1")
+    # 10건 → 9건은 허용 범위(10%) 안이다
+    second = index_es.publish(client, [doc("kr", s) for s in "ABCDEFGHI"], alias, stamp="2")
     assert list(client.indices.get_alias(name=alias)) == [second]
     assert not client.indices.exists(index=first)
-    assert client.count(index=alias)["count"] == 1
+    assert client.count(index=alias)["count"] == 9
+
+
+def test_publish_refuses_sharp_drop(es):
+    # silver가 덜 쓰여 종목이 크게 줄면 별칭을 옮기지 않아 검색에서 종목이 사라지지 않는다
+    client, alias = es
+    first = index_es.publish(client, [doc("kr", s) for s in "ABCDEFGHIJ"], alias, stamp="1")
+    # 급감은 새 색인을 만들기 전에 본다(빈 색인 생성과 대량 적재를 하지 않는다)
+    with mock.patch.object(client.indices, "create", wraps=client.indices.create) as create:
+        with pytest.raises(RuntimeError, match="줄었다"):
+            index_es.publish(client, [doc("kr", s) for s in "ABCDE"], alias, stamp="2")
+    create.assert_not_called()
+    assert list(client.indices.get_alias(name=alias)) == [first]
 
 
 def test_publish_keeps_old_alias_on_bad_docs(es):

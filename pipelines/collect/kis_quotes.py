@@ -58,6 +58,10 @@ def _fetch(jobs, workers: int) -> tuple[list[dict], list[str]]:
     return rows, fails
 
 
+class MarketOpen(Exception):
+    """장중이라 현재가가 종가가 아니다. main이 이 시장만 건너뛴다."""
+
+
 def session_day(market: str, now: datetime) -> str:
     """now(UTC)에 받은 현재가가 속한 거래일(YYYY-MM-DD): 그 시각 전에 마감한 마지막 거래일.
 
@@ -66,8 +70,11 @@ def session_day(market: str, now: datetime) -> str:
     """
     cal = pd.read_csv(Path(__file__).with_name(f"calendar_{market}.csv"), dtype=str)
     t = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # 달력 끝을 넘으면 장중 검사에 걸리는 행이 없고 거래일이 달력 마지막 날로 굳는다. 조용히 틀리지 않게 멈춘다
+    if t >= cal["close_utc"].max():
+        raise SystemExit(f"calendar_{market}.csv가 {cal['date'].max()}에서 끝난다. make_calendar로 달력을 늘린다")
     if ((cal["open_utc"] <= t) & (t < cal["close_utc"])).any():
-        raise SystemExit(f"{market} 장중이라 현재가가 종가가 아닙니다. 장 마감 뒤에 다시 돌립니다")
+        raise MarketOpen(f"{market} 장중이라 현재가가 종가가 아닙니다. 장 마감 뒤에 다시 돌립니다")
     return cal.loc[cal["close_utc"] <= t, "date"].max()
 
 
@@ -107,7 +114,8 @@ def main(what: str = "all") -> None:
             # 한국 장중은 미국 장 마감 뒤라 한 시장이 장중이어도 다른 시장은 받는다. 건너뛴 시장이 있으면 실패로 끝낸다
             try:
                 snapshot(m)
-            except SystemExit as e:
+            # 장중만 건너뛴다. 다른 종료(달력 끝 등)는 장중으로 잘못 알리지 않고 그대로 멈춘다
+            except MarketOpen as e:
                 log(str(e))
                 skipped.append(m)
     if skipped:

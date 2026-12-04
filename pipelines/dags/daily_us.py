@@ -48,7 +48,9 @@ with DAG(
     load_fundamentals = BashOperator(
         task_id="load_fundamentals", bash_command=spark_submit("load_service_db.py", "--market", "us", "--table", "fundamentals")
     )
-    # 별칭 하나에 두 시장이 들어가므로 --market 없이 두 시장을 함께 색인한다(index_es.py)
+    # 별칭 하나에 두 시장이 들어가므로 --market 없이 두 시장을 함께 색인한다(index_es.py).
+    # 하루 한 번 여기서만 돈다: 두 DAG가 같은 별칭을 동시에 색인하면 한쪽 정리 단계가 다른 쪽 새 색인을 지울 수 있고,
+    # 거래대금 순위·상장 종목은 하루 사이에 크게 바뀌지 않는다(국내 순위는 다음 날 아침 반영)
     index_es = BashOperator(task_id="index_es", bash_command=spark_submit("index_es.py"))
 
     chain(trading_day, kis_update, us_fred, us_sec, raw_upload, raw_upload_ref, silver, *jobs, load, index_es)

@@ -71,9 +71,14 @@ def test_collect_command():
     assert collect("kr_ecos.py", "daily") == "cd /opt/project/pipelines/collect && python kr_ecos.py daily"
 
 
-@pytest.mark.parametrize("dag_id", ["bootstrap", "daily_kr", "daily_us"])
+@pytest.mark.parametrize("dag_id", ["bootstrap", "daily_us"])
 def test_index_es_covers_both_markets(bag, dag_id):
     # 별칭 하나에 두 시장이 들어가므로 --market을 주면 다른 시장 종목이 검색에서 사라진다
     assert bag.dags[dag_id].get_task("index_es").bash_command == (
         "spark-submit --master $SPARK_MASTER_URL --jars $JDBC_JAR /opt/project/pipelines/spark/index_es.py"
     )
+
+
+def test_daily_kr_does_not_index(bag):
+    # 색인은 하루 한 번 daily_us에서만 돈다. 두 DAG가 동시에 색인하면 정리 단계가 서로의 새 색인을 지울 수 있다
+    assert "index_es" not in bag.dags["daily_kr"].task_ids

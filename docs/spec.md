@@ -112,8 +112,8 @@ DAG는 `pipelines/collect/` 스크립트와 `spark-submit`을 부르기만 한�
 
 | DAG | 일정(KST) | 태스크 순서 |
 | --- | --- | --- |
-| `daily_kr` | 평일 18:30 | `kis_prices update(kr, kr_etf)` → `kr_ecos` → `kr_dart disclosures, events` → HDFS raw 적재(바뀐 파일, 곁가지 `kr_fsc`가 연휴 앞에 바꾼 파일을 놓치지 않게 14일을 되돌아본다) → `silver` → `features` → `predict` → `risk_score` → `load_service_db` → `publish_ref` → `index_es`. 곁가지: `kr_dart` 뒤 `kr_fsc`(7일 전이 속한 달부터. 하루 늦게 올라오는 지난달 마지막 거래일을 다음 달 초에 받는다. 받은 파일은 다음 회차가 올린다), `risk_score` 뒤 `fundamentals` → (`load_service_db`도 끝나면) `load_fundamentals`(`load_service_db --table fundamentals`). 곁가지가 실패해도 본 체인은 돈다 |
-| `daily_us` | 화~토 08:00 | `kis_prices update(us, us_etf)` → `us_fred` → `us_sec`(공시·이벤트, `daily` 모드) → 이하 `daily_kr`과 같음(`kr_fsc` 곁가지는 없다). 새 공시는 `disclosure.new`로도 보낸다 |
+| `daily_kr` | 평일 18:30 | `kis_prices update(kr, kr_etf)` → `kr_ecos` → `kr_dart disclosures, events` → HDFS raw 적재(바뀐 파일, 곁가지 `kr_fsc`가 연휴 앞에 바꾼 파일을 놓치지 않게 14일을 되돌아본다) → `silver` → `features` → `predict` → `risk_score` → `load_service_db` → `publish_ref`. 곁가지: `kr_dart` 뒤 `kr_fsc`(7일 전이 속한 달부터. 하루 늦게 올라오는 지난달 마지막 거래일을 다음 달 초에 받는다. 받은 파일은 다음 회차가 올린다), `risk_score` 뒤 `fundamentals` → (`load_service_db`도 끝나면) `load_fundamentals`(`load_service_db --table fundamentals`). 곁가지가 실패해도 본 체인은 돈다 |
+| `daily_us` | 화~토 08:00 | `kis_prices update(us, us_etf)` → `us_fred` → `us_sec`(공시·이벤트, `daily` 모드) → 이하 `daily_kr`과 같고 끝에 `index_es`를 더한다(`kr_fsc` 곁가지는 없다). 새 공시는 `disclosure.new`로도 보낸다 |
 | `monthly_cluster` | 매월 첫 토 10:00 | `cluster`(두 시장) → `cluster_candidates` → `load_service_db` |
 | `monthly_train` | 매월 첫 토 12:00 | `train`(두 시장) → 검증 지표 기록 → 채택 기준을 통과한 모델만 `current`로 지정 |
 | `quarterly_fin` | 분기 공시 마감 다음 주 | `kr_dart financials` → `us_sec`(재무) → `kis_quotes`(두 시장) → `silver` → `fundamentals` → `load_service_db --table fundamentals`. 붙이기 전(6단계)까지 `kis_quotes.py`는 손으로 돌린다 |
@@ -121,7 +121,7 @@ DAG는 `pipelines/collect/` 스크립트와 `spark-submit`을 부르기만 한�
 | `tick_archive` | 평일 16:00 | 프로듀서가 남긴 틱 파일을 HDFS `tick`으로 올린다 |
 | `bootstrap` | 수동 1회 | 호스트 `data/raw` 전체를 HDFS raw로 올리고 `silver` → `features` → `train` → `predict` → `risk_score` → `load_service_db` → `index_es`를 한 번 돈다(`fundamentals` → `load_fundamentals`는 `daily_kr`처럼 곁가지). 학습은 `monthly_train`을 붙이기 전까지 여기서만 돈다 |
 
-- `daily_*`의 `publish_ref`는 5단계에 더한다. 지금은 `load_service_db` → `index_es`에서 끝난다. `index_es`는 `--market` 없이 두 시장을 함께 색인한다(2.7의 별칭 하나에 두 시장이 들어간다). 그래서 `service` 프로필의 elasticsearch가 떠 있어야 한다.
+- `daily_*`의 `publish_ref`는 5단계에 더한다. 지금은 `daily_kr`이 `load_service_db`에서, `daily_us`가 `load_service_db` → `index_es`에서 끝난다. `index_es`는 `--market` 없이 두 시장을 함께 색인한다(2.7의 별칭 하나에 두 시장이 들어간다). 색인은 하루 한 번 `daily_us`에서만 돈다: 거래대금 순위·상장 종목은 하루 사이에 크게 바뀌지 않고, 두 DAG가 같은 별칭을 동시에 색인하면 한쪽 정리 단계가 다른 쪽 새 색인을 지울 수 있다. 그래서 국내 거래대금 순위는 다음 날 아침에 반영되고, 미국 휴장일이거나 `daily_us`가 중간에 실패하면 그만큼 더 늦어진다. 새 색인 문서가 이전 색인보다 10% 넘게 적으면 실패하는데, 의도한 감소면 별칭과 그 색인을 지운 뒤 다시 돌린다. `bootstrap`·`daily_us`는 `service` 프로필의 elasticsearch가 떠 있어야 한다.
 - 모든 태스크는 재시도 2회, 실패하면 2.7의 `pipeline-log` 색인에 기록한다(Elasticsearch를 붙이기 전에는 Airflow 로그만 쓴다).
 - 휴장일에는 `calendar_*.csv`를 보고 건너뛴다(ShortCircuit).
 - `features`·`train`·`predict`·`risk_score`의 기본 `as_of`는 거래량이 있는 마지막 날이다. 미완성 봉은 받을 때 거른다: `kis_prices.py`는 받는 시각이 그날 캘린더 `close_utc` 전이면 그날 봉(미국 장 전 자리표시 행 포함)을 저장하지 않는다. 그래서 장중에 받은 raw를 언제 계산해도 그날은 `as_of`가 되지 않는다. 이 규칙 전에 장중에 받아 둔 봉은 다음 `update`가 뺀다.
@@ -143,7 +143,7 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 | `cluster_candidates.py` | 군집·점수 → `gold/cluster_candidate` | 3.5의 후보 조건 |
 | `load_service_db.py` | gold·silver → PostgreSQL `batch_*` | 4.2의 표. `price_daily`는 새 날짜만 추가(수정주가가 바뀐 종목은 그 종목 행을 지우고 다시 넣는다), `disclosure`는 `(instrument, source_id)`로 병합(증분은 최근 45일과 아직 공시가 없는 종목, 한 공시에 이벤트 유형이 여럿이면 `dilution`), `calendar`는 가장 최근 `ref` 기준표로 병합, `fundamentals`는 `--table fundamentals`로만(DAG 곁가지), 나머지는 `as_of` 단위로 추가하고 30일보다 오래된 `as_of`는 지운다(`risk_score`·`fundamentals`는 같은 `as_of`를 다시 넣을 때 그날 gold에 없는 종목의 행도 지운다)(예측값은 차트에 쓰므로 남긴다) |
 | `publish_ref.py` | `vol_forecast` → Kafka `ref.instrument` | 종목별 `sigma_ann`을 실시간 경로에 넘긴다 |
-| `index_es.py` | silver → Elasticsearch | 2.7. 두 시장 문서를 드라이버로 모아 파이썬 클라이언트로 새 색인 `instrument-<UTC 시각>`에 넣고, 건수가 맞으면 별칭 `instrument`를 옮긴 뒤 이전 색인을 지운다. 0건이거나 건수가 다르면 별칭을 그대로 두고 실패한다 |
+| `index_es.py` | silver → Elasticsearch | 2.7. 두 시장 문서를 드라이버로 모아 파이썬 클라이언트로 새 색인 `instrument-<UTC 시각>`에 넣고, 건수가 맞으면 별칭 `instrument`를 옮긴 뒤 이전 색인을 지운다. 0건이거나 건수가 다르거나 이전 색인보다 10% 넘게 줄었으면(급감은 새 색인을 만들기 전에 본다) 별칭을 그대로 두고 실패한다 |
 
 `fundamentals.py`의 정의:
 
@@ -199,7 +199,7 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 
 | 색인 | 문서 | 쓰는 쪽 | 매핑 요점 |
 | --- | --- | --- | --- |
-| `instrument` | 종목 1개 | `index_es.py` | 매핑은 `infra/elasticsearch/instrument.json`. `name`: nori 분석 + edge n-gram 하위 필드, `name_chosung`: 초성 문자열(색인할 때 파이썬으로 만든다, 한글이 없는 이름은 비운다)에 edge n-gram, `symbol`: keyword + edge n-gram, `value_rank`(거래대금 순위, 정렬 보조). 접두어·초성은 공백을 지우고 소문자로 맞춘다. 국내 종목명은 DART 법인명이라 `(주)`·`㈜`·`주식회사`를 검색 분석과 초성에서 뺀다(표시용 `name`은 그대로). 같은 그룹이 법인명에 따라 라틴(SK텔레콤)과 한글 음역(에스케이하이닉스)으로 갈리므로, `name.alias` 하위 필드는 그룹 이름 19개(sk·lg·kt·cj·gs·ls·kb·hd·hdc·hl·dl·dn·nh·kcc·kg·sd·sm·yg·jyp)를 한글 음역으로 바꿔 색인·검색한다(음역은 단어 경계를 보지 않아 Skyworks 같은 미국 종목명에도 걸리므로 이 필드는 국내 종목에만 맞춘다). 검색은 별칭 `instrument`를 읽는다 |
+| `instrument` | 종목 1개 | `index_es.py` | 매핑은 `infra/elasticsearch/instrument.json`. `name`: nori 분석 + edge n-gram 하위 필드, `name_chosung`: 초성 문자열(색인할 때 파이썬으로 만든다, 한글이 없는 이름은 비운다)에 edge n-gram, `symbol`: keyword + edge n-gram, `value_rank`(거래대금 순위, 정렬 보조). 접두어·초성은 공백을 지우고 소문자로 맞춘다. 초성은 이름 맨 앞부터만 맞는다(`ㅎㅇㄴㅅ`으로는 에스케이하이닉스가 나오지 않는다). 국내 종목명은 DART 법인명이라 `(주)`·`㈜`·`주식회사`를 검색 분석과 초성에서 뺀다(표시용 `name`은 법인 표기를 남기고 앞뒤 공백만 지운다). 같은 그룹이 법인명에 따라 라틴(SK텔레콤)과 한글 음역(에스케이하이닉스)으로 갈리므로, `name.alias` 하위 필드는 그룹 이름 19개(sk·lg·kt·cj·gs·ls·kb·hd·hdc·hl·dl·dn·nh·kcc·kg·sd·sm·yg·jyp)를 한글 음역으로 바꿔 색인·검색한다(음역은 단어 경계를 보지 않아 Skyworks 같은 미국 종목명에도 걸리므로 이 필드는 국내 종목에만 맞춘다). 검색은 별칭 `instrument`를 읽는다 |
 | `news` | 기사 1건 | `index_es.py` | `title`, `description`: nori. `market`, `symbol`: keyword. `published_at`: date |
 | `disclosure` | 공시 1건 | `index_es.py`, `es_sink.py` | `title`: nori. `market`, `symbol`, `event_type`, `form`: keyword. `filed_at`: date |
 | `user-event` | 활동 1건 | `es_sink.py` | 전부 keyword·date |
