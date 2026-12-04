@@ -6,7 +6,7 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 
 from market.models import FxDaily, PriceDaily
-from risk.tests.fixtures import AS_OF, make_fx, make_instrument
+from risk.tests.fixtures import AS_OF, make_cluster, make_fx, make_instrument
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 TOP_KEYS = {"as_of", "method", "total_krw", "sigma_p", "monthly_loss_krw", "price_range_krw", "effective_n",
@@ -144,6 +144,27 @@ class EvaluateTests(TestCase):
         assert set(clusters) == {"kr-sector-반도체", "asset-bond"}
         assert clusters["kr-sector-반도체"]["name"] == "반도체" and clusters["asset-bond"]["name"] is None
         assert np.isclose(sum(c["weight"] for c in clusters.values()), 1.0)
+
+    def test_evaluate_groups_by_cluster(self):
+        a = make_instrument("kr", "005930", seed=1)
+        b = make_instrument("kr", "000660", seed=2)
+        make_cluster(a, 7, "반도체 · 삼성전자")
+        make_cluster(b, 7, "반도체 · 삼성전자")
+        body = self.post({"holdings": [stock("kr", "005930"), stock("kr", "000660"), KRW]}).json()
+        assert [x["cluster_id"] for x in body["assets"]] == ["kr-7", "kr-7", "asset-cash"]
+        clusters = {c["cluster_id"]: c for c in body["clusters"]}
+        assert set(clusters) == {"kr-7", "asset-cash"} and clusters["kr-7"]["name"] == "반도체 · 삼성전자"
+        assert np.isclose(clusters["kr-7"]["weight"], body["assets"][0]["weight"] + body["assets"][1]["weight"])
+        assert np.isclose(clusters["kr-7"]["risk_share"], body["assets"][0]["risk_share"] + body["assets"][1]["risk_share"])
+        assert body["method"] == "har@1+lw@1+cluster@1+sector_fallback"
+        assert "instrument_id" not in body["assets"][0]
+
+    def test_cluster_over_limit_uses_cluster_id(self):
+        a = make_instrument("kr", "005930")
+        make_cluster(a, 7)
+        body = self.post({"holdings": [stock("kr", "005930")]}).json()
+        assert {"type": "cluster_over_limit", "cluster_id": "kr-7"} in body["warnings"]
+        assert body["method"] == "har@1+lw@1+cluster@1"
 
     def test_unavailable_is_503(self):
         make_instrument("kr", "005930", forecast=False)

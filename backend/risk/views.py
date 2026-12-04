@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from accounts.views import IpThrottle
 from risk.calc import correlation, group_risk_share, portfolio_risk, warnings
 from risk.data import Unavailable, load_assets
+from risk.groups import group_assets
 from risk.profiles import PROFILES
 from risk.serializers import EvaluateSerializer
 
@@ -19,13 +20,6 @@ class EvaluateThrottle(IpThrottle):
     # 로그인 없이 부르고 캐시가 비면 수백 ms가 드는 계산이라 IP마다 센다. 200ms 디바운스는 키 입력 간격이 200ms를 넘으면
     # 입력마다 부르므로, 천천히 1분 내내 고쳐도 닿지 않게 초당 5회(분당 300회)로 둔다
     scope = "evaluate"
-
-
-def _group(asset: dict) -> tuple[str, str | None]:
-    # 명세서 3.5의 6번: 군집(4단계) 전에는 주식은 업종, ETF·현금은 asset_class로 묶는다. 이름 없는 묶음은 copy.js가 붙인다
-    if "cash_currency" not in asset and not asset["is_etf"] and asset["sector"]:
-        return f"{asset['market']}-sector-{asset['sector']}", asset["sector"]
-    return f"asset-{asset['asset_class'] or 'other'}", None
 
 
 @api_view(["POST"])
@@ -56,9 +50,8 @@ def evaluate_holdings(holdings: list[dict], profile_key: str) -> dict:
     sigmas = np.array([a["sigma"] for a in assets], dtype=float)
     result = portfolio_risk(weights, sigmas, correlation(meta["returns"]), total)
 
-    groups = [_group(a) for a in assets]
-    ids = [g[0] for g in groups]
-    names = dict(groups)
+    groups = group_assets(assets)
+    ids, names = groups.ids, groups.names
     cluster_share = group_risk_share(result.risk_share, ids)
     cluster_weight = group_risk_share(weights, ids)
     methods = sorted({a["forecast_method"] for a in assets if a["forecast_method"]})
@@ -76,7 +69,7 @@ def evaluate_holdings(holdings: list[dict], profile_key: str) -> dict:
 
     return {
         "as_of": meta["as_of"],
-        "method": "+".join([*methods, "lw@1", "sector_fallback"]),
+        "method": "+".join([*methods, "lw@1", *groups.methods]),
         "total_krw": round(total),
         "sigma_p": result.sigma_p,
         "monthly_loss_krw": round(result.monthly_loss_krw),

@@ -533,6 +533,7 @@ $$
 - `warnings`의 `asset_over_limit`은 종목이면 `market`·`symbol`, 현금(달러 현금은 환율 변동성이 있다)이면 `cash_currency`를 가진다.
 - 보유한 시장의 예측이나 환율이 아직 없으면 503 `{"detail": "배치 결과가 아직 없습니다."}`.
 - 묶음(`cluster_id`)은 시장마다 `batch_cluster`의 가장 최근 `as_of`에서 읽고, 그 표에 없는 자산은 위의 대체 묶음을 쓴다. `method`에는 군집을 쓴 자산이 있으면 그 표의 `method`(예: `cluster@1`)를, 대체 묶음을 쓴 자산이 있으면 `sector_fallback`을 붙인다. proposal·curation도 같은 방법으로 묶어 세 응답의 `cluster_id`가 서로 맞는다.
+- 실효 군집 수(3.4)는 응답에 넣지 않는다. 필요하면 화면이 `clusters[].weight`로 `1 ÷ Σ w²`를 계산한다.
 
 `POST /portfolio/proposal` 응답(3.6). 요청, 입력 오류, 503은 evaluate와 같다.
 

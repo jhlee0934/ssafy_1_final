@@ -53,4 +53,3 @@
 
 - 군집 대상 252거래일에 KOSPI 지수(ECOS `kospi`)와 SPY(KIS 미국 ETF)가 모두 있는지 S4-1이 먼저 확인한다.
 - 조정안 반영 뒤 저장할 때 `PUT /portfolio`의 `from_proposal: true`는 S4-5가 붙인다(스냅숏 표시, 명세서 4.3).
-- 실효 군집 수(3.4)를 evaluate 응답에 넣을지는 S4-3이 정하고 명세서 4.3에 적는다.
