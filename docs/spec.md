@@ -339,7 +339,7 @@ $$
 3. 잔차의 상관 행렬 `ρ`(지수 하나를 통제한 편상관과 같다). t 검정(자유도 `n − 3`, 유의수준 5%)에서 유의하지 않은 계수는 0으로 둔다. 거리 `d = √(2(1 − ρ))`.
 4. 계층 군집(평균 연결, `scipy.cluster.hierarchy`)을 국내 25개, 미국 30개로 자른다(초기값). 연결 방식(average, complete, ward), 창 길이, 군집 수는 7번 실험으로 바꿀 수 있다.
 5. 군집 ID는 `"{market}-{번호}"`. 군집 이름은 그 군집에서 가장 많은 업종 이름과 거래대금 상위 3종목으로 만든다(예: "반도체 · 삼성전자, SK하이닉스, 한미반도체").
-6. 대상에서 빠진 주식은 업종을, ETF와 현금은 `asset_class`를 묶음으로 쓴다(`method`에 `sector_fallback`, `asset_class`).
+6. 대상에서 빠진 주식은 업종을, ETF와 현금은 `asset_class`를 묶음으로 쓴다. 이 대체 묶음은 배치가 아니라 Django가 요청 때 붙이고 `method`에 `sector_fallback`을 붙인다(4.3).
 7. 비교 실험(`model/`): 종목 수가 같은 포트폴리오를 (a) 무작위, (b) 업종 분산, (c) 군집 분산으로 만들어 사후 실현 변동성, 최대 낙폭, 시장 급락일 동반 하락폭을 비교한다. 국내와 미국을 따로 보고 2020년 3월 같은 위기 구간은 따로 집계한다. (c)가 (b)보다 낫지 않으면 묶음 기준을 업종으로 바꾸고 군집은 설명으로만 남긴다(`method`만 바뀌고 표 구조는 같다).
 8. 안정성: 다시 나눌 때마다 직전 군집과의 일치도(Adjusted Rand Index)를 `gold/model_eval`에 남긴다. 군집 번호는 직전 군집과 가장 많이 겹치는 쪽의 번호를 물려받게 해서 이름이 뒤바뀌지 않게 한다.
 
@@ -350,7 +350,7 @@ $$
 1. 사용자가 보유하지 않은 군집의 후보를 모은다. 위험 점수가 투자성향 상한(안정 40, 중립 60, 공격 80)을 넘는 종목은 뺀다.
 2. 후보마다 "기존 자산을 비례해서 90%로 줄이고 후보를 10% 넣었을 때"의 `σ_p`를 3.4로 계산한다.
 3. `σ_p`가 줄어드는 후보만 감소폭 순으로, 군집당 1개씩 5개를 준다.
-4. 응답에는 `cluster_name`, `sigma_before`, `sigma_after`, `weight: 0.10`만 넣는다. 추천 이유 문장은 프론트가 이 숫자로 만든다.
+4. 응답에는 후보 종목과 `cluster_name`, `sigma_before`, `sigma_after`, `weight: 0.10`, '넣어 보기'에 쓸 수량을 넣는다(4.3). 추천 이유 문장은 넣지 않고 프론트가 이 숫자로 만든다.
 
 ### 3.6 투자성향 기준선과 조정안
 
@@ -455,8 +455,8 @@ $$
 | `batch_vol_forecast` | instrument, as_of, sigma_ann, method | (instrument, as_of) |
 | `batch_risk_score` | instrument, as_of, total, grade, s_vol, s_drawdown, s_liquidity, s_financial, s_event(희석성 공시 페널티 점수, ETF·insufficient는 비움), new_listing, insufficient, suspended, method | (instrument, as_of) |
 | `batch_fundamentals` | instrument, as_of, per, pbr, per_sector_pct, per_5y_pct, pbr_sector_pct, pbr_5y_pct, op_income_yoy, ma200_gap, ma200_days | (instrument, as_of) |
-| `batch_cluster` | instrument, as_of, cluster_id, cluster_name, method | (instrument, as_of) |
-| `batch_cluster_candidate` | cluster_id, as_of, instrument, rank | (cluster_id, as_of, instrument) |
+| `batch_cluster` | instrument, as_of, cluster_id, cluster_name(비우지 않는다), method. `cluster@1`이면 ID `"{market}-{번호}"`, 이름은 3.5의 5번 형식. 업종으로 대신하면(3.5의 7번) `sector@1`, ID `"{market}-sector-{업종}"`, 이름은 업종명이라 Django 대체 묶음과 같은 묶음이 된다. 군집 대상 종목만 넣는다 | (instrument, as_of) |
+| `batch_cluster_candidate` | cluster_id, as_of, instrument, rank(군집마다 1~10) | (cluster_id, as_of, instrument) |
 | `batch_disclosure` | instrument, filed_at, form, title, event_type, source_id, url | (instrument, source_id). 미국은 한 CIK의 티커마다 같은 공시가 들어간다 |
 | `batch_calendar` | market, date, open_utc, close_utc | (market, date) |
 
@@ -515,7 +515,7 @@ $$
 ```
 
 ```json
-{"as_of": {"kr": "2026-11-17", "us": "2026-11-16"}, "method": "lgbm@1+lw@1",
+{"as_of": {"kr": "2026-11-17", "us": "2026-11-16"}, "method": "lgbm@1+lw@1+cluster@1+sector_fallback",
  "total_krw": 1730000, "sigma_p": 0.152, "monthly_loss_krw": 122000,
  "price_range_krw": [1612000, 1856000], "effective_n": 1.95, "diversification": 0.0,
  "profile": {"target_sigma": 0.14, "asset_limit": 0.30, "cluster_limit": 0.50},
@@ -532,6 +532,44 @@ $$
 - 입력 오류는 400이고 `fields.holdings`의 같은 자리에 그 행의 오류를 둔다: `{"detail": "...", "fields": {"holdings": [{}, {"symbol": ["없는 종목입니다."]}]}}`. 같은 자산이 두 번 있으면 두 번째 행에 `symbol`(현금은 `cash_currency`) 오류를 둔다. 시장 기준일 전 1년 안에 종가가 없는 종목도 그 행의 `symbol` 오류(`시세가 없는 종목입니다.`)다. 목록 전체의 오류(목록이 아님, 빈 목록, 100행 초과)는 행 검사보다 먼저 하고 `{"holdings": ["..."]}`로 준다. 수량은 0보다 크고 10¹⁵ 이하인 유한한 수다. 수량이 아주 작아 평가액 합계가 0이 되면 `{"holdings": ["평가액 합계가 0입니다. 수량을 확인해 주세요."]}`.
 - `warnings`의 `asset_over_limit`은 종목이면 `market`·`symbol`, 현금(달러 현금은 환율 변동성이 있다)이면 `cash_currency`를 가진다.
 - 보유한 시장의 예측이나 환율이 아직 없으면 503 `{"detail": "배치 결과가 아직 없습니다."}`.
+- 묶음(`cluster_id`)은 시장마다 `batch_cluster`의 가장 최근 `as_of`에서 읽고, 그 표에 없는 자산은 위의 대체 묶음을 쓴다. `method`에는 군집을 쓴 자산이 있으면 그 표의 `method`(예: `cluster@1`)를, 대체 묶음을 쓴 자산이 있으면 `sector_fallback`을 붙인다. proposal·curation도 같은 방법으로 묶어 세 응답의 `cluster_id`가 서로 맞는다.
+
+`POST /portfolio/proposal` 응답(3.6). 요청, 입력 오류, 503은 evaluate와 같다.
+
+```json
+{"as_of": {"kr": "2026-12-03", "us": "2026-12-02"}, "method": "har@1+lw@1+cluster@1+sector_fallback",
+ "steps": ["rebalance"], "unresolved": false, "remaining": [],
+ "before": {"sigma_p": 0.2016, "monthly_loss_krw": 467033, "max_risk_share": 0.5},
+ "after":  {"sigma_p": 0.1371, "monthly_loss_krw": 317582, "max_risk_share": 0.5},
+ "assets": [{"market": "kr", "symbol": "005930", "name": "삼성전자", "currency": "KRW",
+             "weight_before": 0.5, "weight_after": 0.34, "quantity_before": 50, "quantity_after": 34,
+             "diff_krw": -800000},
+            {"market": "kr", "symbol": "017670", "name": "SK텔레콤", "currency": "KRW",
+             "weight_before": 0.5, "weight_after": 0.34, "quantity_before": 50, "quantity_after": 34,
+             "diff_krw": -800000},
+            {"cash_currency": "KRW", "currency": "KRW", "weight_before": 0.0, "weight_after": 0.32,
+             "quantity_before": 0, "quantity_after": 1600000, "diff_krw": 1600000}]}
+```
+
+- `steps`는 실제로 돈 단계다. `σ_p ≤ 목표`면 `rebalance`가 없고, 한도 초과가 없으면 `concentration`이 없다. 둘 다 없으면 `steps: []`이고 `after`는 `before`와 같다.
+- 예시는 중립형(목표 14%)에서 두 종목 모두 σ 0.25, 상관 0.3인 경우다. 자산이 5개 미만이라 자산 한도는 보지 않고(3.6), 묶음 위험 기여 0.5는 한도 50%를 넘지 않아 `concentration`이 돌지 않았다. 한도 비교는 부동소수 오차로 경계값이 흔들리지 않게 1e-9 허용 오차를 두고 '넘는다'(`>`)로 판정한다.
+- 집중 완화(2단계)도 자산이 5개 미만이면 자산 한도는 보지 않고 묶음 한도만 본다. 2단계는 줄인 몫을 위험 자산에 다시 나누므로 끝난 뒤 `σ_p`가 목표를 다시 넘을 수 있고, 그러면 `sigma_over_target`도 `remaining`에 넣는다.
+- `remaining`은 끝까지 맞추지 못한 초과 항목이고 evaluate `warnings`와 같은 모양이다. 비어 있지 않으면 `unresolved: true`.
+- `quantity_after`는 `quantity_before`가 정수인 주식·ETF 행만 정수로 내리고, 내림으로 남는 금액은 원화 현금에 더한다. `quantity_before`가 소수인 행(미국 소수점 주식 등)은 사용자가 소수로 거래하는 종목이라 내리지 않는다. 내림으로 0주가 된 행도 빼지 않고 `quantity_after: 0`으로 남겨, 사용자가 편집 표에서 보고 지우게 한다. `after`는 내림한 수량으로 다시 계산한 값이라 1단계만 돌았으면 `σ_p`가 목표보다 조금 낮을 수 있다. 원화 현금 행이 없으면 새 행을 `assets` 끝에 넣는다. 새로 생긴 현금 행도 대체 묶음이라 `method`에 `sector_fallback`이 붙는다.
+- `max_risk_share`는 자산과 묶음의 위험 기여 비율 중 가장 큰 값이다. 금액은 원 단위 정수다.
+
+`POST /portfolio/curation` 응답(3.5 큐레이션). 요청, 입력 오류, 503은 evaluate와 같다.
+
+```json
+{"as_of": {"kr": "2026-12-03", "us": "2026-12-02"}, "method": "har@1+lw@1+cluster@1",
+ "sigma_before": 0.152,
+ "items": [{"market": "kr", "symbol": "017670", "name": "SK텔레콤", "currency": "KRW",
+            "cluster_id": "kr-3", "cluster_name": "통신 · SK텔레콤, KT, LG유플러스", "score": 31,
+            "sigma_after": 0.138, "weight": 0.10, "price": 57000, "quantity": 3}]}
+```
+
+- `items`는 `sigma_after`가 낮은 순(감소폭 순), 군집당 1개, 최대 5개다. 줄어드는 후보가 없거나 `batch_cluster`가 비어 있으면 `[]`다.
+- `price`는 최신 종가(현지 통화), `quantity`는 평가액 합계 ÷ 9를 원화 환산 종가로 나눠 정수로 내린 값이다. '넣어 보기'는 기존 행을 그대로 두고 이 수량으로 행을 더하는데, 합계의 1/9을 더하면 후보 비중이 10%, 기존 자산이 비례해서 90%가 되어 `sigma_after`의 가정과 같아진다(정수 내림만큼 근사). 0이면 그 후보는 뺀다.
 
 - `GET`·`PUT /portfolio` 응답: `{"updated_at", "holdings": [...], "evaluation"}`. 종목 행은 `market, symbol, name, currency, is_etf, asset_class, quantity, avg_price, stop_price`, 현금 행은 `cash_currency, quantity`. `evaluation`은 `POST /portfolio/evaluate` 응답과 같고, 저장한 것이 없거나 배치 결과가 없거나 저장한 종목을 평가할 수 없으면(시세 없음) `null`이다. 저장한 적이 없으면 `updated_at`도 `null`.
 - `PUT /portfolio` 요청: `{"holdings": [...], "from_proposal": false}`. 행 검사는 evaluate와 같고(빈 목록은 허용, 100행까지), 종목 행에 `avg_price`·`stop_price`(선택, null 가능, 0 이상 10¹⁵ 이하)를 더한다. 현금 행에는 둘을 넣을 수 없다. 없는 종목은 그 행의 `symbol` 오류. 스냅숏의 `items`는 검증한 `holdings` 그대로다.
