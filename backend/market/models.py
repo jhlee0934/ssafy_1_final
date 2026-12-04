@@ -107,10 +107,34 @@ class Cluster(models.Model):
     cluster_id = models.CharField(max_length=60)  # 명세서 4.2: "kr-7". 업종 묶음 "kr-sector-반도체"도 같은 칸에 든다
     cluster_name = models.CharField(max_length=100, null=True)
     method = models.CharField(max_length=30)
+    # 설계(합동 군집) 5.5: hub·core·weak. Spark가 이 열을 빼고 넣는 cluster@1 행은 core가 된다
+    role = models.CharField(max_length=10, db_default="core")
+    parent_id = models.CharField(max_length=60, null=True)  # "gp-3". 업종 묶음은 비어 있다
+    parent_name = models.CharField(max_length=100, null=True)
 
     class Meta:
         db_table = "batch_cluster"
         constraints = [models.UniqueConstraint(fields=["instrument", "as_of"], name="uq_cluster_instrument_as_of")]
+
+
+class ClusterMeta(models.Model):
+    """군집 트리의 노드(상위 군집·하위 군집·업종 묶음). 시장을 넘으므로 종목 행과 따로 둔다(설계 5.5)."""
+    as_of = models.DateField()
+    node_id = models.CharField(max_length=60)  # "gp-3", "g-12", "kr-sector-반도체"
+    kind = models.CharField(max_length=10)  # parent, industry, theme, sector
+    parent_id = models.CharField(max_length=60, null=True)
+    name = models.CharField(max_length=100)
+    hub = models.CharField(max_length=30, null=True)  # "kr:005930"
+    cohesion = models.FloatField(null=True)
+    lift = models.FloatField(null=True)
+    size_kr = models.IntegerField()
+    size_us = models.IntegerField()
+    # DB에 시가총액이 없어 배치가 원화 시가총액 순으로 "kr:005930,us:MU"처럼 미리 줄 세운다
+    top = models.TextField()
+
+    class Meta:
+        db_table = "batch_cluster_meta"
+        constraints = [models.UniqueConstraint(fields=["as_of", "node_id"], name="uq_cluster_meta_key")]
 
 
 class ClusterCandidate(models.Model):

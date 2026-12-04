@@ -162,7 +162,7 @@ def instrument(spark: SparkSession, raw_root: str, market: str) -> DataFrame:
     stocks = _with_sector(spark, raw_root, market, stocks).select(
         "symbol", "name", "exchange", "sector",
         F.lit(False).alias("is_etf"), F.lit("equity").alias("asset_class"),
-        F.lit("risky").alias("risk_bucket"), F.lit(False).alias("leveraged"), "issuer_id",
+        F.lit("risky").alias("risk_bucket"), F.lit(False).alias("leveraged"), "issuer_id", "industry_code",
     )
     etf = _ref(spark, raw_root, "etf_category.csv",
                ["market", "symbol", "name", "asset_class", "risk_bucket", "leveraged"]).where(F.col("market") == market)
@@ -170,12 +170,15 @@ def instrument(spark: SparkSession, raw_root: str, market: str) -> DataFrame:
         "symbol", "name", F.lit(None).cast("string").alias("exchange"), F.lit(None).cast("string").alias("sector"),
         F.lit(True).alias("is_etf"), "asset_class", "risk_bucket",
         (F.lower("leveraged") == "true").alias("leveraged"), F.lit(None).cast("string").alias("issuer_id"),
+        F.lit(None).cast("string").alias("industry_code"),
     )
     # 같은 종목이 유니버스에도 있으면 분류표의 ETF 속성이 이긴다
     rows = stocks.join(etfs.select("symbol"), "symbol", "left_anti").unionByName(etfs)
     return rows.select(
         F.lit(market).alias("market"), "symbol", F.lit(CURRENCY[market]).alias("currency"),
         "name", "exchange", "sector", "is_etf", "asset_class", "risk_bucket", "leveraged", "issuer_id",
+        # 합동 군집의 의미 검사가 세부 업종(앞 3자리) lift에 쓴다(설계 2026-12-04-joint-cluster 5.3의 3번). DB에는 싣지 않는다
+        "industry_code",
         # 상장일 원천이 아직 없다
         F.lit(None).cast("date").alias("listed_at"),
     )

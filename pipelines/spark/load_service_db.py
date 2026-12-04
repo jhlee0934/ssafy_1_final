@@ -251,9 +251,13 @@ FUNDAMENTALS_COLS = ["per", "pbr", "per_sector_pct", "per_5y_pct", "pbr_sector_p
                      "op_income_yoy", "ma200_gap", "ma200_days"]
 # 명세서 2.5: 30일보다 오래된 as_of는 지운다
 AS_OF_KEEP_DAYS = 30
+# 군집은 매월 첫 일요일에 직전 금요일 기준으로 돌아 기준일 간격이 28일이나 35일이다. 한 시장만 적재된 달에도
+# 두 시장 공통 기준일(직전 달)이 남아야 Django가 맞출 수 있다(risk.groups, market.tree)
+CLUSTER_KEEP_DAYS = 40
 
 
-def _merge_as_of(cur, table: str, stg: str, cols: list[str], market: str, as_of: str) -> tuple[int, int]:
+def _merge_as_of(cur, table: str, stg: str, cols: list[str], market: str, as_of: str,
+                keep_days: int = AS_OF_KEEP_DAYS) -> tuple[int, int]:
     """stg에 쓴 한 시장·한 as_of 행을 (instrument_id, as_of) 유일한 batch 표에 병합한다. (넣거나 고친 행 수, 지운 행 수)
 
     Spark 없이 커서만으로 시험할 수 있게 SQL만 따로 둔다(tests/test_load_risk_score.py).
@@ -277,7 +281,7 @@ def _merge_as_of(cur, table: str, stg: str, cols: list[str], market: str, as_of:
                OR (r.as_of = %s::date
                    AND NOT EXISTS (SELECT 1 FROM {stg} s WHERE s.market = i.market AND s.symbol = i.symbol)))
         """,
-        [market, as_of, AS_OF_KEEP_DAYS, as_of],
+        [market, as_of, keep_days, as_of],
     )
     return upserted, cur.rowcount
 
@@ -308,7 +312,28 @@ def fundamentals(spark: SparkSession, market: str, full: bool, as_of: str | None
     _load_as_of(spark, "fundamentals", FUNDAMENTALS_COLS, market, as_of)
 
 
-CLUSTER_COLS = ["cluster_id", "cluster_name", "method"]
+CLUSTER_COLS = ["cluster_id", "cluster_name", "method", "role", "parent_id", "parent_name"]
+META_COLS = ["as_of", "node_id", "kind", "parent_id", "name", "hub", "cohesion", "lift", "size_kr", "size_us", "top"]
+
+
+def _with_cluster2_cols(df: DataFrame) -> DataFrame:
+    """cluster@1 gold(2026-12-04 전)에는 소속·상위 열이 없다. 그 as_of를 다시 넣을 때 기본값으로 채운다."""
+    defaults = {"role": F.lit("core"), "parent_id": F.lit(None).cast("string"), "parent_name": F.lit(None).cast("string")}
+    for c, v in defaults.items():
+        if c not in df.columns:
+            df = df.withColumn(c, v)
+    return df
+
+
+def _merge_meta(cur, stg: str, as_of: str) -> tuple[int, int]:
+    """그 as_of의 트리 노드를 통째로 바꾼다(설계 5.5). 노드는 시장을 넘으므로 두 시장 적재가 같은 결과를 두 번 쓴다.
+    (넣은 행 수, 지운 행 수)"""
+    cur.execute("DELETE FROM batch_cluster_meta WHERE as_of = %s::date OR as_of < %s::date - %s",
+                [as_of, as_of, CLUSTER_KEEP_DAYS])
+    deleted = cur.rowcount
+    cols = ", ".join(META_COLS)
+    cur.execute(f"INSERT INTO batch_cluster_meta ({cols}) SELECT {cols} FROM {stg}")
+    return cur.rowcount, deleted
 
 
 def _merge_candidates(cur, stg: str, market: str, as_of: str) -> tuple[int, int]:
@@ -323,7 +348,7 @@ def _merge_candidates(cur, stg: str, market: str, as_of: str) -> tuple[int, int]
         WHERE i.id = c.instrument_id AND i.market = %s
           AND (c.as_of = %s::date OR c.as_of < %s::date - %s)
         """,
-        [market, as_of, as_of, AS_OF_KEEP_DAYS],
+        [market, as_of, as_of, CLUSTER_KEEP_DAYS],
     )
     deleted = cur.rowcount
     cur.execute(
@@ -345,19 +370,30 @@ def cluster(spark: SparkSession, market: str, full: bool, as_of: str | None) -> 
     if _gold_as_of(spark, "cluster_candidate", market, as_of) is None:
         # 짝이 없는 군집만 넣으면 큐레이션이 옛 후보를 새 군집 ID로 읽는다
         raise RuntimeError(f"gold/cluster_candidate as_of={as_of} market={market} 이 없다. cluster_candidates.py를 먼저 돌린다")
-    stg, stg_cand = f"stg_cluster_{market}", f"stg_cluster_candidate_{market}"
-    clusters = spark.read.parquet(f"{GOLD}/cluster/as_of={as_of}/market={market}")
+    stg, stg_cand, stg_meta = (f"stg_cluster_{market}", f"stg_cluster_candidate_{market}",
+                               f"stg_cluster_meta_{market}")
+    clusters = _with_cluster2_cols(spark.read.parquet(f"{GOLD}/cluster/as_of={as_of}/market={market}"))
     cands = spark.read.parquet(f"{GOLD}/cluster_candidate/as_of={as_of}/market={market}")
+    meta_path = f"{GOLD}/cluster_meta/as_of={as_of}"
+    jpath = spark._jvm.org.apache.hadoop.fs.Path(f"{meta_path}/_SUCCESS")
+    # cluster@1 as_of에는 트리 노드가 없다. 그때는 batch_cluster_meta를 건드리지 않는다
+    meta = (spark.read.parquet(meta_path).select(*META_COLS)
+            if jpath.getFileSystem(spark._jsc.hadoopConfiguration()).exists(jpath) else None)
     staged, staged_cand = clusters.count(), cands.count()
     _stage(clusters, stg)
     _stage(cands, stg_cand)
+    if meta is not None:
+        _stage(meta, stg_meta)
     with pg_connect() as conn, conn.cursor() as cur:
-        upserted, deleted = _merge_as_of(cur, "batch_cluster", stg, CLUSTER_COLS, market, as_of)
+        upserted, deleted = _merge_as_of(cur, "batch_cluster", stg, CLUSTER_COLS, market, as_of, CLUSTER_KEEP_DAYS)
         inserted, deleted_cand = _merge_candidates(cur, stg_cand, market, as_of)
+        nodes = _merge_meta(cur, stg_meta, as_of)[0] if meta is not None else None
         cur.execute(f"DROP TABLE {stg}")
         cur.execute(f"DROP TABLE {stg_cand}")
+        if meta is not None:
+            cur.execute(f"DROP TABLE {stg_meta}")
     print(f"cluster market={market} as_of={as_of} staged={staged} upserted={upserted} unmatched={staged - upserted} "
-          f"deleted={deleted} candidates staged={staged_cand} inserted={inserted} deleted={deleted_cand}")
+          f"deleted={deleted} candidates staged={staged_cand} inserted={inserted} deleted={deleted_cand} nodes={nodes}")
 
 
 LOADERS: dict[str, Callable[[SparkSession, str, bool, str | None], None]] = {

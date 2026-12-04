@@ -12,9 +12,9 @@ LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"
 TOP_KEYS = {"as_of", "method", "total_krw", "sigma_p", "monthly_loss_krw", "price_range_krw", "effective_n",
             "diversification", "profile", "warnings", "assets", "clusters"}
 STOCK_KEYS = {"market", "symbol", "name", "currency", "asset_class", "risk_bucket", "price", "quantity", "value_krw",
-              "weight", "sigma", "risk_share", "color_ratio", "cluster_id", "score", "fallback"}
+              "weight", "sigma", "risk_share", "color_ratio", "cluster_id", "score", "fallback", "role"}
 CASH_KEYS = {"cash_currency", "currency", "asset_class", "risk_bucket", "quantity", "value_krw", "weight", "sigma",
-             "risk_share", "color_ratio", "cluster_id", "fallback"}
+             "risk_share", "color_ratio", "cluster_id", "fallback", "role"}
 
 
 def stock(market, symbol, quantity=10):
@@ -165,6 +165,26 @@ class EvaluateTests(TestCase):
         body = self.post({"holdings": [stock("kr", "005930")]}).json()
         assert {"type": "cluster_over_limit", "cluster_id": "kr-7"} in body["warnings"]
         assert body["method"] == "har@1+lw@1+cluster@1"
+
+    def test_evaluate_cluster_hub_and_parent(self):
+        a = make_instrument("kr", "005930", seed=1)
+        u = make_instrument("us", "MU", seed=2)
+        make_fx()
+        make_cluster(a, "g-3", "반도체 · 삼성전자", method="cluster@2", role="hub", parent_id="gp-1", parent_name="반도체 묶음")
+        make_cluster(u, "g-3", "반도체 · 삼성전자", method="cluster@2", role="core", parent_id="gp-1", parent_name="반도체 묶음")
+        body = self.post({"holdings": [stock("kr", "005930"), stock("us", "MU")]}).json()
+        assert [x["role"] for x in body["assets"]] == ["hub", "core"]
+        assert body["clusters"] == [{"cluster_id": "g-3", "name": "반도체 · 삼성전자", "weight": body["clusters"][0]["weight"],
+                                     "risk_share": body["clusters"][0]["risk_share"],
+                                     "hub": {"market": "kr", "symbol": "005930", "name": "종목005930"},
+                                     "parent_id": "gp-1", "parent_name": "반도체 묶음"}]
+        assert body["method"] == "har@1+lw@1+cluster@2"
+
+    def test_evaluate_fallback_has_no_role(self):
+        make_instrument("kr", "005930")
+        body = self.post({"holdings": [stock("kr", "005930"), KRW]}).json()
+        assert [x["role"] for x in body["assets"]] == [None, None]
+        assert all((c["hub"], c["parent_id"], c["parent_name"]) == (None, None, None) for c in body["clusters"])
 
     def test_unavailable_is_503(self):
         make_instrument("kr", "005930", forecast=False)

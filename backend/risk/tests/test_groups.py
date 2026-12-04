@@ -3,7 +3,7 @@ from datetime import timedelta
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 
-from risk.groups import group_assets
+from risk.groups import _cluster_key, group_assets
 from risk.tests.fixtures import AS_OF, make_cluster, make_instrument
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
@@ -67,3 +67,37 @@ class GroupAssetsTests(TestCase):
         make_cluster(u, 7, "미국 7")
         g = group_assets([asset(a), asset(u)])
         assert g.ids == ["kr-7", "us-7"] and g.names == {"kr-7": "국내 7", "us-7": "미국 7"}
+
+    def test_joint_cluster_groups_two_markets(self):
+        # 설계(합동 군집) 5.5: 국내·미국이 같은 g- 군집이면 시장 접두어 없이 한 묶음이 된다
+        a = make_instrument("kr", "005930", seed=1)
+        u = make_instrument("us", "MU", seed=2)
+        make_cluster(a, "g-3", "반도체 · 삼성전자", method="cluster@2", role="hub", parent_id="gp-1", parent_name="상위")
+        make_cluster(u, "g-3", "반도체 · 삼성전자", method="cluster@2", role="weak", parent_id="gp-1", parent_name="상위")
+        g = group_assets([asset(a), asset(u), CASH])
+        assert g.ids == ["g-3", "g-3", "asset-cash"] and g.roles == ["hub", "weak", None]
+        assert g.hubs == {"g-3": {"market": "kr", "symbol": "005930", "name": "종목005930"}, "asset-cash": None}
+        assert g.parents == {"g-3": ("gp-1", "상위"), "asset-cash": (None, None)}
+
+    def test_joint_cluster_uses_as_of_common_to_both_markets(self):
+        # 한 시장 적재만 성공하면 두 시장 최신 as_of가 어긋나, 번호가 같은 다른 실행의 g- 군집이 한 묶음이 된다
+        old = AS_OF - timedelta(days=30)
+        a = make_instrument("kr", "005930", seed=1)
+        u = make_instrument("us", "MU", seed=2)
+        make_cluster(a, "g-3", "옛 반도체", as_of=old, method="cluster@2")
+        make_cluster(u, "g-3", "옛 반도체", as_of=old, method="cluster@2")
+        make_cluster(a, "g-3", "새 은행", as_of=AS_OF, method="cluster@2")
+        g = group_assets([asset(u), asset(a)])
+        assert g.ids == ["g-3", "g-3"] and g.names == {"g-3": "옛 반도체"}
+
+    def test_hub_found_outside_holdings(self):
+        # 중심 종목을 갖고 있지 않아도 군집의 중심 종목을 보여 준다
+        a = make_instrument("kr", "000660", seed=1)
+        h = make_instrument("kr", "005930", seed=2)
+        make_cluster(a, "g-3", method="cluster@2", role="core", parent_id="gp-1")
+        make_cluster(h, "g-3", method="cluster@2", role="hub", parent_id="gp-1")
+        assert group_assets([asset(a)]).hubs["g-3"]["symbol"] == "005930"
+
+
+    def test_cluster_key_keeps_joint_id(self):
+        assert _cluster_key("us", "g-3") == "g-3" and _cluster_key("kr", "7") == "kr-7"

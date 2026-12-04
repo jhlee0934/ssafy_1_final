@@ -32,5 +32,7 @@ def make_fx(last=AS_OF, days=1100, rate=1400.0, seed=99):
     FxDaily.objects.bulk_create(FxDaily(date=d.date(), usdkrw=float(r)) for d, r in zip(dates, rates))
 
 
-def make_cluster(inst, cluster_id, name="군집", *, as_of=AS_OF, method="cluster@1"):
-    return Cluster.objects.create(instrument=inst, as_of=as_of, cluster_id=cluster_id, cluster_name=name, method=method)
+def make_cluster(inst, cluster_id, name="군집", *, as_of=AS_OF, method="cluster@1", role="core", parent_id=None,
+                 parent_name=None):
+    return Cluster.objects.create(instrument=inst, as_of=as_of, cluster_id=cluster_id, cluster_name=name, method=method,
+                                  role=role, parent_id=parent_id, parent_name=parent_name)

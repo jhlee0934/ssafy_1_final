@@ -4,7 +4,7 @@ from django.test import TestCase
 
 BATCH_TABLES = {
     "batch_instrument", "batch_price_daily", "batch_fx_daily", "batch_vol_forecast", "batch_risk_score",
-    "batch_fundamentals", "batch_cluster", "batch_cluster_candidate", "batch_disclosure", "batch_calendar",
+    "batch_fundamentals", "batch_cluster", "batch_cluster_candidate", "batch_disclosure", "batch_calendar", "batch_cluster_meta",
 }
 
 
@@ -59,3 +59,16 @@ class BatchContractTests(TestCase):
             "values ('kr-7', '2026-12-01', %s, 1)", [i])
         assert sql("select cluster_id from batch_cluster") == [("kr-7",)]
         assert sql("select cluster_id from batch_cluster_candidate") == [("kr-7",)]
+
+    def test_cluster_role_default_and_parent(self):
+        # 설계(합동 군집) 5.5: Spark가 role을 빼고 넣은 cluster@1 행은 핵심 소속(core)으로 읽힌다
+        i = add_instrument("kr", "005930", "KRW")
+        sql("insert into batch_cluster (instrument_id, as_of, cluster_id, method) values (%s, '2026-12-04', 'g-3', 'cluster@2')", [i])
+        assert sql("select role, parent_id, parent_name from batch_cluster") == [("core", None, None)]
+
+    def test_cluster_meta_key_unique(self):
+        q = ("insert into batch_cluster_meta (as_of, node_id, kind, name, size_kr, size_us, top) "
+             "values ('2026-12-04', 'g-3', 'theme', '반도체 · TSMC', 2, 1, 'us:TSM,kr:005930')")
+        sql(q)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            sql(q)
