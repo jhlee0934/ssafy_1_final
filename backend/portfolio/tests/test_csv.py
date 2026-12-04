@@ -80,6 +80,11 @@ class FileErrorTests(SimpleTestCase):
         with self.assertRaisesMessage(CsvFileError, "파일은 1MB까지 올릴 수 있습니다."):
             parse(b"a" * (1024 * 1024 + 1))
 
+    def test_unclosed_quote_over_field_limit(self):
+        # 닫히지 않은 따옴표 뒤로 128KB가 넘으면 csv.Error가 난다
+        with self.assertRaisesMessage(CsvFileError, "CSV 형식을 읽지 못했습니다. 따옴표가 닫혔는지 확인해 주세요."):
+            parse((HEADER + 'kr,"005930' + "x" * 200_000 + ",1,\n").encode())
+
     def test_undecodable(self):
         with self.assertRaisesMessage(CsvFileError, "CSV 파일을 읽지 못했습니다. UTF-8이나 CP949로 저장해 주세요."):
             parse(b"\xff\xfe\x00\x81\x00")

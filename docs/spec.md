@@ -309,7 +309,7 @@ $$
 
 입력은 보유 목록(종목·수량, 현금 통화별 금액)이다. 종목 수 × 종목 수 공분산을 미리 저장하지 않고, 보유한 자산끼리만 요청 시점에 계산한다.
 
-1. **원화 평가액과 비중**: 미국 자산과 달러 현금은 최신 `usdkrw`로 환산한다. `w_i = 평가액_i ÷ 합계`.
+1. **원화 평가액과 비중**: 미국 자산과 달러 현금은 미국 기준일(`as_of.us`, 미국 종가의 날짜) 이하 가장 최근 `usdkrw`로 환산한다. 미국 예측이 아직 없으면 가장 최근 `usdkrw`. 아래 2·4번의 원/달러 수익률과 변동성도 같은 날까지의 환율로 계산한다. `w_i = 평가액_i ÷ 합계`.
 2. **원화 주간 수익률**: 최근 156주의 주간(금요일 종가 기준) 로그수익률. 미국 자산은 달러 수익률에 원/달러 수익률을 더한다. 달러 현금의 수익률은 원/달러 수익률이다. 원화 현금은 계산에서 빼고 변동성 0으로 둔다. 주간 수익률을 쓰는 이유는 두 시장의 장 마감 시각이 달라 일별 상관이 낮게 나오기 때문이다.
 3. **상관 행렬 `R`**: 위 수익률의 표본 상관을 Ledoit-Wolf로 축소한다(`sklearn.covariance.LedoitWolf`). 이력이 52주 미만인 자산은 다른 자산과의 상관을 같은 시장 평균 상관(초기값 0.3)으로 채운다.
 4. **자산 변동성 `σ_i`**(연환산): 주식·ETF는 `batch_vol_forecast`의 `ŷ_i`. 미국 자산은 `ŷ_i × (원화 주간 수익률 표준편차 ÷ 달러 주간 수익률 표준편차)`로 환율 변동을 얹는다. 달러 현금은 원/달러 60일 실현 변동성. 예측값이 없는 자산은 같은 시장 예측 변동성의 75백분위를 쓰고 응답에 `fallback: true`를 넣는다.
@@ -487,7 +487,7 @@ $$
 | `POST /auth/signup` | email, password, nickname, risk_profile |
 | `POST /auth/login`, `POST /auth/logout` | 세션. 로그인 실패는 어느 쪽이 틀렸는지 밝히지 않는다. 로그인은 IP마다 분당 10회까지(넘으면 429), 가입·로그인도 CSRF 토큰을 확인한다 |
 | `GET / PATCH / DELETE /auth/me` | 조회, 수정(닉네임·비밀번호·투자성향), 탈퇴. 비밀번호 변경과 탈퇴는 `current_password`를 함께 받아 확인한다 |
-| `GET /instruments` | `market, sector, grade(1~5), sort(score / value / attention), order(asc / desc)`. 로그인 없이 호출. 대상은 시장별 최신 점수 `as_of`의 현재 상장 종목. 행마다 `market, symbol, name, currency, sector, is_etf`, 총점·등급·네 갈래 점수·희석성 공시 페널티(`s_event`, 3.2), `flags`(참인 `new_listing / insufficient / suspended`). 응답 `{count, next, previous, results, as_of: {kr, us}, method}`(`method`는 필터에 맞는 행이 없어도 그 `as_of`의 방법). 정렬 기본은 `score`·`desc`, `value`는 그 `as_of` 당일 거래대금(미국은 최신 `usdkrw`로 원화 환산, 환율이 없으면 미국 행은 값 없음). 값이 없는 행은 순서와 상관없이 맨 뒤, 같은 값은 `market, symbol` 순. `attention`은 6단계(관심도 랭킹)에 더하고 그전에는 400. 점수가 아직 없으면 503 |
+| `GET /instruments` | `market, sector, grade(1~5), sort(score / value / attention), order(asc / desc)`. 로그인 없이 호출. 대상은 시장별 최신 점수 `as_of`의 현재 상장 종목. 행마다 `market, symbol, name, currency, sector, is_etf`, 총점·등급·네 갈래 점수·희석성 공시 페널티(`s_event`, 3.2), `flags`(참인 `new_listing / insufficient / suspended`). 응답 `{count, next, previous, results, as_of: {kr, us}, method}`(`method`는 필터에 맞는 행이 없어도 그 `as_of`의 방법). 정렬 기본은 `score`·`desc`, `value`는 그 `as_of` 당일 거래대금(미국은 미국 점수 `as_of` 이하 가장 최근 `usdkrw`로 원화 환산해 상세 화면의 `fx`와 같은 환율을 쓴다, 환율이 없으면 미국 행은 값 없음). 값이 없는 행은 순서와 상관없이 맨 뒤, 같은 값은 `market, symbol` 순. `attention`은 6단계(관심도 랭킹)에 더하고 그전에는 400. 점수가 아직 없으면 503 |
 | `GET /instruments/search?q=&zone=` | Elasticsearch 자동완성. 한글, 초성, 종목코드, 티커. 로그인 없이 호출. `zone`(선택)은 `stock / bond / etf`(3.7의 입력 구역). 최대 10건 `[{market, symbol, name, currency, exchange, is_etf, asset_class}]`, 점수 다음 `value_rank`(2.7) 순. 빈 검색어는 `[]`, 50자 초과와 다른 `zone`은 400 `fields`, ES에 닿지 않거나(5xx·429 포함) 색인이 없으면 503 |
 | `GET /instruments/{market}/{symbol}` | 대시보드 한 번에: `{instrument, score, forecast, fundamentals, fx, as_of, method}`. 로그인 없이 호출, `symbol`은 대소문자를 가리지 않는다. `instrument`는 `batch_instrument` 열, `score`는 목록 행의 점수 열과 `flags`(없으면 `null`), `forecast`는 `{sigma_ann, method, as_of, price_range: [lo, hi], price, range_method}`(예측이 없으면 `sigma_ann`·`method`·`price_range`가 `null`, `price`는 기준일 전 365일 안의 최신 종가이고 없으면 `null`), `fundamentals`는 그 시장 최신 `batch_fundamentals` 행과 그 `as_of`(없으면 `null`). `fx`는 미국 종목의 원화 환산용 `{usdkrw, date}`(점수 `as_of` 이하 가장 최근 환율, 국내이거나 환율이 없으면 `null`). `as_of`·`method`는 위험 점수의 것. 없는 종목·유니버스 밖 종목은 404 |
 | `GET /instruments/{market}/{symbol}/prices?from=` | 일봉과 200일 이동평균 `[{date, close, ma200}]`(날짜 오름차순). `from` 기본은 마지막 일봉 − 365일. `ma200`은 그 종목 일봉 행 기준 200행 평균이고 `from` 앞 행도 창에 들어간다. 200행이 안 되면 `null` |
@@ -526,7 +526,7 @@ $$
  "clusters": [{"cluster_id": "kr-7", "name": "반도체 · …", "weight": 0.42, "risk_share": 1.0}]}
 ```
 
-- 로그인 없이 호출한다. `risk_profile`(선택)이 없으면 로그인 사용자의 값, 비로그인이면 `neutral`.
+- 로그인 없이 호출한다. `risk_profile`(선택)이 없으면 로그인 사용자의 값, 비로그인이면 `neutral`. IP마다 분당 300회까지(넘으면 429). 주 화면은 200ms 디바운스라 입력 간격이 200ms를 넘으면 입력마다 부르므로, 1분 내내 고쳐도 닿지 않는 값이다.
 - `assets[]`에는 위 예시 외에 `currency`, `asset_class`, `risk_bucket`, `price`(최신 종가, 현지 통화), `quantity`가 있다. 현금 행은 `market`·`symbol`·`name`·`price`·`score` 대신 `cash_currency`를 가진다. 금액(`*_krw`)은 원 단위 정수다.
 - 군집(3.5)이 생기기 전에는 6번 대체 묶음을 쓴다. 업종이 있는 주식은 `"{market}-sector-{업종}"`(이름은 업종명), ETF·현금은 `"asset-{asset_class}"`(이름은 `null`, 화면이 붙인다). 이때 `method`에 `sector_fallback`이 붙는다.
 - 입력 오류는 400이고 `fields.holdings`의 같은 자리에 그 행의 오류를 둔다: `{"detail": "...", "fields": {"holdings": [{}, {"symbol": ["없는 종목입니다."]}]}}`. 같은 자산이 두 번 있으면 두 번째 행에 `symbol`(현금은 `cash_currency`) 오류를 둔다. 시장 기준일 전 1년 안에 종가가 없는 종목도 그 행의 `symbol` 오류(`시세가 없는 종목입니다.`)다. 목록 전체의 오류(목록이 아님, 빈 목록, 100행 초과)는 행 검사보다 먼저 하고 `{"holdings": ["..."]}`로 준다. 수량은 0보다 크고 10¹⁵ 이하인 유한한 수다. 수량이 아주 작아 평가액 합계가 0이 되면 `{"holdings": ["평가액 합계가 0입니다. 수량을 확인해 주세요."]}`.

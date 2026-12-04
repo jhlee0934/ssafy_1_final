@@ -40,14 +40,18 @@ def _series(rows) -> pd.Series:
     return s.sort_index()
 
 
-def _fx():
-    last = FxDaily.objects.order_by("-date").first()
+def _fx(until):
+    # 미국 종가가 as_of["us"] 기준이라 환율도 그날 이하로 맞춘다. 더 늦은 환율을 쓰면 하루 다른 날 값으로 환산된다(MR !45 리뷰)
+    rows = FxDaily.objects.order_by("-date")
+    last = (rows.filter(date__lte=until) if until else rows).first()
     if last is None:
         raise Unavailable
     key = f"wret:fx:usdkrw:{last.date}"
     cached = cache.get(key)
     if cached is None:
-        closes = _series(FxDaily.objects.filter(date__gte=last.date - WINDOW).values_list("date", "usdkrw"))
+        # 수익률·변동성도 같은 날까지만 읽는다. 끝을 열어 두면 같은 캐시 키에 계산 시점마다 다른 값이 들어간다
+        closes = _series(FxDaily.objects.filter(date__gte=last.date - WINDOW, date__lte=last.date)
+                         .values_list("date", "usdkrw"))
         # 명세서 3.4: 달러 현금의 변동성은 원/달러 60일 실현 변동성
         cached = (weekly_log_returns(closes), realized_vol(closes))
         cache.set(key, cached, DAY)
@@ -130,7 +134,7 @@ def load_assets(holdings: list[dict]) -> tuple[list[dict], dict]:
         scores = dict(RiskScore.objects.filter(at_as_of, instrument__in=instruments).values_list("instrument_id", "total"))
     weekly = _weekly_returns(instruments, as_of)
     needs_fx = any(i.market == "us" for i in instruments) or any(h.get("cash_currency") == "USD" for h in holdings)
-    usdkrw, fx_returns, fx_vol = _fx() if needs_fx else (None, None, None)
+    usdkrw, fx_returns, fx_vol = _fx(as_of.get("us")) if needs_fx else (None, None, None)
 
     assets, returns = [], []
     for h in holdings:

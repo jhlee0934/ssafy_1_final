@@ -1,10 +1,11 @@
 import numpy as np
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from accounts.views import IpThrottle
 from risk.calc import correlation, group_risk_share, portfolio_risk, warnings
 from risk.data import Unavailable, load_assets
 from risk.profiles import PROFILES
@@ -12,6 +13,12 @@ from risk.serializers import EvaluateSerializer
 
 STOCK_FIELDS = ("market", "symbol", "name", "currency", "asset_class", "risk_bucket", "price", "quantity")
 CASH_FIELDS = ("cash_currency", "currency", "asset_class", "risk_bucket", "quantity")
+
+
+class EvaluateThrottle(IpThrottle):
+    # 로그인 없이 부르고 캐시가 비면 수백 ms가 드는 계산이라 IP마다 센다. 200ms 디바운스는 키 입력 간격이 200ms를 넘으면
+    # 입력마다 부르므로, 천천히 1분 내내 고쳐도 닿지 않게 초당 5회(분당 300회)로 둔다
+    scope = "evaluate"
 
 
 def _group(asset: dict) -> tuple[str, str | None]:
@@ -23,6 +30,7 @@ def _group(asset: dict) -> tuple[str, str | None]:
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@throttle_classes([EvaluateThrottle])
 def evaluate(request):
     s = EvaluateSerializer(data=request.data)
     s.is_valid(raise_exception=True)

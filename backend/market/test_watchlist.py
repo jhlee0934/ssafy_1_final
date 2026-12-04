@@ -2,7 +2,9 @@
 from unittest import mock
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 
 from market.models import Instrument, Watchlist
 
@@ -76,6 +78,14 @@ class WatchlistTests(TestCase):
         r = self.send("delete", "kr", "005930")
         assert r.status_code == 200 and r.json() == []
         assert self.send("post", "kr", "005930").status_code == 400
+
+    def test_add_locks_user_row(self):
+        # 동시 담기로 한도를 넘지 않게 사용자 행을 잠근다. 잠금 줄이 빠지면 여기서 잡힌다
+        self.client.force_login(self.a)
+        with CaptureQueriesContext(connection) as q:
+            assert self.send("post", "kr", "005930").status_code == 201
+        user_table = get_user_model()._meta.db_table
+        assert any("FOR UPDATE" in x["sql"] and user_table in x["sql"] for x in q.captured_queries)
 
     def test_concurrent_add_is_not_500(self):
         # 두 탭이 동시에 담으면 한쪽은 '없음'을 본 뒤 만들다 유일 제약에 걸린다. 그 순간을 흉내 낸다

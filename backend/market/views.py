@@ -2,6 +2,8 @@ from datetime import date, timedelta
 from functools import reduce
 from operator import or_
 
+from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import Avg, Case, Count, F, FloatField, OuterRef, Q, RowRange, Subquery, When, Window
 from rest_framework import serializers, status
 from rest_framework.decorators import api_view, permission_classes
@@ -91,12 +93,15 @@ def watchlist(request):
         # 이미 없는 종목을 지워도 성공으로 본다: 두 탭에서 같은 종목을 지우는 경우가 있다
         mine.filter(instrument=inst).delete()
         return _watch_response(request.user)
-    if mine.filter(instrument=inst).exists():
-        return _watch_response(request.user)
-    if mine.count() >= WATCHLIST_MAX:
-        raise ValidationError(f"관심 종목은 {WATCHLIST_MAX}개까지 담을 수 있습니다.")
-    # 위 exists()와 여기 사이에 다른 탭이 같은 종목을 담을 수 있다. get_or_create가 유일 제약 충돌을 잡아 기존 행을 돌려준다
-    _, created = Watchlist.objects.get_or_create(user=request.user, instrument=inst)
+    with transaction.atomic():
+        # 두 탭이 서로 다른 종목을 동시에 담으면 한도 검사를 둘 다 통과해 100개를 넘는다. 사용자 행을 잠가 차례로 센다
+        get_user_model().objects.select_for_update().filter(pk=request.user.pk).first()
+        if mine.filter(instrument=inst).exists():
+            return _watch_response(request.user)
+        if mine.count() >= WATCHLIST_MAX:
+            raise ValidationError(f"관심 종목은 {WATCHLIST_MAX}개까지 담을 수 있습니다.")
+        # 잠금이 한도 초과를 막고, 그래도 같은 종목이 겹치면 get_or_create가 유일 제약 충돌을 기존 행으로 받는다
+        _, created = Watchlist.objects.get_or_create(user=request.user, instrument=inst)
     return _watch_response(request.user, status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
 
@@ -139,7 +144,8 @@ def instrument_list(request):
     if p["sort"] == "value":
         day_value = Subquery(PriceDaily.objects.filter(instrument=OuterRef("instrument"), date=OuterRef("as_of"))
                              .values("value")[:1], output_field=FloatField())
-        fx = FxDaily.objects.order_by("-date").values_list("usdkrw", flat=True).first()
+        # 상세 화면과 같은 _fx로 미국 점수 기준일 이하 환율을 쓴다. 기준일 뒤 환율이 쌓여도 두 화면의 원화 값이 같다
+        fx = (_fx(as_of["us"]) or {}).get("usdkrw") if "us" in as_of else None
         # 두 시장을 한 줄로 세우므로 미국 거래대금은 원화로 바꾼다. 환율이 아직 없으면 미국 행은 값 없음으로 뒤에 선다
         key = Case(When(instrument__market="us", then=day_value * fx if fx else None), default=day_value,
                    output_field=FloatField())

@@ -1,11 +1,12 @@
 import time
+from datetime import timedelta
 
 import numpy as np
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 
-from market.models import PriceDaily
-from risk.tests.fixtures import make_fx, make_instrument
+from market.models import FxDaily, PriceDaily
+from risk.tests.fixtures import AS_OF, make_fx, make_instrument
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 TOP_KEYS = {"as_of", "method", "total_krw", "sigma_p", "monthly_loss_krw", "price_range_krw", "effective_n",
@@ -77,6 +78,26 @@ class EvaluateTests(TestCase):
         for bad in ["x", {}]:
             r = self.post({"holdings": bad})
             assert r.status_code == 400 and r.json()["fields"] == {"holdings": ["보유 자산 목록이 아닙니다."]}, bad
+
+    def test_us_value_uses_fx_on_or_before_us_as_of(self):
+        make_instrument("us", "AAPL")
+        make_fx(rate=1400.0)
+        usd = {"holdings": [{"cash_currency": "USD", "quantity": 10}]}
+        sigma = self.post(usd).json()["assets"][0]["sigma"]
+        # 미국 기준일 뒤에 쌓인 환율은 환산에도 변동성에도 쓰지 않는다(MR !45 리뷰)
+        FxDaily.objects.create(date=AS_OF + timedelta(days=3), usdkrw=2000.0)
+        cache.clear()
+        r = self.post(usd)
+        assert r.status_code == 200 and r.json()["assets"][0]["value_krw"] == 14000
+        assert r.json()["assets"][0]["sigma"] == sigma
+
+    def test_evaluate_is_throttled_per_ip(self):
+        from unittest import mock
+
+        from risk.views import EvaluateThrottle
+        with mock.patch.object(EvaluateThrottle, "THROTTLE_RATES", {"evaluate": "2/min"}):
+            codes = [self.post({"holdings": [KRW]}).status_code for _ in range(3)]
+        assert codes == [200, 200, 429]
 
     def test_value_underflow_to_zero_is_400(self):
         # 종가 0.3에 수량 5e-324를 곱하면 0으로 떨어져 비중이 NaN이 된다

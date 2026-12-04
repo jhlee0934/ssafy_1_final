@@ -12,6 +12,12 @@ from accounts.serializers import MeUpdateSerializer, SignupSerializer, UserSeria
 User = get_user_model()
 
 
+def _text(request, name: str) -> str:
+    # 본문이 JSON 객체가 아니면(목록·문자열) .get이 없어 500이 난다. 빈 값으로 보고 '맞지 않음' 400으로 끝낸다
+    data = request.data
+    return str(data.get(name, "")) if isinstance(data, dict) else ""
+
+
 def _check_csrf(request):
     # DRF는 로그인한 요청만 CSRF를 검사한다. 로그인 전 요청도 막아야 남의 계정으로 몰래 로그인시키는 공격(login CSRF)을 막는다
     SessionAuthentication().enforce_csrf(request)
@@ -49,8 +55,8 @@ def signup(request):
 @throttle_classes([LoginThrottle])
 def login_view(request):
     _check_csrf(request)
-    email = str(request.data.get("email", ""))
-    password = str(request.data.get("password", ""))
+    email = _text(request, "email")
+    password = _text(request, "password")
     # authenticate()는 이메일을 대소문자 그대로 찾는다. 소문자 저장 전에 만든 계정도 받으려고 iexact로 찾는다
     user = User.objects.filter(email__iexact=email).first()
     if user is None:
@@ -88,7 +94,7 @@ def me(request):
 
     # 탈퇴: 세션만 탈취된 경우 계정을 지우지 못하게 현재 비밀번호를 다시 받는다.
     # rule.stoploss 해제 발행은 5단계(명세서 4.2)
-    if not user.check_password(str(request.data.get("current_password", ""))):
+    if not user.check_password(_text(request, "current_password")):
         raise ValidationError({"current_password": ["현재 비밀번호가 맞지 않습니다."]})
     user.delete()
     logout(request)

@@ -57,6 +57,14 @@ class InstrumentListTests(TestCase):
         assert [r["symbol"] for r in self.results(sort="value")] == ["AAPL", "005930", "ZZZ"]
         assert [r["symbol"] for r in self.results(sort="value", order="asc")] == ["005930", "AAPL", "ZZZ"]
 
+    def test_sort_value_ignores_fx_after_us_as_of(self):
+        # 상세 화면처럼 미국 점수 기준일 이하 환율로 바꾼다. 뒤에 쌓인 1원짜리 환율이면 AAPL이 뒤로 갔을 것이다
+        FxDaily.objects.create(date=AS_OF, usdkrw=1400.0)
+        FxDaily.objects.create(date=AS_OF + timedelta(days=2), usdkrw=1.0)
+        make_stock("kr", "005930", value=2e9)
+        make_stock("us", "AAPL", value=1e6 * 2)
+        assert [r["symbol"] for r in self.results(sort="value")] == ["AAPL", "005930"]
+
     def test_sort_value_without_fx_puts_us_last(self):
         # 환율이 아직 없으면 미국 거래대금을 원화로 바꿀 수 없어 값 없음으로 뒤에 선다
         make_stock("kr", "005930", value=1.0)

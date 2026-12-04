@@ -69,7 +69,15 @@ def _check(row: dict) -> tuple[dict | None, str | None]:
 def parse(raw: bytes) -> tuple[list[dict], list[dict]]:
     if len(raw) > MAX_BYTES:
         raise CsvFileError("파일은 1MB까지 올릴 수 있습니다.")
-    reader = csv.reader(io.StringIO(_decode(raw)))
+    try:
+        return _parse(io.StringIO(_decode(raw)))
+    except csv.Error as e:
+        # 따옴표가 닫히지 않으면 칸 하나가 csv 기본 한도(128KB)를 넘는다. 500 대신 파일 오류로 알린다
+        raise CsvFileError("CSV 형식을 읽지 못했습니다. 따옴표가 닫혔는지 확인해 주세요.") from e
+
+
+def _parse(text: io.StringIO) -> tuple[list[dict], list[dict]]:
+    reader = csv.reader(text)
     header = [h.strip().lower() for h in next(reader, [])]
     if not all(c in header for c in REQUIRED):
         raise CsvFileError("market, symbol, quantity 열이 필요합니다.")
