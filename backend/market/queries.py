@@ -5,7 +5,7 @@ from django.core.cache import cache
 from django.db.models import Max
 from django.http import Http404
 
-from market.models import Fundamentals, Instrument, PriceDaily, RiskScore
+from market.models import Fundamentals, Instrument, PriceDaily, RecommendScore, RiskScore
 
 
 class Unavailable(Exception):
@@ -38,6 +38,11 @@ def score_as_of(market: str | None = None) -> dict:
 
 def fundamentals_as_of(market: str | None = None) -> dict:
     return _latest_as_of(Fundamentals, "market:fundamentals_as_of", market)
+
+
+def recommend_as_of(market: str | None = None) -> dict:
+    """시장 → 최신 추천 점수 as_of. 추천이 아직 없어도 다른 응답은 나가야 하므로 비면 빈 dict다."""
+    return _latest_as_of(RecommendScore, "market:recommend_as_of", market)
 
 
 def get_instrument(market: str, symbol: str) -> Instrument:

@@ -3,7 +3,7 @@ from datetime import date
 
 import pandas as pd
 
-from market.models import Instrument, PriceDaily, RiskScore
+from market.models import Instrument, PriceDaily, RecommendScore, RiskScore
 
 AS_OF = date(2026, 12, 1)
 
@@ -25,3 +25,10 @@ def make_stock(market, symbol, *, sector="반도체", is_etf=False, active=True,
         RiskScore.objects.create(instrument=inst, as_of=as_of, total=total, grade=grade, method="pct4+dil@2",
                                  **score_cols)
     return inst
+
+
+def make_recommend(inst, *, as_of=AS_OF, total=50.0, s_trend=50.0, s_momentum=50.0, s_earnings=50.0, ema=False,
+                   situations=None, method="rec3@1") -> RecommendScore:
+    return RecommendScore.objects.create(instrument=inst, as_of=as_of, total=total, s_trend=s_trend,
+                                         s_momentum=s_momentum, s_earnings=s_earnings, ema=ema,
+                                         situations=situations, method=method)

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  DISCLAIMER, FALLBACK_NOTE, GRADE_NAMES, GROUP_NAMES, PROFILES, SAFE_HIGH_VOL_NOTE, assetLabel, formatDiff, formatKrw,
+  BANNED_WORDS, DISCLAIMER, FALLBACK_NOTE, GRADE_NAMES, GROUP_NAMES, PROFILES, SAFE_HIGH_VOL_NOTE, assetLabel, formatDiff, formatKrw,
   formatPct, formatQuantity, gradeName, gradeOf, groupName, monthlyLossText, proposalNote, proposalStepText, remainingText,
   warningText,
 } from './copy.js'
@@ -26,8 +26,7 @@ test('금액·비율 형식', () => {
 
 test('문구에 판정어가 없다', () => {
   const all = [DISCLAIMER, FALLBACK_NOTE, SAFE_HIGH_VOL_NOTE, monthlyLossText(1), ...Object.values(GROUP_NAMES), ...WARNINGS, ...GRADE_NAMES, ...Object.values(GLOSSARY).map((g) => g.desc), ...PROFILES.map((p) => p.desc)].join(' ')
-  // 명세서 5.5와 CLAUDE.md '지켜야 할 규칙'의 판정어
-  for (const w of ['좋', '나쁘', '안전', '싸', '비싸', '사라', '팔아라', '매수', '매도', '저평가', '고평가']) assert.ok(!all.includes(w), w)
+  for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
 })
 
 test('투자성향 3개와 목표 변동성(명세서 3.6)', () => {
@@ -94,7 +93,7 @@ test('종목 화면 문구에 판정어가 없다', async () => {
   const c = await import('./copy.js')
   const all = [...Object.values(c.FLAG_TEXT), c.US_PRICE_BRANCH_NOTE, c.CYCLICAL_NOTE, c.NOT_COMPUTED, c.PER_NOT_COMPUTED_NOTE,
     c.penaltyText(1), c.trendText(0.1, 30), c.opIncomeText(0.1), GLOSSARY.ma200.desc, GLOSSARY.per_position.desc].join(' ')
-  for (const w of ['좋', '나쁘', '안전', '싸', '비싸', '사라', '팔아라', '매수', '매도', '저평가', '고평가']) assert.ok(!all.includes(w), w)
+  for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
 })
 
 test('점수 표시와 등급은 배치(risk_score.py grade_of)처럼 소수 여섯째 자리 반올림 뒤 내림', async () => {

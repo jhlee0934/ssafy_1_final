@@ -3,8 +3,8 @@ from datetime import timedelta
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 
-from risk.groups import _cluster_key, group_assets
-from risk.tests.fixtures import AS_OF, make_cluster, make_instrument
+from risk.groups import _cluster_key, curation_candidates, group_assets
+from risk.tests.fixtures import AS_OF, make_candidate, make_cluster, make_instrument
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 CASH = {"cash_currency": "KRW", "asset_class": "cash", "is_etf": False, "sector": None}
@@ -101,3 +101,54 @@ class GroupAssetsTests(TestCase):
 
     def test_cluster_key_keeps_joint_id(self):
         assert _cluster_key("us", "g-3") == "g-3" and _cluster_key("kr", "7") == "kr-7"
+
+
+@override_settings(CACHES=LOCMEM)
+class CurationCandidateTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def joint(self, symbol, cluster_id, name, *, market="kr", rank=1, forecast=True, as_of=AS_OF, seed=0, parent=None):
+        inst = make_instrument(market, symbol, forecast=forecast, seed=seed)
+        make_cluster(inst, cluster_id, name, method="cluster@2", as_of=as_of, parent_id=parent,
+                     parent_name=f"가지 {parent}" if parent else None)
+        make_candidate(inst, cluster_id, rank, as_of=as_of)
+        return inst
+
+    def test_returns_unheld_cluster_candidates(self):
+        self.joint("A", "g-1", "반도체 · A")
+        self.joint("B", "g-1", "반도체 · A", rank=2)
+        self.joint("C", "g-2", "통신 · C")
+        found = curation_candidates({"g-1"}, set())
+        assert [(c.market, c.symbol, c.cluster_id) for c in found] == [("kr", "C", "g-2")]
+        assert found[0].cluster_name == "통신 · C" and found[0].method == "cluster@2"
+
+    def test_carries_parent_and_branch(self):
+        c = self.joint("C", "g-2", "통신 · C", parent="gp-4")
+        self.joint("D", "g-3", "유틸 · D")
+        found = {x.symbol: x for x in curation_candidates(set(), set())}
+        assert (found["C"].parent_id, found["C"].parent_name, found["C"].branch) == ("gp-4", "가지 gp-4", "gp-4")
+        assert found["C"].instrument_id == c.id
+        # 상위 군집이 없으면(cluster@1) 하위 군집이 곧 가지다
+        assert found["D"].parent_id is None and found["D"].branch == "g-3"
+
+    def test_uses_cluster_as_of(self):
+        self.joint("C", "g-2", "통신 · C")
+        old = make_instrument("kr", "D", seed=4)
+        make_cluster(old, "g-3", "옛 군집", method="cluster@2", as_of=AS_OF - timedelta(days=28))
+        make_candidate(old, "g-3", 1, as_of=AS_OF - timedelta(days=28))
+        assert [c.symbol for c in curation_candidates(set(), set())] == ["C"]
+
+    def test_excludes_held_assets(self):
+        self.joint("C", "g-2", "통신 · C")
+        self.joint("D", "g-2", "통신 · C", rank=2)
+        assert [c.symbol for c in curation_candidates(set(), {("kr", "C")})] == ["D"]
+
+    def test_skips_markets_without_forecast(self):
+        self.joint("C", "g-2", "통신 · C")
+        self.joint("AAPL", "g-2", "통신 · C", market="us", rank=2, forecast=False)
+        assert [c.symbol for c in curation_candidates(set(), set())] == ["C"]
+
+    def test_empty_table(self):
+        make_instrument("kr", "C")
+        assert curation_candidates(set(), set()) == []

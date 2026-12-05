@@ -21,12 +21,12 @@ def _run(spark, members: dict, scores: list, roles: dict | None = None, markets:
     return cluster_candidates.candidates(clusters, risk).orderBy("cluster_id", "rank").collect()
 
 
-def test_keeps_liquid_lowest_score_top10(spark):
+def test_keeps_all_liquid_members(spark):
     syms = [f"S{i:02d}" for i in range(1, 13)]
-    # S11·S12는 점수가 가장 낮지만 거래대금 하위(s_liquidity 60)라 빠진다
-    scores = [(s, float(i), 10.0) for i, s in enumerate(syms[:10], start=10)] + [("S11", 1.0, 60.0), ("S12", 2.0, 60.0)]
+    # 설계 6.3 거르기 1번: 10개로 자르지 않는다. S12는 점수가 가장 낮지만 거래대금 하위(s_liquidity 60)라 빠진다
+    scores = [(s, float(i), 10.0) for i, s in enumerate(syms[:11], start=10)] + [("S12", 1.0, 60.0)]
     rows = _run(spark, {s: "kr-1" for s in syms}, scores)
-    assert [r.symbol for r in rows] == syms[:10] and [r.rank for r in rows] == list(range(1, 11))
+    assert [r.symbol for r in rows] == syms[:11] and [r.rank for r in rows] == list(range(1, 12))
 
 
 def test_boundary_liquidity_50_kept(spark):

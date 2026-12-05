@@ -120,7 +120,7 @@ REST_FRAMEWORK = {
     "PAGE_SIZE": 50,
     "EXCEPTION_HANDLER": "config.api.exception_handler",
     # 비밀번호 추측을 늦춘다. IP마다 셈하고 횟수는 CACHES(Redis)에 둔다
-    "DEFAULT_THROTTLE_RATES": {"login": "10/min", "signup": "10/min", "evaluate": "300/min"},
+    "DEFAULT_THROTTLE_RATES": {"login": "10/min", "signup": "10/min", "evaluate": "300/min", "curation": "10/min"},
     # 0이면 X-Forwarded-For를 무시하고 접속 주소(REMOTE_ADDR)로 센다. 꾸민 헤더로 횟수를 피하지 못하게 한다.
     # 배포 때 nginx 같은 프록시를 앞에 두면 그 수(1)로 바꿔야 사용자마다 따로 센다
     "NUM_PROXIES": 0,
