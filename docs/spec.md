@@ -116,7 +116,7 @@ DAG는 `pipelines/collect/` 스크립트와 `spark-submit`을 부르기만 한�
 | `daily_us` | 화~토 08:00 | `kis_prices update(us, us_etf)` → `us_fred` → `us_sec`(공시·이벤트, `daily` 모드) → 이하 `daily_kr`과 같고 끝에 `index_es`를 더한다(`kr_fsc` 곁가지는 없다). 새 공시는 `disclosure.new`로도 보낸다 |
 | `monthly_cluster` | 매월 첫 일 10:00 | `cluster`(두 시장) → `cluster_candidates` → `load_cluster`(`load_service_db --table cluster`). cron은 `0 10 * * 0#1`(일·요일을 함께 쓰면 OR가 된다). 토요일은 `daily_us`가 silver를 덮어쓰는 중이라(08:00 시작, 3시간 넘게 걸린다) 일간 DAG가 없는 일요일에 둔다 |
 | `monthly_train` | 매월 첫 토 12:00 | `train`(두 시장) → 검증 지표 기록 → 채택 기준을 통과한 모델만 `current`로 지정 |
-| `quarterly_fin` | 분기 공시 마감 다음 주 | `kr_dart financials` → `us_sec`(재무) → `kis_quotes`(두 시장) → `silver` → `fundamentals` → `load_service_db --table fundamentals`. 붙이기 전(6단계)까지 `kis_quotes.py`는 손으로 돌린다 |
+| `quarterly_fin` | 분기 공시 마감 다음 주 | `kr_dart financials` → `us_sec`(재무) → `kis_quotes`(두 시장) → `silver` → `fundamentals` → `load_service_db --table fundamentals`. 붙이기 전(7단계)까지 `kis_quotes.py`는 손으로 돌린다 |
 | `hourly_news` | 매시 5분 | 보유·관심 종목 목록을 서비스 DB에서 읽기 → `news_naver` → `index_es`. 01시 실행분은 전체 종목까지 돈다 |
 | `tick_archive` | 평일 16:00 | 프로듀서가 남긴 틱 파일을 HDFS `tick`으로 올린다 |
 | `bootstrap` | 수동 1회 | 호스트 `data/raw` 전체를 HDFS raw로 올리고 `silver` → `features` → `train` → `predict` → `risk_score` → `load_service_db` → `index_es`를 한 번 돈다(`fundamentals` → `load_fundamentals`와 `recommend_score` → `load_recommend_score`는 `daily_kr`처럼 곁가지, `risk_score` 뒤 `cluster` → `cluster_candidates` → (`load_service_db`도 끝나면) `load_cluster`도 곁가지). 학습은 `monthly_train`을 붙이기 전까지 여기서만 돈다 |
@@ -516,11 +516,11 @@ $$
 | `POST /auth/signup` | email, password, nickname, risk_profile |
 | `POST /auth/login`, `POST /auth/logout` | 세션. 로그인 실패는 어느 쪽이 틀렸는지 밝히지 않는다. 로그인은 IP마다 분당 10회까지(넘으면 429), 가입·로그인도 CSRF 토큰을 확인한다 |
 | `GET / PATCH / DELETE /auth/me` | 조회, 수정(닉네임·비밀번호·투자성향), 탈퇴. 비밀번호 변경과 탈퇴는 `current_password`를 함께 받아 확인한다 |
-| `GET /instruments` | `market, sector, grade(1~5), sort(score / value / attention), order(asc / desc)`. 로그인 없이 호출. 대상은 시장별 최신 점수 `as_of`의 현재 상장 종목. 행마다 `market, symbol, name, currency, sector, is_etf`, 총점·등급·네 갈래 점수·희석성 공시 페널티(`s_event`, 3.2), `flags`(참인 `new_listing / insufficient / suspended`). 응답 `{count, next, previous, results, as_of: {kr, us}, method}`(`method`는 필터에 맞는 행이 없어도 그 `as_of`의 방법). 정렬 기본은 `score`·`desc`, `value`는 그 `as_of` 당일 거래대금(미국은 미국 점수 `as_of` 이하 가장 최근 `usdkrw`로 원화 환산해 상세 화면의 `fx`와 같은 환율을 쓴다, 환율이 없으면 미국 행은 값 없음). 값이 없는 행은 순서와 상관없이 맨 뒤, 같은 값은 `market, symbol` 순. `attention`은 6단계(관심도 랭킹)에 더하고 그전에는 400. 점수가 아직 없으면 503 |
+| `GET /instruments` | `market, sector, grade(1~5), sort(score / value / attention), order(asc / desc)`. 로그인 없이 호출. 대상은 시장별 최신 점수 `as_of`의 현재 상장 종목. 행마다 `market, symbol, name, currency, sector, is_etf`, 총점·등급·네 갈래 점수·희석성 공시 페널티(`s_event`, 3.2), `flags`(참인 `new_listing / insufficient / suspended`). 응답 `{count, next, previous, results, as_of: {kr, us}, method}`(`method`는 필터에 맞는 행이 없어도 그 `as_of`의 방법). 정렬 기본은 `score`·`desc`, `value`는 그 `as_of` 당일 거래대금(미국은 미국 점수 `as_of` 이하 가장 최근 `usdkrw`로 원화 환산해 상세 화면의 `fx`와 같은 환율을 쓴다, 환율이 없으면 미국 행은 값 없음). 값이 없는 행은 순서와 상관없이 맨 뒤, 같은 값은 `market, symbol` 순. `attention`은 5단계(관심도 랭킹)에 더하고 그전에는 400. 점수가 아직 없으면 503 |
 | `GET /instruments/search?q=&zone=` | Elasticsearch 자동완성. 한글, 초성, 종목코드, 티커. 로그인 없이 호출. `zone`(선택)은 `stock / bond / etf`(3.7의 입력 구역). 최대 10건 `[{market, symbol, name, currency, exchange, is_etf, asset_class}]`, 점수 다음 `value_rank`(2.7) 순. 빈 검색어는 `[]`, 50자 초과와 다른 `zone`은 400 `fields`, ES에 닿지 않거나(5xx·429 포함) 색인이 없으면 503 |
 | `GET /instruments/{market}/{symbol}` | 대시보드 한 번에: `{instrument, score, forecast, fundamentals, fx, as_of, method}`. 로그인 없이 호출, `symbol`은 대소문자를 가리지 않는다. `instrument`는 `batch_instrument` 열, `score`는 목록 행의 점수 열과 `flags`(없으면 `null`), `forecast`는 `{sigma_ann, method, as_of, price_range: [lo, hi], price, range_method}`(예측이 없으면 `sigma_ann`·`method`·`price_range`가 `null`, `price`는 기준일 전 365일 안의 최신 종가이고 없으면 `null`), `fundamentals`는 그 시장 최신 `batch_fundamentals` 행과 그 `as_of`(없으면 `null`). `fx`는 미국 종목의 원화 환산용 `{usdkrw, date}`(점수 `as_of` 이하 가장 최근 환율, 국내이거나 환율이 없으면 `null`). `as_of`·`method`는 위험 점수의 것. 없는 종목·유니버스 밖 종목은 404 |
 | `GET /instruments/{market}/{symbol}/prices?from=` | 일봉과 200일 이동평균 `[{date, close, ma200}]`(날짜 오름차순). `from` 기본은 마지막 일봉 − 365일. `ma200`은 그 종목 일봉 행 기준 200행 평균이고 `from` 앞 행도 창에 들어간다. 200행이 안 되면 `null` |
-| `GET /instruments/{market}/{symbol}/disclosures`, `/news` | 최근 20건. 공시는 `[{filed_at, form, title, event_type, url}]`(`filed_at` 내림차순). `/news`는 6단계 |
+| `GET /instruments/{market}/{symbol}/disclosures`, `/news` | 최근 20건. 공시는 `[{filed_at, form, title, event_type, url}]`(`filed_at` 내림차순). `/news`는 5단계 |
 | `GET / POST / DELETE /watchlist` | 관심 종목. 로그인 필요(비로그인 403). `POST`·`DELETE`는 본문 `{market, symbol}`이고 바뀐 뒤 전체 목록 `[{market, symbol, name}]`(넣은 순서)을 준다. 새로 넣으면 201, 이미 있으면 200, 없는 종목 `DELETE`도 200. 없는 종목은 400 `fields.symbol`(`DELETE`는 상장폐지 종목도 찾는다). 동시에 같은 종목을 넣어도 한 행. 한 사람 100개까지 |
 | `GET /clusters/tree` | 두 시장 군집이 다 있는 최신 `as_of`(1장 기준일)의 군집 트리(아래). 로그인 없이 호출, 10분 캐시(키에 `as_of`). 트리 노드가 없으면 503 |
 | `GET /portfolio` | 저장된 보유 자산과 평가 결과. 로그인 필요 |
@@ -660,6 +660,8 @@ $$
 
 ## 5. 프론트엔드 (`frontend/`)
 
+이 장은 화면마다 무엇이 보여야 하는지를 정한다. 배치와 모양은 6단계(프론트 완성)에서 다듬으며, 그때 바뀐 모양은 이 장에 되돌려 적는다.
+
 ### 5.1 구성
 
 - Vue 3(`<script setup>`) + Vite + Vue Router + Pinia. 차트는 ECharts(`vue-echarts`) 하나로 트리맵·선·막대를 모두 그린다.
@@ -723,10 +725,13 @@ $$
 | 1 | `infra/` Compose(`batch` 프로필과 postgres), Django 뼈대와 `batch_*` 마이그레이션 | `batch` 프로필이 뜬다 |
 | 2 | 수집 보강(증분, 국내 ETF, 분류표·매핑표·캘린더), HDFS 적재, `silver`, `features`, `rv20`·`har` 예측, 위험 점수, 서비스 DB 적재 | 서비스 DB에 두 시장의 예측과 점수가 있다 |
 | 3 | `risk/calc.py`와 `evaluate`, 주 화면(편집·재계산·트리맵), 종목 목록·대시보드, 검색. Vue 뼈대, 가입·로그인, `service` 프로필의 나머지 서비스(redis, backend, frontend, elasticsearch) | 가입·로그인이 되고, 종목을 넣고 빼면 위험도가 바로 바뀐다 |
-| 4 | 군집, 집중 진단, 조정안, 큐레이션 | 한도를 넘는 포트폴리오에서 조정안과 큐레이션이 나온다 |
-| 5 | `realtime` 프로필(Kafka, Flink), 프로듀서, 리플레이, Flink 잡, Channels 알림 | 리플레이로 급변·손절선·공시 알림이 브라우저에 뜬다 |
-| 6 | Airflow DAG 전체, 스냅숏·성과 차트·벤치마크, 뉴스·피드·랭킹, Kibana | DAG가 일정대로 돌고 대시보드가 채워진다 |
+| 4 진단·추천 | 군집, 집중 진단, 조정안, 추천 점수(3.9), 추천 API(3.5), 시장 심리 지수 | 한도를 넘는 포트폴리오에서 조정안과 추천 결과가 API로 나온다 |
+| 5 재료 완비 | 성과·벤치마크 API(3.8), `realtime` 프로필(Kafka, Flink)·프로듀서·리플레이·Flink 잡(2.6), 알림 API와 Channels(4.5), 뉴스·피드·관심도 랭킹(4.4), 종목 대시보드의 남은 데이터 | 5장 화면에 들어갈 정보가 모두 API에서 실제 데이터로 나오고, 리플레이로 급변·손절선·공시 알림이 `alert.event`와 알림 API에 나온다 |
+| 6 프론트 완성 | 5장 화면 전체를 다시 다듬는다. 한 사람이 만들고 다른 사람이 화면을 써 보며 고칠 점을 남기는 것을 반복한다 | 두 사람이 모든 화면을 서로 확인했다 |
+| 7 운영·발표 | ES 싱크·Kibana(2.7), DAG 일정 정리(`monthly_train`, `quarterly_fin`의 `kis_quotes` 등), 리플레이 시연, 발표 자료 | DAG가 일정대로 돌고 Kibana 대시보드가 채워지며, 장이 닫힌 시간에 리플레이로 알림을 시연할 수 있다 |
 | 병행 | `model/` 실험: LightGBM과 기준선 비교, 위험 점수 백테스트, 군집과 업종 비교 | 채택 여부를 표로 정리하고 통과한 것만 서비스로 옮긴다 |
+
+4단계의 남은 카드와 5단계는 화면에 들어갈 **재료**를 만든다. 재료 카드는 API가 실제 데이터로 응답하고 4.3에 응답 예시 JSON이 있으면 끝난다(예시가 있으면 6단계에서 백엔드를 띄우지 않고도 화면을 고칠 수 있다). 새 화면은 만들지 않고, 이미 있는 화면이 깨지지 않게만 한다. 추천 근거 문장이나 알림 본문처럼 문장 자체가 화면에 나가면 문장 목록과 금지어 검사까지 재료다. 서비스의 질은 화면으로 판단되므로 재료를 먼저 다 갖춘 뒤 두 사람이 함께 화면을 다듬는다(설계 `docs/superpowers/specs/2026-12-05-plan-restructure-design.md`).
 
 2단계에서 `har`만으로도 서비스 전체가 돌아가게 만든다. LightGBM은 채택 기준을 통과한 뒤 `method`만 바꿔 끼운다.
 
