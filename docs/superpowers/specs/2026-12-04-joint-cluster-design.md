@@ -225,3 +225,24 @@
 - `K_TOP`(12)도 시작값이다. 5.7의 쏠림 기준과 상위당 하위 수 분포를 보고 조정한다. 2026-12-04 검증으로 연결 방식(`PARENT_LINKAGE`)까지 바꿔 Ward 20개로 정했다.
 - 세부 업종 코드는 silver `instrument`의 `industry_code` 열로 남긴다(DB에는 싣지 않는다).
 - LLM 의미 검토에 쓸 모델과 프롬프트. 결과는 `model/cluster_eval/labels/`에 사람 판정과 구분해 남긴다.
+
+## 7. `cluster@1` 흔적 정리 (4단계 종합 점검 때)
+
+2026-12-05 정훈 결정. `cluster@2`로 넘어가는 동안 옛 데이터를 받아 주려고 남긴 분기를 4단계 종합 점검 때 한꺼번에 지운다. 지금은 로컬·서비스 DB에 `cluster@1`(2026-12-01)만 있어 이 분기들이 실제로 쓰이므로, 먼저 `cluster@2`를 적재하고 지운다. 줄 번호는 바뀌므로 파일과 이름으로 찾는다(`grep -rn "cluster@1"`).
+
+**순서**: ① 로컬 HDFS `gold/cluster/as_of=2026-12-01`과 `batch_cluster`·`batch_cluster_candidate`의 `cluster@1` 행을 지운다(되돌릴 수 없어 사용자 확인 뒤). ② `monthly_cluster`를 돌려 `cluster@2`를 적재한다(지금은 더 늦은 `cluster@1` 분할 때문에 `cluster` 작업이 멈춘다). ③ 아래 코드·테스트·문서를 정리한다.
+
+| 위치 | 지금 하는 일 | 정리 |
+|---|---|---|
+| `pipelines/spark/load_service_db.py`(cluster@1 gold 기본값 함수, 트리 메타 건너뛰기) | role·상위 열이 없는 옛 gold를 다시 적재할 때 기본값을 채운다 | 지운다 |
+| `pipelines/spark/cluster_candidates.py`(role 열 없음 처리) | role이 없으면 모두 핵심 소속으로 본다 | 지운다 |
+| `pipelines/spark/cluster.py` `WINDOW`·`MIN_RETURNS`·`N_CLUSTERS` | `cluster@1` 일간 설정. 실험만 쓴다 | 실험(`model/cluster_eval`)으로 옮기거나 지운다 |
+| `pipelines/spark/cluster.py` 직전 번호 읽기 | 물려받기에서 `cluster@1` 행을 뺀다 | `cluster@1`이 없으면 필요 없는 조건이라 단순화 |
+| `backend/market/models.py` `Cluster.role` 주석 | `cluster@1` 행이 `core`가 된다는 설명 | 주석을 고친다(DB 기본값은 남길지 검토) |
+| `backend/risk/groups.py` `_cluster_key` | 옛 정수 ID에 `kr-`/`us-`를 붙인다 | `g-` ID만 남으면 지운다 |
+| `backend/risk/groups.py` `Candidate.branch` | 상위가 없으면 하위 군집을 가지로 쓴다(JMC-57, 추천 설계 8절 7번) | `cluster@2`는 하위가 늘 상위에 속하므로 `parent_id`만 쓴다 |
+| `backend/risk/tests/fixtures.py` `make_cluster` | 기본 `method="cluster@1"`, 정수 ID 테스트들 | 기본값을 `cluster@2`·`g-` ID로 바꾸고 `test_groups`·`test_evaluate`의 method 기대값을 맞춘다 |
+| `backend/market/tests.py`, `pipelines/spark/tests/test_load_cluster.py`·`test_cluster.py` | `cluster@1` 행으로 호환을 확인하는 테스트 | 호환 분기와 함께 지운다 |
+| 명세서 3.5, 추천 설계 8절 7번 | `cluster@1` 언급 | 지우거나 '옛 방식' 기록으로만 남긴다 |
+
+`model/cluster_eval`의 `cluster@1` 재현 코드(`export.py`)와 `RESULT.md`는 군집 기준을 정한 실험 기록이라 남긴다.

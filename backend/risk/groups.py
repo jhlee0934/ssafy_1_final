@@ -6,8 +6,9 @@ from operator import or_
 from django.core.cache import cache
 from django.db.models import Max, Q
 
-from market.models import Cluster
+from market.models import Cluster, ClusterCandidate
 from market.tree import joint_dates
+from risk.data import latest_as_of
 
 
 @dataclass(frozen=True)
@@ -85,3 +86,45 @@ def group_assets(assets: list[dict]) -> Groups:
         parents[gid] = parent
     return Groups(ids, names, [*sorted(cluster_methods), *(["sector_fallback"] if fallback else [])], roles, hubs,
                   parents)
+
+
+@dataclass(frozen=True)
+class Candidate:
+    market: str
+    symbol: str
+    instrument_id: int
+    cluster_id: str
+    cluster_name: str | None
+    parent_id: str | None
+    parent_name: str | None
+    method: str
+
+    @property
+    def branch(self) -> str:
+        # 설계 6.3 고르기 7번: 상위 군집이 가지다. 상위가 없는 군집(cluster@1)은 하위 군집이 곧 가지다
+        return self.parent_id or self.cluster_id
+
+
+def curation_candidates(held_groups: set[str], held_assets: set[tuple[str, str]]) -> list[Candidate]:
+    """명세서 3.5 큐레이션 1번의 후보. 묶음 읽기와 같은 기준일을 써야 보유 묶음을 같은 cluster_id로 가려낸다.
+    줄 세우기는 추천 점수를 읽는 risk.candidates가 한다."""
+    latest = _cluster_as_of()
+    # 예측이 없는 시장의 후보를 넣으면 load_assets가 요청 전체를 503으로 막는다. 그 시장 후보만 뺀다
+    markets = latest.keys() & latest_as_of().keys()
+    if not markets:
+        return []
+    at_latest = reduce(or_, (Q(instrument__market=m, as_of=latest[m]) for m in markets))
+    rows = (ClusterCandidate.objects.filter(at_latest)
+            .values_list("instrument__market", "instrument__symbol", "instrument_id", "cluster_id"))
+    # 후보 표에는 이름·method·상위 군집이 없어 같은 기준일 군집 행에서 찾는다
+    meta = {(m, c): (name, pid, pname, method) for m, c, name, pid, pname, method in Cluster.objects.filter(at_latest)
+            .values_list("instrument__market", "cluster_id", "cluster_name", "parent_id", "parent_name", "method")
+            .distinct()}
+    out = []
+    for m, sym, inst_id, c in rows:
+        key = _cluster_key(m, c)
+        if key in held_groups or (m, sym) in held_assets or (m, c) not in meta:
+            continue
+        name, pid, pname, method = meta[(m, c)]
+        out.append(Candidate(m, sym, inst_id, key, name, pid, pname, method))
+    return out

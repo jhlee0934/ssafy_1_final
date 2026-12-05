@@ -4,13 +4,14 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-from market.models import Cluster, FxDaily, Instrument, PriceDaily, RiskScore, VolForecast
+from market.fixtures import make_recommend  # noqa: F401  risk 테스트도 같은 픽스처를 쓴다
+from market.models import Cluster, ClusterCandidate, FxDaily, Instrument, PriceDaily, RiskScore, VolForecast
 
 AS_OF = date(2026, 11, 17)
 
 
 def make_instrument(market, symbol, *, weeks=160, sigma=0.3, forecast=True, sector="반도체", is_etf=False,
-                    asset_class="equity", as_of=AS_OF, seed=0, score=50.0):
+                    asset_class="equity", as_of=AS_OF, seed=0, score=50.0, **score_cols):
     inst = Instrument.objects.create(
         market=market, symbol=symbol, currency="KRW" if market == "kr" else "USD", name=f"종목{symbol}",
         sector=sector, is_etf=is_etf, asset_class=asset_class, risk_bucket="risky",
@@ -20,7 +21,7 @@ def make_instrument(market, symbol, *, weeks=160, sigma=0.3, forecast=True, sect
     PriceDaily.objects.bulk_create(PriceDaily(instrument=inst, date=d.date(), close=float(c)) for d, c in zip(days, closes))
     if forecast:
         VolForecast.objects.create(instrument=inst, as_of=as_of, sigma_ann=sigma, method="har@1")
-        RiskScore.objects.create(instrument=inst, as_of=as_of, total=score, method="pct@1")
+        RiskScore.objects.create(instrument=inst, as_of=as_of, total=score, method="pct@1", **score_cols)
     return inst
 
 
@@ -36,3 +37,7 @@ def make_cluster(inst, cluster_id, name="군집", *, as_of=AS_OF, method="cluste
                  parent_name=None):
     return Cluster.objects.create(instrument=inst, as_of=as_of, cluster_id=cluster_id, cluster_name=name, method=method,
                                   role=role, parent_id=parent_id, parent_name=parent_name)
+
+
+def make_candidate(inst, cluster_id, rank, *, as_of=AS_OF):
+    return ClusterCandidate.objects.create(instrument=inst, as_of=as_of, cluster_id=cluster_id, rank=rank)

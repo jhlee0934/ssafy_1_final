@@ -6,13 +6,14 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 
 from market.models import FxDaily, PriceDaily
-from risk.tests.fixtures import AS_OF, make_cluster, make_fx, make_instrument
+from risk.tests.fixtures import AS_OF, make_cluster, make_fx, make_instrument, make_recommend
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 TOP_KEYS = {"as_of", "method", "total_krw", "sigma_p", "monthly_loss_krw", "price_range_krw", "effective_n",
             "diversification", "profile", "warnings", "assets", "clusters"}
 STOCK_KEYS = {"market", "symbol", "name", "currency", "asset_class", "risk_bucket", "price", "quantity", "value_krw",
-              "weight", "sigma", "risk_share", "color_ratio", "cluster_id", "score", "fallback", "role"}
+              "weight", "sigma", "risk_share", "color_ratio", "cluster_id", "score", "fallback", "role",
+              "trend_down"}
 CASH_KEYS = {"cash_currency", "currency", "asset_class", "risk_bucket", "quantity", "value_krw", "weight", "sigma",
              "risk_share", "color_ratio", "cluster_id", "fallback", "role"}
 
@@ -43,6 +44,14 @@ class EvaluateTests(TestCase):
         assert body["method"] == "har@1+lw@1+sector_fallback"
         assert np.isclose(sum(a["risk_share"] for a in body["assets"]), 1.0)
         assert isinstance(body["total_krw"], int) and isinstance(body["monthly_loss_krw"], int)
+
+    def test_trend_down_on_held_stock(self):
+        down, up = make_instrument("kr", "A", seed=1), make_instrument("kr", "B", seed=2)
+        make_recommend(down, as_of=AS_OF, situations="ma_breakdown", ema=True)
+        make_recommend(up, as_of=AS_OF, situations="ma_breakout")
+        assets = self.post({"holdings": [stock("kr", "A"), stock("kr", "B"), KRW]}).json()["assets"]
+        assert assets[0]["trend_down"] == {"ema": True} and assets[1]["trend_down"] is None
+        assert "trend_down" not in assets[2]
 
     def test_risk_profile_param_overrides(self):
         r = self.post({"holdings": [KRW], "risk_profile": "stable"})

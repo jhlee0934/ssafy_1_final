@@ -12,7 +12,7 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
-from market import search
+from market import recommend, search
 from market.tree import cluster_tree
 from market.models import (Disclosure, Fundamentals, FxDaily, Instrument, PriceDaily, RiskScore, VolForecast,
                            Watchlist)
@@ -157,9 +157,13 @@ def instrument_list(request):
 
     paginator = PageNumberPagination()
     page = paginator.paginate_queryset(qs, request)
+    # 추천 점수는 자른 페이지 종목만 한 번에 읽는다(쿼리 하나)
+    recs = recommend.latest([rs.instrument_id for rs in page])
     rows = [{"market": rs.instrument.market, "symbol": rs.instrument.symbol, "name": rs.instrument.name,
              "currency": rs.instrument.currency, "sector": rs.instrument.sector, "is_etf": rs.instrument.is_etf,
-             **_score(rs)} for rs in page]
+             **_score(rs),
+             "recommend": recommend.payload(recs[rs.instrument_id]) if rs.instrument_id in recs else None}
+            for rs in page]
     resp = paginator.get_paginated_response(rows)
     resp.data["as_of"] = {m: d.isoformat() for m, d in as_of.items()}
     resp.data["method"] = method
@@ -186,6 +190,7 @@ def instrument_detail(request, market, symbol):
     fund_as_of = fundamentals_as_of(inst.market).get(inst.market)
     fund = Fundamentals.objects.filter(instrument=inst, as_of=fund_as_of).first() if fund_as_of else None
     instrument = {c: getattr(inst, c) for c in INSTRUMENT_COLS}
+    rec = recommend.latest([inst.id]).get(inst.id)
     return Response({
         "instrument": instrument,
         "score": _score(rs) if rs else None,
@@ -203,6 +208,8 @@ def instrument_detail(request, market, symbol):
         "fx": _fx(as_of) if inst.market == "us" else None,
         "as_of": as_of.isoformat(),
         "method": rs.method if rs else None,
+        # ETF·상장 60거래일 미만은 추천 점수 대상이 아니라 null이다(명세서 3.9)
+        "recommend": recommend.payload(rec) if rec else None,
     })
 
 

@@ -1,0 +1,176 @@
+"""큐레이션 계산(설계 6.3). 손으로 풀 수 있는 자산 1~3개 예제로 시험한다."""
+import math
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+from django.test import SimpleTestCase
+
+from risk.calc import correlation
+from risk.curation import (amount_for_weight, joint_corr, max_weight, min_sigma_weight, mix, rec_risk_score, select,
+                           size_card)
+from risk.profiles import PROFILES, Profile
+
+NEUTRAL = PROFILES["neutral"]
+# 한도를 풀어 σ 기준선만 보게 한 중립형
+LOOSE = Profile(0.14, 1.0, 1.0, 70, 0.15)
+
+
+def weekly(seed, n=156):
+    return pd.Series(np.random.default_rng(seed).normal(0, 0.03, n), index=pd.date_range("2023-01-06", periods=n, freq="W-FRI"))
+
+
+class RecRiskScoreTests(SimpleTestCase):
+    def test_rec_risk_score_weights_and_penalty(self):
+        assert math.isclose(rec_risk_score(40, 20, 60, 7.4), 0.25 * 40 + 0.25 * 20 + 0.5 * 60 + 7.4)
+
+    def test_rec_risk_score_renormalizes_missing(self):
+        # 재무가 비면 하락·유동성 비중(0.25 + 0.25)으로만 나눈다(명세서 3.2 총점과 같은 방식)
+        assert math.isclose(rec_risk_score(40, 20, None, None), (0.25 * 40 + 0.25 * 20) / 0.5)
+
+    def test_rec_risk_score_caps_100_and_all_missing_none(self):
+        assert rec_risk_score(100, 100, 100, 17.3) == 100
+        assert rec_risk_score(None, None, None, 7.4) is None
+
+
+class MoneyTests(SimpleTestCase):
+    def test_amount_for_weight_from_cash(self):
+        assert math.isclose(amount_for_weight(np.array([900.0, 100.0]), 1, 0.1), 100.0)
+
+    def test_amount_for_weight_needs_new_money(self):
+        assert math.isclose(amount_for_weight(np.array([900.0, 100.0]), 1, 0.2), 0.2 * 900 / 0.8)
+
+    def test_mix_spends_cash_first(self):
+        m = mix(np.array([900.0, 100.0]), 1, 225.0)
+        assert math.isclose(m.total, 1125.0) and math.isclose(m.cash_used, 100.0)
+        assert np.allclose(m.weights, [0.8, 0.0, 0.2])
+
+    def test_mix_without_cash_is_new_money(self):
+        m = mix(np.array([1000.0]), None, 100.0)
+        assert math.isclose(m.total, 1100.0) and m.cash_used == 0
+        assert np.allclose(m.weights, [1000 / 1100, 100 / 1100])
+
+    def test_mix_weights_sum_to_one(self):
+        assert math.isclose(mix(np.array([300.0, 500.0, 200.0]), 2, 50.0).weights.sum(), 1.0)
+
+
+class SearchTests(SimpleTestCase):
+    def test_max_weight_returns_cap_when_ok(self):
+        assert max_weight(lambda w: True, 0.15) == 0.15
+
+    def test_max_weight_finds_boundary(self):
+        assert abs(max_weight(lambda w: w <= 0.0731, 0.15) - 0.0731) < 1e-4
+
+    def test_min_sigma_weight_convex(self):
+        assert abs(min_sigma_weight(lambda w: (w - 0.06) ** 2 + 0.1, 0.15) - 0.06) < 1e-4
+
+
+class SizeCardTests(SimpleTestCase):
+    def sized(self, values, cash, sigmas, corr, ids, price, profile=NEUTRAL, check_assets=False):
+        held = np.asarray(values, dtype=float)
+        w = held / held.sum()
+        s = np.asarray(sigmas, dtype=float)
+        c = np.asarray(corr, dtype=float)
+        n = len(held)
+        before = math.sqrt(max((w * s[:n]) @ c[:n, :n] @ (w * s[:n]), 0.0))
+        return size_card(held, cash, s, c, ids, price, profile, check_assets, before), before
+
+    def test_size_card_within_target_hits_sigma_line(self):
+        # 주식(σ 0.10) 900만 원 + 원화 현금 100만 원, 후보 σ 0.70 상관 0. 목표 14% × 0.95 = 13.3%에서 멈춘다
+        got, _ = self.sized([9e6, 1e6], 1, [0.10, 0.0, 0.70], np.eye(3), ["g-1", "asset-cash", "g-2"], 1000.0,
+                            profile=LOOSE)
+        assert got.sigma_after <= 0.133 + 1e-9 and abs(got.sigma_after - 0.133) < 1e-3
+        assert math.isclose(got.cash_used, 1e6) and got.quantity == math.floor(got.amount / 1000.0)
+
+    def test_size_card_respects_cluster_limit(self):
+        got, _ = self.sized([9e6, 1e6], 1, [0.10, 0.0, 0.70], np.eye(3), ["g-1", "asset-cash", "g-2"], 1000.0)
+        share = (got.weight * 0.70) ** 2 / got.sigma_after**2
+        assert share <= NEUTRAL.cluster_limit + 1e-6
+
+    def test_cash_only_portfolio_sizes_by_target(self):
+        # 원화 현금만: 후보 하나의 σ_p = w × 0.40. 0.133 ÷ 0.40 = 0.3325가 카드 상한 15%보다 커서 15%
+        got, before = self.sized([1e7], 0, [0.0, 0.40], np.eye(2), ["asset-cash", "g-2"], 10_000.0)
+        assert before == 0
+        assert got.quantity == 150 and math.isclose(got.cash_used, 1.5e6) and math.isclose(got.sigma_after, 0.06)
+
+    def test_size_card_zero_share_is_none(self):
+        got, _ = self.sized([9e6, 1e6], 1, [0.10, 0.0, 0.30], np.eye(3), ["g-1", "asset-cash", "g-2"], 1e9)
+        assert got is None
+
+    def test_size_card_over_target_lowers_sigma(self):
+        # 주식 σ 0.30 하나(현금 없음)는 목표선 13.3%를 넘는다. 상관 0인 σ 0.10 후보는 σ를 낮춘다
+        got, before = self.sized([1e7], None, [0.30, 0.10], np.eye(2), ["g-1", "g-2"], 1000.0)
+        assert got is not None and got.sigma_after < before and got.cash_used == 0
+        assert got.weight <= NEUTRAL.card_cap + 1e-9
+
+    def test_size_card_over_target_needs_lower_sigma(self):
+        # 같은 주식과 상관 1이고 더 출렁이는 후보는 넣을수록 σ가 오르기만 해 0주 → None
+        got, _ = self.sized([1e7], None, [0.30, 0.60], np.ones((2, 2)), ["g-1", "g-2"], 1000.0)
+        assert got is None
+
+    def test_size_card_over_target_needs_visible_drop(self):
+        # σ 0.30 주식과 상관 0.99인 같은 σ 후보는 15%를 넣어도 σ가 0.04%p만 준다. 화면(소수 첫째 자리)에서는
+        # '30.0% → 30.0%'라 카드가 되지 못한다
+        corr = np.array([[1.0, 0.99], [0.99, 1.0]])
+        got, before = self.sized([1e7], None, [0.30, 0.30], corr, ["g-1", "g-2"], 1000.0)
+        assert before - 0.30 < 1e-12 and got is None
+
+    def test_over_target_min_sigma_past_cash_kink(self):
+        # 현금을 다 쓰는 비중(0.1)에서 σ_p(w)가 꺾여 [0, 카드 상한] 전체로는 볼록하지 않다. 0 근처의 국소 최소에
+        # 머물지 않고 상한 끝(45.0% → 42.6%)을 찾아야 한다(최종 리뷰 재현)
+        got, before = self.sized([9e6, 1e6], 1, [0.5, 0.0, 0.2], np.eye(3), ["g-1", "asset-cash", "g-2"], 1000.0)
+        assert math.isclose(before, 0.45) and got is not None and got.sigma_after < 0.43
+
+    def test_size_card_allows_preexisting_cluster_excess_if_not_worse(self):
+        # 같은 군집 g-1의 두 주식이 위험의 100%(한도 50% 초과)여도, 다른 군집 후보가 그 몫을 줄이면 카드가 나온다
+        corr = np.array([[1, 0.5, 0, 0], [0.5, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], dtype=float)
+        got, _ = self.sized([5e6, 5e6, 1e7], 2, [0.2, 0.2, 0.0, 0.2], corr, ["g-1", "g-1", "asset-cash", "g-2"], 1000.0)
+        assert got is not None and got.quantity > 0
+
+
+class JointCorrTests(SimpleTestCase):
+    def test_held_block_keeps_evaluate_corr(self):
+        # 후보의 빈 주 때문에 공통 구간이 52주 아래로 줄어도 보유 자산끼리의 상관은 evaluate 값 그대로다
+        base = weekly(1)
+        held = pd.concat([base.iloc[-60:], (base + weekly(3) * 0.1).iloc[-60:]], axis=1, keys=[0, 1])
+        corr_held = correlation(held)
+        assert corr_held[0, 1] > 0.9
+        cand = weekly(2)
+        cand.iloc[-10:] = np.nan
+        want = np.full((3, 3), 0.3)
+        want[:2, :2] = corr_held
+        np.fill_diagonal(want, 1.0)
+        assert np.allclose(joint_corr(corr_held, held, cand), want)
+
+    def test_not_psd_returns_none(self):
+        held = pd.concat([weekly(1), weekly(3)], axis=1, keys=[0, 1])
+        corr_held = np.array([[1.0, -1.0], [-1.0, 1.0]])
+        assert joint_corr(corr_held, held, weekly(2).iloc[-30:]) is None
+
+
+def cand(name, branch, cluster_id):
+    return SimpleNamespace(name=name, branch=branch, cluster_id=cluster_id)
+
+
+class SelectTests(SimpleTestCase):
+    def test_select_new_branches_first_one_each(self):
+        ordered = [cand("A", "gp-1", "g-1"), cand("D", "gp-9", "g-9b"), cand("B", "gp-1", "g-2"),
+                   cand("C", "gp-2", "g-3")]
+        got = select(ordered, {"gp-9"}, lambda c: {"name": c.name})
+        assert [x["name"] for x in got] == ["A", "C", "D"]
+
+    def test_select_falls_back_within_branch(self):
+        ordered = [cand("A", "gp-1", "g-1"), cand("B", "gp-1", "g-2")]
+        got = select(ordered, set(), lambda c: None if c.name == "A" else {"name": c.name})
+        assert [x["name"] for x in got] == ["B"]
+
+    def test_select_held_branch_one_per_cluster(self):
+        ordered = [cand("A", "gp-9", "g-1"), cand("B", "gp-9", "g-1"), cand("C", "gp-9", "g-2")]
+        got = select(ordered, {"gp-9"}, lambda c: {"name": c.name})
+        assert [x["name"] for x in got] == ["A", "C"]
+
+    def test_select_stops_at_limit(self):
+        calls = []
+        ordered = [cand(str(k), f"gp-{k}", f"g-{k}") for k in range(7)]
+        got = select(ordered, set(), lambda c: calls.append(c.name) or {"name": c.name})
+        assert len(got) == 5 and calls == ["0", "1", "2", "3", "4"]

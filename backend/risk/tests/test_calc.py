@@ -28,9 +28,9 @@ def df_with_lengths(lengths, constant=(), same_as=None, weeks=156):
 
 class ProfileTests(SimpleTestCase):
     def test_profiles_match_spec_3_6(self):
-        assert PROFILES["stable"] == Profile(0.08, 0.20, 0.40, 40)
-        assert PROFILES["neutral"] == Profile(0.14, 0.30, 0.50, 60)
-        assert PROFILES["aggressive"] == Profile(0.22, 0.40, 0.60, 80)
+        assert PROFILES["stable"] == Profile(0.08, 0.20, 0.40, 60, 0.10)
+        assert PROFILES["neutral"] == Profile(0.14, 0.30, 0.50, 70, 0.15)
+        assert PROFILES["aggressive"] == Profile(0.22, 0.40, 0.60, 80, 0.20)
 
 
 class PreparationTests(SimpleTestCase):

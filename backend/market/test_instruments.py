@@ -5,13 +5,13 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 
 from market import queries
-from market.fixtures import AS_OF, make_stock
+from market.fixtures import AS_OF, make_recommend, make_stock
 from market.models import Disclosure, Fundamentals, FxDaily, RiskScore, VolForecast
 from risk.calc import price_range
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 ROW_KEYS = {"market", "symbol", "name", "currency", "sector", "is_etf", "total", "grade", "s_vol", "s_drawdown",
-            "s_liquidity", "s_financial", "s_event", "flags"}
+            "s_liquidity", "s_financial", "s_event", "flags", "recommend"}
 
 
 @override_settings(CACHES=LOCMEM)
@@ -34,6 +34,13 @@ class InstrumentListTests(TestCase):
         row = body["results"][0]
         assert set(row) == ROW_KEYS
         assert row["flags"] == ["new_listing", "suspended"] and row["currency"] == "KRW"
+        assert row["recommend"] is None
+
+    def test_rows_carry_recommend(self):
+        make_recommend(make_stock("kr", "005930"), total=72.5, situations="ma_aligned")
+        row = self.results()[0]
+        assert row["recommend"]["total"] == 72.5 and row["recommend"]["situations"] == ["ma_aligned"]
+        assert [b["key"] for b in row["recommend"]["branches"]] == ["trend", "momentum", "earnings"]
 
     def test_latest_as_of_and_active_only(self):
         inst = make_stock("kr", "005930", total=40.0)
@@ -126,6 +133,12 @@ class InstrumentDetailTests(TestCase):
         FxDaily.objects.create(date=date(2026, 12, 2), usdkrw=1450.0)
         assert self.get("us", "AAPL").json()["fx"] == {"usdkrw": 1400.0, "date": "2026-11-28"}
 
+    def test_detail_recommend(self):
+        make_recommend(make_stock("kr", "005930"), total=72.5, s_earnings=None, situations="ma_breakout", ema=True)
+        rec = self.get("kr", "005930").json()["recommend"]
+        assert rec["total"] == 72.5 and rec["ema"] is True and rec["situations"] == ["ma_breakout"]
+        assert rec["branches"][2] == {"key": "earnings", "score": None} and rec["as_of"] == "2026-12-01"
+
     def test_detail_kr_fx_null(self):
         make_stock("kr", "005930")
         FxDaily.objects.create(date=date(2026, 11, 28), usdkrw=1400.0)
@@ -141,7 +154,8 @@ class InstrumentDetailTests(TestCase):
         r = self.get("kr", "005930")
         assert r.status_code == 200, r.content
         body = r.json()
-        assert set(body) == {"instrument", "score", "forecast", "fundamentals", "fx", "as_of", "method"}
+        assert set(body) == {"instrument", "score", "forecast", "fundamentals", "fx", "as_of", "method", "recommend"}
+        assert body["recommend"] is None
         assert body["as_of"] == "2026-12-01" and body["method"] == "pct4+dil@2"
         assert body["instrument"]["symbol"] == "005930" and body["instrument"]["currency"] == "KRW"
         assert body["score"]["total"] == 50.0 and body["score"]["s_event"] == 7.4 and body["score"]["flags"] == []

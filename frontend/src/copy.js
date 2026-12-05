@@ -2,6 +2,9 @@ import { trendMonths } from './stocks.js'
 
 // 화면 문장 틀은 이 파일 한 곳에 모은다(명세서 5.5). 판정어를 쓰지 않는다: copy.test.js가 검사한다
 
+// 명세서 5.5와 CLAUDE.md '지켜야 할 규칙'의 판정어·권유어. 화면 문장 테스트가 모두 이 목록으로 검사한다
+export const BANNED_WORDS = ['좋', '나쁘', '안전', '싸', '비싸', '사라', '팔아', '매수', '매도', '저평가', '고평가', '사세요', '파세요']
+
 export const GRADE_NAMES = ['매우 낮음', '낮음', '보통', '높음', '매우 높음']
 
 // 명세서 3.2: 20점 단위 5등급, 경계값은 위 등급(20.0은 낮음). 100은 범위 밖으로 넘지 않게 5에 묶는다
@@ -31,6 +34,12 @@ export function formatKrw(n) {
 export function formatPct(ratio) {
   return `${(ratio * 100).toFixed(1)}%`
 }
+
+// 추천 카드 목록(명세서 5.3 8번). 근거 문장은 '사실 → 이론의 해석' 순서로만 나오고, 목록 아래에 이 한 줄을 둔다(지환 12/05)
+export const RATIONALE_NOTE = '이론의 해석이며 앞으로의 수익을 뜻하지 않습니다.'
+// 큐레이션 응답 over_target일 때 목록 위에 띄운다. 조정안은 현금으로 옮기라고 하고 카드는 위험도를 낮추는 종목만 내서,
+// 두 화면의 말이 엇갈리지 않게 조정안을 함께 가리킨다(지환 12/05)
+export const OVER_TARGET_NOTE = '지금 포트폴리오가 투자성향 기준을 넘어 위험도를 낮추는 종목만 골랐습니다. 조정안도 함께 확인해 보세요.'
 
 export const DISCLAIMER = '투자 권유가 아닌 참고용 정보이며, 과거 데이터 기준 예측은 실제와 다를 수 있습니다.'
 export const FALLBACK_NOTE = '데이터가 부족해 시장 평균으로 계산'
