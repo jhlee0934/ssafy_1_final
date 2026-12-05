@@ -58,9 +58,17 @@ with DAG(
     load_fundamentals = BashOperator(
         task_id="load_fundamentals", bash_command=spark_submit("load_service_db.py", "--market", "kr", "--table", "fundamentals")
     )
+    # 추천 점수도 부가 기능이라 같은 모양의 곁가지로 둔다(설계 docs/superpowers/specs/2026-12-04-recommendation-score-design.md 7절)
+    recommend_score = BashOperator(task_id="recommend_score", bash_command=spark_submit("recommend_score.py", "--market", "kr"))
+    load_recommend_score = BashOperator(
+        task_id="load_recommend_score",
+        bash_command=spark_submit("load_service_db.py", "--market", "kr", "--table", "recommend_score"),
+    )
     # 검색 색인(index_es)은 하루 한 번 daily_us에서 두 시장을 함께 만든다(명세서 2.5)
 
     chain(trading_day, kis_update, kr_ecos, kr_dart, raw_upload, raw_upload_ref, silver, *jobs, load)
     jobs[-1] >> fundamentals
     [load, fundamentals] >> load_fundamentals
+    jobs[-1] >> recommend_score
+    [load, recommend_score] >> load_recommend_score
     kr_dart >> kr_fsc

@@ -249,6 +249,7 @@ RISK_SCORE_COLS = ["total", "grade", "s_vol", "s_drawdown", "s_liquidity", "s_fi
                    "new_listing", "insufficient", "suspended", "method"]
 FUNDAMENTALS_COLS = ["per", "pbr", "per_sector_pct", "per_5y_pct", "pbr_sector_pct", "pbr_5y_pct",
                      "op_income_yoy", "ma200_gap", "ma200_days"]
+RECOMMEND_SCORE_COLS = ["total", "s_trend", "s_momentum", "s_earnings", "ema", "situations", "method"]
 # 명세서 2.5: 30일보다 오래된 as_of는 지운다
 AS_OF_KEEP_DAYS = 30
 # 군집은 매월 첫 일요일에 직전 금요일 기준으로 돌아 기준일 간격이 28일이나 35일이다. 한 시장만 적재된 달에도
@@ -287,7 +288,7 @@ def _merge_as_of(cur, table: str, stg: str, cols: list[str], market: str, as_of:
 
 
 def _load_as_of(spark: SparkSession, name: str, cols: list[str], market: str, as_of: str | None) -> None:
-    """gold/{name}의 한 as_of를 batch_{name}에 병합한다(risk_score·fundamentals)."""
+    """gold/{name}의 한 as_of를 batch_{name}에 병합한다(risk_score·fundamentals·recommend_score)."""
     as_of = _gold_as_of(spark, name, market, as_of)
     if as_of is None:
         print(f"{name} market={market} skipped: no gold")
@@ -310,6 +311,10 @@ def risk_score(spark: SparkSession, market: str, full: bool, as_of: str | None) 
 
 def fundamentals(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
     _load_as_of(spark, "fundamentals", FUNDAMENTALS_COLS, market, as_of)
+
+
+def recommend_score(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
+    _load_as_of(spark, "recommend_score", RECOMMEND_SCORE_COLS, market, as_of)
 
 
 CLUSTER_COLS = ["cluster_id", "cluster_name", "method", "role", "parent_id", "parent_name"]
@@ -405,11 +410,12 @@ LOADERS: dict[str, Callable[[SparkSession, str, bool, str | None], None]] = {
     "vol_forecast": vol_forecast,
     "risk_score": risk_score,
     "fundamentals": fundamentals,
+    "recommend_score": recommend_score,
     "cluster": cluster,
 }
 # 다른 표가 batch_instrument의 id를 외래키로 가지므로 instrument를 먼저 넣는다(설계 5.3)
 LOAD_ORDER = ["instrument", "price_daily", "fx_daily", "disclosure", "calendar", "vol_forecast", "risk_score"]
-# fundamentals는 DAG 곁가지(load_fundamentals)에서 --table로만 넣는다: 실패해도 본 적재를 막지 않게
+# fundamentals는 DAG 곁가지(load_fundamentals)에서 --table로만 넣는다: 실패해도 본 적재를 막지 않게. recommend_score도 같다
 # cluster는 월 1회 monthly_cluster와 bootstrap 곁가지에서 --table cluster로만 넣는다(명세서 2.4)
 
 
@@ -418,7 +424,7 @@ def main() -> None:
     p.add_argument("--table", choices=list(LOADERS))
     p.add_argument("--market", choices=MARKETS)
     p.add_argument("--full", action="store_true", help="price_daily·disclosure를 증분이 아니라 silver 전체로 넣는다")
-    p.add_argument("--as-of", help="gold 표(vol_forecast·risk_score·fundamentals·cluster)에서 넣을 날짜. 없으면 시장별 최신. "
+    p.add_argument("--as-of", help="gold 표(vol_forecast·risk_score·fundamentals·recommend_score·cluster)에서 넣을 날짜. 없으면 시장별 최신. "
                    "두 시장의 최신일은 보통 달라서 --market과 함께 쓴다(그날 gold가 없는 시장은 건너뛴다)")
     args = p.parse_args()
 

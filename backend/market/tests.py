@@ -5,6 +5,7 @@ from django.test import TestCase
 BATCH_TABLES = {
     "batch_instrument", "batch_price_daily", "batch_fx_daily", "batch_vol_forecast", "batch_risk_score",
     "batch_fundamentals", "batch_cluster", "batch_cluster_candidate", "batch_disclosure", "batch_calendar", "batch_cluster_meta",
+    "batch_recommend_score",
 }
 
 
@@ -37,6 +38,13 @@ class BatchContractTests(TestCase):
         iid = add_instrument("kr", "000660", "KRW")
         q = "insert into batch_price_daily (instrument_id, date, close) values (%s, '2026-11-18', 1.0)"
         sql(q, [iid])
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            sql(q, [iid])
+
+    def test_recommend_score_key_unique_and_ema_default(self):
+        iid = add_instrument("kr", "035420", "KRW")
+        q = "insert into batch_recommend_score (instrument_id, as_of, method) values (%s, '2026-12-04', 'rec3@1') returning ema"
+        assert sql(q, [iid]) == [(False,)]
         with self.assertRaises(IntegrityError), transaction.atomic():
             sql(q, [iid])
 

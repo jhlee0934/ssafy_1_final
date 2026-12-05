@@ -44,6 +44,11 @@ with DAG(
     load_fundamentals = BashOperator(
         task_id="load_fundamentals", bash_command=spark_submit("load_service_db.py", "--table", "fundamentals")
     )
+    # 추천 점수도 부가 기능이라 같은 모양의 곁가지로 둔다
+    recommend_score = BashOperator(task_id="recommend_score", bash_command=spark_submit("recommend_score.py"))
+    load_recommend_score = BashOperator(
+        task_id="load_recommend_score", bash_command=spark_submit("load_service_db.py", "--table", "recommend_score")
+    )
     load = BashOperator(task_id="load_service_db", bash_command=spark_submit("load_service_db.py", "--full"))
     # 명세서 2.5 완료 기준이 bootstrap 뒤 batch_cluster를 요구한다. 곁가지라 실패해도 색인은 돈다.
     # 군집 후보가 위험 점수를 읽고, 적재는 새 종목이 batch_instrument에 들어간 뒤여야 한다
@@ -58,5 +63,7 @@ with DAG(
     chain(silver, *jobs, load, index_es)
     jobs[-1] >> fundamentals
     [load, fundamentals] >> load_fundamentals
+    jobs[-1] >> recommend_score
+    [load, recommend_score] >> load_recommend_score
     jobs[-1] >> cluster >> cluster_candidates
     [load, cluster_candidates] >> load_cluster

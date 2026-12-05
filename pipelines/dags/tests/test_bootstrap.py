@@ -33,17 +33,20 @@ def test_bootstrap_order(bag):
     # 곁가지: fundamentals가 실패해도 위험 점수 적재·색인은 돈다
     assert dag.get_task("fundamentals").upstream_task_ids == {"risk_score"}
     assert dag.get_task("load_fundamentals").upstream_task_ids == {"load_service_db", "fundamentals"}
+    assert dag.get_task("recommend_score").upstream_task_ids == {"risk_score"}
+    assert dag.get_task("load_recommend_score").upstream_task_ids == {"load_service_db", "recommend_score"}
+    assert dag.get_task("load_recommend_score").bash_command.endswith("load_service_db.py --table recommend_score")
     # 곁가지: 명세서 2.5 완료 기준이 bootstrap 뒤 batch_cluster를 요구한다. 실패해도 색인은 돈다
     assert dag.get_task("cluster").upstream_task_ids == {"risk_score"}
     assert dag.get_task("cluster_candidates").upstream_task_ids == {"cluster"}
     assert dag.get_task("load_cluster").upstream_task_ids == {"load_service_db", "cluster_candidates"}
     assert dag.get_task("load_cluster").bash_command.endswith("load_service_db.py --table cluster")
-    assert len(dag.tasks) == 15
+    assert len(dag.tasks) == 17
 
 
 def test_bootstrap_model_jobs_run_both_markets(bag):
     dag = bag.dags["bootstrap"]
-    for job in ("features", "train", "predict", "risk_score", "fundamentals"):
+    for job in ("features", "train", "predict", "risk_score", "fundamentals", "recommend_score"):
         assert dag.get_task(job).bash_command == (
             f"spark-submit --master $SPARK_MASTER_URL --jars $JDBC_JAR /opt/project/pipelines/spark/{job}.py"
         )

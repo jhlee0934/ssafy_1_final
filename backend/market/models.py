@@ -101,6 +101,24 @@ class Fundamentals(models.Model):
         constraints = [models.UniqueConstraint(fields=["instrument", "as_of"], name="uq_fundamentals_instrument_as_of")]
 
 
+class RecommendScore(models.Model):
+    """추천 점수(설계 docs/superpowers/specs/2026-12-04-recommendation-score-design.md 6.2). 높을수록 추천 순위가 앞선다."""
+    instrument = models.ForeignKey(Instrument, on_delete=models.PROTECT, db_index=False)  # (instrument, as_of) 인덱스가 맡는다
+    as_of = models.DateField()
+    total = models.FloatField(null=True)  # 추세·모멘텀 갈래가 없으면(상장 1년 미만) 비운다
+    s_trend = models.FloatField(null=True)
+    s_momentum = models.FloatField(null=True)
+    s_earnings = models.FloatField(null=True)
+    ema = models.BooleanField(db_default=False)  # 거래량 급증으로 이평선 대신 EMA로 판단한 날
+    # 쉼표로 이은 상황 키(예: "ma_aligned,earnings_growth"). 키 몇 개를 화면 문장 목록에서 찾기만 해서 배열 대신 문자열로 둔다
+    situations = models.CharField(max_length=200, null=True)
+    method = models.CharField(max_length=30)
+
+    class Meta:
+        db_table = "batch_recommend_score"
+        constraints = [models.UniqueConstraint(fields=["instrument", "as_of"], name="uq_recommend_score_instrument_as_of")]
+
+
 class Cluster(models.Model):
     instrument = models.ForeignKey(Instrument, on_delete=models.PROTECT, db_index=False)  # (instrument, as_of) 인덱스가 맡는다
     as_of = models.DateField()

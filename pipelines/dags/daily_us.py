@@ -48,6 +48,12 @@ with DAG(
     load_fundamentals = BashOperator(
         task_id="load_fundamentals", bash_command=spark_submit("load_service_db.py", "--market", "us", "--table", "fundamentals")
     )
+    # 추천 점수도 부가 기능이라 같은 모양의 곁가지로 둔다(설계 docs/superpowers/specs/2026-12-04-recommendation-score-design.md 7절)
+    recommend_score = BashOperator(task_id="recommend_score", bash_command=spark_submit("recommend_score.py", "--market", "us"))
+    load_recommend_score = BashOperator(
+        task_id="load_recommend_score",
+        bash_command=spark_submit("load_service_db.py", "--market", "us", "--table", "recommend_score"),
+    )
     # 별칭 하나에 두 시장이 들어가므로 --market 없이 두 시장을 함께 색인한다(index_es.py).
     # 하루 한 번 여기서만 돈다: 두 DAG가 같은 별칭을 동시에 색인하면 한쪽 정리 단계가 다른 쪽 새 색인을 지울 수 있고,
     # 거래대금 순위·상장 종목은 하루 사이에 크게 바뀌지 않는다(국내 순위는 다음 날 아침 반영)
@@ -56,3 +62,5 @@ with DAG(
     chain(trading_day, kis_update, us_fred, us_sec, raw_upload, raw_upload_ref, silver, *jobs, load, index_es)
     jobs[-1] >> fundamentals
     [load, fundamentals] >> load_fundamentals
+    jobs[-1] >> recommend_score
+    [load, recommend_score] >> load_recommend_score
