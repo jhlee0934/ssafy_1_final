@@ -19,6 +19,9 @@ COLLECT = Path(__file__).resolve().parents[1] / "collect"
 # .tmp: kis_prices.py가 쓰다 멈추면 남는 반쯤 쓴 종목 파일. 올리면 silver가 종목코드 빈 행으로 읽는다
 # .part: us_sec.py가 벌크 zip을 받다 끊기면 남는 조각(최대 1.5GB). daily_us가 매일 받으므로 남을 수 있다
 SKIP_SUFFIXES = {".zip", ".log", ".tmp", ".part"}
+# kis_flow: 국내 수급(JMC-56)은 아직 silver가 읽지 않는데 update가 매일 5천여 파일(약 520MB)을 다시 써서 dt마다 통째로 쌓인다.
+# silver에서 쓰게 되면 뺀다
+SKIP_SOURCES = {"kis_flow"}
 
 
 def local_path(jvm, f: Path):
@@ -52,6 +55,8 @@ def main() -> None:
             if not rel:
                 # {source} 폴더 밖에 놓인 파일은 레이크 경로를 정할 수 없다
                 print(f"건너뜀(source 폴더 밖): {f.name}")
+                continue
+            if rel[0] in SKIP_SOURCES:
                 continue
             targets.setdefault("/".join([RAW, args.market, rel[0], f"dt={args.dt}", *rel[1:]]), []).append(f)
 

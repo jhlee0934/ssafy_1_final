@@ -23,7 +23,7 @@ ORDER = {
 # 곁가지: 실패해도 위험 점수 적재(본 체인)를 막지 않는다
 FUND_SIDE = {"fundamentals": {"risk_score"}, "load_fundamentals": {"load_service_db", "fundamentals"},
              "recommend_score": {"risk_score"}, "load_recommend_score": {"load_service_db", "recommend_score"}}
-SIDE = {"daily_kr": {"kr_fsc": {"kr_dart"}, **FUND_SIDE}, "daily_us": FUND_SIDE}
+SIDE = {"daily_kr": {"kr_fsc": {"kr_dart"}, "kis_flow": {"kis_update"}, **FUND_SIDE}, "daily_us": FUND_SIDE}
 SIDE_LOADS = {"load_fundamentals", "load_recommend_score"}
 
 
