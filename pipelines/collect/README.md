@@ -15,6 +15,8 @@ python us_fred.py            # FRED: 미국 금리·VIX·환율·지수
 python us_sec.py all         # SEC EDGAR 벌크: 재무·공시 이력 (zip 약 3GB)
 python kis_prices.py all     # KIS 일봉 백필: 국내·국내 ETF·미국 ETF·미국 (2016~, 국내 약 9시간·미국 약 5.5시간)
 python kis_prices.py update  # KIS 일봉 증분 갱신 (국내 약 10분·미국 약 25분). 대상만 고르려면 update kr us_etf처럼 쓴다
+python kis_flow.py backfill  # KIS 국내 수급(공매도·투자자별 매매) 2016-12부터 (실측 약 8.5시간, 이어받기)
+python kis_flow.py update    # 최근 14일을 다시 받아 합친다(daily_kr DAG)
 python kis_quotes.py all     # KIS 현재가 스냅샷: 상장주식수·시가총액·PER·PBR 현재값 (국내 약 5분·미국 약 10분)
 python kr_fsc.py             # 공공데이터포털 주식시세정보: 국내 일별 상장주식수·시가총액 (2020~, 거래일당 1회 호출)
 ```
@@ -29,6 +31,7 @@ python kr_fsc.py             # 공공데이터포털 주식시세정보: 국내 
 | KR | `kr_dart.py` | DART Open API | `company_info.csv`(시장·업종), `disclosures_AB.csv.gz`, `events_dilution.csv`, `financials_major.csv.gz` | 종목 마스터, 이벤트 갈래, 재무 갈래, PER 계산 |
 | KR | (복사) | 공공데이터포털 관세청 | `customs/hs8542_*.csv` | 반도체 업황 지표 |
 | KR | `kr_fsc.py` | 공공데이터포털 금융위원회_주식시세정보 | `fsc_stock/YYYYMM.csv.gz` (일별 `lstgStCnt` 상장주식수, `mrktTotAmt` 시가총액, 원천 필드 그대로) | PER·PBR 시가총액과 5년 범위 |
+| KR | `kis_flow.py` | KIS 공매도 일별추이(`FHPST04830000`)·종목별 투자자매매동향 일별(`FHPTJ04160001`) | `kis_flow/short_sale/{code}.csv`(공매도 수량·거래량 비중·거래대금·거래대금 비중), `kis_flow/investor/{code}.csv`(외국인·기관계·개인 순매수 수량·대금(백만 원), 거래대금(원)), 2016-12-01부터 | 추천 점수 수급 갈래 실험(JMC-56, `model/recommend_value/RESULT.md`) |
 | KR·US | `kis_quotes.py` | KIS 현재가 시세 | `kis_quote/quote_YYYYMMDD.csv` (국내 `lstn_stcn`·`hts_avls`(억원), 미국 `shar`·`tomv`, PER·PBR·EPS·BPS) | 상장주식수 현재값. 미국 클래스주처럼 `dei`가 없는 종목을 메운다 |
 | US | `us_symbols.py` | Nasdaq Trader, SEC | `universe.csv` (보통주 후보 + CIK, 시장·통화 필드 포함) | 미국 종목 마스터 |
 | US | `us_fred.py` | FRED | `DFF`, `DGS3MO`, `DGS10`, `VIXCLS`, `DEXKOUS`, `SP500` 등 | 현금 기대수익률, 시장 피처, 지수 |

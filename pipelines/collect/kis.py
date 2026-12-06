@@ -105,3 +105,18 @@ def us_quote(symbol: str, excd: str) -> dict:
     """해외주식 현재가상세. 상장주수(shar)·시가총액(tomv)·PER·PBR·EPS·BPS 현재값. 클래스주는 클래스별 주수다."""
     return get("/uapi/overseas-price/v1/quotations/price-detail", "HHDFS76200200", {
         "AUTH": "", "EXCD": excd, "SYMB": symbol})["output"]
+
+
+def kr_short_sale(code: str, start: str, end: str) -> list[dict]:
+    """국내주식 공매도 일별추이. 기간(YYYYMMDD)을 받는다. 일별 행(output2)만 돌려준다."""
+    j = get("/uapi/domestic-stock/v1/quotations/daily-short-sale", "FHPST04830000", {
+        "FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code, "FID_INPUT_DATE_1": start, "FID_INPUT_DATE_2": end})
+    return [x for x in j.get("output2", []) if x.get("stck_bsop_date")]
+
+
+def kr_investor_daily(code: str, day: str) -> list[dict]:
+    """종목별 투자자매매동향(일별). day(YYYYMMDD) 기준 과거로 일별 행(output2)을 준다."""
+    j = get("/uapi/domestic-stock/v1/quotations/investor-trade-by-stock-daily", "FHPTJ04160001", {
+        "FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code, "FID_INPUT_DATE_1": day,
+        "FID_ORG_ADJ_PRC": "", "FID_ETC_CLS_CODE": ""})
+    return [x for x in j.get("output2", []) if x.get("stck_bsop_date")]

@@ -32,6 +32,8 @@ with DAG(
         task_id="kr_fsc",
         bash_command=collect("kr_fsc.py", "{{ data_interval_end.in_timezone('Asia/Seoul').subtract(days=7).strftime('%Y%m') }}"),
     )
+    # 수급(공매도·투자자별 매매, JMC-56)은 아직 추천 실험 재료라 곁가지로 둔다. KIS 한도를 나눠 쓰지 않게 일봉 갱신 뒤에 돈다
+    kis_flow = BashOperator(task_id="kis_flow", bash_command=collect("kis_flow.py", "update"))
     raw_upload = BashOperator(
         task_id="raw_upload",
         # 직전 정기 회차 뒤에 바뀐 파일을 올리되 14일을 되돌아본다: 곁가지 kr_fsc는 raw_upload 뒤에 월 파일을 바꾸므로,
@@ -72,3 +74,4 @@ with DAG(
     jobs[-1] >> recommend_score
     [load, recommend_score] >> load_recommend_score
     kr_dart >> kr_fsc
+    kis_update >> kis_flow
