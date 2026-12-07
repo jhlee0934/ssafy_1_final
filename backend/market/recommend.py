@@ -10,10 +10,12 @@ from market.models import RecommendScore
 from market.queries import recommend_as_of
 from market.sentiment import latest_sentiment
 
-# 갈래는 목록으로 내려 JMC-56(가치·수급)처럼 갈래가 늘어도 응답 모양이 그대로이고 여기에만 넣으면 된다
-BRANCHES = [("trend", "s_trend"), ("momentum", "s_momentum"), ("earnings", "s_earnings")]
-EQUAL = {key: 1.0 for key, _ in BRANCHES}
-# 명세서 3.9: 실적 갈래가 빈 종목은 총점에서만 중앙값으로 둔다(배치 recommend_score.MISSING_EARNINGS와 같은 값)
+# 갈래는 목록으로 내려 갈래가 늘어도 응답 모양이 그대로이고 여기에만 넣으면 된다
+BRANCHES = [("trend", "s_trend"), ("momentum", "s_momentum"), ("earnings", "s_earnings"), ("value", "s_value")]
+# 명세서 3.9: 가치 갈래는 국내만이다(미국은 백테스트 기준을 넘지 못했다). 미국 응답에는 그 갈래를 싣지 않는다
+VALUE_MARKETS = {"kr"}
+EQUAL = {"trend": 1.0, "momentum": 1.0, "earnings": 1.0}
+# 명세서 3.9: 실적·가치 갈래가 빈 종목은 총점에서만 중앙값으로 둔다(배치 recommend_score.MISSING_EARNINGS와 같은 값)
 MISSING_EARNINGS = 50.0
 # 지수 곁가지가 계속 실패하면 몇 주 전 F로 줄 세우게 된다. 추천 기준일보다 이만큼 넘게 늦은 지수는 버리고 균등으로 돈다
 # (긴 연휴에도 두 배치가 같은 거래일 축이라 함께 멈춰 벌어지지 않는다)
@@ -47,21 +49,27 @@ def current_weights() -> dict[str, dict[str, float]]:
     return out
 
 
-def _total(rs: RecommendScore, weights: dict[str, float]) -> float | None:
+def _row_weights(rs: RecommendScore, weights: dict[str, float]) -> dict[str, float]:
+    # 명세서 3.9: 가치 비중은 늘 1이다(설계 6.5 비중표는 가치 갈래 없이 검증했다). 실적이 비면 그 자리의 50에
+    # 심리 지수 비중을 곱하지 않고 1로 둔다. 곱하면 실적을 모르는 종목이 F에 따라 중앙값 쪽으로 끌린다
+    return {**weights, "value": 1.0, **({"earnings": 1.0} if rs.s_earnings is None else {})}
+
+
+def _total(rs: RecommendScore, branches: list[tuple[str, str]], weights: dict[str, float]) -> float | None:
     # 균등이면 배치 총점을 그대로 쓴다. 다시 계산해도 같지만 배치가 정한 값이 기준이다
-    if rs.total is None or weights == EQUAL:
+    if rs.total is None or all(weights[k] == 1.0 for k, _ in branches):
         return rs.total
-    scores = {"trend": rs.s_trend, "momentum": rs.s_momentum,
-              "earnings": MISSING_EARNINGS if rs.s_earnings is None else rs.s_earnings}
-    return sum(weights[k] * scores[k] for k in scores) / sum(weights.values())
+    scores = {k: MISSING_EARNINGS if getattr(rs, col) is None else getattr(rs, col) for k, col in branches}
+    return sum(weights[k] * scores[k] for k in scores) / sum(weights[k] for k in scores)
 
 
 def payload(rs: RecommendScore, weights: dict[str, float] | None = None) -> dict:
     """weights는 current_weights()[시장]. 없으면(지수가 없는 시장) 균등이다."""
-    w = weights or EQUAL
+    w = _row_weights(rs, weights or EQUAL)
+    branches = BRANCHES if rs.instrument.market in VALUE_MARKETS else BRANCHES[:3]
     return {
-        "total": _total(rs, w),
-        "branches": [{"key": key, "score": getattr(rs, col), "weight": w[key]} for key, col in BRANCHES],
+        "total": _total(rs, branches, w),
+        "branches": [{"key": key, "score": getattr(rs, col), "weight": w[key]} for key, col in branches],
         "situations": rs.situations.split(",") if rs.situations else [],
         "ema": rs.ema,
         "as_of": rs.as_of.isoformat(),
@@ -75,7 +83,9 @@ def latest(instrument_ids: list[int]) -> dict[int, RecommendScore]:
     if not as_of or not instrument_ids:
         return {}
     at_latest = reduce(or_, (Q(instrument__market=m, as_of=d) for m, d in as_of.items()))
-    return {rs.instrument_id: rs for rs in RecommendScore.objects.filter(at_latest, instrument_id__in=instrument_ids)}
+    # payload가 시장으로 갈래 수를 정한다. 행마다 종목을 다시 읽지 않게 함께 읽는다
+    rows = RecommendScore.objects.filter(at_latest, instrument_id__in=instrument_ids).select_related("instrument")
+    return {rs.instrument_id: rs for rs in rows}
 
 
 def trend_down(instrument_ids: list[int]) -> dict[int, bool]:

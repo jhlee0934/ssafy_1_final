@@ -2,7 +2,7 @@
 
     spark-submit --master $SPARK_MASTER_URL /opt/project/pipelines/spark/recommend_score.py [--market kr] [--as-of YYYY-MM-DD]
 
-추세·이평선, 모멘텀, 실적 세 갈래를 사분위수 표준점수로 0~100에 놓고 균등 평균한다. 계산 함수는 날짜 목록을 받아
+추세·이평선, 모멘텀, 실적 세 갈래(국내는 가치를 더해 네 갈래)를 사분위수 표준점수로 0~100에 놓고 균등 평균한다. 계산 함수는 날짜 목록을 받아
 일일 배치(날짜 하나)와 발표용 백테스트(model/recommend_backtest, 월말 여럿)가 같은 함수를 쓴다.
 {GOLD}/recommend_score/as_of={as_of}/market={market}/ 에 그날 한 벌을 덮어쓴다.
 """
@@ -15,7 +15,7 @@ from pyspark.sql import functions as F
 from scipy.stats import norm
 
 from features import MIN_TRADING_DAYS, market_as_of
-from fundamentals import TTM_SPAN_DAYS, YOY_DAYS
+from fundamentals import MIN_PEERS, TTM_SPAN_DAYS, YOY_DAYS, anchors, market_caps
 from risk_score import STALE_MONTHS
 from silver import MARKETS
 
@@ -43,11 +43,16 @@ KEY = ["market", "symbol"]
 BACKTEST_LAG_DAYS = 90
 SUB_COLS = ["gap20", "gap60", "slope60", "momentum", "growth", "margin"]
 METHOD = "rec3@1"
-OUT_COLS = ["market", "symbol", "as_of", "total", "s_trend", "s_momentum", "s_earnings", "ema", "situations", "method"]
+# 명세서 3.9: 가치 갈래는 국내만이다. 미국은 백테스트 기준 2를 넘지 못했다(model/recommend_value/RESULT.md, 2026-12-06 결정)
+VALUE_MARKETS = ("kr",)
+METHOD_VALUE = "rec4@1"
+VALUE_RAW = ["ep", "bm"]
+OUT_COLS = ["market", "symbol", "as_of", "total", "s_trend", "s_momentum", "s_earnings", "s_value", "ema", "situations",
+            "method"]
 # value60은 백테스트(유동성 거르기)만 쓰고 gold에는 쓰지 않는다
 BUILD_COLS = OUT_COLS + ["value60"]
 BUILD_SCHEMA = ("market string, symbol string, as_of date, total double, s_trend double, s_momentum double, "
-                "s_earnings double, ema boolean, situations string, method string, value60 double")
+                "s_earnings double, s_value double, ema boolean, situations string, method string, value60 double")
 # 화면 문장은 설계 6.4의 목록에서 이 키로 찾는다. 순서가 situations 문자열의 순서다
 SITUATIONS = ["ma_aligned", "ma_breakout", "ma_breakout_volume", "ma_breakdown", "momentum_12_1_high", "earnings_growth"]
 MOMENTUM_HIGH = 80
@@ -108,8 +113,9 @@ def price_values(prices: DataFrame, dates: list[str]) -> DataFrame:
     )
 
 
-def ttm(fin: DataFrame) -> DataFrame:
-    """분기마다 최근 4분기 영업이익·매출 합(op_ttm, rev_ttm)과 1년 전 분기의 op_ttm(op_ttm_prev)."""
+def ttm(fin: DataFrame, fy: DataFrame | None = None) -> DataFrame:
+    """분기마다 최근 4분기 영업이익·매출 합(op_ttm, rev_ttm)과 1년 전 분기의 op_ttm(op_ttm_prev).
+    fy(silver financial_fy)를 주면 4분기 합이 한 번도 없는 종목은 연간 값을 쓴다."""
     w = Window.partitionBy(*KEY).orderBy("period_end")
     last4 = w.rowsBetween(-3, 0)
     span = F.datediff("period_end", F.min("period_end").over(last4))
@@ -123,7 +129,16 @@ def ttm(fin: DataFrame) -> DataFrame:
     # 결산일이 며칠씩 달라지는 회사가 있어 1년 전 분기를 날짜 범위로 찾는다
     year_ago = Window.partitionBy(*KEY).orderBy(F.datediff("period_end", F.lit("1970-01-01"))).rangeBetween(
         -YOY_DAYS[1], -YOY_DAYS[0])
-    return q.withColumn("op_ttm_prev", F.last("op_ttm").over(year_ago))
+    q = q.withColumn("op_ttm_prev", F.last("op_ttm").over(year_ago))
+    if fy is None:
+        return q
+    # 명세서 3.9: 20-F 발행사(TSM·ASML 등)는 분기 손익을 내지 않아 실적 갈래가 늘 비었다. 연간 값이 곧 4분기 합이다
+    annual_only = fy.select(*KEY).distinct().join(q.where(F.col("op_ttm").isNotNull()).select(*KEY).distinct(), KEY,
+                                                    "left_anti")
+    a = fy.join(annual_only, KEY).select(*KEY, "period_end", F.col("op_income").alias("op_ttm"),
+                                          F.col("revenue").alias("rev_ttm"))
+    a = a.withColumn("op_ttm_prev", F.last("op_ttm").over(year_ago))
+    return q.join(annual_only, KEY, "left_anti").unionByName(a)
 
 
 def earnings_values(ttm_df: DataFrame, dates: list[str], lag_days: int = 0) -> DataFrame:
@@ -165,17 +180,76 @@ def _mean(df: pd.DataFrame) -> pd.Series:
     return df.mean(axis=1, skipna=True)
 
 
-def _score_group(pdf: pd.DataFrame, method: str) -> pd.DataFrame:
+def lagged_fin(fin: DataFrame, dates: list[str], lag_days: int) -> DataFrame:
+    """기준일마다 그날 쓸 수 있는 분기(분기 끝 + lag_days ≤ 기준일)로 만든 TTM 순이익과 최근 분기 자본."""
+    days = fin.sparkSession.createDataFrame([(date.fromisoformat(d),) for d in dates], "as_of date")
+    f = fin.select(*KEY, "period_end", "net_income", "equity").crossJoin(days).where(
+        (F.date_add("period_end", lag_days) <= F.col("as_of"))
+        & (F.col("period_end") >= F.add_months("as_of", -(STALE_MONTHS + 13)))
+    )
+    group = Window.partitionBy(*KEY, "as_of")
+    f = (
+        f.withColumn("_rn", F.row_number().over(group.orderBy(F.col("period_end").desc())))
+        .withColumn("_q1", F.max("period_end").over(group))
+        # fundamentals.financial_values와 같이 가장 최근 분기가 18개월보다 오래되면 재무가 없는 것으로 본다
+        .where(F.col("_q1") >= F.add_months("as_of", -STALE_MONTHS))
+    )
+    last4 = F.col("_rn") <= 4
+    span = F.datediff(F.max(F.when(last4, F.col("period_end"))), F.min(F.when(last4, F.col("period_end"))))
+    n = F.count(F.when(last4, F.col("net_income")))
+    return f.groupBy(*KEY, "as_of").agg(
+        F.when((n == 4) & span.between(*TTM_SPAN_DAYS), F.sum(F.when(last4, F.col("net_income")))).alias("ni_ttm"),
+        F.max(F.when(F.col("_rn") == 1, F.col("equity"))).alias("equity"),
+    )
+
+
+def value_values(caps: DataFrame, fin_vals: DataFrame) -> DataFrame:
+    """ep = TTM 순이익 ÷ 발행사 시가총액, bm = 자본 ÷ 발행사 시가총액."""
+    c = caps.select(*KEY, F.col("date").alias("as_of"), "issuer_cap")
+    df = c.join(fin_vals, [*KEY, "as_of"], "left")
+    cap = F.col("issuer_cap")
+    # PER과 달리 적자·자본잠식을 비우지 않는다. 비우면 가장 비싼 쪽 종목이 모집단에서 사라져 가치 점수가 위로 쏠린다
+    return df.select(
+        *KEY, "as_of",
+        F.when(cap > 0, F.col("ni_ttm") / cap).alias("ep"),
+        F.when(cap > 0, F.col("equity") / cap).alias("bm"),
+    )
+
+
+def score_value(pdf: pd.DataFrame) -> pd.Series:
+    """한 시장·한 날짜 묶음의 s_value(0~100). 열: symbol, issuer, sector, ep, bm. 반환은 pdf.index 기준."""
+    # 같은 발행사 클래스주는 시가총액·재무가 같아 값이 같다. 중앙값과 점수 분포에서 두 번 세지 않게 발행사당 한 행만 쓴다
+    # 한 클래스에만 재무가 붙어 있으면 그 행을 남긴다(첫 행이 비면 발행사 전체가 비지 않게)
+    iss = pdf.sort_values(VALUE_RAW, na_position="last").drop_duplicates("issuer").set_index("issuer")
+    scores = []
+    for c in VALUE_RAW:
+        x = iss[c].astype(float)
+        peers = x.groupby(iss["sector"]).transform("count")
+        sector_med = x.groupby(iss["sector"]).transform("median")
+        # 업종 안 비교: 값 있는 발행사가 MIN_PEERS 이상인 업종만 업종 중앙값, 나머지(업종 없음 포함)는 시장 중앙값
+        center = sector_med.where(iss["sector"].notna() & (peers >= MIN_PEERS), x.median())
+        scores.append(robust_score(x - center, "iqr"))
+    s_value = pd.concat(scores, axis=1).mean(axis=1, skipna=True)
+    return pd.Series(pdf["issuer"].map(s_value).to_numpy(), index=pdf.index, dtype=float)
+
+
+def total_score(out: pd.DataFrame, value: bool) -> pd.Series:
+    """갈래 균등 평균. 실적·가치가 비면 총점에서만 50이고, 가격 갈래가 빠지면(상장 1년 미만) 순위에 넣지 않는다."""
+    cols = ["s_earnings", "s_value"] if value else ["s_earnings"]
+    branches = out[["s_trend", "s_momentum"]].join(out[cols].fillna(MISSING_EARNINGS))
+    return _mean(branches).where(out["s_trend"].notna() & out["s_momentum"].notna())
+
+
+def _score_group(pdf: pd.DataFrame, method: str, value: bool) -> pd.DataFrame:
     """한 시장·한 날짜의 종목들에 갈래 점수·총점·상황 키를 붙인다. 표준화 모집단은 이 묶음 전부다."""
     s = pd.DataFrame({c: robust_score(pdf[c], method) for c in SUB_COLS}, index=pdf.index)
     out = pdf.assign(
         s_trend=_mean(s[["gap20", "gap60", "slope60"]]),
         s_momentum=s["momentum"],
         s_earnings=_mean(s[["growth", "margin"]]),
+        s_value=score_value(pdf) if value else float("nan"),
     )
-    branches = out[["s_trend", "s_momentum"]].assign(s_earnings=out["s_earnings"].fillna(MISSING_EARNINGS))
-    # 가격 갈래가 빠지면(상장 1년 미만) 순위에 넣지 않는다
-    out["total"] = _mean(branches).where(out["s_trend"].notna() & out["s_momentum"].notna())
+    out["total"] = total_score(out, value)
     flags = pd.DataFrame({
         "ma_aligned": out["aligned"],
         "ma_breakout": out["breakout"] & ~out["ema"],
@@ -185,19 +259,27 @@ def _score_group(pdf: pd.DataFrame, method: str) -> pd.DataFrame:
         "earnings_growth": (out["growth"] > 0) & (s["growth"] >= GROWTH_HIGH),
     })[SITUATIONS]
     out["situations"] = [",".join(k for k, on in zip(SITUATIONS, row) if on) or None for row in flags.to_numpy()]
-    out["method"] = METHOD
+    out["method"] = METHOD_VALUE if value else METHOD
     return out[BUILD_COLS]
 
 
 def build(instrument: DataFrame, prices: DataFrame, fin: DataFrame, dates: list[str], lag_days: int = 0,
-          method: str = "iqr") -> DataFrame:
-    """ETF가 아니고 유효 거래일이 MIN_TRADING_DAYS 이상인 종목의 날짜별 추천 점수(BUILD_COLS)."""
+          method: str = "iqr", caps: DataFrame | None = None, fy: DataFrame | None = None) -> DataFrame:
+    """ETF가 아니고 유효 거래일이 MIN_TRADING_DAYS 이상인 종목의 날짜별 추천 점수(BUILD_COLS).
+    caps(fundamentals.market_caps의 날짜별 시가총액)를 주면 가치 갈래를 더해 네 갈래로 매긴다.
+    fy(연간 손익)를 주면 분기 손익이 없는 종목의 실적 갈래를 연간 값으로 채운다."""
     # 설계 6.2: ETF는 실적 갈래가 없고 레버리지 ETF가 추세 상위를 채워 대상에서 뺀다
     stocks = instrument.where(~F.coalesce(F.col("is_etf"), F.lit(False))).select(*KEY)
     pv = price_values(prices.join(stocks, KEY, "left_semi"), dates).where(F.col("n_days") >= MIN_TRADING_DAYS)
-    ev = earnings_values(ttm(fin.join(stocks, KEY, "left_semi")), dates, lag_days)
+    annual = fy.join(stocks, KEY, "left_semi") if fy is not None else None
+    ev = earnings_values(ttm(fin.join(stocks, KEY, "left_semi"), annual), dates, lag_days)
     df = pv.join(ev, [*KEY, "as_of"], "left")
-    return df.groupBy("market", "as_of").applyInPandas(lambda g: _score_group(g, method), BUILD_SCHEMA)
+    value = caps is not None
+    if value:
+        meta = instrument.select(*KEY, "sector", F.coalesce("issuer_id", "symbol").alias("issuer"))
+        df = (df.join(value_values(caps, lagged_fin(fin, dates, lag_days)), [*KEY, "as_of"], "left")
+              .join(meta, KEY, "left"))
+    return df.groupBy("market", "as_of").applyInPandas(lambda g: _score_group(g, method, value), BUILD_SCHEMA)
 
 
 def main() -> None:
@@ -217,7 +299,11 @@ def main() -> None:
         prices = silver("price_daily")
         as_of = args.as_of or market_as_of(prices)
         recent = prices.where(F.col("date") > F.date_sub(F.lit(as_of).cast("date"), PRICE_LOOKBACK_DAYS))
-        out = build(silver("instrument"), recent, silver("financial_q"), [as_of]).select(*OUT_COLS)
+        inst = silver("instrument")
+        # 시가총액 기준점(주식수 스냅샷)은 일봉 창보다 오래됐을 수 있어 전 기간 일봉으로 구한다(fundamentals와 같다)
+        caps = (market_caps(anchors(silver("share_count"), prices, market), prices, inst, [as_of])
+                if market in VALUE_MARKETS else None)
+        out = build(inst, recent, silver("financial_q"), [as_of], caps=caps, fy=silver("financial_fy")).select(*OUT_COLS)
         rows = out.count()
         if rows == 0:
             # 손으로 준 날짜가 그 시장 휴장일이면 빈 파티션이 최신 as_of로 잡히지 않게 쓰지 않는다

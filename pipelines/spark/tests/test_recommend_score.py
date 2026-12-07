@@ -265,3 +265,64 @@ def test_same_function_for_many_dates(spark, built):
     assert (two.groupby("symbol").size().loc[["S0", "S4", "JUMP"]] == 2).all()
     last = two[two.as_of == date.fromisoformat(END)].set_index("symbol").sort_index()
     assert last.total.tolist() == pytest.approx(built.sort_index().total.tolist(), nan_ok=True)
+
+
+def test_total_score_value_branch():
+    # 명세서 3.9: 국내는 네 갈래 평균, 미국은 세 갈래. 실적·가치가 비면 총점에서만 50
+    df = pd.DataFrame({"s_trend": [40.0, 40.0], "s_momentum": [60.0, 60.0], "s_earnings": [80.0, np.nan],
+                       "s_value": [100.0, np.nan]})
+    assert rs.total_score(df, value=True).tolist() == pytest.approx([70.0, 50.0])
+    assert rs.total_score(df, value=False).tolist() == pytest.approx([60.0, 50.0])
+
+
+CAP_SCHEMA = "market string, symbol string, date date, cap double, issuer_cap double"
+VFIN_SCHEMA = "market string, symbol string, period_end date, revenue double, op_income double, net_income double, equity double"
+
+
+def test_build_with_caps_scores_value(spark):
+    inst, prices, _ = _universe(spark)
+    inst = inst.selectExpr("*", "'반도체' AS sector", "CAST(NULL AS string) AS issuer_id")
+    ends = pd.date_range("2023-03-31", periods=12, freq="QE")
+    fin = spark.createDataFrame(
+        [("kr", s, e.date(), 100.0, float(5 + i), float(n + 1), 100.0 * (n + 1))
+         for n, s in enumerate(["S0", "S1", "S2", "S3", "S4"]) for i, e in enumerate(ends)], VFIN_SCHEMA)
+    caps = spark.createDataFrame([("kr", s, date.fromisoformat(END), 1000.0, 1000.0)
+                                  for s in ["S0", "S1", "S2", "S3", "S4", "YOUNG", "JUMP"]], CAP_SCHEMA)
+    got = rs.build(inst, prices, fin, [END], caps=caps).toPandas().set_index("symbol")
+    assert got.loc[["S0", "S4"], "s_value"].notna().all() and got.loc["S4", "s_value"] > got.loc["S0", "s_value"]
+    r = got.loc["S2"]
+    assert r.total == pytest.approx(np.mean([r.s_trend, r.s_momentum, r.s_earnings, r.s_value]))
+    assert np.isnan(got.loc["JUMP", "s_value"]) and set(got.method) == {rs.METHOD_VALUE}
+
+
+def test_build_without_caps_has_no_value(built):
+    assert built.s_value.isna().all() and set(built.method) == {rs.METHOD}
+
+
+FY_SCHEMA = "market string, symbol string, period_end date, revenue double, op_income double"
+
+
+def test_annual_only_issuer_gets_ttm(spark):
+    # 명세서 3.9: 분기 손익이 없는 발행사(20-F)는 연간 값을 TTM으로, 1년 전 연간으로 성장률을 낸다
+    fin = spark.createDataFrame([("us", "A", date(2025, 12, 31), None, None)], FIN_SCHEMA)
+    fy = spark.createDataFrame([("us", "A", date(2024, 12, 31), 100.0, 10.0),
+                                ("us", "A", date(2025, 12, 31), 100.0, 30.0)], FY_SCHEMA)
+    r = rs.earnings_values(rs.ttm(fin, fy), ["2026-06-30"]).collect()[0]
+    assert (r.growth, r.margin) == pytest.approx((0.2, 0.3))
+
+
+def test_quarterly_issuer_ignores_annual(spark):
+    ends = pd.date_range("2024-03-31", periods=8, freq="QE")
+    fin = spark.createDataFrame([("us", "Q", e.date(), 100.0, float(i)) for i, e in enumerate(ends)], FIN_SCHEMA)
+    fy = spark.createDataFrame([("us", "Q", date(2025, 12, 31), 400.0, 999.0)], FY_SCHEMA)
+    r = rs.earnings_values(rs.ttm(fin, fy), ["2026-03-31"]).collect()[0]
+    assert r.margin == pytest.approx((4 + 5 + 6 + 7) / 400)
+
+
+def test_ttm_accepts_16_week_fourth_quarter(spark):
+    # PEP처럼 12·12·12·16주로 나누는 회사는 4분기(16주)가 첫 분기일 때 첫째·넷째 끝 차이가 252일이다
+    ends = [date(2024, 12, 28), date(2025, 3, 22), date(2025, 6, 14), date(2025, 9, 6),
+            date(2025, 12, 27), date(2026, 3, 21), date(2026, 6, 13), date(2026, 9, 5)]
+    fin = spark.createDataFrame([("us", "P", e, 100.0, 10.0) for e in ends], FIN_SCHEMA)
+    r = rs.earnings_values(rs.ttm(fin), ["2026-11-30"]).collect()[0]
+    assert r.margin == pytest.approx(0.1)

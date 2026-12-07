@@ -7,8 +7,8 @@ import pandas as pd
 from django.test import SimpleTestCase
 
 from risk.calc import correlation
-from risk.curation import (amount_for_weight, joint_corr, max_weight, min_sigma_weight, mix, rec_risk_score, select,
-                           size_card)
+from risk.curation import (amount_for_weight, held_exclusions, joint_corr, max_weight, min_sigma_weight, mix,
+                           rec_risk_score, select, size_card)
 from risk.profiles import PROFILES, Profile
 
 NEUTRAL = PROFILES["neutral"]
@@ -83,7 +83,9 @@ class SizeCardTests(SimpleTestCase):
         assert math.isclose(got.cash_used, 1e6) and got.quantity == math.floor(got.amount / 1000.0)
 
     def test_size_card_respects_cluster_limit(self):
-        got, _ = self.sized([9e6, 1e6], 1, [0.10, 0.0, 0.70], np.eye(3), ["g-1", "asset-cash", "g-2"], 1000.0)
+        # 위험 묶음이 넣은 뒤 3개라 묶음 한도를 본다(2개 이하면 보지 않는다: 명세서 3.5 큐레이션 8번)
+        got, _ = self.sized([4.5e6, 4.5e6, 1e6], 2, [0.10, 0.10, 0.0, 0.70], np.eye(4),
+                            ["g-1", "g-3", "asset-cash", "g-2"], 1000.0)
         share = (got.weight * 0.70) ** 2 / got.sigma_after**2
         assert share <= NEUTRAL.cluster_limit + 1e-6
 
@@ -92,6 +94,12 @@ class SizeCardTests(SimpleTestCase):
         got, before = self.sized([1e7], 0, [0.0, 0.40], np.eye(2), ["asset-cash", "g-2"], 10_000.0)
         assert before == 0
         assert got.quantity == 150 and math.isclose(got.cash_used, 1.5e6) and math.isclose(got.sigma_after, 0.06)
+
+    def test_cash_plus_one_small_holding_keeps_size(self):
+        # 설계 10절(2026-12-07 결정): 현금만 있다가 작은 주식 1주를 더했다고 카드가 끊기거나 크게 줄지 않는다
+        q0, _ = self.sized([1e7], 0, [0.0, 0.30], np.eye(2), ["asset-cash", "g-2"], 10_000.0)
+        q1, _ = self.sized([1e7, 7e4], 0, [0.0, 0.30, 0.30], np.eye(3), ["asset-cash", "g-1", "g-2"], 10_000.0)
+        assert q1 is not None and q1.quantity >= 0.9 * q0.quantity
 
     def test_size_card_zero_share_is_none(self):
         got, _ = self.sized([9e6, 1e6], 1, [0.10, 0.0, 0.30], np.eye(3), ["g-1", "asset-cash", "g-2"], 1e9)
@@ -174,3 +182,25 @@ class SelectTests(SimpleTestCase):
         ordered = [cand(str(k), f"gp-{k}", f"g-{k}") for k in range(7)]
         got = select(ordered, set(), lambda c: calls.append(c.name) or {"name": c.name})
         assert len(got) == 5 and calls == ["0", "1", "2", "3", "4"]
+
+
+class HeldExclusionTests(SimpleTestCase):
+    def test_small_held_subcluster_not_excluded(self):
+        # 설계 10절(2026-12-07 결정): 보유 하위 군집은 위험 기여가 군집 한도의 절반 이상일 때만 후보에서 뺀다
+        ids = ["g-1", "g-2", "asset-cash"]
+        assert held_exclusions(ids, np.array([0.05, 0.95, 0.0]), 0.5) == {"g-2"}
+        assert held_exclusions(ids, np.array([0.30, 0.70, 0.0]), 0.5) == {"g-1", "g-2"}
+
+
+class SelectTriesTests(SimpleTestCase):
+    def test_select_counts_try_card_calls(self):
+        # 명세서 3.5 6번: 100개는 계산해 본 후보 수다. 같은 가지라 건너뛴 후보는 세지 않는다
+        calls = []
+        ordered = [cand(f"A{k}", "gp-1", f"g-{k}") for k in range(120)] + [cand("B", "gp-2", "g-200")]
+        got = select(ordered, set(), lambda c: calls.append(c.name) or {"name": c.name})
+        assert [x["name"] for x in got][:2] == ["A0", "B"] and len(calls) <= 100
+
+    def test_select_stops_at_max_tries(self):
+        calls = []
+        ordered = [cand(str(k), f"gp-{k}", f"g-{k}") for k in range(10)]
+        assert select(ordered, set(), lambda c: calls.append(c.name), max_tries=3) == [] and len(calls) == 3

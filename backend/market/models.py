@@ -109,6 +109,7 @@ class RecommendScore(models.Model):
     s_trend = models.FloatField(null=True)
     s_momentum = models.FloatField(null=True)
     s_earnings = models.FloatField(null=True)
+    s_value = models.FloatField(null=True)  # 명세서 3.9: 가치 갈래는 국내만. 미국 행은 늘 비어 있다
     ema = models.BooleanField(db_default=False)  # 거래량 급증으로 이평선 대신 EMA로 판단한 날
     # 쉼표로 이은 상황 키(예: "ma_aligned,earnings_growth"). 키 몇 개를 화면 문장 목록에서 찾기만 해서 배열 대신 문자열로 둔다
     situations = models.CharField(max_length=200, null=True)
@@ -141,10 +142,10 @@ class MarketSentiment(models.Model):
 class Cluster(models.Model):
     instrument = models.ForeignKey(Instrument, on_delete=models.PROTECT, db_index=False)  # (instrument, as_of) 인덱스가 맡는다
     as_of = models.DateField()
-    cluster_id = models.CharField(max_length=60)  # 명세서 4.2: "kr-7". 업종 묶음 "kr-sector-반도체"도 같은 칸에 든다
+    cluster_id = models.CharField(max_length=60)  # 명세서 4.2: "g-7". 업종 묶음 "kr-sector-반도체"도 같은 칸에 든다
     cluster_name = models.CharField(max_length=100, null=True)
     method = models.CharField(max_length=30)
-    # 설계(합동 군집) 5.5: hub·core·weak. Spark가 이 열을 빼고 넣는 cluster@1 행은 core가 된다
+    # 설계(합동 군집) 5.5: hub·core·weak
     role = models.CharField(max_length=10, db_default="core")
     parent_id = models.CharField(max_length=60, null=True)  # "gp-3". 업종 묶음은 비어 있다
     parent_name = models.CharField(max_length=100, null=True)
@@ -175,7 +176,7 @@ class ClusterMeta(models.Model):
 
 
 class ClusterCandidate(models.Model):
-    cluster_id = models.CharField(max_length=60)  # 명세서 4.2: "kr-7". 업종 묶음 "kr-sector-반도체"도 같은 칸에 든다
+    cluster_id = models.CharField(max_length=60)  # 명세서 4.2: "g-7". 업종 묶음 "kr-sector-반도체"도 같은 칸에 든다
     as_of = models.DateField()
     instrument = models.ForeignKey(Instrument, on_delete=models.PROTECT)
     rank = models.SmallIntegerField()

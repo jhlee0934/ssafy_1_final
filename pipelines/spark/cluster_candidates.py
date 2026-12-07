@@ -38,8 +38,7 @@ def candidates(clusters: DataFrame, scores: DataFrame) -> DataFrame:
 
 def main() -> None:
     # common은 import할 때 HDFS_URL을 읽으므로 main 안에서 가져온다(계산 함수 테스트가 환경변수에 묶이지 않게)
-    from common import GOLD, get_spark, latest_partition
-    from load_service_db import _gold_as_of
+    from common import GOLD, get_spark, gold_as_of, latest_partition
     from silver import MARKETS
 
     p = argparse.ArgumentParser()
@@ -48,7 +47,7 @@ def main() -> None:
 
     spark = get_spark("cluster_candidates")
     # 합동 군집은 두 시장을 같은 as_of로 쓴다(설계 5.5)
-    as_of = _gold_as_of(spark, "cluster", "kr", args.as_of)
+    as_of = gold_as_of(spark, "cluster", "kr", args.as_of)
     if as_of is None:
         print("cluster_candidates skipped: no cluster")
         spark.stop()
@@ -56,9 +55,6 @@ def main() -> None:
     clusters = scores = None
     for market in MARKETS:
         c = spark.read.parquet(f"{GOLD}/cluster/as_of={as_of}/market={market}")
-        # cluster@1 파티션에는 role 열이 없다. 그때는 모두 핵심 소속이었다
-        if "role" not in c.columns:
-            c = c.withColumn("role", F.lit("core"))
         # 군집 as_of는 일봉보다 늦을 수 있다(주간 금요일). 같은 날을 요구하지 않고 그 시장 최신 점수를 쓴다
         risk_as_of = latest_partition(spark, f"{GOLD}/risk_score", require=f"market={market}")
         if risk_as_of is None:

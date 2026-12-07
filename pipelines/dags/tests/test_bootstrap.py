@@ -38,6 +38,8 @@ def test_bootstrap_order(bag):
     assert dag.get_task("load_recommend_score").bash_command.endswith("load_service_db.py --table recommend_score")
     # 곁가지: 명세서 2.5 완료 기준이 bootstrap 뒤 batch_cluster를 요구한다. 실패해도 색인은 돈다
     assert dag.get_task("cluster").upstream_task_ids == {"risk_score"}
+    assert "--conf spark.driver.memory=4g" in dag.get_task("cluster").bash_command
+    assert dag.get_task("cluster").retries == 0
     assert dag.get_task("cluster_candidates").upstream_task_ids == {"cluster"}
     assert dag.get_task("load_cluster").upstream_task_ids == {"load_service_db", "cluster_candidates"}
     assert dag.get_task("load_cluster").bash_command.endswith("load_service_db.py --table cluster")
@@ -53,7 +55,8 @@ def test_bootstrap_model_jobs_run_both_markets(bag):
 
 
 def test_bootstrap_retries(bag):
-    assert all(t.retries == 2 for t in bag.dags["bootstrap"].tasks)
+    # 군집만 재시도하지 않는다(명세서 2.4): 실패는 다시 돌려도 같다
+    assert all(t.retries == (0 if t.task_id == "cluster" else 2) for t in bag.dags["bootstrap"].tasks)
 
 
 def test_bootstrap_commands(bag):

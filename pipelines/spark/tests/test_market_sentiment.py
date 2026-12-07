@@ -88,6 +88,17 @@ def test_macro_stale_drops_indicator_only():
     assert np.isnan(last["s_volatility"]) and not np.isnan(last["score"])
 
 
+def test_kospi_stale_drops_rows_only_for_those_dates():
+    # 명세서 3.10(D15): 국내는 KOSPI가 늦으면 지표가 셋 미만이라 그날 행이 없고, 그 앞 행은 남는다
+    breadth, macro = _inputs(True, "kr")
+    days = _days()
+    macro = macro[~((macro["series"] == "kospi") & (macro["date"] > days[-11]))]
+    out = ms.sentiment(breadth, macro, "kr")
+    stale = days[-11 + 6:]  # 7일 허용 안(5영업일)은 앞 값으로 채워진다
+    assert not set(stale) & set(out["date"])
+    assert out["date"].iloc[-1] < stale[0] and len(out) > 100
+
+
 def test_score_needs_three_indicators():
     breadth, macro = _inputs(True)
     assert ms.sentiment(breadth, macro.iloc[0:0], "us").empty

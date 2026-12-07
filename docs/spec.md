@@ -77,7 +77,7 @@
 | 업종 매핑표 | `pipelines/collect/sector_map.csv` (git에 넣는다) | 열: `market, code_prefix, sector`. 국내는 DART `induty_code`(KSIC), 미국은 SIC를 같은 자체 업종 15개에 매핑한다. 기본은 앞 2자리이고, 2자리 안에 업종이 섞인 곳만 더 긴 행을 더해 **가장 긴 접두어**가 이긴다(예: 미국 `35`→산업재, `357`→반도체·전자). 코드로 나눌 수 없는 종목은 `sector_override.csv`(`market, symbol, sector, name`. `name`은 사람이 알아보기 위한 열)가 먼저다(예: 지주회사 `64992`는 산업재, 그중 금융지주는 금융, 제약 지주는 헬스케어). 금융업 여부는 `sector == '금융'`으로 판단한다 |
 | 거래일 캘린더 | `pipelines/collect/calendar_{kr,us}.csv` (git에 넣는다) | 과거 거래일은 일봉 날짜에서 뽑는다. 프로젝트 기간의 휴장일과 장 시간만 손으로 적는다 |
 | 뉴스 | `news_naver.py` | NAVER API HUB 뉴스 검색(`pipelines/collect/CLAUDE.md`의 엔드포인트). 종목명으로 검색해 `title, description, link, originallink, pubDate`만 저장한다. 본문은 받지 않는다. 문서 ID는 `link`의 SHA-1. 인자로 종목 목록을 받는다 |
-| 국내 수급 | `kis_flow.py` (JMC-56) | KIS 공매도 일별추이(`FHPST04830000`)와 종목별 투자자매매동향 일별(`FHPTJ04160001`). 국내 KIS 유니버스, 2016-12-01부터. `backfill`은 파일 없는 종목만, `update`는 마지막 날짜 14일 전부터 다시 받아 겹치는 날을 새 값으로 바꾼다. `daily_kr`의 곁가지(`kis_update` 뒤)다. 지금은 추천 점수 수급 갈래 실험 재료라 HDFS raw에도 올리지 않는다(`raw_upload.py` `SKIP_SOURCES`) |
+| 국내 수급 | `kis_flow.py` (JMC-56) | KIS 공매도 일별추이(`FHPST04830000`)와 종목별 투자자매매동향 일별(`FHPTJ04160001`). 국내 KIS 유니버스, 2016-12-01부터. `backfill`은 파일 없는 종목만, `update`는 마지막 날짜 14일 전부터 다시 받아 겹치는 날을 새 값으로 바꾼다. 손으로만 돌린다: 수급 갈래는 실험(`model/recommend_value/RESULT.md`)에서 기준 2를 넘지 못해 추천 점수에 넣지 않기로 했고(2026-12-06), 2026-12-07 `daily_kr`의 매일 수집도 뺐다. 실험 재료라 HDFS raw에도 올리지 않는다(`raw_upload.py` `SKIP_SOURCES`) |
 | 상장주식수 | `kr_fsc.py`, `kis_quotes.py`, `us_sec.py`(기존 `dei`) | PER·PBR의 시가총액 계산에 필요하다. 국내 과거값은 공공데이터포털 금융위원회_주식시세정보(`kr_fsc.py`, 2020년부터 일별 `lstgStCnt`·`mrktTotAmt`. 그날의 실제 주식수·시가총액이라 수정주가와 섞이지 않는다). 미국 과거값은 `facts_major.csv.gz`의 `dei:EntityCommonStockSharesOutstanding`(분기, 유니버스의 약 78%. 클래스가 나뉜 회사는 차원 값이라 빠진다). 두 시장의 현재값은 KIS 현재가 스냅샷(`kis_quotes.py`, 국내 `lstn_stcn`, 미국 `shar`는 클래스별 주수)으로 메운다. 스냅샷은 가격이 속한 거래일(캘린더 `close_utc` 기준으로 받은 시각 전에 마감한 마지막 거래일)을 `session_date` 열로 남기고, 그 시장 장중에는 현재가가 종가가 아니라 돌지 않는다(`all`이면 장중인 시장만 건너뛰고 실패로 끝낸다). 모든 스냅샷 파일에 `session_date` 열이 있어야 한다 |
 
 뉴스 호출 예산(하루 25,000회): 보유·관심 종목은 1시간마다, 국내 나머지 종목은 하루 1회, 미국은 총자산 상위 300종목만 하루 1회.
@@ -99,7 +99,8 @@ silver 표:
 | `instrument` | market, symbol, currency, name, exchange, sector, is_etf, asset_class, risk_bucket, leveraged, issuer_id(국내 corp_code, 미국 cik), listed_at | KIS 일봉의 `_universe.csv`(국내 `induty_code`, 미국 `cik`), SEC `company_profile.csv`(SIC), `etf_category.csv`(ETF 행), `sector_map.csv`, `sector_override.csv` |
 | `price_daily` | market, symbol, date, open, high, low, close, volume, value | KIS 일봉(`kis_daily`, `kis_etf_daily`). 국내 `stck_*` 열과 미국 `xymd` 등 열을 같은 이름으로 바꾼다. `value`(거래대금)가 없으면 `close × volume`. 미국 종목은 파일 이름(`BRK_B`)을 `_universe.csv`의 티커(`BRK.B`)와 맞춰 되돌리고, 유니버스에 없는 주식 파일은 뺀다(ETF는 파일 이름이 티커) |
 | `macro_daily` | series, date, value | `market=kr`은 ECOS(`usdkrw`, `kospi`, `kosdaq`, 금리), `market=us`는 FRED. `series`는 원천 파일 이름 그대로 |
-| `financial_q` | market, symbol, period_end, revenue, op_income, net_income, assets, liabilities, equity | DART `financials_major`, SEC `facts_major`. 계정 이름을 이 여섯 개에 매핑한다. 손익은 분기(3개월) 값이고 4분기는 연간 − 1~3분기. 통화는 국내 KRW, 미국 USD만 남긴다 |
+| `financial_q` | market, symbol, period_end, revenue, op_income, net_income, assets, liabilities, equity | DART `financials_major`, SEC `facts_major`. 계정 이름을 이 여섯 개에 매핑한다. 손익은 분기(3개월) 값이고 4분기는 연간 − 1~3분기. 통화는 국내 KRW, 미국 USD만 남긴다. 미국 계정은 태그 우선순위로 고른다: 매출 `Revenues` → `RevenueFromContractWithCustomerExcludingAssessedTax` → `SalesRevenueNet` → `ifrs-full:Revenue` → `RevenueFromContractWithCustomerIncludingAssessedTax` → `RevenuesNetOfInterestExpense`(은행), 영업이익 `OperatingIncomeLoss` → `ifrs-full:ProfitLossFromOperatingActivities` → 세전이익 `IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest` → `IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments`(은행·보험·일부 제약·에너지는 영업이익 태그가 없다. 세전이익이라 영업이익보다 이자·영업외 손익만큼 다르다). CIK가 바뀐 회사는 `pipelines/collect/sec_cik_alias.csv`(`cik, old_cik, note`)의 옛 CIK 값을 새 CIK의 계정별 첫 기간보다 이른 기간에만 쓴다 |
+| `financial_fy` | market, symbol, period_end, revenue, op_income, net_income | 미국만(국내는 빈 표). SEC `facts_major`의 연간(기간 350~380일) 손익, 같은 기간은 가장 늦게 낸 값, 계정 우선순위·CIK 별칭은 `financial_q`와 같다. 분기 손익을 내지 않는 20-F 발행사의 추천 실적 갈래(3.9)가 쓴다 |
 | `event` | market, symbol, filed_at, event_type, source_id, title | DART `events_dilution`(`listed & ~is_correction`만), SEC `events.csv` |
 | `disclosure` | market, symbol, filed_at, form, title, source_id, url | DART `disclosures_AB`, SEC `filings` |
 | `news` | doc_id, market, symbol, title, description, link, published_at | `news_naver.py` |
@@ -113,7 +114,7 @@ DAG는 `pipelines/collect/` 스크립트와 `spark-submit`을 부르기만 한�
 
 | DAG | 일정(KST) | 태스크 순서 |
 | --- | --- | --- |
-| `daily_kr` | 평일 18:30 | `kis_prices update(kr, kr_etf)` → `kr_ecos` → `kr_dart disclosures, events` → HDFS raw 적재(바뀐 파일, 곁가지 `kr_fsc`가 연휴 앞에 바꾼 파일을 놓치지 않게 14일을 되돌아본다) → `silver` → `features` → `predict` → `risk_score` → `load_service_db` → `publish_ref`. 곁가지: `kr_dart` 뒤 `kr_fsc`(7일 전이 속한 달부터. 하루 늦게 올라오는 지난달 마지막 거래일을 다음 달 초에 받는다. 받은 파일은 다음 회차가 올린다), `risk_score` 뒤 `fundamentals` → (`load_service_db`도 끝나면) `load_fundamentals`(`load_service_db --table fundamentals`), 같은 모양으로 `recommend_score` → `load_recommend_score`(3.9), `silver` 뒤 `market_sentiment` → `load_market_sentiment`(3.10. 종목 표와 조인하지 않아 `load_service_db`를 기다리지 않는다). 곁가지가 실패해도 본 체인은 돈다 |
+| `daily_kr` | 평일 18:30 | `kis_prices update(kr, kr_etf)` → `kr_ecos` → `kr_dart disclosures, events` → HDFS raw 적재(바뀐 파일, 곁가지 `kr_fsc`가 연휴 앞에 바꾼 파일을 놓치지 않게 14일을 되돌아본다) → `silver` → `features` → `predict` → `risk_score` → `load_service_db` → `publish_ref`. 곁가지: `kr_dart` 뒤 `kr_fsc`(7일 전이 속한 달부터. 하루 늦게 올라오는 지난달 마지막 거래일을 다음 달 초에 받는다. 받은 파일은 다음 회차가 올린다), `risk_score` 뒤 `fundamentals` → (`load_service_db`도 끝나면) `load_fundamentals`(`load_service_db --table fundamentals`), 같은 모양으로 `recommend_score` → `load_recommend_score`(3.9), `risk_score` 뒤 `market_sentiment` → `load_market_sentiment`(3.10. 종목 표와 조인하지 않아 `load_service_db`를 기다리지 않는다. `silver` 바로 뒤에 두면 본 체인과 Spark 자원을 다툰다). 곁가지가 실패해도 본 체인은 돈다 |
 | `daily_us` | 화~토 08:00 | `kis_prices update(us, us_etf)` → `us_fred` → `us_sec`(공시·이벤트, `daily` 모드) → 이하 `daily_kr`과 같고 끝에 `index_es`를 더한다(`kr_fsc` 곁가지는 없다). 새 공시는 `disclosure.new`로도 보낸다 |
 | `monthly_cluster` | 매월 첫 일 10:00 | `cluster`(두 시장) → `cluster_candidates` → `load_cluster`(`load_service_db --table cluster`). cron은 `0 10 * * 0#1`(일·요일을 함께 쓰면 OR가 된다). 토요일은 `daily_us`가 silver를 덮어쓰는 중이라(08:00 시작, 3시간 넘게 걸린다) 일간 DAG가 없는 일요일에 둔다 |
 | `monthly_train` | 매월 첫 토 12:00 | `train`(두 시장) → 검증 지표 기록 → 채택 기준을 통과한 모델만 `current`로 지정 |
@@ -123,7 +124,7 @@ DAG는 `pipelines/collect/` 스크립트와 `spark-submit`을 부르기만 한�
 | `bootstrap` | 수동 1회 | 호스트 `data/raw` 전체를 HDFS raw로 올리고 `silver` → `features` → `train` → `predict` → `risk_score` → `load_service_db` → `index_es`를 한 번 돈다(`fundamentals` → `load_fundamentals`와 `recommend_score` → `load_recommend_score`는 `daily_kr`처럼 곁가지, `risk_score` 뒤 `cluster` → `cluster_candidates` → (`load_service_db`도 끝나면) `load_cluster`도 곁가지). 학습은 `monthly_train`을 붙이기 전까지 여기서만 돈다 |
 
 - `daily_*`의 `publish_ref`는 5단계에 더한다. 지금은 `daily_kr`이 `load_service_db`에서, `daily_us`가 `load_service_db` → `index_es`에서 끝난다. `index_es`는 `--market` 없이 두 시장을 함께 색인한다(2.7의 별칭 하나에 두 시장이 들어간다). 색인은 하루 한 번 `daily_us`에서만 돈다: 거래대금 순위·상장 종목은 하루 사이에 크게 바뀌지 않고, 두 DAG가 같은 별칭을 동시에 색인하면 한쪽 정리 단계가 다른 쪽 새 색인을 지울 수 있다. 그래서 국내 거래대금 순위는 다음 날 아침에 반영되고, 미국 휴장일이거나 `daily_us`가 중간에 실패하면 그만큼 더 늦어진다. 새 색인 문서가 이전 색인보다 10% 넘게 적으면 실패하는데, 의도한 감소면 별칭과 그 색인을 지운 뒤 다시 돌린다. `bootstrap`·`daily_us`는 `service` 프로필의 elasticsearch가 떠 있어야 한다.
-- 모든 태스크는 재시도 2회, 실패하면 2.7의 `pipeline-log` 색인에 기록한다(Elasticsearch를 붙이기 전에는 Airflow 로그만 쓴다).
+- 모든 태스크는 재시도 2회(`cluster`만 0회: 더 늦은 분할 안전장치·의미 검사 통과 0개처럼 다시 돌려도 같은 실패이고, driver 메모리 4g로 돈다), 실패하면 2.7의 `pipeline-log` 색인에 기록한다(Elasticsearch를 붙이기 전에는 Airflow 로그만 쓴다).
 - 휴장일에는 `calendar_*.csv`를 보고 건너뛴다(ShortCircuit).
 - `features`·`train`·`predict`·`risk_score`의 기본 `as_of`는 거래량이 있는 마지막 날이다. 미완성 봉은 받을 때 거른다: `kis_prices.py`는 받는 시각이 그날 캘린더 `close_utc` 전이면 그날 봉(미국 장 전 자리표시 행 포함)을 저장하지 않는다. 그래서 장중에 받은 raw를 언제 계산해도 그날은 `as_of`가 되지 않는다. 이 규칙 전에 장중에 받아 둔 봉은 다음 `update`가 뺀다.
 - raw 적재 `dt`는 KST 날짜다. 일일 DAG의 정기 실행은 회차가 끝나는 날, 손으로 돌린 실행과 `bootstrap`은 실행한 날이다. 그래서 같은 날 `bootstrap` 뒤에 손으로 돌려도 `dt`가 앞서지 않고, silver의 '최근 `dt`가 이긴다'가 지켜진다. 반대로 더 늦은 날 손으로 돌린 뒤에 앞선 정기 회차를 clear해 다시 돌리면 새 파일이 앞선 `dt`에 올라가 silver에서 빠진다. 이때는 clear 대신 다시 손으로 실행한다.
@@ -144,15 +145,15 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 | `market_sentiment.py` | 시세·거시 → `gold/market_sentiment` | 3.10. 신고가·신저가와 상승·하락 거래대금만 Spark로 날짜별로 모으고, 지표·백분위는 드라이버의 pandas로 계산한다. 매번 전 기간을 다시 써서 `--as-of`는 그날 이하 자료로 자르기만 한다 |
 | `cluster.py` | 252거래일 수익률 → `gold/cluster`, `gold/cluster_eval` | 3.5. 종목 수 × 종목 수 잔차 상관은 Spark로 잔차를 만든 뒤 드라이버에서 numpy·scipy로 군집한다 |
 | `cluster_candidates.py` | 군집·점수 → `gold/cluster_candidate` | 3.5의 후보 조건. 출력 `as_of`는 군집 `as_of`이고 위험 점수는 그 시장 최신 `as_of`를 쓴다 |
-| `load_service_db.py` | gold·silver → PostgreSQL `batch_*` | 4.2의 표. `price_daily`는 새 날짜만 추가(수정주가가 바뀐 종목은 그 종목 행을 지우고 다시 넣는다), `disclosure`는 `(instrument, source_id)`로 병합(증분은 최근 45일과 아직 공시가 없는 종목, 한 공시에 이벤트 유형이 여럿이면 `dilution`), `calendar`는 가장 최근 `ref` 기준표로 병합, `fundamentals`·`recommend_score`·`market_sentiment`는 `--table`로만(DAG 곁가지. `market_sentiment`는 gold 전 기간을 `(market, date)`로 병합한다), `cluster`는 `--table cluster`로만 `batch_cluster`와 같은 `as_of`의 `batch_cluster_candidate`·`batch_cluster_meta`를 한 트랜잭션에 넣는다(후보는 그 시장의 같은 `as_of` 행을, 트리 노드는 그 `as_of` 행을 지우고 다시 넣는다. 트리 노드가 없는 `cluster@1` 날짜는 건너뛴다. 군집 세 표는 40일보다 오래된 `as_of`를 지운다: 월 1회라 기준일 간격이 35일일 때도 한 시장만 적재되면 두 시장 공통 기준일(1장)이 남아야 한다), 나머지는 `as_of` 단위로 추가하고 30일보다 오래된 `as_of`는 지운다(`risk_score`·`fundamentals`·`recommend_score`는 같은 `as_of`를 다시 넣을 때 그날 gold에 없는 종목의 행도 지운다)(예측값은 차트에 쓰므로 남긴다) |
+| `load_service_db.py` | gold·silver → PostgreSQL `batch_*` | 4.2의 표. `price_daily`는 새 날짜만 추가(수정주가가 바뀐 종목은 그 종목 행을 지우고 다시 넣는다), `disclosure`는 `(instrument, source_id)`로 병합(증분은 최근 45일과 아직 공시가 없는 종목, 한 공시에 이벤트 유형이 여럿이면 `dilution`), `calendar`는 가장 최근 `ref` 기준표로 병합, `fundamentals`·`recommend_score`·`market_sentiment`는 `--table`로만(DAG 곁가지. `market_sentiment`는 gold 전 기간을 `(market, date)`로 병합하고 그 시장에서 gold에 없는 날짜 행은 지운다. gold가 비면 지우지 않는다), `cluster`는 `--table cluster`로만 `batch_cluster`와 같은 `as_of`의 `batch_cluster_candidate`·`batch_cluster_meta`를 한 트랜잭션에 넣는다(후보는 그 시장의 같은 `as_of` 행을, 트리 노드는 그 `as_of` 행을 지우고 다시 넣는다. 트리 노드가 없거나 후보가 그 `as_of` 군집의 핵심 소속이 아니면 적재 전에 멈춘다. 군집 세 표는 40일보다 오래된 `as_of`를 지운다: 월 1회라 기준일 간격이 35일일 때도 한 시장만 적재되면 두 시장 공통 기준일(1장)이 남아야 한다), 나머지는 `as_of` 단위로 추가하고 30일보다 오래된 `as_of`는 지운다(`risk_score`·`fundamentals`·`recommend_score`는 같은 `as_of`를 다시 넣을 때 그날 gold에 없는 종목의 행도 지운다)(예측값은 차트에 쓰므로 남긴다) |
 | `publish_ref.py` | `vol_forecast` → Kafka `ref.instrument` | 종목별 `sigma_ann`을 실시간 경로에 넘긴다 |
 | `index_es.py` | silver → Elasticsearch | 2.7. 두 시장 문서를 드라이버로 모아 파이썬 클라이언트로 새 색인 `instrument-<UTC 시각>`에 넣고, 건수가 맞으면 별칭 `instrument`를 옮긴 뒤 이전 색인을 지운다. 0건이거나 건수가 다르거나 이전 색인보다 10% 넘게 줄었으면(급감은 새 색인을 만들기 전에 본다) 별칭을 그대로 두고 실패한다 |
 
 `fundamentals.py`의 정의:
 
-- **시가총액**: 기준점 `(날짜, 시가총액)`에서 수정종가 비율로 잇는다. `d`의 값 = 기준점 시가총액 × `close(d) ÷ close(기준점)`이고, 기준점은 `d` 이전 가장 가까운 것, 없으면 이후 가장 가까운 것. `d` 이전 마지막 종가가 365일보다 오래되면(장기 거래정지) 비운다(4.3 상세의 종가 규칙과 같다). 기준점은 `share_count`의 `market_cap`(`fsc`·스냅샷, 그날의 실제 값. 같은 날 둘이면 `fsc`, 0 이하는 없는 것으로 본다)이고, 미국 `dei`는 분할을 보정한 주식수 × 수정종가 × 단위 비율(실제 시가총액이 있는 가장 최근 관측의 `market_cap ÷ (주식수 × 수정종가)`. 마지막 관측 뒤 분할로 일봉이 다시 수정돼도 단위가 맞는다). KIS 일봉이 수정주가라 비율은 분할을 지나도 맞다. 한계: 마지막 스냅샷 뒤의 `dei`와 그사이 분할이 겹치면 단위가 어긋나고, 2배·3배 안팎(±5%)의 증자는 분할로 본다.
+- **시가총액**: 기준점 `(날짜, 시가총액)`에서 수정종가 비율로 잇는다. `d`의 값 = 기준점 시가총액 × `close(d) ÷ close(기준점)`이고, 기준점은 `d` 이전 가장 가까운 것, 없으면 이후 가장 가까운 것. `d` 이전 마지막 종가가 365일보다 오래되면(장기 거래정지) 비운다(4.3 상세의 종가 규칙과 같다). 기준점은 `share_count`의 `market_cap`(`fsc`·스냅샷, 그날의 실제 값. 같은 날 둘이면 `fsc`, 0 이하는 없는 것으로 본다)이고, 미국 `dei`는 분할을 보정한 주식수 × 수정종가 × 단위 비율(실제 시가총액이 있는 가장 최근 관측의 `market_cap ÷ (주식수 × 수정종가)`. 마지막 관측 뒤 분할로 일봉이 다시 수정돼도 단위가 맞는다). KIS 일봉이 수정주가라 비율은 분할을 지나도 맞다. 다만 일부 역분할은 수정주가에 빠져 있어(JMC-54), 기준점과 `d` 사이에 하루 종가가 3배 넘게 오르내린 날(`|ln(close_t ÷ close_t−1)| ≥ ln 3`)이 있으면 그 기준점은 쓰지 않는다. 앞 기준점이 막히면 뒤 기준점을 쓰고, 둘 다 막히면 비운다. 한계: 마지막 스냅샷 뒤의 `dei`와 그사이 분할이 겹치면 단위가 어긋나고, 2배·3배 안팎(±5%)의 증자는 분할로 본다.
 - **미국 분할 감지**: 종목별 주식수 관측치를 날짜순으로 놓고 이웃한 두 값의 비율 `r`이 정수 `n ≥ 2`에서 `n`의 5% 안이면 `n:1` 분할, `1/r`이 그러면 `1:n` 병합으로 보고, 각 관측치에 그 뒤의 배수를 곱해 현재 단위로 바꾼다. 3:2 같은 정수가 아닌 분할은 증자와 구별할 수 없어 보정하지 않는다. `dei`(회사 전체 보통주)와 스냅샷 `shar`(상장 클래스)가 이웃하면 비상장 클래스가 있는 회사는 두 값의 차이가 분할로 잡힐 수 있다. 같은 출처끼리만 비교하면 마지막 `dei`와 스냅샷 사이의 실제 분할을 놓쳐 단위 비율이 틀어지므로 섞어 비교하고 이 한계를 둔다(클래스가 나뉜 회사의 `dei`는 차원 값이라 대부분 빠진다).
-- **PER·PBR**: 시가총액은 같은 `issuer_id`인 유니버스 종목의 합이다(재무가 회사 전체 값이다). 그중 하나라도 시가총액이 없으면 비운다. 유니버스 밖 클래스(미국 비상장 클래스, 국내 우선주. 삼성전자는 약 10%)는 빠져 그런 회사의 PER·PBR은 낮게 나온다. 분모는 국내 `당기순이익(손실)`·`자본총계`(비지배지분 포함), 미국 `NetIncomeLoss`·`StockholdersEquity`(지배주주 몫)라 비지배지분이 큰 국내 지주사는 PER·PBR이 낮게 나온다. PER = 시가총액 ÷ TTM 순이익(`period_end ≤ d`인 최근 4개 분기 합. 넷 다 값이 있고 첫째·넷째 분기 끝 차이가 260~290일이고 최근 분기가 18개월 안일 때만). TTM ≤ 0이면 비운다. PBR = 시가총액 ÷ 최근 분기 자본, 자본 ≤ 0이면 비운다. 공시 지연은 반영하지 않는다(3.2와 같다).
+- **PER·PBR**: 시가총액은 같은 `issuer_id`인 유니버스 종목의 합이다(재무가 회사 전체 값이다). 그중 하나라도 시가총액이 없으면 비운다. 유니버스 밖 클래스(미국 비상장 클래스, 국내 우선주. 삼성전자는 약 10%)는 빠져 그런 회사의 PER·PBR은 낮게 나온다. 분모는 국내 `당기순이익(손실)`·`자본총계`(비지배지분 포함), 미국 `NetIncomeLoss`·`StockholdersEquity`(지배주주 몫)라 비지배지분이 큰 국내 지주사는 PER·PBR이 낮게 나온다. PER = 시가총액 ÷ TTM 순이익(`period_end ≤ d`인 최근 4개 분기 합. 넷 다 값이 있고 첫째·넷째 분기 끝 차이가 245~290일(12·12·12·16주 달력의 252일 포함)이고 최근 분기가 18개월 안일 때만). TTM ≤ 0이면 비운다. PBR = 시가총액 ÷ 최근 분기 자본, 자본 ≤ 0이면 비운다. 공시 지연은 반영하지 않는다(3.2와 같다).
 - **업종 내 백분위**: `as_of`에 같은 시장·업종에서 값이 있는 종목끼리 3.2의 식. 같은 `issuer_id`의 클래스주(GOOG·GOOGL)는 값이 같아 한 표로 센다. 업종이 없거나 5개 미만이면 비운다.
 - **5년 내 백분위**: `as_of`와 그 전 60개월의 각 월 마지막 거래일에서 PER·PBR을 같은 방법으로 구하고, 그 종목 표본 안에서 `as_of` 값의 3.2 백분위. 값이 있는 표본이 24개 미만이면 비운다.
 - **영업이익 증가율**: (최근 분기 − 끝 날짜가 350~380일 앞선 분기) ÷ 앞선 분기. 앞선 분기가 없거나 0 이하이면, 또는 최근 분기가 18개월보다 오래되면 비운다.
@@ -337,12 +338,12 @@ $$
 
 **군집** (`cluster.py`, 월 1회, 국내·미국 합동. 자주 다시 나누면 묶음 이름이 계속 바뀐다. 설계 `docs/superpowers/specs/2026-12-04-joint-cluster-design.md`)
 
-1. 대상과 창: 기준일 `as_of`는 두 시장 모두 일봉이 있는 마지막 금요일이고 두 시장이 같은 값을 쓴다. `as_of`까지 105주(월~금)의 주말 종가(그 주 마지막 거래일, 거래량·종가가 0보다 큰 날)로 주간 로그수익률 104개를 만든다. 직전 주에 거래가 없으면 그 주 수익률은 비운다(여러 주치가 한 주로 들어가지 않게). 대상은 두 시장 보통주(ETF 제외) 중 수익률이 83주(80%) 이상인 종목이다. 국내 원주가 있는 미국 상장주(ADR, 참조표 `pipelines/collect/adr_kr.csv`)는 원주와 서로를 끌어당겨 가짜 '시장을 넘는 군집'을 만들어 뺀다(업종 묶음을 쓴다).
+1. 대상과 창: 기준일 `as_of`는 두 시장 모두 일봉이 있는 마지막 금요일이고 두 시장이 같은 값을 쓴다. `as_of`까지 105주(월~금)의 주말 종가(그 주 마지막 거래일, 거래량·종가가 0보다 큰 날)로 주간 로그수익률 104개를 만든다. 직전 주에 거래가 없으면 그 주 수익률은 비운다(여러 주치가 한 주로 들어가지 않게). 대상은 두 시장 보통주(ETF 제외) 중 수익률이 83주(80%) 이상인 종목이다. 미국은 업종 코드(SIC)가 빈 종목도 뺀다: SEC가 SIC를 주지 않는 투자회사(폐쇄형 펀드·BDC, 2026-12 기준 380종목)라 업종 lift를 낼 수 없고 채권·대출 바구니라 주식 군집에 잡음이 된다. 기준일은 두 시장 마지막 데이터 날짜 중 이른 쪽 이하의 가장 최근 금요일이라, 금요일이 휴장인 주는 그 주를 건너뛰고 앞 주 금요일이 된다(월 1회라 한 주 차이는 무시한다). 국내 원주가 있는 미국 상장주(ADR, 참조표 `pipelines/collect/adr_kr.csv`)는 원주와 서로를 끌어당겨 가짜 '시장을 넘는 군집'을 만들어 뺀다. 참조표가 비면 제외가 조용히 꺼지므로 배치를 멈춘다(업종 묶음을 쓴다).
 2. 잔차: 시장마다 대상 종목 수익률을 비중 ∝ √(`as_of` 시가총액)으로 가중평균한 시장 수익률에 회귀한다(그 주에 수익률이 없는 종목은 빼고 남은 비중으로 나누고, 시가총액을 모르는 종목은 비중 0). 비중은 창 안에서 고정한다(미국 과거 시가총액 오류를 피한다). 계수는 그 종목이 수익률을 가진 주로 추정하고, 빈 주의 잔차는 0이다.
 3. 후보 군집: 두 시장 잔차를 한 행렬로 모아 상관 `ρ`를 구하고 t 검정(자유도 `104 − 3`, 5%)에서 유의하지 않은 계수는 0으로 둔다. 거리 `√(2(1 − ρ))`로 Ward 군집을 55개로 자른다. 응집도(0으로 바꾸기 전 상관의 평균)가 0.1 미만이고 20종목 이상인 군집은 그 종목만으로 `max(2, round(크기 / 40))`개로 다시 나누고, 2번까지 되풀이한다.
-4. 의미 검사(의미 우선): 2종목 이상 군집마다 둘 중 하나를 넘으면 남기고, 못 넘은 군집은 해체한다. 업종형은 세부 업종 lift ≥ 4이고 응집도 ≥ 0.2, 테마형은 응집도 ≥ 0.18이고 대형주(자기 시장 원화 시가총액 상위 300위) 3종목 이상이다. lift는 같은 시장 안 두 종목이 세부 업종(국내 KSIC·미국 SIC 앞 3자리)을 공유하는 비율 ÷ 대상 전체의 그 비율이고 두 시장 쌍을 합쳐 센다. 세부 업종이 없는 종목이 절반을 넘는 군집은 테마형 기준만 본다. 남는 군집이 하나도 없으면 배치를 실패시킨다(빈 채로 적재하면 Django가 지난 군집을 최신으로 읽는다). 남은 군집의 종목이 핵심 소속(`core`)이다. 2026-12-01 `cluster@1`(시장별 일간)은 의미 없는 잡음 군집이 이름에 대형주를 달고 나왔다. 2026-11-27 사람 판정(잡음 군집 33개, 의미 군집 46개)에 대해 기준값 243칸 격자를 돌려(`model/cluster_eval/calibrate.py`) 잡음 통과 9%, 의미 보존 76%인 칸을 골랐다. 시작값(3, 0.15, 0.2, 2, 200)은 잡음 통과 15%였다. 잡음 통과 5% 이하와 보존 85% 이상을 함께 넘는 칸은 없었다(잡음 5% 이하에서 보존은 최대 67%, 보존 최대 83%에서 잡음 18%).
+4. 의미 검사(의미 우선): 2종목 이상 군집마다 둘 중 하나를 넘으면 남기고, 못 넘은 군집은 해체한다. 업종형은 세부 업종 lift ≥ 4이고 응집도 ≥ 0.2, 테마형은 응집도 ≥ 0.18이고 대형주(자기 시장 원화 시가총액 상위 300위) 3종목 이상이다. lift는 같은 시장 안 두 종목이 세부 업종(국내 KSIC·미국 SIC 앞 3자리)을 공유하는 비율 ÷ 대상 전체의 그 비율이고 두 시장 쌍을 합쳐 센다. 세부 업종이 없는 종목이 절반을 넘는 군집은 테마형 기준만 본다. 남는 군집이 하나도 없으면 배치를 실패시킨다(빈 채로 적재하면 Django가 지난 군집을 최신으로 읽는다). 남은 군집의 종목이 핵심 소속(`core`)이다. 2026-12-01 `cluster@1`(시장별 일간)은 의미 없는 잡음 군집이 이름에 대형주를 달고 나왔다. 2026-11-27 사람 판정(잡음 군집 33개, 의미 군집 46개)에 대해 기준값 243칸 격자를 돌려(`model/cluster_eval/calibrate.py`) 잡음 통과 9%, 의미 보존 76%인 칸을 골랐다. 시작값(3, 0.15, 0.2, 2, 200)은 잡음 통과 15%였다. 잡음 통과 5% 이하와 보존 85% 이상을 함께 넘는 칸은 없었다(잡음 5% 이하에서 보존은 최대 67%, 보존 최대 83%에서 잡음 18%). 목표에 못 미친 채로 이 칸을 채택한다. 사람 판정을 LLM 판정으로 넓혀 다시 맞추는 일은 API 키가 생기면 한다.
 5. 약한 소속·중심 종목·상위 군집: 핵심 소속이 아닌 대상 종목은 남은 군집마다 핵심 종목과의 평균 상관(원래 `ρ`)이 가장 높은 군집에, 그 값이 0.15 이상이면 약한 소속(`weak`)으로 붙인다. 중심 종목(`hub`)은 핵심 종목 중 원화 시가총액(ECOS `usdkrw`의 `as_of` 이하 마지막 값) 상위 5개 가운데 다른 핵심 종목과 평균 상관이 가장 높은 종목이다(같으면 시가총액, 종목 코드 순). 중심 종목은 매달 새로 고르고 직전 중심 종목을 유지하는 규칙을 두지 않는다(2026-12-04 결정: 월간 검증에서 번호를 물려받은 군집의 63%가 중심 종목이 바뀌어 이름도 함께 바뀌지만, 그달 군집을 가장 잘 대표하는 종목을 보여 주는 쪽을 택했다). 하위 군집끼리 `1 − (핵심 종목 쌍 평균 상관)` 거리로 Ward 연결 군집을 20개로 잘라 상위 군집을 만든다(2018~2026 108개월 검증에서 평균 연결 12개는 가장 큰 상위 군집이 30%를 넘은 달이 62개월, 최고 58%였고 Ward 20개는 0개월, 최고 30%였다. 대신 하위 하나뿐인 상위가 월 평균 4.4개다). 하위 군집은 상위 하나에 통째로 속하고, 상위 중심 종목은 하위 중심 종목 중 시가총액이 가장 큰 종목이다. ID는 하위 `"g-{번호}"`, 상위 `"gp-{번호}"`이고 시장 구분이 없다. 이름은 `"{가장 많은 업종(두 번째가 첫째의 절반 이상이면 둘)} · {중심 종목}, {나머지 원화 시가총액 상위 2개}"`(상위는 중심 종목 하나)이고, 종목 이름에서 증권 종류·법인 꼬리를 떼며 100자에서 자른다.
-6. 군집에 들지 못한 주식은 업종을, ETF와 현금은 `asset_class`를 묶음으로 쓴다. 이 대체 묶음은 배치가 아니라 Django가 요청 때 붙이고 `method`에 `sector_fallback`을 붙인다(4.3). 트리 노드에는 같은 ID(`"{market}-sector-{업종}"`)의 업종 가지로 남긴다.
+6. 군집에 들지 못한 주식은 업종을, ETF와 현금은 `asset_class`를 묶음으로 쓴다. 업종도 없는 주식은 종목 하나가 한 묶음(`"{market}-solo-{종목코드}"`, 이름은 종목명)이다: 업종 없는 종목끼리 묶으면 상관없는 종목이 집중 위험으로 잡힌다. 이 대체 묶음은 배치가 아니라 Django가 요청 때 붙이고 `method`에 `sector_fallback`을 붙인다(4.3). 트리 노드에는 같은 ID(`"{market}-sector-{업종}"`)의 업종 가지로 남긴다.
 7. 비교 실험(`model/cluster_eval`): 무작위·업종 분산·군집 분산 포트폴리오의 사후 변동성·낙폭·급락일 동반 하락을 시장마다 비교한다. 2026-12-04 `cluster@1`(시장별 일간, 2018-01~2026-11, 107개월, 10종목) 실행에서는 두 시장 모두 군집 분산이 업종 분산보다 낫지 않았다(국내 변동성 +1.40%p·분산 비율 같음, 미국 −0.29%p였지만 고른 종목이 덜 위험해서였고 분산 비율은 더 높음. `model/cluster_eval/RESULT.md`). 그래도 묶음 기준을 업종으로 바꾸지 않는다(설계 판단: 군집은 업종이 놓치는 동조 위험을 보여 주는 것이 목적이고, 그 실행의 군집에는 의미 없는 잡음 군집이 섞여 있어 의미 검사를 더한 `cluster@2`로 바꿨다). 실험은 설정 값을 고르는 근거이고 서비스와 같은 함수(`cluster_tree.py`)를 쓴다. 실험에서는 미국 과거 시가총액 대신 창 평균 거래대금을 쓴다. `cluster@2` 월간 검증(2018-01~2026-11, 108개월)에서는 하위 ARI 국내 0.84·미국 0.75, 대형주 100위 중 군집에 든 비율 0.82, 가장 큰 하위 군집 8.6%, 가장 큰 상위 군집 29.9%, 시장을 넘는 군집 최소 3개로 설계 5.7의 목표를 모두 넘었다. 분산 효과는 여전히 업종보다 낫지 않았다(10종목 변동성 국내 +1.84%p, 미국 +3.53%p, 대부분 고변동 종목을 더 담는 구성 효과). 중심 종목은 달마다 63%가 바뀐다. 분산 효과가 업종보다 낫지 않으므로 화면은 군집 한도를 분산 효과가 아니라 '같이 움직이는 종목 묶음에 비중이 몰림'으로 설명한다(5장 6번).
 8. 안정성: 번호는 직전 `cluster@2`(as_of가 더 이른 가장 최근 것)에서 핵심 소속 종목의 겹침으로 물려받는다(겹친 수가 큰 짝부터, 짝이 없으면 쓰지 않은 가장 작은 번호). 약한 소속은 경계에서 흔들려 넣지 않는다. 하위·상위 군집 각각의 일치도(Adjusted Rand Index, 두 실행에 모두 핵심 소속인 종목)를 `gold/cluster_eval`(`as_of=…/market=all`, 한 실행 한 행)에 덮는 비율·통과·해체·재분할 수·시장을 넘는 군집 수와 함께 남긴다. `cluster@1`에서 넘어가는 첫 달은 물려받지 않는다.
 
@@ -351,18 +352,18 @@ $$
 **큐레이션** (Django, 요청 시. 설계 `docs/superpowers/specs/2026-12-04-recommendation-score-design.md` 6.3)
 
 거르기
-1. 보유 종목이 속한 하위 군집(`g-`)의 후보와 보유 종목은 뺀다. 상위 군집(`gp-`) 전체는 빼지 않는다(1주만 있어도 가지 전체가 막힌다).
+1. 보유 종목과, 보유 위험 기여가 군집 한도(3.6)의 절반 이상인 하위 군집(`g-`)의 후보는 뺀다. 그보다 작게 걸친 하위 군집은 빼지 않는다(1주만 있어도 그 군집의 후보가 모두 막힌다). 상위 군집(`gp-`) 전체는 빼지 않는다.
 2. `suspended`·`insufficient` 종목, 위험 점수 총점이나 추천 점수 총점(3.9)이 없는 종목은 뺀다. 상황 키에 `ma_breakdown`(3.9)이 있는 종목도 뺀다(하락 전환 문구는 보유 종목용이라 추천 카드의 근거가 될 수 없다).
 3. 추천용 위험 점수 `0.25·s_drawdown + 0.25·s_liquidity + 0.5·s_financial + s_event`(100에서 자름)가 투자성향 상한(3.6, 60/70/80)을 넘으면 뺀다. 가격 변동(`s_vol`)은 `σ_p`에 이미 들어 있어 넣지 않는다. 값이 없는 갈래는 3.2 총점처럼 남은 갈래 비중으로 나누고, 세 갈래가 모두 비면 뺀다.
 
 고르기
 4. 남은 후보를 추천 점수 총점 내림차순 → 시장 → 종목 코드 순으로 줄 세운다(같은 요청은 같은 카드).
-5. 가지는 상위 군집 ID이고, 상위가 없는 군집(`cluster@1`)은 하위 군집 ID가 곧 가지다. 보유하지 않은 가지의 후보를 먼저 가지마다 하나(`branch: "new"`), 5장이 안 차면 보유한 가지 안의 다른 하위 군집에서 하위 군집마다 하나(`"held"`)를 고른다. 수량이 0주이거나 기준선을 못 지키는 후보는 건너뛰고 같은 가지의 다음 후보를 본다.
-6. 시세·수익률은 줄 선 순서대로 10개씩 읽고, 카드가 5장이 되면 멈춘다(전 후보를 계산하지 않는다). 계산해 보는 후보는 위에서 100개까지다(카드가 안 나오는 포트폴리오에서 전부 읽으면 30초가 넘었다). 시세가 없는 후보와, 환율이 없을 때의 미국 후보는 건너뛴다.
+5. 가지는 상위 군집 ID다. 보유하지 않은 가지의 후보를 먼저 가지마다 하나(`branch: "new"`), 5장이 안 차면 보유한 가지 안의 다른 하위 군집에서 하위 군집마다 하나(`"held"`)를 고른다. 수량이 0주이거나 기준선을 못 지키는 후보는 건너뛰고 같은 가지의 다음 후보를 본다.
+6. 시세·수익률은 줄 선 순서대로 10개씩 읽되, 보유 가지 후보와 그 밖 후보를 따로 묶는다(고르기 회차마다 한쪽만 시도하므로, 섞어 묶으면 카드가 안 나오는 포트폴리오에서 묶음 읽기가 70번을 넘었다). 카드가 5장이 되면 멈춘다(전 후보를 계산하지 않는다). 수량을 계산해 보는 후보는 100개까지다. 이미 고른 가지라 계산 없이 건너뛴 후보는 세지 않는다(카드가 안 나오는 포트폴리오에서 전부 읽으면 30초가 넘었다). 시세가 없는 후보와, 환율이 없을 때의 미국 후보는 건너뛴다.
 
 수량 (카드마다 '이 종목만 넣었을 때')
 7. 돈은 원화 현금에서 먼저 쓰고 모자란 몫은 새로 넣는 돈으로 본다. 비중 `w`가 되는 금액은 `w × 합계 ≤ 원화 현금`이면 `w × 합계`, 아니면 `w × (합계 − 원화 현금) ÷ (1 − w)`다.
-8. `σ_before ≤ 목표 × 0.95`이면 3.6 기준선(넣은 뒤 `σ_p ≤ 목표 × 0.95`, 군집 위험 기여 ≤ 군집 한도, 넣은 뒤 행이 5개 이상이면 자산 위험 기여 ≤ 자산 한도)을 지키는 최대 비중을 카드 상한(3.6) 안에서 이분 탐색으로 찾는다. 넣기 전부터 한도를 넘은 자산·군집은 넣은 뒤 그 값이 커지지 않으면 통과로 본다(아니면 집중 경고가 있는 포트폴리오에 카드가 하나도 안 나온다). 원화 현금만 있으면(`σ_before = 0`) 후보가 위험의 전부라 군집·자산 한도는 보지 않고 `σ_p` 기준선만 본다.
+8. `σ_before ≤ 목표 × 0.95`이면 3.6 기준선(넣은 뒤 `σ_p ≤ 목표 × 0.95`, 군집 위험 기여 ≤ 군집 한도, 넣은 뒤 행이 5개 이상이면 자산 위험 기여 ≤ 자산 한도)을 지키는 최대 비중을 카드 상한(3.6) 안에서 이분 탐색으로 찾는다. 넣기 전부터 한도를 넘은 자산·군집은 넣은 뒤 그 값이 커지지 않으면 통과로 본다(아니면 집중 경고가 있는 포트폴리오에 카드가 하나도 안 나온다). 넣은 뒤 위험 자산 묶음(현금 묶음 제외, 후보 포함)이 2개 이하면 어느 묶음이든 위험의 절반 가까이를 차지해 군집·자산 한도를 지킬 수 없으므로 `σ_p` 기준선만 본다(원화 현금만 있다가 작은 종목 하나를 더 넣은 포트폴리오에서 카드가 끊기던 것을 막는다).
 9. `σ_before > 목표 × 0.95`(`over_target`)이면 카드 상한 안에서 `σ_p`를 가장 낮추는 비중을 쓰고(원화 현금을 다 쓰는 비중에서 `σ_p`가 꺾이므로 그 앞뒤를 따로 찾는다), 넣은 뒤 `σ_p`가 `σ_before`보다 0.1%p 이상 낮아지는 카드만 남긴다(화면이 위험도를 소수 첫째 자리로 써서 그보다 작게 줄면 '38.3% → 38.3%'로 보인다). 0.95를 판정선으로 둔 것은 0.95~1.0배 사이 포트폴리오에서 기준선 탐색이 거의 모두 0주가 되기 때문이다.
 10. 주식 수 = 내림(금액 ÷ 원화 환산 종가). 그 수량으로 다시 계산해 기준선을 넘으면(군집·자산 위험 기여는 비중에 단조가 아니다) 그 후보는 뺀다. 카드의 `sigma_after`는 그 수량 기준이다.
 
@@ -376,7 +377,7 @@ $$
 | 중립형 | 14% | 30% | 50% | 70 | 15% |
 | 공격형 | 22% | 40% | 60% | 80 | 20% |
 
-모두 초기값이고 `backend/risk/profiles.py`의 상수 한 곳에 둔다. 자산이 5개 미만이면 자산 한도 경고는 내지 않는다(한도를 지킬 수 없으므로). 큐레이션(3.5)도 같은 기준선(목표 × 0.95, 군집·자산 한도)으로 수량을 정하고, 카드 한 장의 비중은 카드 상한을 넘지 않는다.
+모두 초기값이고 `backend/risk/profiles.py`의 상수 한 곳에 둔다. 자산이 5개 미만이면 자산 한도 경고는 내지 않는다(한도를 지킬 수 없으므로). 조정안은 응답 행 수로 세어, 원화 현금 행이 없던 4행 포트폴리오에 돈이 옮겨져 새 현금 행이 생기면 5개로 보고 자산 한도도 본다(그 행으로 evaluate를 부를 때와 같게). 큐레이션(3.5)도 같은 기준선(목표 × 0.95, 군집·자산 한도)으로 수량을 정하고, 카드 한 장의 비중은 카드 상한을 넘지 않는다.
 
 **경고**: `σ_p > 목표`, 자산의 위험 기여 비율 > 자산 한도, 군집 위험 기여 비율 > 군집 한도.
 
@@ -443,13 +444,14 @@ $$
 위험 점수(3.2)와 별도로, 큐레이션이 고를 순서를 정하는 점수다. 설계와 근거 이론은 `docs/superpowers/specs/2026-12-04-recommendation-score-design.md` 6.2에 있다. 매수·매도 신호가 아니다. 화면은 점수 대신 상황 키에 맞는 사실 문장을 보여 준다.
 
 - **대상**: ETF가 아니고, `as_of`에 거래가 있으며, 유효 거래일(거래량 > 0)이 60일 이상인 종목. ETF는 실적 갈래가 없고 레버리지 ETF가 추세 상위를 채워 뺀다.
-- **세 갈래 원값** (창은 모두 유효 거래일로 센다)
+- **갈래 원값** (창은 모두 유효 거래일로 센다. 가치는 국내만)
   - 추세·이평선: `gap20 = close ÷ MA20 − 1`, `gap60 = close ÷ MA60 − 1`, `slope60 = MA60(t) ÷ MA60(t−20) − 1`. 최근 20일 평균 거래량이 60일 평균의 1.5배 이상이면 단순 평균 대신 EMA(`span = n`)를 쓴다(`ema = true`).
   - 모멘텀: `close(t−21) ÷ close(t−252) − 1`(12-1). 253거래일 미만이면 비운다.
-  - 실적: `growth = (최근 4분기 영업이익 합 − 1년 전 4분기 합) ÷ 최근 4분기 매출 합`, `margin = 최근 4분기 영업이익 합 ÷ 매출 합`. 4분기 합은 PER의 TTM과 같은 조건(넷 다 값이 있고 첫째·넷째 분기 끝 차이 260~290일), 1년 전은 끝 날짜가 350~380일 앞선 분기, 매출 합 ≤ 0이면 비운다. 전년 적자여도 계산한다. 최근 분기가 18개월보다 오래되면 비운다.
+  - 실적: `growth = (최근 4분기 영업이익 합 − 1년 전 4분기 합) ÷ 최근 4분기 매출 합`, `margin = 최근 4분기 영업이익 합 ÷ 매출 합`. 4분기 합은 PER의 TTM과 같은 조건(넷 다 값이 있고 첫째·넷째 분기 끝 차이 245~290일(12·12·12·16주 달력의 252일 포함)), 1년 전은 끝 날짜가 350~380일 앞선 분기, 매출 합 ≤ 0이면 비운다. 전년 적자여도 계산한다. 최근 분기가 18개월보다 오래되면 비운다.
+  - 가치(국내만): `ep = 최근 4분기 순이익 합 ÷ 발행사 시가총액`, `bm = 최근 분기 자본 ÷ 발행사 시가총액`(시가총액은 2.5 PER과 같은 발행사 합). PER과 달리 적자·자본잠식도 비우지 않는다(비우면 가장 비싼 종목이 모집단에서 빠져 점수가 위로 쏠린다). 같은 업종에 값이 있는 발행사가 5개 이상이면 업종 중앙값을, 아니면 시장 중앙값을 뺀 편차로 표준점수를 매긴다(클래스주는 발행사당 한 번 센다). 미국은 백테스트에서 설계 4절 기준 2를 넘지 못해(`model/recommend_value/RESULT.md`) 2026-12-06에 국내만 쓰기로 했다. 가격 수준을 '싸다'로 판정해 보여 주지 않고, 화면은 가치 갈래 점수를 문장으로 내지 않는다.
 - **표준점수**: 원값마다 같은 시장·같은 날 대상 종목 안에서 중앙값과 IQR(Q3 − Q1)을 구해 Q1 − 1.5×IQR·Q3 + 1.5×IQR로 자르고, `z = (값 − 중앙값) ÷ IQR`, 점수 = `Φ(z) × 100`(z = 0이면 50). IQR이 0이면 그 원값만 3.2의 순위 백분위(동점은 평균 순위)로 대신한다.
-- **갈래 점수**: `s_trend` = gap20·gap60·slope60 점수 평균, `s_momentum` = 모멘텀 점수, `s_earnings` = growth·margin 점수 평균(있는 것만).
-- **총점**: 세 갈래 균등 평균. `s_trend`나 `s_momentum`이 없으면 비운다. `s_earnings`가 없으면 총점에서만 50으로 둔다(빼면 실적을 모르는 종목이 실적이 나쁜 종목보다 앞선다. 2026-12 기준 미국은 57%가 실적 갈래가 비어 있다). 배치는 균등 총점을 저장하고, 응답(목록·상세·큐레이션 순서)은 그 시장 3.10 지수의 `score_5d`를 F로 갈래 비중을 바꿔 총점을 다시 낸다(설계 6.5): F < 50이면 t = (50 − F)/50로 추세 1·모멘텀 1 − 0.5t·실적 1 + t, F > 50이면 t = (F − 50)/50로 추세 1 − 0.5t·모멘텀 1·실적 1 + t, 총점 = Σ 비중 × 갈래 점수 ÷ Σ 비중(실적이 없으면 50). 지수가 없거나 그 시장 최신 추천 `as_of`보다 10일 넘게 늦은 시장은 균등이고 배치 총점을 그대로 쓴다(곁가지가 계속 실패해도 몇 주 전 F로 줄 세우지 않게). 비중은 응답 `branches[].weight`에 싣는다.
+- **갈래 점수**: `s_trend` = gap20·gap60·slope60 점수 평균, `s_momentum` = 모멘텀 점수, `s_earnings` = growth·margin 점수 평균(있는 것만), `s_value` = ep·bm 편차 점수 평균(있는 것만, 미국은 늘 비어 있다).
+- **총점**: 갈래 균등 평균(국내 네 갈래 `rec4@1`, 미국 세 갈래 `rec3@1`). `s_trend`나 `s_momentum`이 없으면 비운다. `s_earnings`·`s_value`가 없으면 총점에서만 50으로 둔다(빼면 실적을 모르는 종목이 실적이 나쁜 종목보다 앞선다. 2026-12 기준 미국은 57%가 실적 갈래가 비어 있다). 배치는 균등 총점을 저장하고, 응답(목록·상세·큐레이션 순서)은 그 시장 3.10 지수의 `score_5d`를 F로 갈래 비중을 바꿔 총점을 다시 낸다(설계 6.5): F < 50이면 t = (50 − F)/50로 추세 1·모멘텀 1 − 0.5t·실적 1 + t, F > 50이면 t = (F − 50)/50로 추세 1 − 0.5t·모멘텀 1·실적 1 + t, 총점 = Σ 비중 × 갈래 점수 ÷ Σ 비중(실적이 없으면 50). 가치 갈래 비중은 늘 1이고(설계 6.5 비중표는 가치 없이 검증했다), 실적이 빈 종목은 실적 비중도 F와 관계없이 1이다(모르는 값 50에 비중 2를 곱하면 그 종목 총점이 중앙값 쪽으로 끌린다). 지수가 없거나 그 시장 최신 추천 `as_of`보다 10일 넘게 늦은 시장은 균등이고 배치 총점을 그대로 쓴다(곁가지가 계속 실패해도 몇 주 전 F로 줄 세우지 않게). 비중은 응답 `branches[].weight`에 싣는다.
 - **상황 키** (`situations`, 이 순서로 쉼표로 잇는다)
 
 | 키 | 조건 |
@@ -461,6 +463,7 @@ $$
 | `momentum_12_1_high` | `s_momentum ≥ 80` |
 | `earnings_growth` | `growth > 0`이고 growth 점수 ≥ 70 |
 
+- **연간 대체**: 4분기 합을 한 번도 만들 수 없는 종목(분기 손익을 내지 않는 20-F 발행사)은 `financial_fy`의 연간 영업이익·매출을 4분기 합으로, 350~380일 앞선 연간 영업이익을 1년 전 값으로 쓴다. 18개월 기준과 지연은 분기와 같다.
 - **재무 시점**: 서비스 배치는 그날까지 공시된 재무만 갖고 있어 지연을 두지 않는다. 그래서 `--as-of`로 과거 날짜를 다시 돌리면 그날 아직 공시되지 않은 분기가 섞여 원래 실행과 달라진다. 백테스트는 과거 시점을 재현하므로 분기 끝 + 90일부터 쓴다(silver 재무에 공시일이 없어 두 시장의 법정 기한을 모두 덮는 값).
 - **백테스트**: 2017~2026년 매월(116개월) 총점 상위 20%의 이후 60거래일 수익률이 거래대금 상위 절반 평균보다 국내 +0.78%p, 미국 +0.75%p 높았다. 국내는 2017~2021년에 오히려 뒤졌고 최대 낙폭이 1.9%p 컸다. 그래서 큐레이션은 점수만으로 고르지 않고 위험 기준으로 먼저 거른다. 표준점수와 순위 백분위의 차이는 작았다. 자세한 내용과 한계(생존 편향)는 `model/recommend_backtest/RESULT.md`에 있다.
 
@@ -484,7 +487,8 @@ $$
 - **지수** (`score`): 그날 있는 지표 점수의 평균. 3개 미만이면 그날 행을 만들지 않는다. `score_5d`는 `score`의 최근 5행 평균(5행이 안 차면 비운다).
 - **구간** (`zone`, `score_5d` 기준. 경계값은 위 구간): `extreme_fear` 0~25, `fear` 25~45, `neutral` 45~55, `greed` 55~75, `extreme_greed` 75~100. 한글 이름(극단적 공포·공포·중립·탐욕·극단적 탐욕)은 프론트가 붙인다.
 - **한계**: `strength`·`breadth`는 현재 상장 종목만 세어(1장 생존 편향) 과거 값이 실제보다 탐욕 쪽으로 기운다. 풋/콜 비율은 허용 출처가 아니어서 뺐다.
-- 매일 전 기간을 다시 계산해 덮어쓴다.
+- **원천이 늦을 때**: 국내는 지수 계열이 KOSPI 하나라 KOSPI가 7일 넘게 늦으면 `momentum`·`volatility`·`safe_haven`이 함께 비고 남은 지표가 2개라 그날 행이 없다. API는 있는 가장 최근 행을 주므로 화면은 그 날짜의 지수를 보여 준다(지표 최소 수를 낮추면 일봉 지표 둘만으로 지수가 나와 성격이 바뀐다). 3.9의 갈래 비중은 지수가 오래되면 균등이다.
+- 매일 전 기간을 다시 계산해 덮어쓴다. 원천이 늦어 빠진 날짜는 서비스 표에서도 지운다(2.5 `load_service_db.py`).
 
 ---
 
@@ -519,9 +523,9 @@ $$
 | `batch_vol_forecast` | instrument, as_of, sigma_ann, method | (instrument, as_of) |
 | `batch_risk_score` | instrument, as_of, total, grade, s_vol, s_drawdown, s_liquidity, s_financial, s_event(희석성 공시 페널티 점수, ETF·insufficient는 비움), new_listing, insufficient, suspended, method | (instrument, as_of) |
 | `batch_fundamentals` | instrument, as_of, per, pbr, per_sector_pct, per_5y_pct, pbr_sector_pct, pbr_5y_pct, op_income_yoy, ma200_gap, ma200_days | (instrument, as_of) |
-| `batch_recommend_score` | instrument, as_of, total, s_trend, s_momentum, s_earnings, ema, situations(쉼표로 이은 상황 키), method (3.9) | (instrument, as_of) |
+| `batch_recommend_score` | instrument, as_of, total, s_trend, s_momentum, s_earnings, s_value(국내만), ema, situations(쉼표로 이은 상황 키), method (3.9) | (instrument, as_of) |
 | `batch_market_sentiment` | market, date, score, score_5d, s_momentum, s_strength, s_breadth, s_volatility, s_junk, s_safe_haven, method (3.10) | (market, date) |
-| `batch_cluster` | instrument, as_of, cluster_id, cluster_name, method, role(`hub / core / weak`, 기본 `core`), parent_id, parent_name. `cluster@2`이면 ID `"g-{번호}"`, 상위 `"gp-{번호}"`, 이름은 3.5의 5번 형식. 2026-12-04 전 `cluster@1` 행은 ID `"{market}-{번호}"`, role `core`, 상위 없음. 의미 검사(3.5의 4번)를 통과한 군집의 핵심·약한 소속만 넣는다 | (instrument, as_of) |
+| `batch_cluster` | instrument, as_of, cluster_id, cluster_name, method, role(`hub / core / weak`, 기본 `core`), parent_id, parent_name. `cluster@2`이면 ID `"g-{번호}"`, 상위 `"gp-{번호}"`, 이름은 3.5의 5번 형식. 옛 방식 `cluster@1`(시장별 일간) 행은 2026-12-07 4단계 종합 점검 때 지웠다. 의미 검사(3.5의 4번)를 통과한 군집의 핵심·약한 소속만 넣는다 | (instrument, as_of) |
 | `batch_cluster_meta` | as_of, node_id, kind(`parent / industry / theme / sector`), parent_id, name, hub(`"kr:005930"`), cohesion, lift, size_kr, size_us, top(원화 시가총액 순 `"kr:005930,us:MU"`: 하위는 핵심 소속 최대 20개, 업종 가지는 5개, 상위는 하위 중심 종목). 트리 노드마다 한 행이고 시장을 넘어 as_of마다 통째로 바꾼다. DB에 시가총액이 없어 정렬을 배치가 적어 둔다 | (as_of, node_id) |
 | `batch_cluster_candidate` | cluster_id, as_of, instrument, rank(군집마다 1부터, 위험 점수 낮은 순) | (cluster_id, as_of, instrument) |
 | `batch_disclosure` | instrument, filed_at, form, title, event_type, source_id, url | (instrument, source_id). 미국은 한 CIK의 티커마다 같은 공시가 들어간다 |
@@ -586,15 +590,19 @@ $$
  "us": null}
 ```
 
-`GET /instruments/{market}/{symbol}`의 `recommend`:
+`GET /instruments/{market}/{symbol}`의 `recommend`(국내, 위·미국, 아래):
 
 ```json
+"recommend": {"total": 68.1, "branches": [{"key": "trend", "score": 80.0, "weight": 1.0},
+  {"key": "momentum", "score": 65.0, "weight": 1.0}, {"key": "earnings", "score": null, "weight": 1.0},
+  {"key": "value", "score": 77.4, "weight": 1.0}], "situations": ["ma_breakout"], "ema": false,
+  "as_of": "2026-12-01", "method": "rec4@1"}
 "recommend": {"total": 72.5, "branches": [{"key": "trend", "score": 80.0, "weight": 1.0},
   {"key": "momentum", "score": 65.0, "weight": 1.0}, {"key": "earnings", "score": null, "weight": 1.0}], "situations": ["ma_breakout", "earnings_growth"], "ema": false,
   "as_of": "2026-12-01", "method": "rec3@1"}
 ```
 
-- `branches`는 `trend`(s_trend), `momentum`(s_momentum), `earnings`(s_earnings) 순서의 목록이다. 갈래가 늘어도 목록에 더해질 뿐 모양은 그대로다. 값이 없는 갈래는 `score: null`로 남긴다.
+- `branches`는 `trend`(s_trend), `momentum`(s_momentum), `earnings`(s_earnings), `value`(s_value) 순서의 목록이다. 미국 종목은 가치 갈래를 싣지 않아 셋이다(화면은 `copy.js`의 `US_BRANCHES_NOTE`). 값이 없는 갈래는 `score: null`로 남긴다.
 - `situations`는 3.9 상황 키의 목록(없으면 `[]`)이고 화면 문장은 `rationale.js`에서 찾는다(5.5). 추천 배치는 위험 점수와 따로 돌아 `as_of`가 다를 수 있다.
 
 `GET /clusters/tree` 응답:
@@ -639,7 +647,7 @@ $$
 - 입력 오류는 400이고 `fields.holdings`의 같은 자리에 그 행의 오류를 둔다: `{"detail": "...", "fields": {"holdings": [{}, {"symbol": ["없는 종목입니다."]}]}}`. 같은 자산이 두 번 있으면 두 번째 행에 `symbol`(현금은 `cash_currency`) 오류를 둔다. 시장 기준일 전 1년 안에 종가가 없는 종목도 그 행의 `symbol` 오류(`시세가 없는 종목입니다.`)다. 목록 전체의 오류(목록이 아님, 빈 목록, 100행 초과)는 행 검사보다 먼저 하고 `{"holdings": ["..."]}`로 준다. 수량은 0보다 크고 10¹⁵ 이하인 유한한 수다. 수량이 아주 작아 평가액 합계가 0이 되면 `{"holdings": ["평가액 합계가 0입니다. 수량을 확인해 주세요."]}`.
 - `warnings`의 `asset_over_limit`은 종목이면 `market`·`symbol`, 현금(달러 현금은 환율 변동성이 있다)이면 `cash_currency`를 가진다.
 - 보유한 시장의 예측이나 환율이 아직 없으면 503 `{"detail": "배치 결과가 아직 없습니다."}`.
-- 묶음(`cluster_id`)은 시장마다 `batch_cluster`의 가장 최근 `as_of`에서 읽고, 그 표에 없는 자산은 위의 대체 묶음을 쓴다. 약한 소속도 같은 묶음이다. `assets[].role`은 `hub / core / weak`(대체 묶음·현금은 `null`), `clusters[]`의 `hub`(보유 여부와 상관없는 그 군집의 중심 종목)·`parent_id`·`parent_name`은 대체 묶음이면 `null`이다. 비중 한도와 조정안은 하위 군집 기준이다(상위 군집은 커서 경고가 지나치게 잦아진다). `method`에는 군집을 쓴 자산이 있으면 그 표의 `method`(예: `cluster@2`)를, 대체 묶음을 쓴 자산이 있으면 `sector_fallback`을 붙인다. proposal·curation도 같은 방법으로 묶어 세 응답의 `cluster_id`가 서로 맞는다.
+- 묶음(`cluster_id`)은 `batch_cluster`에서 두 시장에 다 있는 가장 최근 `cluster@2` `as_of`에서 읽고(두 시장이 `g-` 번호를 함께 써서, 한 시장만 적재된 날을 쓰면 다른 실행의 같은 번호가 한 묶음이 된다), 그 표에 없는 자산은 위의 대체 묶음을 쓴다. 그런 공통일이 없으면 모든 자산이 대체 묶음이다. 군집 트리(`/api/clusters/tree`)·proposal·curation도 같은 날을 쓴다(10분 캐시 하나를 함께 읽는다). 약한 소속도 같은 묶음이다. `assets[].role`은 `hub / core / weak`(대체 묶음·현금은 `null`), `clusters[]`의 `hub`(보유 여부와 상관없는 그 군집의 중심 종목)·`parent_id`·`parent_name`은 대체 묶음이면 `null`이다. 비중 한도와 조정안은 하위 군집 기준이다(상위 군집은 커서 경고가 지나치게 잦아진다). `method`에는 군집을 쓴 자산이 있으면 그 표의 `method`(예: `cluster@2`)를, 대체 묶음을 쓴 자산이 있으면 `sector_fallback`을 붙인다. proposal·curation도 같은 방법으로 묶어 세 응답의 `cluster_id`가 서로 맞는다.
 - 실효 군집 수(3.4)는 응답에 넣지 않는다. 필요하면 화면이 `clusters[].weight`로 `1 ÷ Σ w²`를 계산한다.
 
 `POST /portfolio/proposal` 응답(3.6). 요청, 입력 오류, 503은 evaluate와 같다.
@@ -672,7 +680,7 @@ $$
 
 ```json
 {"as_of": {"kr": "2026-12-03", "us": "2026-12-02"}, "method": "har@1+lw@1+cluster@2+rec3@1",
- "sigma_before": 0.152, "over_target": true,
+ "sigma_before": 0.152, "over_target": true, "empty_reason": null,
  "items": [{"market": "us", "symbol": "ED", "name": "Consolidated Edison", "currency": "USD",
             "cluster_id": "g-12", "cluster_name": "유틸리티 · ED, …", "parent_id": "gp-4", "parent_name": "유틸리티 · ED",
             "branch": "new", "score": 31.0, "grade": 2,
@@ -683,7 +691,7 @@ $$
             "weight": 0.118, "sigma_after": 0.141}]}
 ```
 
-- `items`는 3.5 고르기 순서(보유하지 않은 가지 먼저, 그 안은 추천 점수 순)이고 최대 5개다. 0주이거나 기준선을 못 지키는 후보는 다음 후보로 넘어가므로 5개보다 적을 수 있고, 맞는 후보가 없거나 `batch_cluster`가 비어 있으면 `[]`다.
+- `items`는 3.5 고르기 순서(보유하지 않은 가지 먼저, 그 안은 추천 점수 순)이고 최대 5개다. 0주이거나 기준선을 못 지키는 후보는 다음 후보로 넘어가므로 5개보다 적을 수 있고, 맞는 후보가 없거나 `batch_cluster`가 비어 있으면 `[]`다. `[]`일 때만 `empty_reason`이 사유를 담는다: `over_target`이고 원화 현금이 남아 있으면 `"cash_first"`(그 현금으로 새 종목을 사면 `σ_p`가 오르기만 해 조정안이 먼저다), 아니면 `"none_found"`. 카드가 있으면 `null`이다. 문구는 `copy.js`의 `EMPTY_REASON`.
 - `branch`는 보유하지 않은 가지면 `"new"`, 보유한 가지의 다른 하위 군집이면 `"held"`. `parent_id`·`parent_name`은 상위 군집이 없으면 `null`. `over_target`은 `sigma_before > 목표 × 0.95`.
 - `score`·`grade`는 균등 위험 점수(3.2, 표시용)이고 `recommend`는 종목 상세와 같은 모양이다.
 - `price`는 최신 종가(현지 통화). `amount_krw`는 `quantity` × 원화 환산 종가, 그중 `cash_used_krw`는 원화 현금에서 쓰는 몫, `new_money_krw`는 새로 넣는 돈이다(원 단위 정수). `weight`와 `sigma_after`는 그 수량을 넣은 뒤의 후보 비중과 `σ_p`다. '넣어 보기'는 원화 현금 행에서 `cash_used_krw`만큼 줄이고 이 수량으로 행을 더한다.
@@ -761,8 +769,8 @@ $$
 4. **트리맵**: 칸 크기는 비중, 색은 `color_ratio`. 1.0을 중립색으로 두고 높을수록 붉게, 0.5~2.0에서 색을 고정한다. 칸 안에 종목명·비중·위험 기여 비율을 글자로도 쓴다(색만으로 전달하지 않는다). 칸을 누르면 종목 대시보드로 간다. "트리맵 / 표" 전환으로 같은 자리에 위험 기여 표(종목, 비중, 위험 기여. 비중·위험 기여 열로 오름·내림차순 정렬)를 볼 수 있다. 표는 칸 크기가 없으므로 행 색을 `비중 × 위험 기여 비율`로 칠한다: 종목 평균을 중립색으로 두고 높을수록 붉게, 평균의 0.5~2배에서 색을 고정한다. 두 보기 모두 범례에 색의 뜻을 쓰고, 칸·행 글자는 배경과 4.5:1(WCAG AA) 이상 대비가 나게 한다.
 5. **경고**: `warnings`를 문장으로 바꾼다. 예: "포트폴리오 위험도 15.2%가 중립형 기준 14%를 넘습니다", "'반도체' 묶음이 전체 위험의 58%를 만듭니다(기준 50%)".
 6. **집중 진단**: 군집별 비중과 위험 기여 비율 막대. 위험 기여 내림차순, 투자성향 묶음 한도선을 긋는다. 시장만 다른 같은 업종 대체 묶음처럼 이름이 겹치면 '반도체·전자 (국내)'처럼 시장을 붙이고, 경고·조정안 문장도 같은 이름을 쓴다(`copy.js`의 `groupLabel`). 군집 한도 문구는 '분산 효과를 높이라'가 아니라 '같이 움직이는 종목 묶음에 비중이 몰렸다'로 쓴다(3.5의 7번: 군집 분산이 업종 분산보다 변동성을 낮추지는 않았고, 군집은 업종이 놓치는 동조 위험을 보여 주는 용도다).
-7. **조정안**: 경고가 있을 때 버튼이 켜진다. `POST /portfolio/proposal` 결과를 자산별 "현재 → 제안" 표와 조정 전후 비교로 보여 준다. '편집 표에 반영'을 누르면 수량만 바뀌고, 저장은 사용자가 따로 한다. 조정안은 그것을 계산한 표와 짝이라 표가 바뀌면 지운다. 반영 뒤 첫 저장은 `from_proposal: true`로 보낸다(반영 뒤 수량을 더 고쳐도 같다). `steps`가 비면 자산 표와 반영 버튼 없이 남은 초과만 보여 준다.
-8. **큐레이션**: 카드 최대 5장(`POST /portfolio/curation`, 설계 6.3 '카드'). 카드마다 종목 이름과 추천 점수, 갈래별 근거 문장(`situations`마다 사실 문장과 이론 문장, ⓘ 출처. 5.5), 묶음 관계("보유한 '반도체 · 삼성전자…' 묶음과 다른 가지의 '유틸리티 · …' 묶음", `branch`가 `held`면 "같은 가지의 다른 묶음"), 수량과 위험도("8주(110만 원) 넣으면 위험도 9.0% → 12.5%", 새로 넣는 돈이 있으면 함께 밝힘), 위험 점수(균등 비중)와 '넣어 보기'. '넣어 보기'는 원화 현금 행을 `cash_used_krw`만큼 줄이고 그 수량으로 행을 더한다. 목록 아래에는 `copy.js`의 `RATIONALE_NOTE`("이론의 해석이며 앞으로의 수익을 뜻하지 않습니다.")를 두고, 응답이 `over_target`이면 목록 위에 `OVER_TARGET_NOTE`(위험도를 낮추는 종목만 골랐고 조정안도 함께 보라는 문장)를 띄워 조정안과 말이 엇갈리지 않게 한다. 화면 모양은 6단계에서 정한다.
+7. **조정안**: 경고가 있을 때 버튼이 켜진다. `POST /portfolio/proposal` 결과를 자산별 "현재 → 제안" 표와 조정 전후 비교로 보여 준다. '편집 표에 반영'을 누르면 수량만 바뀌고, 저장은 사용자가 따로 한다. 조정안은 그것을 계산한 표와 짝이라 표가 바뀌면 지운다. 반영 뒤 첫 저장은 `from_proposal: true`로 보낸다(반영 뒤 수량을 더 고쳐도 같다). `steps`가 비면 자산 표와 반영 버튼 없이 남은 초과만 보여 준다. 남은 초과에 `cluster_over_limit`이 있으면 `copy.js`의 `PROPOSAL_TO_CURATION_NOTE`(큐레이션 카드에서 그 묶음 밖 종목으로 나눠 보라는 문장)를 붙인다.
+8. **큐레이션**: 카드 최대 5장(`POST /portfolio/curation`, 설계 6.3 '카드'). 카드마다 종목 이름과 추천 점수, 갈래별 근거 문장(`situations`마다 사실 문장과 이론 문장, ⓘ 출처. 5.5), 묶음 관계("보유한 '반도체 · 삼성전자…' 묶음과 다른 가지의 '유틸리티 · …' 묶음", `branch`가 `held`면 "같은 가지의 다른 묶음"), 수량과 위험도("8주(110만 원) 넣으면 위험도 9.0% → 12.5%", 새로 넣는 돈이 있으면 함께 밝힘), 위험 점수(균등 비중)와 '넣어 보기'. '넣어 보기'는 원화 현금 행을 `cash_used_krw`만큼 줄이고 그 수량으로 행을 더한다. 목록 아래에는 `copy.js`의 `RATIONALE_NOTE`("이론의 해석이며 앞으로의 수익을 뜻하지 않습니다.")를 두고, 응답이 `over_target`이면 목록 위에 `OVER_TARGET_NOTE`(위험도를 낮추는 종목만 골랐고 조정안도 함께 보라는 문장)를 띄워 조정안과 말이 엇갈리지 않게 한다. 카드는 그것을 계산한 표와 짝이라 표가 바뀌면(조정안 반영·'넣어 보기' 포함) 큐레이션을 다시 부른다. 카드가 0장이면 `empty_reason`을 `copy.js`의 `EMPTY_REASON` 문장으로 보여 준다. 화면 모양은 6단계에서 정한다.
 
 ### 5.4 종목 대시보드
 

@@ -148,3 +148,71 @@ def test_disclosure_us_url_and_every_ticker(spark, tmp_path):
     assert [r.symbol for r in rows] == ["BRK.A", "BRK.B"]
     assert rows[0].title == "8-K 7.01,9.01"
     assert rows[0].url == "https://www.sec.gov/Archives/edgar/data/1067983/000106798326000045/brk8k.htm"
+
+
+UNIVERSE_US2 = UNIVERSE_US + (
+    "US,USD,XOM,ExxonMobil Holdings,NYSE,False,0002115436,NYSE,1,NYS\n"
+    "US,USD,JPM,JPMorgan,NYSE,False,0000019617,NYSE,1,NYS\n"
+    "US,USD,TSM,TSMC,NYSE,False,0001046179,NYSE,1,NYS\n"
+)
+PRETAX = "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"
+QUARTERS = [("2024-01-01", "2024-03-31"), ("2024-04-01", "2024-06-30"), ("2024-07-01", "2024-09-30"),
+            ("2024-10-01", "2024-12-31"), ("2025-01-01", "2025-03-31"), ("2025-04-01", "2025-06-30"),
+            ("2025-07-01", "2025-09-30")]
+
+
+def _fin_us(spark, tmp_path, rows):
+    write_raw(tmp_path, "us", "kis_daily", "2026-11-18", "_universe.csv", UNIVERSE_US2)
+    write_raw(tmp_path, "us", "sec", "2026-11-18", "facts_major.csv", FACTS + "\n".join(rows) + "\n")
+
+
+def test_op_income_falls_back_to_pretax(spark, tmp_path):
+    # 명세서 2.3: 은행처럼 영업이익 태그가 없는 회사는 세전이익을 쓴다. 둘 다 있으면 영업이익이다
+    s, e = QUARTERS[0]
+    _fin_us(spark, tmp_path, [
+        f"0000019617,us-gaap,{PRETAX},USD,{s},{e},7,2024,Q1,10-Q,2024-05-01",
+        f"0000320193,us-gaap,OperatingIncomeLoss,USD,{s},{e},5,2024,Q1,10-Q,2024-05-01",
+        f"0000320193,us-gaap,{PRETAX},USD,{s},{e},6,2024,Q1,10-Q,2024-05-01",
+    ])
+    got = {r.symbol: r.op_income for r in silver.financial_q(spark, raw_root(tmp_path), "us").collect()}
+    assert got == {"JPM": 7.0, "AAPL": 5.0}
+
+
+def test_cik_alias_fills_history(spark, tmp_path):
+    # 명세서 2.2: XOM은 2025년 지주회사로 바뀌며 CIK가 새로 생겼다. 새 CIK의 첫 기간보다 이른 기간만 옛 CIK 값을 쓴다
+    old = [f"0000034088,us-gaap,Revenues,USD,{s},{e},{k + 1},2024,Q,10-Q,{e}" for k, (s, e) in enumerate(QUARTERS)]
+    new = [f"0002115436,us-gaap,Revenues,USD,{s},{e},{100 + k},2025,Q,10-Q,2025-11-01"
+           for k, (s, e) in enumerate(QUARTERS[5:])]
+    _fin_us(spark, tmp_path, old + new)
+    got = {str(r.period_end): r.revenue for r in silver.financial_q(spark, raw_root(tmp_path), "us").collect()
+           if r.symbol == "XOM"}
+    assert got == {"2024-03-31": 1.0, "2024-06-30": 2.0, "2024-09-30": 3.0, "2024-12-31": 4.0, "2025-03-31": 5.0,
+                   "2025-06-30": 100.0, "2025-09-30": 101.0}
+
+
+def test_financial_fy_keeps_annual_flows(spark, tmp_path):
+    # 20-F 발행사는 분기 손익을 내지 않아 분기 표에 손익이 없다. 연간 손익은 따로 남긴다(명세서 3.9 연간 대체)
+    _fin_us(spark, tmp_path, [
+        "0001046179,ifrs-full,Revenue,USD,2024-01-01,2024-12-31,90,2024,FY,20-F,2025-04-01",
+        "0001046179,ifrs-full,ProfitLossFromOperatingActivities,USD,2024-01-01,2024-12-31,40,2024,FY,20-F,2025-04-01",
+        "0001046179,ifrs-full,Assets,USD,,2024-12-31,500,2024,FY,20-F,2025-04-01",
+    ])
+    q = [r for r in silver.financial_q(spark, raw_root(tmp_path), "us").collect() if r.symbol == "TSM"]
+    assert [(str(r.period_end), r.revenue, r.assets) for r in q] == [("2024-12-31", None, 500.0)]
+    fy = silver.financial_fy(spark, raw_root(tmp_path), "us").collect()
+    assert [(r.symbol, str(r.period_end), r.revenue, r.op_income) for r in fy] == [("TSM", "2024-12-31", 90.0, 40.0)]
+
+
+def test_more_fallback_tags(spark, tmp_path):
+    # CVX·DE·WELL은 세전이익을 지분법 손익 앞 태그로, JPM은 매출을 이자비용 차감 순영업수익으로 낸다
+    s, e = QUARTERS[0]
+    eq = "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"
+    _fin_us(spark, tmp_path, [
+        f"0000019617,us-gaap,RevenuesNetOfInterestExpense,USD,{s},{e},40,2024,Q1,10-Q,2024-05-01",
+        f"0000320193,us-gaap,{eq},USD,{s},{e},6,2024,Q1,10-Q,2024-05-01",
+        f"0000320193,us-gaap,{PRETAX},USD,{s},{e},7,2024,Q1,10-Q,2024-05-01",
+    ])
+    got = {r.symbol: (r.revenue, r.op_income) for r in silver.financial_q(spark, raw_root(tmp_path), "us").collect()}
+    assert got["JPM"][0] == 40.0
+    # 세전이익 태그가 둘 다 있으면 먼저 넣은 쪽(비지배지분 포함 세전이익)을 쓴다
+    assert got["AAPL"][1] == 7.0

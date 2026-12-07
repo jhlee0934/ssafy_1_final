@@ -38,6 +38,16 @@ def latest_partition(spark: SparkSession, path: str, key: str = "as_of", require
     return max((v for v in values if before is None or v < before), default=None)
 
 
+def gold_as_of(spark: SparkSession, table: str, market: str, as_of: str | None) -> str | None:
+    """gold 표에서 읽을 as_of. 맞는 경로가 없으면 None이고, 로더는 실패하지 않고 건너뛴다(설계 5.6)."""
+    if as_of is None:
+        # 두 시장의 최신 거래일은 흔히 하루씩 달라서 그 시장 폴더가 있는 as_of만 본다
+        return latest_partition(spark, f"{GOLD}/{table}", require=f"market={market}")
+    # --as-of를 줬는데 그날 gold가 없으면 다른 날짜로 바꿔 넣지 않는다
+    path = spark._jvm.org.apache.hadoop.fs.Path(f"{GOLD}/{table}/as_of={as_of}/market={market}/_SUCCESS")
+    return as_of if path.getFileSystem(spark._jsc.hadoopConfiguration()).exists(path) else None
+
+
 def read_text(spark: SparkSession, path: str) -> str | None:
     """작은 텍스트 파일(모델 JSON)을 드라이버에서 읽는다. 없으면 None."""
     jpath = spark._jvm.org.apache.hadoop.fs.Path(path)

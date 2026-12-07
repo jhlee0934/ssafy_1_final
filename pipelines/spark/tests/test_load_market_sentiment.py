@@ -36,9 +36,33 @@ def test_merge_upserts_by_market_date(cur):
     from load_service_db import _merge_sentiment
 
     _stage(cur, [("2026-11-24", 10.0), ("2026-11-25", 20.0)])
-    assert _merge_sentiment(cur, "stg_market_sentiment_kr") == 2
+    assert _merge_sentiment(cur, "stg_market_sentiment_kr", "kr") == 2
     # 거시 원천이 과거 값을 고치면 다음 회차가 같은 날짜를 새 값으로 덮는다
-    _stage(cur, [("2026-11-25", 30.0), ("2026-11-26", 40.0)])
-    assert _merge_sentiment(cur, "stg_market_sentiment_kr") == 2
+    _stage(cur, [("2026-11-24", 10.0), ("2026-11-25", 30.0), ("2026-11-26", 40.0)])
+    assert _merge_sentiment(cur, "stg_market_sentiment_kr", "kr") == 3
     cur.execute("SELECT date::text, score, s_junk FROM batch_market_sentiment ORDER BY date")
     assert cur.fetchall() == [("2026-11-24", 10.0, None), ("2026-11-25", 30.0, None), ("2026-11-26", 40.0, None)]
+
+
+def test_merge_deletes_dates_missing_from_gold(cur):
+    from load_service_db import _merge_sentiment
+
+    cur.execute("INSERT INTO batch_market_sentiment (market, date, score) VALUES ('us', '2026-11-24', 1.0)")
+    _stage(cur, [("2026-11-24", 10.0), ("2026-11-25", 20.0), ("2026-11-26", 30.0)])
+    _merge_sentiment(cur, "stg_market_sentiment_kr", "kr")
+    # 매일 전 기간을 다시 계산하므로, 원천이 늦어져 gold에서 빠진 날짜는 서비스에서도 빠져야 한다
+    _stage(cur, [("2026-11-25", 20.0), ("2026-11-26", 30.0)])
+    _merge_sentiment(cur, "stg_market_sentiment_kr", "kr")
+    cur.execute("SELECT market, date::text FROM batch_market_sentiment ORDER BY market, date")
+    assert cur.fetchall() == [("kr", "2026-11-25"), ("kr", "2026-11-26"), ("us", "2026-11-24")]
+
+
+def test_merge_keeps_rows_when_gold_is_empty(cur):
+    from load_service_db import _merge_sentiment
+
+    _stage(cur, [("2026-11-24", 10.0)])
+    _merge_sentiment(cur, "stg_market_sentiment_kr", "kr")
+    _stage(cur, [])
+    assert _merge_sentiment(cur, "stg_market_sentiment_kr", "kr") == 0
+    cur.execute("SELECT count(*) FROM batch_market_sentiment")
+    assert cur.fetchone() == (1,)

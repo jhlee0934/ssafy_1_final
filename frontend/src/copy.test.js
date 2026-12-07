@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  BANNED_WORDS, DISCLAIMER, FALLBACK_NOTE, GRADE_NAMES, GROUP_NAMES, PROFILES, SAFE_HIGH_VOL_NOTE, assetLabel, formatDiff, formatKrw,
+  BANNED_WORDS, DISCLAIMER, EMPTY_REASON, PROPOSAL_TO_CURATION_NOTE, US_BRANCHES_NOTE, FALLBACK_NOTE, GRADE_NAMES, GROUP_NAMES, PROFILES, SAFE_HIGH_VOL_NOTE, assetLabel, formatDiff, formatKrw,
   formatPct, formatQuantity, gradeName, gradeOf, groupName, monthlyLossText, proposalNote, proposalStepText, remainingText,
   warningText,
 } from './copy.js'
@@ -25,7 +25,7 @@ test('금액·비율 형식', () => {
 })
 
 test('문구에 판정어가 없다', () => {
-  const all = [DISCLAIMER, FALLBACK_NOTE, SAFE_HIGH_VOL_NOTE, monthlyLossText(1), ...Object.values(GROUP_NAMES), ...WARNINGS, ...GRADE_NAMES, ...Object.values(GLOSSARY).map((g) => g.desc), ...PROFILES.map((p) => p.desc)].join(' ')
+  const all = [DISCLAIMER, FALLBACK_NOTE, SAFE_HIGH_VOL_NOTE, US_BRANCHES_NOTE, PROPOSAL_TO_CURATION_NOTE, monthlyLossText(1), ...Object.values(GROUP_NAMES), ...WARNINGS, ...GRADE_NAMES, ...Object.values(GLOSSARY).map((g) => g.desc), ...PROFILES.map((p) => p.desc)].join(' ')
   for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
 })
 
@@ -126,6 +126,14 @@ test('remainingText: 세 종류, 묶음 이름은 evaluate clusters에서, 없�
   assert.equal(remainingText({ type: 'asset_over_limit', market: 'kr', symbol: '005930' }, PROP, PROP_RESULT, '안정형'), "'삼성전자' 한 자산의 위험 기여가 기준 20.0%를 넘습니다")
   assert.equal(remainingText({ type: 'cluster_over_limit', cluster_id: 'kr-7' }, PROP, PROP_RESULT, '안정형'), "'반도체' 묶음의 위험 기여가 기준 40.0%를 넘습니다")
   assert.match(remainingText({ type: 'cluster_over_limit', cluster_id: 'asset-bond' }, PROP, PROP_RESULT, '안정형'), /'채권' 묶음/)
+})
+
+test('큐레이션 빈 사유 문구(명세서 4.3)에 판정어가 없다', () => {
+  assert.deepEqual(Object.keys(EMPTY_REASON).sort(), ['cash_first', 'none_found'])
+  for (const t of Object.values(EMPTY_REASON)) {
+    for (const w of BANNED_WORDS) assert.ok(!t.includes(w), w)
+    assert.doesNotMatch(t, /좋|나쁘|싸다|비싸|사세요|파세요/)
+  }
 })
 
 test('조정안 문장에 판정어·권유어가 없다', () => {

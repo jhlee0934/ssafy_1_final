@@ -23,9 +23,10 @@ ORDER = {
 # 곁가지: 실패해도 위험 점수 적재(본 체인)를 막지 않는다
 FUND_SIDE = {"fundamentals": {"risk_score"}, "load_fundamentals": {"load_service_db", "fundamentals"},
              "recommend_score": {"risk_score"}, "load_recommend_score": {"load_service_db", "recommend_score"},
-             # 시장 심리 지수는 batch_instrument와 조인하지 않아 load_service_db를 기다리지 않는다
-             "market_sentiment": {"silver"}, "load_market_sentiment": {"market_sentiment"}}
-SIDE = {"daily_kr": {"kr_fsc": {"kr_dart"}, "kis_flow": {"kis_update"}, **FUND_SIDE}, "daily_us": FUND_SIDE}
+             # 시장 심리 지수는 batch_instrument와 조인하지 않아 load_service_db를 기다리지 않는다.
+             # silver 바로 뒤에 두면 본 체인(features·predict·risk_score)과 Spark 자원을 다툰다
+             "market_sentiment": {"risk_score"}, "load_market_sentiment": {"market_sentiment"}}
+SIDE = {"daily_kr": {"kr_fsc": {"kr_dart"}, **FUND_SIDE}, "daily_us": FUND_SIDE}
 SIDE_LOADS = {"load_fundamentals", "load_recommend_score", "load_market_sentiment"}
 
 
@@ -38,6 +39,11 @@ def bag():
 def test_schedule_in_kst(bag, dag_id, cron):
     dag = bag.dags[dag_id]
     assert dag.timetable.summary == cron and str(dag.timezone) == "Asia/Seoul" and dag.catchup is False
+
+
+def test_daily_kr_has_no_flow_collection(bag):
+    # 국내 수급은 추천 점수에 넣지 않기로 했다(12/06). 실험 재현은 kis_flow.py를 손으로 돌린다
+    assert "kis_flow" not in bag.dags["daily_kr"].task_ids
 
 
 @pytest.mark.parametrize("dag_id", ORDER)

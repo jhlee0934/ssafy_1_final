@@ -59,17 +59,17 @@ class BatchContractTests(TestCase):
             sql(q, [a])
 
     def test_cluster_id_is_string(self):
-        # 약속 1: 군집 ID는 "{market}-{번호}" 문자열이다(대체 묶음 "kr-sector-반도체"와 같은 칸)
+        # 약속 1: 군집 ID는 "g-{번호}" 문자열이다(대체 묶음 "kr-sector-반도체"와 같은 칸)
         i = add_instrument("kr", "005930", "KRW")
         sql("insert into batch_cluster (instrument_id, as_of, cluster_id, cluster_name, method) "
-            "values (%s, '2026-12-01', 'kr-7', '반도체 · 삼성전자', 'cluster@1')", [i])
+            "values (%s, '2026-12-01', 'g-7', '반도체 · 삼성전자', 'cluster@2')", [i])
         sql("insert into batch_cluster_candidate (cluster_id, as_of, instrument_id, rank) "
-            "values ('kr-7', '2026-12-01', %s, 1)", [i])
-        assert sql("select cluster_id from batch_cluster") == [("kr-7",)]
-        assert sql("select cluster_id from batch_cluster_candidate") == [("kr-7",)]
+            "values ('g-7', '2026-12-01', %s, 1)", [i])
+        assert sql("select cluster_id from batch_cluster") == [("g-7",)]
+        assert sql("select cluster_id from batch_cluster_candidate") == [("g-7",)]
 
     def test_cluster_role_default_and_parent(self):
-        # 설계(합동 군집) 5.5: Spark가 role을 빼고 넣은 cluster@1 행은 핵심 소속(core)으로 읽힌다
+        # 설계(합동 군집) 5.5: role을 빼고 넣은 행은 핵심 소속(core)으로 읽힌다
         i = add_instrument("kr", "005930", "KRW")
         sql("insert into batch_cluster (instrument_id, as_of, cluster_id, method) values (%s, '2026-12-04', 'g-3', 'cluster@2')", [i])
         assert sql("select role, parent_id, parent_name from batch_cluster") == [("core", None, None)]

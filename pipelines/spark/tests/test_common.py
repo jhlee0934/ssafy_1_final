@@ -36,13 +36,11 @@ def test_latest_partition_skips_unfinished(spark, tmp_path):
 
 
 def test_gold_as_of(spark, tmp_path, monkeypatch):
-    import load_service_db
-
-    monkeypatch.setattr(load_service_db, "GOLD", tmp_path.as_uri())
+    monkeypatch.setattr(common, "GOLD", tmp_path.as_uri())
     _mk(tmp_path, "vol_forecast", "as_of=2026-12-01", "market=kr")
     _mk(tmp_path, "vol_forecast", "as_of=2026-11-28", "market=us")
     _mk(tmp_path, "vol_forecast", "as_of=2026-11-27", "market=kr", done=False)
-    f = load_service_db._gold_as_of
+    f = common.gold_as_of
     assert f(spark, "vol_forecast", "us", None) == "2026-11-28"
     assert f(spark, "vol_forecast", "kr", "2026-12-01") == "2026-12-01"
     # 준 날짜에 그 시장 폴더가 없으면 다른 날짜로 바꾸지 않는다

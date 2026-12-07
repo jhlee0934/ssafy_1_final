@@ -40,7 +40,7 @@ class InstrumentListTests(TestCase):
         make_recommend(make_stock("kr", "005930"), total=72.5, situations="ma_aligned")
         row = self.results()[0]
         assert row["recommend"]["total"] == 72.5 and row["recommend"]["situations"] == ["ma_aligned"]
-        assert [b["key"] for b in row["recommend"]["branches"]] == ["trend", "momentum", "earnings"]
+        assert [b["key"] for b in row["recommend"]["branches"]] == ["trend", "momentum", "earnings", "value"]
 
     def test_latest_as_of_and_active_only(self):
         inst = make_stock("kr", "005930", total=40.0)

@@ -16,7 +16,7 @@ class RecommendTests(TestCase):
         cache.clear()
 
     def test_payload_splits_situations_and_keeps_null_branch(self):
-        rs = make_recommend(make_stock("kr", "005930"), total=72.5, s_trend=80.0, s_momentum=65.0, s_earnings=None,
+        rs = make_recommend(make_stock("us", "AAPL"), total=72.5, s_trend=80.0, s_momentum=65.0, s_earnings=None,
                             situations="ma_breakout,earnings_growth", ema=False)
         assert payload(rs) == {
             "total": 72.5,
@@ -24,6 +24,20 @@ class RecommendTests(TestCase):
                          {"key": "earnings", "score": None, "weight": 1.0}],
             "situations": ["ma_breakout", "earnings_growth"], "ema": False, "as_of": "2026-12-01", "method": "rec3@1",
         }
+
+    def test_kr_payload_has_value_branch(self):
+        # 명세서 3.9: 가치 갈래는 국내만이고 비중은 심리 지수와 관계없이 1이다
+        from market.test_sentiment import make_sentiment
+        make_sentiment("kr", score_5d=0.0)
+        from market.recommend import current_weights
+        rs = make_recommend(make_stock("kr", "005930"), s_value=70.0, method="rec4@1")
+        branches = payload(rs, current_weights()["kr"])["branches"]
+        assert [b["key"] for b in branches] == ["trend", "momentum", "earnings", "value"]
+        assert branches[3] == {"key": "value", "score": 70.0, "weight": 1.0}
+
+    def test_us_payload_has_three_branches(self):
+        rs = make_recommend(make_stock("us", "AAPL"))
+        assert [b["key"] for b in payload(rs)["branches"]] == ["trend", "momentum", "earnings"]
 
     def test_payload_empty_situations(self):
         assert payload(make_recommend(make_stock("kr", "005930")))["situations"] == []
@@ -64,16 +78,27 @@ class BranchWeightTests(TestCase):
         rs = make_recommend(make_stock("kr", "005930"), total=61.0, s_trend=80.0, s_momentum=60.0, s_earnings=43.0)
         out = payload(rs, current_weights().get("kr"))
         self.assertEqual(out["total"], 61.0)
-        self.assertEqual([b["weight"] for b in out["branches"]], [1.0, 1.0, 1.0])
+        self.assertEqual([b["weight"] for b in out["branches"]], [1.0, 1.0, 1.0, 1.0])
 
     def test_weighted_total(self):
         from market.recommend import current_weights
         from market.test_sentiment import make_sentiment
         make_sentiment("kr", score_5d=0.0)
-        rs = make_recommend(make_stock("kr", "005930"), total=63.3, s_trend=80.0, s_momentum=60.0, s_earnings=None)
+        rs = make_recommend(make_stock("kr", "005930"), total=67.5, s_trend=80.0, s_momentum=60.0, s_earnings=40.0,
+                            s_value=90.0)
         out = payload(rs, current_weights()["kr"])
-        self.assertAlmostEqual(out["total"], (1 * 80 + 0.5 * 60 + 2 * 50) / 3.5)
-        self.assertEqual([b["weight"] for b in out["branches"]], [1.0, 0.5, 2.0])
+        self.assertAlmostEqual(out["total"], (1 * 80 + 0.5 * 60 + 2 * 40 + 1 * 90) / 4.5)
+        self.assertEqual([b["weight"] for b in out["branches"]], [1.0, 0.5, 2.0, 1.0])
+
+    def test_missing_earnings_weight_stays_one(self):
+        # 명세서 3.9: 실적이 비면 50으로 두는 값에 심리 지수 비중을 곱하지 않는다(모르는 값이 총점을 끌지 않게)
+        from market.recommend import current_weights
+        from market.test_sentiment import make_sentiment
+        make_sentiment("us", score_5d=0.0)
+        rs = make_recommend(make_stock("us", "AAPL"), total=63.3, s_trend=80.0, s_momentum=60.0, s_earnings=None)
+        out = payload(rs, current_weights()["us"])
+        self.assertAlmostEqual(out["total"], 64.0)
+        self.assertEqual([b["weight"] for b in out["branches"]], [1.0, 0.5, 1.0])
 
     def test_weighted_total_keeps_null_total(self):
         from market.test_sentiment import make_sentiment

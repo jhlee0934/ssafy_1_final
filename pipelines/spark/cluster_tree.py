@@ -346,7 +346,8 @@ def short_name(name: str) -> str:
     """군집 이름용 짧은 종목 이름. 증권 종류와 법인 꼬리('(주)', 'Inc.' 등)를 뗀다. 다 떼어 비면 원래 이름."""
     s = _SECURITY.sub("", name).strip()
     while True:
-        t = _LEGAL.sub("", s).strip()
+        # "Deere & Company"처럼 법인 꼬리를 떼면 '&'가 남는다
+        t = re.sub(r"\s*&$", "", _LEGAL.sub("", s).strip())
         if t == s:
             break
         s = t

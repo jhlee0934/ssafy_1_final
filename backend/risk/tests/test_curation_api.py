@@ -9,7 +9,7 @@ from risk import views
 from risk.tests.fixtures import AS_OF, make_candidate, make_cluster, make_instrument, make_recommend
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
-TOP_KEYS = {"as_of", "method", "sigma_before", "over_target", "items"}
+TOP_KEYS = {"as_of", "method", "sigma_before", "over_target", "items", "empty_reason"}
 ITEM_KEYS = {"market", "symbol", "name", "currency", "cluster_id", "cluster_name", "parent_id", "parent_name",
              "branch", "score", "grade", "recommend", "price", "quantity", "amount_krw", "cash_used_krw",
              "new_money_krw", "weight", "sigma_after"}
@@ -130,6 +130,21 @@ class CurationApiTests(TestCase):
         assert body["over_target"] is True and body["items"]
         assert all(x["sigma_after"] <= body["sigma_before"] - 0.001 for x in body["items"])
 
+    def test_over_target_with_cash_reports_reason(self):
+        # 명세서 4.3: 목표를 넘었는데 원화 현금이 있으면 카드 대신 현금부터 쓰라는 사유를 낸다(계산 규칙은 그대로)
+        hot = make_instrument("kr", "HOT", sigma=0.9, seed=5)
+        make_cluster(hot, "g-9", "묶음 g-9", parent_id="gp-9", parent_name="가지 gp-9")
+        body = self.post([{"market": "kr", "symbol": "HOT", "quantity": 10_000}, KRW]).json()
+        assert body["over_target"] is True and body["items"] == [] and body["empty_reason"] == "cash_first"
+
+    def test_no_cards_reason(self):
+        body = self.post(self.held_rows()).json()
+        assert body["items"] == [] and body["empty_reason"] == "none_found"
+
+    def test_reason_null_with_cards(self):
+        self.candidate("C1", "g-2")
+        assert self.post(self.held_rows()).json()["empty_reason"] is None
+
     def test_candidate_without_price_is_skipped(self):
         gone = self.candidate("C1", "g-2", rec=90.0)
         self.candidate("C2", "g-3", parent="gp-3")
@@ -150,6 +165,26 @@ class CurationApiTests(TestCase):
         with patch.object(views, "MAX_TRIES", 10),                 patch.object(views, "_load_candidates", wraps=views._load_candidates) as load:
             assert self.items() == []
         assert sum(len(c.args[0]) for c in load.call_args_list) == 10
+
+    def test_chunks_skip_candidates_of_the_other_pass(self):
+        # 1회차에 건너뛸 보유 가지 후보까지 묶음에 넣으면 시도 100번이 수백 위치에 흩어져 묶음 읽기가 70번을 넘었다(4단계 최종 리뷰)
+        for k in range(8):
+            self.candidate(f"N{k}", f"g-{k + 2}", parent=f"gp-{k + 2}", rec=90.0 - 2 * k, price=100_000_000)
+            self.candidate(f"B{k}", f"g-{k + 20}", parent="gp-1", rec=89.0 - 2 * k)
+        with patch.object(views, "MAX_TRIES", 4), patch.object(views, "CHUNK", 2), \
+                patch.object(views, "_load_candidates", wraps=views._load_candidates) as load:
+            assert self.items() == []
+        assert [[r["symbol"] for r in c.args[0]] for c in load.call_args_list] == [["N0", "N1"], ["N2", "N3"]]
+
+    def test_dropped_row_keeps_positions_of_the_same_side(self):
+        # 같은 쪽 묶음은 위치가 떨어져 있다(0, 2). 시세 없는 앞 후보가 빠져도 뒤 후보의 시세가 제 위치에 붙어야 한다
+        gone = self.candidate("N0", "g-2", parent="gp-2", rec=90.0)
+        self.candidate("B0", "g-20", parent="gp-1", rec=89.0)
+        self.candidate("N1", "g-3", parent="gp-3", rec=88.0, price=1000)
+        PriceDaily.objects.filter(instrument=gone).delete()
+        items = self.items()
+        # N1은 1회차, B0는 보유 가지라 2회차 카드다
+        assert [(x["symbol"], x["price"]) for x in items][0] == ("N1", 1000) and "N0" not in {x["symbol"] for x in items}
 
     def test_empty_cluster_table(self):
         make_instrument("kr", "C1", seed=5)
