@@ -119,6 +119,25 @@ class RecommendScore(models.Model):
         constraints = [models.UniqueConstraint(fields=["instrument", "as_of"], name="uq_recommend_score_instrument_as_of")]
 
 
+class MarketSentiment(models.Model):
+    """시장 심리(공포·탐욕) 지수(명세서 3.10). 0~100, 높을수록 탐욕. 지표 점수가 비면(국내 하이일드 등) null이다."""
+    market = models.CharField(max_length=2)
+    date = models.DateField()
+    score = models.FloatField()
+    score_5d = models.FloatField(null=True)  # 처음 4일은 5일이 안 차서 비운다
+    s_momentum = models.FloatField(null=True)
+    s_strength = models.FloatField(null=True)
+    s_breadth = models.FloatField(null=True)
+    s_volatility = models.FloatField(null=True)
+    s_junk = models.FloatField(null=True)
+    s_safe_haven = models.FloatField(null=True)
+    method = models.CharField(max_length=30)
+
+    class Meta:
+        db_table = "batch_market_sentiment"
+        constraints = [models.UniqueConstraint(fields=["market", "date"], name="uq_market_sentiment_market_date")]
+
+
 class Cluster(models.Model):
     instrument = models.ForeignKey(Instrument, on_delete=models.PROTECT, db_index=False)  # (instrument, as_of) 인덱스가 맡는다
     as_of = models.DateField()

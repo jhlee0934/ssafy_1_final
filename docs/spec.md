@@ -113,7 +113,7 @@ DAG는 `pipelines/collect/` 스크립트와 `spark-submit`을 부르기만 한�
 
 | DAG | 일정(KST) | 태스크 순서 |
 | --- | --- | --- |
-| `daily_kr` | 평일 18:30 | `kis_prices update(kr, kr_etf)` → `kr_ecos` → `kr_dart disclosures, events` → HDFS raw 적재(바뀐 파일, 곁가지 `kr_fsc`가 연휴 앞에 바꾼 파일을 놓치지 않게 14일을 되돌아본다) → `silver` → `features` → `predict` → `risk_score` → `load_service_db` → `publish_ref`. 곁가지: `kr_dart` 뒤 `kr_fsc`(7일 전이 속한 달부터. 하루 늦게 올라오는 지난달 마지막 거래일을 다음 달 초에 받는다. 받은 파일은 다음 회차가 올린다), `risk_score` 뒤 `fundamentals` → (`load_service_db`도 끝나면) `load_fundamentals`(`load_service_db --table fundamentals`), 같은 모양으로 `recommend_score` → `load_recommend_score`(3.9). 곁가지가 실패해도 본 체인은 돈다 |
+| `daily_kr` | 평일 18:30 | `kis_prices update(kr, kr_etf)` → `kr_ecos` → `kr_dart disclosures, events` → HDFS raw 적재(바뀐 파일, 곁가지 `kr_fsc`가 연휴 앞에 바꾼 파일을 놓치지 않게 14일을 되돌아본다) → `silver` → `features` → `predict` → `risk_score` → `load_service_db` → `publish_ref`. 곁가지: `kr_dart` 뒤 `kr_fsc`(7일 전이 속한 달부터. 하루 늦게 올라오는 지난달 마지막 거래일을 다음 달 초에 받는다. 받은 파일은 다음 회차가 올린다), `risk_score` 뒤 `fundamentals` → (`load_service_db`도 끝나면) `load_fundamentals`(`load_service_db --table fundamentals`), 같은 모양으로 `recommend_score` → `load_recommend_score`(3.9), `silver` 뒤 `market_sentiment` → `load_market_sentiment`(3.10. 종목 표와 조인하지 않아 `load_service_db`를 기다리지 않는다). 곁가지가 실패해도 본 체인은 돈다 |
 | `daily_us` | 화~토 08:00 | `kis_prices update(us, us_etf)` → `us_fred` → `us_sec`(공시·이벤트, `daily` 모드) → 이하 `daily_kr`과 같고 끝에 `index_es`를 더한다(`kr_fsc` 곁가지는 없다). 새 공시는 `disclosure.new`로도 보낸다 |
 | `monthly_cluster` | 매월 첫 일 10:00 | `cluster`(두 시장) → `cluster_candidates` → `load_cluster`(`load_service_db --table cluster`). cron은 `0 10 * * 0#1`(일·요일을 함께 쓰면 OR가 된다). 토요일은 `daily_us`가 silver를 덮어쓰는 중이라(08:00 시작, 3시간 넘게 걸린다) 일간 DAG가 없는 일요일에 둔다 |
 | `monthly_train` | 매월 첫 토 12:00 | `train`(두 시장) → 검증 지표 기록 → 채택 기준을 통과한 모델만 `current`로 지정 |
@@ -141,9 +141,10 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 | `risk_score.py` | 예측·시세·재무 → `gold/risk_score` | 3.2 |
 | `fundamentals.py` | 재무·시세·상장주식수 → `gold/fundamentals` | PER, PBR, 업종 내·5년 내 백분위, 영업이익 전년 동기 대비 증가율, 200일선 이격과 지속 기간. 정의는 표 아래 |
 | `recommend_score.py` | 시세·재무 → `gold/recommend_score` | 3.9. 가격 신호는 종목마다 pandas 함수(`applyInPandas`), 표준점수는 시장·날짜마다 pandas 함수로 매긴다. 일봉은 `as_of` 전 550일만 읽는다 |
+| `market_sentiment.py` | 시세·거시 → `gold/market_sentiment` | 3.10. 신고가·신저가와 상승·하락 거래대금만 Spark로 날짜별로 모으고, 지표·백분위는 드라이버의 pandas로 계산한다. 매번 전 기간을 다시 써서 `--as-of`는 그날 이하 자료로 자르기만 한다 |
 | `cluster.py` | 252거래일 수익률 → `gold/cluster`, `gold/cluster_eval` | 3.5. 종목 수 × 종목 수 잔차 상관은 Spark로 잔차를 만든 뒤 드라이버에서 numpy·scipy로 군집한다 |
 | `cluster_candidates.py` | 군집·점수 → `gold/cluster_candidate` | 3.5의 후보 조건. 출력 `as_of`는 군집 `as_of`이고 위험 점수는 그 시장 최신 `as_of`를 쓴다 |
-| `load_service_db.py` | gold·silver → PostgreSQL `batch_*` | 4.2의 표. `price_daily`는 새 날짜만 추가(수정주가가 바뀐 종목은 그 종목 행을 지우고 다시 넣는다), `disclosure`는 `(instrument, source_id)`로 병합(증분은 최근 45일과 아직 공시가 없는 종목, 한 공시에 이벤트 유형이 여럿이면 `dilution`), `calendar`는 가장 최근 `ref` 기준표로 병합, `fundamentals`·`recommend_score`는 `--table`로만(DAG 곁가지), `cluster`는 `--table cluster`로만 `batch_cluster`와 같은 `as_of`의 `batch_cluster_candidate`·`batch_cluster_meta`를 한 트랜잭션에 넣는다(후보는 그 시장의 같은 `as_of` 행을, 트리 노드는 그 `as_of` 행을 지우고 다시 넣는다. 트리 노드가 없는 `cluster@1` 날짜는 건너뛴다. 군집 세 표는 40일보다 오래된 `as_of`를 지운다: 월 1회라 기준일 간격이 35일일 때도 한 시장만 적재되면 두 시장 공통 기준일(1장)이 남아야 한다), 나머지는 `as_of` 단위로 추가하고 30일보다 오래된 `as_of`는 지운다(`risk_score`·`fundamentals`·`recommend_score`는 같은 `as_of`를 다시 넣을 때 그날 gold에 없는 종목의 행도 지운다)(예측값은 차트에 쓰므로 남긴다) |
+| `load_service_db.py` | gold·silver → PostgreSQL `batch_*` | 4.2의 표. `price_daily`는 새 날짜만 추가(수정주가가 바뀐 종목은 그 종목 행을 지우고 다시 넣는다), `disclosure`는 `(instrument, source_id)`로 병합(증분은 최근 45일과 아직 공시가 없는 종목, 한 공시에 이벤트 유형이 여럿이면 `dilution`), `calendar`는 가장 최근 `ref` 기준표로 병합, `fundamentals`·`recommend_score`·`market_sentiment`는 `--table`로만(DAG 곁가지. `market_sentiment`는 gold 전 기간을 `(market, date)`로 병합한다), `cluster`는 `--table cluster`로만 `batch_cluster`와 같은 `as_of`의 `batch_cluster_candidate`·`batch_cluster_meta`를 한 트랜잭션에 넣는다(후보는 그 시장의 같은 `as_of` 행을, 트리 노드는 그 `as_of` 행을 지우고 다시 넣는다. 트리 노드가 없는 `cluster@1` 날짜는 건너뛴다. 군집 세 표는 40일보다 오래된 `as_of`를 지운다: 월 1회라 기준일 간격이 35일일 때도 한 시장만 적재되면 두 시장 공통 기준일(1장)이 남아야 한다), 나머지는 `as_of` 단위로 추가하고 30일보다 오래된 `as_of`는 지운다(`risk_score`·`fundamentals`·`recommend_score`는 같은 `as_of`를 다시 넣을 때 그날 gold에 없는 종목의 행도 지운다)(예측값은 차트에 쓰므로 남긴다) |
 | `publish_ref.py` | `vol_forecast` → Kafka `ref.instrument` | 종목별 `sigma_ann`을 실시간 경로에 넘긴다 |
 | `index_es.py` | silver → Elasticsearch | 2.7. 두 시장 문서를 드라이버로 모아 파이썬 클라이언트로 새 색인 `instrument-<UTC 시각>`에 넣고, 건수가 맞으면 별칭 `instrument`를 옮긴 뒤 이전 색인을 지운다. 0건이거나 건수가 다르거나 이전 색인보다 10% 넘게 줄었으면(급감은 새 색인을 만들기 전에 본다) 별칭을 그대로 두고 실패한다 |
 
@@ -448,7 +449,7 @@ $$
   - 실적: `growth = (최근 4분기 영업이익 합 − 1년 전 4분기 합) ÷ 최근 4분기 매출 합`, `margin = 최근 4분기 영업이익 합 ÷ 매출 합`. 4분기 합은 PER의 TTM과 같은 조건(넷 다 값이 있고 첫째·넷째 분기 끝 차이 260~290일), 1년 전은 끝 날짜가 350~380일 앞선 분기, 매출 합 ≤ 0이면 비운다. 전년 적자여도 계산한다. 최근 분기가 18개월보다 오래되면 비운다.
 - **표준점수**: 원값마다 같은 시장·같은 날 대상 종목 안에서 중앙값과 IQR(Q3 − Q1)을 구해 Q1 − 1.5×IQR·Q3 + 1.5×IQR로 자르고, `z = (값 − 중앙값) ÷ IQR`, 점수 = `Φ(z) × 100`(z = 0이면 50). IQR이 0이면 그 원값만 3.2의 순위 백분위(동점은 평균 순위)로 대신한다.
 - **갈래 점수**: `s_trend` = gap20·gap60·slope60 점수 평균, `s_momentum` = 모멘텀 점수, `s_earnings` = growth·margin 점수 평균(있는 것만).
-- **총점**: 세 갈래 균등 평균. `s_trend`나 `s_momentum`이 없으면 비운다. `s_earnings`가 없으면 총점에서만 50으로 둔다(빼면 실적을 모르는 종목이 실적이 나쁜 종목보다 앞선다. 2026-12 기준 미국은 57%가 실적 갈래가 비어 있다). 공포·탐욕 지수에 따른 갈래 비중(설계 6.5)은 아직 붙이지 않았다.
+- **총점**: 세 갈래 균등 평균. `s_trend`나 `s_momentum`이 없으면 비운다. `s_earnings`가 없으면 총점에서만 50으로 둔다(빼면 실적을 모르는 종목이 실적이 나쁜 종목보다 앞선다. 2026-12 기준 미국은 57%가 실적 갈래가 비어 있다). 배치는 균등 총점을 저장하고, 응답(목록·상세·큐레이션 순서)은 그 시장 3.10 지수의 `score_5d`를 F로 갈래 비중을 바꿔 총점을 다시 낸다(설계 6.5): F < 50이면 t = (50 − F)/50로 추세 1·모멘텀 1 − 0.5t·실적 1 + t, F > 50이면 t = (F − 50)/50로 추세 1 − 0.5t·모멘텀 1·실적 1 + t, 총점 = Σ 비중 × 갈래 점수 ÷ Σ 비중(실적이 없으면 50). 지수가 없거나 그 시장 최신 추천 `as_of`보다 10일 넘게 늦은 시장은 균등이고 배치 총점을 그대로 쓴다(곁가지가 계속 실패해도 몇 주 전 F로 줄 세우지 않게). 비중은 응답 `branches[].weight`에 싣는다.
 - **상황 키** (`situations`, 이 순서로 쉼표로 잇는다)
 
 | 키 | 조건 |
@@ -462,6 +463,28 @@ $$
 
 - **재무 시점**: 서비스 배치는 그날까지 공시된 재무만 갖고 있어 지연을 두지 않는다. 그래서 `--as-of`로 과거 날짜를 다시 돌리면 그날 아직 공시되지 않은 분기가 섞여 원래 실행과 달라진다. 백테스트는 과거 시점을 재현하므로 분기 끝 + 90일부터 쓴다(silver 재무에 공시일이 없어 두 시장의 법정 기한을 모두 덮는 값).
 - **백테스트**: 2017~2026년 매월(116개월) 총점 상위 20%의 이후 60거래일 수익률이 거래대금 상위 절반 평균보다 국내 +0.78%p, 미국 +0.75%p 높았다. 국내는 2017~2021년에 오히려 뒤졌고 최대 낙폭이 1.9%p 컸다. 그래서 큐레이션은 점수만으로 고르지 않고 위험 기준으로 먼저 거른다. 표준점수와 순위 백분위의 차이는 작았다. 자세한 내용과 한계(생존 편향)는 `model/recommend_backtest/RESULT.md`에 있다.
+
+### 3.10 시장 심리 지수
+
+시장 전체의 공포·탐욕 정도를 0~100(높을수록 탐욕)으로 나타낸다. 설계와 근거는 `docs/superpowers/specs/2026-12-04-recommendation-score-design.md` 6.5에 있다. CNN 지수의 구조를 따르고 이미 모은 공식 데이터로 국내·미국을 따로 계산한다(`market_sentiment.py`, `method = sent@1`).
+
+- **날짜 축**: 그 시장 일봉에서 ETF가 아닌 종목의 유효 거래일(거래량 > 0)이 있는 날. 거시 계열은 그날 이하 가장 최근 값을 7일 안에서 쓰고, 더 오래되면 그 지표만 비운다(FRED·ECOS 휴일이 시장과 다르다).
+- **지표** (원값)
+
+| 지표 | 원값 | 미국 | 국내 |
+| --- | --- | --- | --- |
+| `momentum` | 지수 ÷ 125일 평균 − 1 | S&P 500 (FRED `SP500`) | KOSPI (ECOS `kospi`) |
+| `strength` | (52주 신고가 수 − 신저가 수) ÷ 252일 이력이 있는 그날 거래 종목 수. 종가가 직전 252 유효 거래일(오늘 포함) 최대·최소와 같으면 신고가·신저가 | KIS 일봉 | KIS 일봉 |
+| `breadth` | 20거래일 합으로 (상승 종목 거래대금 − 하락 종목 거래대금) ÷ 둘의 합. 상승·하락은 직전 유효 거래일 종가와 비교 | KIS 일봉 | KIS 일봉 |
+| `volatility` | 변동성 ÷ 50일 평균 − 1. 높을수록 공포라 점수를 뒤집는다 | VIX (`VIXCLS`) | KOSPI 일간 로그수익률 20일 표준편차 × √252 (VKOSPI 미수집) |
+| `junk` | 하이일드 스프레드 수준. 뒤집는다 | `BAMLH0A0HYM2` (FRED가 최근 3년만 줘서 2023-12 전은 비어 있다) | 없음 |
+| `safe_haven` | 지수 20일 수익률 − 채권 20일 수익률. 채권은 10년 금리 `y`(%)로 `y(t−20)/100 × 20/252 − 8 × (y(t) − y(t−20))/100`(8은 10년물 수정 듀레이션 근사) | `DGS10` | `ktb10y` |
+
+- **지표 점수** (`s_<지표>`): 최근 252거래일 안에서 오늘 원값의 백분위 `(최소 순위 − 1) ÷ (N − 1) × 100`(3.2의 식을 시간 축에). 값이 126개 미만이면 비운다. `volatility`·`junk`는 `100 − 백분위`.
+- **지수** (`score`): 그날 있는 지표 점수의 평균. 3개 미만이면 그날 행을 만들지 않는다. `score_5d`는 `score`의 최근 5행 평균(5행이 안 차면 비운다).
+- **구간** (`zone`, `score_5d` 기준. 경계값은 위 구간): `extreme_fear` 0~25, `fear` 25~45, `neutral` 45~55, `greed` 55~75, `extreme_greed` 75~100. 한글 이름(극단적 공포·공포·중립·탐욕·극단적 탐욕)은 프론트가 붙인다.
+- **한계**: `strength`·`breadth`는 현재 상장 종목만 세어(1장 생존 편향) 과거 값이 실제보다 탐욕 쪽으로 기운다. 풋/콜 비율은 허용 출처가 아니어서 뺐다.
+- 매일 전 기간을 다시 계산해 덮어쓴다.
 
 ---
 
@@ -497,6 +520,7 @@ $$
 | `batch_risk_score` | instrument, as_of, total, grade, s_vol, s_drawdown, s_liquidity, s_financial, s_event(희석성 공시 페널티 점수, ETF·insufficient는 비움), new_listing, insufficient, suspended, method | (instrument, as_of) |
 | `batch_fundamentals` | instrument, as_of, per, pbr, per_sector_pct, per_5y_pct, pbr_sector_pct, pbr_5y_pct, op_income_yoy, ma200_gap, ma200_days | (instrument, as_of) |
 | `batch_recommend_score` | instrument, as_of, total, s_trend, s_momentum, s_earnings, ema, situations(쉼표로 이은 상황 키), method (3.9) | (instrument, as_of) |
+| `batch_market_sentiment` | market, date, score, score_5d, s_momentum, s_strength, s_breadth, s_volatility, s_junk, s_safe_haven, method (3.10) | (market, date) |
 | `batch_cluster` | instrument, as_of, cluster_id, cluster_name, method, role(`hub / core / weak`, 기본 `core`), parent_id, parent_name. `cluster@2`이면 ID `"g-{번호}"`, 상위 `"gp-{번호}"`, 이름은 3.5의 5번 형식. 2026-12-04 전 `cluster@1` 행은 ID `"{market}-{번호}"`, role `core`, 상위 없음. 의미 검사(3.5의 4번)를 통과한 군집의 핵심·약한 소속만 넣는다 | (instrument, as_of) |
 | `batch_cluster_meta` | as_of, node_id, kind(`parent / industry / theme / sector`), parent_id, name, hub(`"kr:005930"`), cohesion, lift, size_kr, size_us, top(원화 시가총액 순 `"kr:005930,us:MU"`: 하위는 핵심 소속 최대 20개, 업종 가지는 5개, 상위는 하위 중심 종목). 트리 노드마다 한 행이고 시장을 넘어 as_of마다 통째로 바꾼다. DB에 시가총액이 없어 정렬을 배치가 적어 둔다 | (as_of, node_id) |
 | `batch_cluster_candidate` | cluster_id, as_of, instrument, rank(군집마다 1부터, 위험 점수 낮은 순) | (cluster_id, as_of, instrument) |
@@ -537,6 +561,7 @@ $$
 | `GET /instruments/{market}/{symbol}/disclosures`, `/news` | 최근 20건. 공시는 `[{filed_at, form, title, event_type, url}]`(`filed_at` 내림차순). `/news`는 5단계 |
 | `GET / POST / DELETE /watchlist` | 관심 종목. 로그인 필요(비로그인 403). `POST`·`DELETE`는 본문 `{market, symbol}`이고 바뀐 뒤 전체 목록 `[{market, symbol, name}]`(넣은 순서)을 준다. 새로 넣으면 201, 이미 있으면 200, 없는 종목 `DELETE`도 200. 없는 종목은 400 `fields.symbol`(`DELETE`는 상장폐지 종목도 찾는다). 동시에 같은 종목을 넣어도 한 행. 한 사람 100개까지 |
 | `GET /clusters/tree` | 두 시장 군집이 다 있는 최신 `as_of`(1장 기준일)의 군집 트리(아래). 로그인 없이 호출, 10분 캐시(키에 `as_of`). 트리 노드가 없으면 503 |
+| `GET /market/sentiment` | 시장마다 가장 최근 날짜의 3.10 시장 심리 지수(아래). 로그인 없이 호출. 한 시장만 있으면 다른 시장은 `null`, 둘 다 없으면 503 |
 | `GET /portfolio` | 저장된 보유 자산과 평가 결과. 로그인 필요 |
 | `PUT /portfolio` | 보유 자산 전체를 바꿔 저장하고 스냅숏을 남긴다(빈 목록이면 전부 지운다). 손절선이 바뀌면 `rule.stoploss` 발행(5단계에 붙인다). `from_proposal` 표시 가능 |
 | `POST /portfolio/import-csv` | multipart `file`을 읽어 행 목록과 행별 오류만 돌려준다. 저장하지 않고 파일도 남기지 않는다 |
@@ -550,11 +575,22 @@ $$
 | `POST /events` | 활동 로그. 서버가 `user_key`를 붙여 `user.event`로 보낸다 |
 | `GET /alerts`, `PATCH /alerts/{id}` | 알림 내역, 읽음 처리 |
 
+`GET /market/sentiment` 응답(`indicators`는 늘 이 여섯 개, 이 순서. 국내 `junk`는 `null`):
+
+```json
+{"kr": {"date": "2026-12-04", "score": 38.2, "score_5d": 41.0, "zone": "fear",
+        "indicators": [{"key": "momentum", "score": 20.0}, {"key": "strength", "score": 35.5},
+                       {"key": "breadth", "score": 44.1}, {"key": "volatility", "score": 30.0},
+                       {"key": "junk", "score": null}, {"key": "safe_haven", "score": 61.2}],
+        "method": "sent@1"},
+ "us": null}
+```
+
 `GET /instruments/{market}/{symbol}`의 `recommend`:
 
 ```json
-"recommend": {"total": 72.5, "branches": [{"key": "trend", "score": 80.0}, {"key": "momentum", "score": 65.0},
-  {"key": "earnings", "score": null}], "situations": ["ma_breakout", "earnings_growth"], "ema": false,
+"recommend": {"total": 72.5, "branches": [{"key": "trend", "score": 80.0, "weight": 1.0},
+  {"key": "momentum", "score": 65.0, "weight": 1.0}, {"key": "earnings", "score": null, "weight": 1.0}], "situations": ["ma_breakout", "earnings_growth"], "ema": false,
   "as_of": "2026-12-01", "method": "rec3@1"}
 ```
 
@@ -640,8 +676,8 @@ $$
  "items": [{"market": "us", "symbol": "ED", "name": "Consolidated Edison", "currency": "USD",
             "cluster_id": "g-12", "cluster_name": "유틸리티 · ED, …", "parent_id": "gp-4", "parent_name": "유틸리티 · ED",
             "branch": "new", "score": 31.0, "grade": 2,
-            "recommend": {"total": 78.4, "branches": [{"key": "trend", "score": 81.2}, {"key": "momentum", "score": 74.0},
-                          {"key": "earnings", "score": null}], "situations": ["ma_breakout_volume"], "ema": true,
+            "recommend": {"total": 78.4, "branches": [{"key": "trend", "score": 81.2, "weight": 1.0},
+                          {"key": "momentum", "score": 74.0, "weight": 1.0}, {"key": "earnings", "score": null, "weight": 1.0}], "situations": ["ma_breakout_volume"], "ema": true,
                           "as_of": "2026-12-02", "method": "rec3@1"},
             "price": 98.5, "quantity": 8, "amount_krw": 1103200, "cash_used_krw": 1000000, "new_money_krw": 103200,
             "weight": 0.118, "sigma_after": 0.141}]}

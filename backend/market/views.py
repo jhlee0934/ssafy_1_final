@@ -12,7 +12,7 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
-from market import recommend, search
+from market import recommend, search, sentiment
 from market.tree import cluster_tree
 from market.models import (Disclosure, Fundamentals, FxDaily, Instrument, PriceDaily, RiskScore, VolForecast,
                            Watchlist)
@@ -159,10 +159,12 @@ def instrument_list(request):
     page = paginator.paginate_queryset(qs, request)
     # 추천 점수는 자른 페이지 종목만 한 번에 읽는다(쿼리 하나)
     recs = recommend.latest([rs.instrument_id for rs in page])
+    weights = recommend.current_weights()
     rows = [{"market": rs.instrument.market, "symbol": rs.instrument.symbol, "name": rs.instrument.name,
              "currency": rs.instrument.currency, "sector": rs.instrument.sector, "is_etf": rs.instrument.is_etf,
              **_score(rs),
-             "recommend": recommend.payload(recs[rs.instrument_id]) if rs.instrument_id in recs else None}
+             "recommend": recommend.payload(recs[rs.instrument_id], weights.get(rs.instrument.market))
+             if rs.instrument_id in recs else None}
             for rs in page]
     resp = paginator.get_paginated_response(rows)
     resp.data["as_of"] = {m: d.isoformat() for m, d in as_of.items()}
@@ -209,7 +211,7 @@ def instrument_detail(request, market, symbol):
         "as_of": as_of.isoformat(),
         "method": rs.method if rs else None,
         # ETF·상장 60거래일 미만은 추천 점수 대상이 아니라 null이다(명세서 3.9)
-        "recommend": recommend.payload(rec) if rec else None,
+        "recommend": recommend.payload(rec, recommend.current_weights().get(inst.market)) if rec else None,
     })
 
 
@@ -247,6 +249,16 @@ def instrument_disclosures(request, market, symbol):
     inst = get_instrument(market, symbol)
     rows = Disclosure.objects.filter(instrument=inst).order_by("-filed_at", "source_id")[:DISCLOSURE_LIMIT]
     return Response(list(rows.values("filed_at", "form", "title", "event_type", "url")))
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def market_sentiment(request):
+    # 시장 전체의 정보라 로그인 없이 준다. 한 시장만 있으면 그 시장만 내고 나머지는 null(두 시장 배치가 따로 돈다)
+    latest = sentiment.latest_sentiment()
+    if not latest:
+        return Response(NO_BATCH, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+    return Response({m: sentiment.payload(latest[m]) if m in latest else None for m in MARKETS})
 
 
 @api_view(["GET"])
