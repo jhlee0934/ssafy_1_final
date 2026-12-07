@@ -3,7 +3,7 @@ from functools import reduce
 from operator import or_
 
 from django.core.cache import cache
-from django.db.models import Max, Q
+from django.db.models import Q
 
 from market.models import Cluster, ClusterMeta, Instrument
 
@@ -59,28 +59,34 @@ def _build(as_of) -> dict:
     return {"as_of": as_of.isoformat(), "method": METHOD, "parents": _by_size(parents), "fallback": _by_size(fallback)}
 
 
-def joint_dates() -> dict[str, set]:
-    """시장별 cluster@2 as_of 집합. risk.groups도 같은 함수로 기준일을 맞춘다."""
-    dates = {}
-    for m, d in Cluster.objects.filter(method=METHOD).values_list("instrument__market", "as_of").distinct():
-        dates.setdefault(m, set()).add(d)
-    return dates
+def cluster_as_of() -> dict:
+    """시장 → 쓸 군집 as_of. 두 시장에 다 있는 가장 최근 cluster@2 날이고, 그런 날이 없으면 빈 dict다."""
+    # 명세서 3.5의 6번: 두 시장이 g- 번호를 함께 쓰는데 적재는 시장마다 따로라, 한 시장만 성공한 날을 쓰면 다른 실행의
+    # 같은 번호가 한 묶음이 된다. 트리·evaluate·큐레이션이 이 값 하나를 함께 캐시해 읽어야 기준일이 어긋나지 않는다
+    as_of = cache.get("cluster:as_of")
+    if as_of is None:
+        dates = {}
+        for m, d in Cluster.objects.filter(method=METHOD).values_list("instrument__market", "as_of").distinct():
+            dates.setdefault(m, set()).add(d)
+        common = dates.get("kr", set()) & dates.get("us", set())
+        as_of = {"kr": max(common), "us": max(common)} if common else {}
+        # 군집 표 전체를 훑는 집계다. 군집은 월 1회라 10분 늦어도 된다
+        cache.set("cluster:as_of", as_of, 600)
+    return as_of
 
 
 def cluster_tree() -> dict | None:
-    """두 시장에 다 있는 최신 as_of의 트리. 트리 노드가 하나도 없으면 None."""
-    # 트리 노드는 시장별 적재마다 통째로 써져 한 시장만 성공해도 새 as_of가 생긴다. evaluate(risk.groups)처럼
-    # 두 시장 군집 행이 다 있는 날만 골라야 두 응답의 g- 번호가 같은 군집을 가리킨다
-    dates = joint_dates()
-    common = set.intersection(*dates.values()) if dates else set()
-    metas = ClusterMeta.objects.filter(as_of__in=common) if common else ClusterMeta.objects
-    as_of = metas.aggregate(a=Max("as_of"))["a"]
-    if as_of is None:
+    """두 시장 공통 기준일의 트리. 공통일이 없거나 그날 트리 노드가 없으면 None."""
+    dates = cluster_as_of()
+    if not dates:
         return None
+    as_of = dates["kr"]
     # 군집은 월 1회 바뀐다. 키에 as_of를 넣어 새 배치가 적재되면 10분을 기다리지 않고 새 트리를 준다
     key = f"market:cluster_tree:{as_of}"
     tree = cache.get(key)
     if tree is None:
+        if not ClusterMeta.objects.filter(as_of=as_of).exists():
+            return None
         tree = _build(as_of)
         cache.set(key, tree, 600)
     return tree

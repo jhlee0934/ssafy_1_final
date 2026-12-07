@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import sys
 import zipfile
+from pathlib import Path
 
 import pandas as pd
 
@@ -32,13 +33,18 @@ BULK = {
 CONCEPTS = {
     "us-gaap": [
         "Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet",
-        "OperatingIncomeLoss", "NetIncomeLoss", "Assets", "Liabilities", "StockholdersEquity",
+        "RevenueFromContractWithCustomerIncludingAssessedTax", "RevenuesNetOfInterestExpense", "OperatingIncomeLoss",
+        # 은행·보험처럼 영업이익을 내지 않는 회사의 대체 값(명세서 2.3 우선순위 맨 뒤). 회사마다 세전이익 태그가 둘로 갈린다
+        "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+        "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments", "NetIncomeLoss", "Assets", "Liabilities", "StockholdersEquity",
         "LiabilitiesAndStockholdersEquity", "EarningsPerShareDiluted",
         "CashAndCashEquivalentsAtCarryingValue", "LongTermDebt",
     ],
     "ifrs-full": ["Revenue", "ProfitLossFromOperatingActivities", "ProfitLoss", "Assets", "Liabilities", "Equity"],
     "dei": ["EntityCommonStockSharesOutstanding"],
 }
+# 명세서 2.2: 회사 재편으로 CIK가 바뀐 종목의 옛 CIK. silver가 새 CIK의 첫 기간보다 이른 기간에 쓴다
+CIK_ALIAS = Path(__file__).with_name("sec_cik_alias.csv")
 FACT_FORMS = {"10-K", "10-Q", "20-F", "40-F", "10-K/A", "10-Q/A", "20-F/A"}
 
 FILING_FORMS = {"10-K", "10-Q", "8-K", "20-F", "40-F", "6-K", "S-1", "S-3", "S-3ASR", "F-1", "F-3",
@@ -84,8 +90,14 @@ def universe_ciks() -> set[str]:
     return set(uni["cik"].dropna())
 
 
+def fact_ciks(universe: set[str]) -> set[str]:
+    """재무를 받을 CIK: 유니버스와, 유니버스에 있는 새 CIK의 옛 CIK."""
+    alias = pd.read_csv(CIK_ALIAS, dtype=str)
+    return universe | set(alias.loc[alias["cik"].isin(universe), "old_cik"])
+
+
 def facts() -> None:
-    ciks = universe_ciks()
+    ciks = fact_ciks(universe_ciks())
     rows, n = [], 0
     with zipfile.ZipFile(OUT / "companyfacts.zip") as z:
         for name in z.namelist():

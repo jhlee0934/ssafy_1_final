@@ -105,3 +105,28 @@ def test_fundamentals_merge_same_rules(cur):
     stage("A", 12.0)
     _merge_as_of(cur, "batch_fundamentals", "stg_fundamentals_kr", FUNDAMENTALS_COLS, "kr", AS_OF)
     assert rows() == [("A", AS_OF, 12.0), ("C", OLD, 1.0)]
+
+
+REC_COLS = """total float8, s_trend float8, s_momentum float8, s_earnings float8, s_value float8, ema boolean,
+    situations text, method text"""
+
+
+def test_recommend_reload_same_as_of_with_value(cur):
+    from load_service_db import RECOMMEND_SCORE_COLS, _merge_as_of
+
+    cur.execute(f"CREATE TEMP TABLE batch_recommend_score (instrument_id int, as_of date, {REC_COLS}, "
+                "UNIQUE (instrument_id, as_of))")
+    cur.execute(f"CREATE TEMP TABLE stg_recommend_score_kr (market text, symbol text, as_of date, {REC_COLS})")
+
+    def stage(rows):
+        cur.execute("DELETE FROM stg_recommend_score_kr")
+        for symbol, s_value in rows:
+            cur.execute("INSERT INTO stg_recommend_score_kr (market, symbol, as_of, total, s_value, ema, method) "
+                        "VALUES ('kr', %s, %s, 60, %s, false, 'rec4@1')", [symbol, AS_OF, s_value])
+        return _merge_as_of(cur, "batch_recommend_score", "stg_recommend_score_kr", RECOMMEND_SCORE_COLS, "kr", AS_OF)
+
+    stage([("A", 70.0), ("B", 30.0)])
+    # 같은 as_of를 다시 넣으면 그날 gold에서 빠진 B는 지운다
+    assert stage([("A", 75.0)]) == (1, 1)
+    cur.execute("SELECT i.symbol, r.s_value FROM batch_recommend_score r JOIN batch_instrument i ON i.id = r.instrument_id")
+    assert cur.fetchall() == [("A", 75.0)]

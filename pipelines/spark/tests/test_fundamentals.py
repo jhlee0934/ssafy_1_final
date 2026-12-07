@@ -74,6 +74,15 @@ def test_nearest_earlier_anchor_wins(spark):
     assert got[("A", "2026-02-02")].cap == pytest.approx(1000.0)
 
 
+def test_cap_blank_across_price_jump(spark):
+    days = [f"2026-01-{i:02d}" for i in range(1, 11)]
+    # d5에 종가가 1/10로 뛴다. 수정주가에 반영되지 않은 역분할처럼 보이는 자리다
+    prices = [("A", d, 10.0 if i < 4 else 1.0) for i, d in enumerate(days)]
+    got = _caps(spark, [("A", days[-1], 100.0)], prices, days)
+    assert all(got[("A", d)].cap is None for d in days[:4])
+    assert all(got[("A", d)].cap == pytest.approx(100.0) for d in days[4:])
+
+
 def test_issuer_sum(spark):
     inst = _inst(spark, [("A", "IT", False, "1"), ("B", "IT", False, "1"), ("C", "IT", False, None)])
     prices = [(s, "2026-01-02", 10.0) for s in "ABC"]

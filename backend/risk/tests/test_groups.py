@@ -3,7 +3,9 @@ from datetime import timedelta
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 
-from risk.groups import _cluster_key, curation_candidates, group_assets
+from market.models import ClusterMeta
+from market.tree import cluster_tree
+from risk.groups import curation_candidates, group_assets
 from risk.tests.fixtures import AS_OF, make_candidate, make_cluster, make_instrument
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
@@ -11,7 +13,7 @@ CASH = {"cash_currency": "KRW", "asset_class": "cash", "is_etf": False, "sector"
 
 
 def asset(i):
-    return {"market": i.market, "instrument_id": i.id, "is_etf": i.is_etf, "sector": i.sector,
+    return {"market": i.market, "symbol": i.symbol, "instrument_id": i.id, "name": i.name, "is_etf": i.is_etf, "sector": i.sector,
             "asset_class": i.asset_class}
 
 
@@ -24,12 +26,12 @@ class GroupAssetsTests(TestCase):
         a = make_instrument("kr", "005930", seed=1)
         b = make_instrument("kr", "000660", seed=2)
         etf = make_instrument("kr", "114260", is_etf=True, asset_class="bond", sector=None, seed=3)
-        make_cluster(a, 7, "반도체 · 삼성전자")
+        make_cluster(a, "g-7", "반도체 · 삼성전자")
         g = group_assets([asset(a), asset(b), asset(etf), CASH])
-        assert g.ids == ["kr-7", "kr-sector-반도체", "asset-bond", "asset-cash"]
-        assert g.names["kr-7"] == "반도체 · 삼성전자" and g.names["kr-sector-반도체"] == "반도체"
+        assert g.ids == ["g-7", "kr-sector-반도체", "asset-bond", "asset-cash"]
+        assert g.names["g-7"] == "반도체 · 삼성전자" and g.names["kr-sector-반도체"] == "반도체"
         assert g.names["asset-bond"] is None
-        assert g.methods == ["cluster@1", "sector_fallback"]
+        assert g.methods == ["cluster@2", "sector_fallback"]
 
     def test_empty_table_is_all_fallback(self):
         a = make_instrument("kr", "005930")
@@ -38,35 +40,27 @@ class GroupAssetsTests(TestCase):
 
     def test_all_clustered_has_no_fallback_tag(self):
         a = make_instrument("kr", "005930")
-        make_cluster(a, 7)
-        assert group_assets([asset(a)]).methods == ["cluster@1"]
+        make_cluster(a, "g-7")
+        assert group_assets([asset(a)]).methods == ["cluster@2"]
 
     def test_uses_latest_as_of_only(self):
         a = make_instrument("kr", "005930", seed=1)
         b = make_instrument("kr", "000660", seed=2)
-        make_cluster(a, 3, as_of=AS_OF - timedelta(days=30))
-        make_cluster(b, 3, as_of=AS_OF - timedelta(days=30))
-        make_cluster(a, 7, as_of=AS_OF)
-        assert group_assets([asset(a), asset(b)]).ids == ["kr-7", "kr-sector-반도체"]
+        make_cluster(a, "g-3", as_of=AS_OF - timedelta(days=30))
+        make_cluster(b, "g-3", as_of=AS_OF - timedelta(days=30))
+        make_cluster(a, "g-7", as_of=AS_OF)
+        assert group_assets([asset(a), asset(b)]).ids == ["g-7", "kr-sector-반도체"]
 
     def test_market_without_clusters_falls_back(self):
         a = make_instrument("kr", "005930", seed=1)
         u = make_instrument("us", "AAPL", sector="IT", seed=2)
-        make_cluster(a, 7)
-        assert group_assets([asset(a), asset(u)]).ids == ["kr-7", "us-sector-IT"]
+        make_cluster(a, "g-7")
+        assert group_assets([asset(a), asset(u)]).ids == ["g-7", "us-sector-IT"]
 
     def test_null_cluster_name_passes_through(self):
         a = make_instrument("kr", "005930")
-        make_cluster(a, 7, None)
-        assert group_assets([asset(a)]).names == {"kr-7": None}
-
-    def test_same_number_in_two_markets_stays_apart(self):
-        a = make_instrument("kr", "005930", seed=1)
-        u = make_instrument("us", "AAPL", seed=2)
-        make_cluster(a, 7, "국내 7")
-        make_cluster(u, 7, "미국 7")
-        g = group_assets([asset(a), asset(u)])
-        assert g.ids == ["kr-7", "us-7"] and g.names == {"kr-7": "국내 7", "us-7": "미국 7"}
+        make_cluster(a, "g-7", None)
+        assert group_assets([asset(a)]).names == {"g-7": None}
 
     def test_joint_cluster_groups_two_markets(self):
         # 설계(합동 군집) 5.5: 국내·미국이 같은 g- 군집이면 시장 접두어 없이 한 묶음이 된다
@@ -86,7 +80,7 @@ class GroupAssetsTests(TestCase):
         u = make_instrument("us", "MU", seed=2)
         make_cluster(a, "g-3", "옛 반도체", as_of=old, method="cluster@2")
         make_cluster(u, "g-3", "옛 반도체", as_of=old, method="cluster@2")
-        make_cluster(a, "g-3", "새 은행", as_of=AS_OF, method="cluster@2")
+        make_cluster(a, "g-3", "새 은행", as_of=AS_OF, method="cluster@2", anchor=False)
         g = group_assets([asset(u), asset(a)])
         assert g.ids == ["g-3", "g-3"] and g.names == {"g-3": "옛 반도체"}
 
@@ -98,9 +92,44 @@ class GroupAssetsTests(TestCase):
         make_cluster(h, "g-3", method="cluster@2", role="hub", parent_id="gp-1")
         assert group_assets([asset(a)]).hubs["g-3"]["symbol"] == "005930"
 
+    def test_no_common_cluster_date_uses_fallback(self):
+        # 명세서 3.5의 6번: 두 시장 군집 기준일이 하나도 겹치지 않으면 군집을 쓰지 않는다
+        a = make_instrument("kr", "005930", seed=1)
+        u = make_instrument("us", "MU", sector="IT", seed=2)
+        make_cluster(a, "g-3", as_of=AS_OF, anchor=False)
+        make_cluster(u, "g-3", as_of=AS_OF - timedelta(days=28), anchor=False)
+        g = group_assets([asset(a), asset(u)])
+        assert g.ids == ["kr-sector-반도체", "us-sector-IT"] and g.methods == ["sector_fallback"]
 
-    def test_cluster_key_keeps_joint_id(self):
-        assert _cluster_key("us", "g-3") == "g-3" and _cluster_key("kr", "7") == "kr-7"
+    def test_stock_without_sector_gets_own_group(self):
+        # 업종 없는 주식끼리 한 묶음으로 합치면 상관없는 종목이 집중 위험으로 잡힌다
+        x = make_instrument("us", "XX", sector=None, seed=1)
+        y = make_instrument("us", "YY", sector=None, seed=2)
+        g = group_assets([asset(x), asset(y)])
+        assert g.ids == ["us-solo-XX", "us-solo-YY"]
+        assert g.names == {"us-solo-XX": "종목XX", "us-solo-YY": "종목YY"}
+
+    def test_tree_and_groups_share_as_of(self):
+        # 트리와 evaluate가 같은 캐시된 기준일을 읽어야 같은 g- 번호가 같은 군집을 가리킨다
+        a = make_instrument("kr", "005930", seed=1)
+        u = make_instrument("us", "MU", seed=2)
+        new = AS_OF + timedelta(days=28)
+
+        def load(d, name):
+            make_cluster(a, "g-3", name, as_of=d)
+            make_cluster(u, "g-3", name, as_of=d)
+            ClusterMeta.objects.create(as_of=d, node_id="gp-1", kind="parent", name=name, size_kr=1, size_us=1)
+
+        def seen():
+            return cluster_tree()["as_of"], group_assets([asset(a)]).names["g-3"]
+
+        load(AS_OF, "옛")
+        assert seen() == (AS_OF.isoformat(), "옛")
+        load(new, "새")
+        assert seen() == (AS_OF.isoformat(), "옛")
+        cache.clear()
+        assert seen() == (new.isoformat(), "새")
+
 
 
 @override_settings(CACHES=LOCMEM)
@@ -129,7 +158,7 @@ class CurationCandidateTests(TestCase):
         found = {x.symbol: x for x in curation_candidates(set(), set())}
         assert (found["C"].parent_id, found["C"].parent_name, found["C"].branch) == ("gp-4", "가지 gp-4", "gp-4")
         assert found["C"].instrument_id == c.id
-        # 상위 군집이 없으면(cluster@1) 하위 군집이 곧 가지다
+        # 상위 군집이 없으면 하위 군집이 곧 가지다(조정안의 보유 가지와 같은 규칙)
         assert found["D"].parent_id is None and found["D"].branch == "g-3"
 
     def test_uses_cluster_as_of(self):

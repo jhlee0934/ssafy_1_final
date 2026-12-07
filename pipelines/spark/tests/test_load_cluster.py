@@ -54,14 +54,14 @@ def _candidate_rows(cur):
 def test_cluster_rows_upsert_and_old_deleted(cur):
     from load_service_db import CLUSTER_COLS, _merge_as_of
 
-    cur.execute("INSERT INTO batch_cluster SELECT id, %s, 'kr-3', '옛 이름', 'cluster@1' FROM batch_instrument "
+    cur.execute("INSERT INTO batch_cluster SELECT id, %s, 'g-3', '옛 이름', 'cluster@2' FROM batch_instrument "
                 "WHERE symbol = 'A'", [OLD])
-    cur.execute("INSERT INTO stg_cluster_kr VALUES ('kr', 'A', %s, 'kr-7', '반도체 · A', 'cluster@1', 'core', NULL, NULL)",
+    cur.execute("INSERT INTO stg_cluster_kr VALUES ('kr', 'A', %s, 'g-7', '반도체 · A', 'cluster@2', 'core', 'gp-1', '반도체')",
                 [AS_OF])
     assert _merge_as_of(cur, "batch_cluster", "stg_cluster_kr", CLUSTER_COLS, "kr", AS_OF) == (1, 1)
     cur.execute("SELECT i.symbol, c.as_of::text, c.cluster_id FROM batch_cluster c "
                 "JOIN batch_instrument i ON i.id = c.instrument_id")
-    assert cur.fetchall() == [("A", AS_OF, "kr-7")]
+    assert cur.fetchall() == [("A", AS_OF, "g-7")]
 
 
 def test_previous_month_kept_for_joint_as_of(cur):
@@ -129,11 +129,12 @@ def test_meta_replaced_same_as_of(cur):
     assert cur.fetchall() == [("g-3", "gp-1"), ("gp-1", None)]
 
 
-def test_cluster1_gold_gets_default_columns(spark):
-    # cluster@1 gold에는 role·parent 열이 없다. 그 as_of를 다시 넣어도 적재가 깨지지 않게 기본값을 채운다
-    from load_service_db import _with_cluster2_cols
+def test_orphan_candidates_counted(spark):
+    # 후보는 같은 as_of 군집의 핵심 소속이어야 한다. 아니면 큐레이션이 다른 실행의 후보를 이 군집 ID로 읽는다
+    from load_service_db import orphan_candidates
 
-    df = spark.createDataFrame([("kr", "A", "kr-3", "이름", "cluster@1")],
-                               "market string, symbol string, cluster_id string, cluster_name string, method string")
-    r = _with_cluster2_cols(df).collect()[0]
-    assert (r.role, r.parent_id, r.parent_name) == ("core", None, None)
+    clusters = spark.createDataFrame([("g-1", "A", "core"), ("g-1", "B", "weak")], "cluster_id string, symbol string, role string")
+    ok = spark.createDataFrame([("g-1", "A")], "cluster_id string, symbol string")
+    bad = spark.createDataFrame([("g-1", "A"), ("g-2", "C"), ("g-1", "B")], "cluster_id string, symbol string")
+    assert orphan_candidates(clusters, ok) == 0
+    assert orphan_candidates(clusters, bad) == 2

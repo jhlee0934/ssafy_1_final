@@ -157,23 +157,23 @@ class EvaluateTests(TestCase):
     def test_evaluate_groups_by_cluster(self):
         a = make_instrument("kr", "005930", seed=1)
         b = make_instrument("kr", "000660", seed=2)
-        make_cluster(a, 7, "반도체 · 삼성전자")
-        make_cluster(b, 7, "반도체 · 삼성전자")
+        make_cluster(a, "g-7", "반도체 · 삼성전자")
+        make_cluster(b, "g-7", "반도체 · 삼성전자")
         body = self.post({"holdings": [stock("kr", "005930"), stock("kr", "000660"), KRW]}).json()
-        assert [x["cluster_id"] for x in body["assets"]] == ["kr-7", "kr-7", "asset-cash"]
+        assert [x["cluster_id"] for x in body["assets"]] == ["g-7", "g-7", "asset-cash"]
         clusters = {c["cluster_id"]: c for c in body["clusters"]}
-        assert set(clusters) == {"kr-7", "asset-cash"} and clusters["kr-7"]["name"] == "반도체 · 삼성전자"
-        assert np.isclose(clusters["kr-7"]["weight"], body["assets"][0]["weight"] + body["assets"][1]["weight"])
-        assert np.isclose(clusters["kr-7"]["risk_share"], body["assets"][0]["risk_share"] + body["assets"][1]["risk_share"])
-        assert body["method"] == "har@1+lw@1+cluster@1+sector_fallback"
+        assert set(clusters) == {"g-7", "asset-cash"} and clusters["g-7"]["name"] == "반도체 · 삼성전자"
+        assert np.isclose(clusters["g-7"]["weight"], body["assets"][0]["weight"] + body["assets"][1]["weight"])
+        assert np.isclose(clusters["g-7"]["risk_share"], body["assets"][0]["risk_share"] + body["assets"][1]["risk_share"])
+        assert body["method"] == "har@1+lw@1+cluster@2+sector_fallback"
         assert "instrument_id" not in body["assets"][0]
 
     def test_cluster_over_limit_uses_cluster_id(self):
         a = make_instrument("kr", "005930")
-        make_cluster(a, 7)
+        make_cluster(a, "g-7")
         body = self.post({"holdings": [stock("kr", "005930")]}).json()
-        assert {"type": "cluster_over_limit", "cluster_id": "kr-7"} in body["warnings"]
-        assert body["method"] == "har@1+lw@1+cluster@1"
+        assert {"type": "cluster_over_limit", "cluster_id": "g-7"} in body["warnings"]
+        assert body["method"] == "har@1+lw@1+cluster@2"
 
     def test_evaluate_cluster_hub_and_parent(self):
         a = make_instrument("kr", "005930", seed=1)

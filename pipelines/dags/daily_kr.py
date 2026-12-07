@@ -32,8 +32,6 @@ with DAG(
         task_id="kr_fsc",
         bash_command=collect("kr_fsc.py", "{{ data_interval_end.in_timezone('Asia/Seoul').subtract(days=7).strftime('%Y%m') }}"),
     )
-    # 수급(공매도·투자자별 매매, JMC-56)은 아직 추천 실험 재료라 곁가지로 둔다. KIS 한도를 나눠 쓰지 않게 일봉 갱신 뒤에 돈다
-    kis_flow = BashOperator(task_id="kis_flow", bash_command=collect("kis_flow.py", "update"))
     raw_upload = BashOperator(
         task_id="raw_upload",
         # 직전 정기 회차 뒤에 바뀐 파일을 올리되 14일을 되돌아본다: 곁가지 kr_fsc는 raw_upload 뒤에 월 파일을 바꾸므로,
@@ -71,7 +69,8 @@ with DAG(
     chain(trading_day, kis_update, kr_ecos, kr_dart, raw_upload, raw_upload_ref, silver, *jobs, load)
     jobs[-1] >> fundamentals
     [load, fundamentals] >> load_fundamentals
-    # 시장 심리 지수(명세서 3.10)도 부가 기능이라 곁가지다. batch_instrument와 조인하지 않아 load_service_db를 기다리지 않는다
+    # 시장 심리 지수(명세서 3.10)도 부가 기능이라 곁가지다. batch_instrument와 조인하지 않아 load_service_db를 기다리지 않는다.
+    # silver 바로 뒤에 두면 본 체인(features·predict·risk_score)과 Spark 자원을 다퉈 위험 점수 적재가 늦어지므로 다른 곁가지처럼 risk_score 뒤에 둔다
     market_sentiment = BashOperator(task_id="market_sentiment", bash_command=spark_submit("market_sentiment.py", "--market", "kr"))
     load_market_sentiment = BashOperator(
         task_id="load_market_sentiment",
@@ -80,6 +79,5 @@ with DAG(
 
     jobs[-1] >> recommend_score
     [load, recommend_score] >> load_recommend_score
-    silver >> market_sentiment >> load_market_sentiment
+    jobs[-1] >> market_sentiment >> load_market_sentiment
     kr_dart >> kr_fsc
-    kis_update >> kis_flow

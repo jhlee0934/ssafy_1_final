@@ -82,6 +82,22 @@ class ProposalApiTests(TestCase):
         assert not any(r["type"] == "asset_over_limit" for r in body["remaining"])
         assert body["unresolved"] == bool(body["remaining"])
 
+    def test_new_cash_row_counts_toward_five(self):
+        # 명세서 3.6: 새 원화 현금 행이 생겨 응답이 5행이면, 그 행으로 evaluate를 부를 때처럼 자산 한도도 본다
+        make_instrument("kr", "HOT", sigma=0.9, sector="가", seed=1)
+        for k, sector in enumerate(("나", "다", "라")):
+            make_instrument("kr", f"S{k}", sigma=0.2, sector=sector, seed=k + 2)
+        rows = [stock("kr", "HOT"), *(stock("kr", f"S{k}") for k in range(3))]
+        body = self.post({"holdings": rows, "risk_profile": "stable"}).json()
+        assert len(body["assets"]) == 5
+        after = [{**({"cash_currency": a["cash_currency"]} if "cash_currency" in a
+                     else {"market": a["market"], "symbol": a["symbol"]}), "quantity": a["quantity_after"]}
+                 for a in body["assets"] if a["quantity_after"] > 0]
+        ev = self.client.post("/api/portfolio/evaluate", {"holdings": after, "risk_profile": "stable"},
+                              content_type="application/json").json()
+        missing = [w for w in ev["warnings"] if w["type"] == "asset_over_limit" and w not in body["remaining"]]
+        assert ev["warnings"] and missing == []
+
     def test_single_risky_group_has_no_recipient(self):
         # 원화 현금 행이 없으면 붙인 계산용 현금 칸은 asset-cash 묶음이고 받는 쪽이 아니라, 2단계가 돌 곳이 없다
         make_instrument("kr", "005930", sigma=0.05, seed=1)

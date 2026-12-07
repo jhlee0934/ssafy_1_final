@@ -18,11 +18,6 @@ from cluster_tree import (  # noqa: F401 (MIN_COHESION·cluster_labels·cohesion
     METHOD, MIN_COHESION, WEEKS, Universe, adjusted_rand, build_tree, cluster_labels, cohesion, market_residuals,
 )
 
-# S4-2 비교 실험(model/cluster_eval/analyze.py)의 일간 설정이 cluster@1 값으로 쓴다. 서비스 배치는 쓰지 않는다
-WINDOW = 252
-MIN_RETURNS = 200
-N_CLUSTERS = {"kr": 25, "us": 30}
-
 CLUSTER_SCHEMA = ("market string, symbol string, as_of date, cluster_id string, cluster_name string, method string, "
                   "role string, parent_id string, parent_name string")
 META_SCHEMA = ("as_of date, node_id string, kind string, parent_id string, name string, hub string, cohesion double, "
@@ -37,6 +32,25 @@ def as_of_friday(last_kr: date, last_us: date) -> date:
     """두 시장 모두 데이터가 있는 마지막 금요일(설계 5.1)."""
     d = min(last_kr, last_us)
     return d - timedelta(days=(d.weekday() - 4) % 7)
+
+
+def cluster_targets(inst: DataFrame, market: str) -> DataFrame:
+    """군집 대상 종목(명세서 3.5의 1번). ETF는 빼고, 미국은 SEC가 SIC를 주지 않는 투자회사(폐쇄형 펀드·BDC)도 뺀다.
+
+    투자회사는 업종 코드가 빈 문자열이라 업종 lift를 못 내고, 채권·대출 바구니라 주식 군집에 잡음으로 들어간다(JMC-48).
+    """
+    stocks = inst.where(~F.coalesce(F.col("is_etf"), F.lit(False)))
+    if market == "us":
+        stocks = stocks.where(F.coalesce(F.col("industry_code"), F.lit("-")) != "")
+    return stocks
+
+
+def adr_symbols(table: DataFrame) -> list[str]:
+    """국내 원주가 있는 미국 상장주(설계 5.1). 참조표가 비면 제외가 조용히 꺼지므로 멈춘다."""
+    symbols = [r.us_symbol for r in table.collect()]
+    if not symbols:
+        raise ValueError("ADR 참조표(adr_kr.csv)가 비어 있다. HDFS ref에 올라갔는지 확인한다")
+    return symbols
 
 
 def weekly_closes(prices: DataFrame, stocks: DataFrame, as_of: date, weeks: int = WEEKS + 1) -> DataFrame:
@@ -58,11 +72,11 @@ def members_by_market(members: pd.DataFrame) -> dict[str, pd.DataFrame]:
 
 
 def prev_numbers(rows) -> tuple[dict[str, int], dict[str, int]]:
-    """직전 gold/cluster 행 → ("market:symbol" → 하위 번호, → 상위 번호). cluster@2의 핵심 소속만(설계 5.3의 7번, 5.5)."""
+    """직전 gold/cluster 행 → ("market:symbol" → 하위 번호, → 상위 번호). 핵심 소속만(설계 5.3의 7번)."""
     child, parent = {}, {}
     for r in rows:
         d = r.asDict()
-        if d.get("method") != METHOD or d.get("role") not in ("hub", "core"):
+        if d.get("role") not in ("hub", "core"):
             continue
         key = f"{d['market']}:{d['symbol']}"
         child[key] = int(d["cluster_id"].rsplit("-", 1)[1])
@@ -70,8 +84,11 @@ def prev_numbers(rows) -> tuple[dict[str, int], dict[str, int]]:
     return child, parent
 
 
-def _nan_to_none(v):
-    return None if v is None or (isinstance(v, float) and np.isnan(v)) else v
+def _plain(v):
+    # Spark의 pickle 역직렬화는 numpy 스칼라(np.float64·np.str_ 등)를 받지 못한다
+    if isinstance(v, np.generic):
+        v = v.item()
+    return None if isinstance(v, float) and np.isnan(v) else v
 
 
 def main() -> None:
@@ -112,12 +129,12 @@ def main() -> None:
         raise RuntimeError(f"as_of={as_of} 이하 usdkrw가 없다")
     fx = {"kr": 1.0, "us": float(fx_row.value)}
     # 설계 5.1: 국내 원주가 있는 회사의 미국 상장주는 원주와 서로를 끌어당겨 가짜 "시장을 넘는 군집"을 만든다
-    adr = [r.us_symbol for r in _ref(spark, RAW, "adr_kr.csv", ["us_symbol", "kr_symbol"]).collect()]
+    adr = adr_symbols(_ref(spark, RAW, "adr_kr.csv", ["us_symbol", "kr_symbol"]))
 
     fridays = [as_of - timedelta(weeks=WEEKS - i) for i in range(WEEKS + 1)]
     resid, meta = [], []
     for m in MARKETS:
-        stocks = inst[m].where(~F.coalesce(F.col("is_etf"), F.lit(False)))
+        stocks = cluster_targets(inst[m], m)
         if m == "us":
             stocks = stocks.where(~F.col("symbol").isin(adr))
         wc = weekly_closes(prices[m], stocks, as_of).toPandas()
@@ -168,8 +185,8 @@ def main() -> None:
                for r in part.itertuples()]
         spark.createDataFrame(out, CLUSTER_SCHEMA).write.mode("overwrite").parquet(
             f"{GOLD}/cluster/as_of={as_of}/market={m}")
-    nodes = [(as_of, r.node_id, r.kind, r.parent_id, r.name, r.hub, _nan_to_none(r.cohesion), _nan_to_none(r.lift),
-              int(r.size_kr), int(r.size_us), r.top) for r in tree.nodes.itertuples()]
+    nodes = [(as_of, *(_plain(v) for v in (r.node_id, r.kind, r.parent_id, r.name, r.hub, r.cohesion, r.lift)),
+              int(r.size_kr), int(r.size_us), _plain(r.top)) for r in tree.nodes.itertuples()]
     spark.createDataFrame(nodes, META_SCHEMA).write.mode("overwrite").parquet(f"{GOLD}/cluster_meta/as_of={as_of}")
     spark.createDataFrame(
         [(as_of, prev_as_of, METHOD, *[None if st[c] is None else (float(st[c]) if c.startswith("ari") else int(st[c]))

@@ -199,3 +199,15 @@ def test_cap_weights_sqrt_and_missing_cap_is_zero():
 def test_weighted_market_renormalizes_over_present_stocks():
     R = np.array([[0.1, np.nan], [0.3, 0.4]])
     assert A.weighted_market(R, np.array([0.75, 0.25])) == pytest.approx([0.15, 0.4])
+
+
+def test_load_panel_keeps_na_ticker(tmp_path, monkeypatch):
+    # 미국 티커 "NA"(Nano Labs)를 pandas 기본값이 결측으로 읽어 업종이 사라졌다
+    monkeypatch.setattr(A, "OUT", tmp_path)
+    np.savez(tmp_path / "panel_us.npz", symbols=np.array(["NA", "B"]), close=np.ones((3, 2)), index_close=np.ones(3),
+             dates=np.array(["2026-01-02", "2026-01-05", "2026-01-06"]))
+    pd.DataFrame({"symbol": ["NA", "B"], "name": ["Nano", "Bee"], "sector": ["IT", ""]}).to_csv(
+        tmp_path / "meta_us.csv", index=False)
+    panel = A.load_panel("us")
+    assert panel["sector"][0] == "IT"
+    assert pd.isna(panel["sector"][1])

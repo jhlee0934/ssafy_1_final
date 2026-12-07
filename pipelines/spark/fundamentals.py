@@ -7,6 +7,7 @@
 from datetime import date
 
 import argparse
+import math
 
 from pyspark.sql import DataFrame, Window
 from pyspark.sql import functions as F
@@ -24,14 +25,17 @@ MIN_PEERS = 5
 # 5년 안 위치는 값이 있는 월말 표본이 이보다 적으면(상장 2년 미만, 적자가 길었던 회사) 내지 않는다
 MIN_SAMPLES = 24
 MA_DAYS = 200
-# TTM의 첫째·넷째 분기 끝 날짜 차이(약 9개월). 분기가 빠져 1년에 걸치면 연간 이익이 아니다
-TTM_SPAN_DAYS = (260, 290)
+# TTM의 첫째·넷째 분기 끝 날짜 차이(약 9개월). 분기가 빠져 1년에 걸치면 연간 이익이 아니다.
+# 하한은 12·12·12·16주로 나누는 회사(PEP)의 16주 4분기가 첫 분기일 때(36주 = 252일)도 받게 잡는다
+TTM_SPAN_DAYS = (245, 290)
 # 1년 전 같은 분기: 끝 날짜가 이만큼 앞선 분기(결산일이 며칠씩 달라지는 회사가 있다)
 YOY_DAYS = (350, 380)
 # 분할 감지: 이웃한 두 주식수의 비율이 정수 n(≥2)에서 n의 5% 안이면 n:1 분할로 본다(명세서 2.5)
 SPLIT_TOLERANCE = 0.05
 # 마지막 종가가 이보다 오래되면 가격 지표를 비운다. 상세 API가 종가를 내는 365일과 같게 둔다(명세서 4.3)
 PRICE_STALE_DAYS = 365
+# 하루 종가가 이 배수 넘게 오르내리면 수정주가에 빠진 분할로 본다(명세서 2.5)
+JUMP_RATIO = 3
 # 같은 날 기준점이 둘이면 실제 시가총액을 매일 주는 fsc를 먼저 쓴다(결과가 실행마다 달라지지 않게)
 SOURCE_RANK = {"fsc": 0, "kis_quote": 1, "dei": 2}
 
@@ -111,17 +115,26 @@ def market_caps(anchors: DataFrame, prices: DataFrame, instrument: DataFrame, da
     """날짜별 종목 시가총액 cap과 같은 발행사 합 issuer_cap(명세서 2.5).
 
     d의 시가총액 = 기준점 시가총액 × close(d) / close(기준점). KIS 일봉이 수정주가라 분할이 끼어도 비율은 맞는다.
-    기준점은 d 이전 가장 가까운 것, 없으면 d 이후 가장 가까운 것.
+    기준점은 d 이전 가장 가까운 것, 없으면 d 이후 가장 가까운 것. 둘 다 d와의 사이에 가격 점프가 있으면 비운다.
     """
     prices = prices.where(F.col("close").isNotNull())
+    # KIS 수정주가가 일부 역분할을 반영하지 않아 하루 3배 넘게 뛰는 자리가 있다(JMC-54).
+    # 그 날을 건너면 종가 비율 역산이 틀리므로, 점프 누적 횟수 _j가 같은 구간의 기준점만 쓴다
+    by_date = Window.partitionBy("symbol").orderBy("date")
+    jump = F.abs(F.log(F.col("close") / F.lag("close").over(by_date))) >= math.log(JUMP_RATIO)
+    seg = prices.select("symbol", F.col("date").alias("close_date"), F.when(jump, 1).otherwise(0).alias("_j"))
+    seg = seg.withColumn("_j", F.sum("_j").over(Window.partitionBy("symbol").orderBy("close_date")))
     # 기준점마다 '시가총액 ÷ 그날 종가'(가격 1당 시가총액)를 구해 두면 d에서는 close(d)만 곱하면 된다
-    k = _with_close(anchors, prices).select("symbol", "date", (F.col("cap") / F.col("close")).alias("_k"))
+    k = _with_close(anchors, prices).join(seg, ["symbol", "close_date"], "left").select(
+        "symbol", "date", (F.col("cap") / F.col("close")).alias("_k"), F.col("_j").alias("_kj"))
     days = instrument.sparkSession.createDataFrame([(date.fromisoformat(d),) for d in dates], "date date")
-    samples = _with_close(instrument.select("symbol").distinct().crossJoin(days), prices)
+    samples = _with_close(instrument.select("symbol").distinct().crossJoin(days), prices).join(
+        seg, ["symbol", "close_date"], "left")
     timeline = samples.withColumn("_s", F.lit(1)).unionByName(k.withColumn("_s", F.lit(0)), allowMissingColumns=True)
     order = Window.partitionBy("symbol").orderBy("date", "_s")
-    before = F.last("_k", ignorenulls=True).over(order.rowsBetween(Window.unboundedPreceding, 0))
-    after = F.first("_k", ignorenulls=True).over(order.rowsBetween(0, Window.unboundedFollowing))
+    prev, nxt = order.rowsBetween(Window.unboundedPreceding, 0), order.rowsBetween(0, Window.unboundedFollowing)
+    before = F.when(F.last("_kj", ignorenulls=True).over(prev) == F.col("_j"), F.last("_k", ignorenulls=True).over(prev))
+    after = F.when(F.first("_kj", ignorenulls=True).over(nxt) == F.col("_j"), F.first("_k", ignorenulls=True).over(nxt))
     caps = (
         timeline.withColumn("cap", F.when(
             F.col("close_date") >= F.date_sub("date", PRICE_STALE_DAYS), F.coalesce(before, after) * F.col("close")))

@@ -16,7 +16,7 @@ python us_sec.py all         # SEC EDGAR 벌크: 재무·공시 이력 (zip 약 
 python kis_prices.py all     # KIS 일봉 백필: 국내·국내 ETF·미국 ETF·미국 (2016~, 국내 약 9시간·미국 약 5.5시간)
 python kis_prices.py update  # KIS 일봉 증분 갱신 (국내 약 10분·미국 약 25분). 대상만 고르려면 update kr us_etf처럼 쓴다
 python kis_flow.py backfill  # KIS 국내 수급(공매도·투자자별 매매) 2016-12부터 (실측 약 8.5시간, 이어받기)
-python kis_flow.py update    # 최근 14일을 다시 받아 합친다(daily_kr DAG)
+python kis_flow.py update    # 최근 14일을 다시 받아 합친다(손으로만 돌린다. 서비스에 쓰지 않아 DAG에서 뺐다)
 python kis_quotes.py all     # KIS 현재가 스냅샷: 상장주식수·시가총액·PER·PBR 현재값 (국내 약 5분·미국 약 10분)
 python kr_fsc.py             # 공공데이터포털 주식시세정보: 국내 일별 상장주식수·시가총액 (2020~, 거래일당 1회 호출)
 ```
@@ -35,7 +35,7 @@ python kr_fsc.py             # 공공데이터포털 주식시세정보: 국내 
 | KR·US | `kis_quotes.py` | KIS 현재가 시세 | `kis_quote/quote_YYYYMMDD.csv` (국내 `lstn_stcn`·`hts_avls`(억원), 미국 `shar`·`tomv`, PER·PBR·EPS·BPS) | 상장주식수 현재값. 미국 클래스주처럼 `dei`가 없는 종목을 메운다 |
 | US | `us_symbols.py` | Nasdaq Trader, SEC | `universe.csv` (보통주 후보 + CIK, 시장·통화 필드 포함) | 미국 종목 마스터 |
 | US | `us_fred.py` | FRED | `DFF`, `DGS3MO`, `DGS10`, `VIXCLS`, `DEXKOUS`, `SP500` 등 | 현금 기대수익률, 시장 피처, 지수 |
-| US | `us_sec.py` | SEC EDGAR 벌크 | `facts_major.csv.gz`, `company_profile.csv`(SIC 업종), `filings.csv.gz`, `events.csv` | 재무 갈래, 이벤트 갈래(증자·상장폐지 경고 등), 과거 상장주식수(`dei:EntityCommonStockSharesOutstanding`, 클래스가 나뉜 회사는 빠짐) |
+| US | `us_sec.py` | SEC EDGAR 벌크 | `facts_major.csv.gz`, `company_profile.csv`(SIC 업종), `filings.csv.gz`, `events.csv` | 재무 갈래, 이벤트 갈래(증자·상장폐지 경고 등), 과거 상장주식수(`dei:EntityCommonStockSharesOutstanding`, 클래스가 나뉜 회사는 빠짐). CIK가 바뀐 회사의 옛 CIK 재무도 받는다(`sec_cik_alias.csv`, 새 CIK가 유니버스에 있을 때) |
 
 ## 기준표 (git에 넣는다)
 

@@ -25,10 +25,17 @@ def is_trading_day(market: str, when, calendar_dir: str = COLLECT) -> bool:
     return day in days
 
 
-def spark_submit(job: str, *args: str, local: bool = False) -> str:
+def spark_submit(job: str, *args: str, local: bool = False, conf: dict[str, str] | None = None) -> str:
     # raw_upload.py는 호스트 data/를 읽어야 해서 이 컨테이너의 local 세션으로 돈다(워커는 data/를 보지 못한다)
     master = "" if local else "--master $SPARK_MASTER_URL --jars $JDBC_JAR "
-    return f"spark-submit {master}/opt/project/pipelines/spark/{job} {' '.join(args)}".rstrip()
+    confs = "".join(f"--conf {k}={v} " for k, v in (conf or {}).items())
+    return f"spark-submit {master}{confs}/opt/project/pipelines/spark/{job} {' '.join(args)}".rstrip()
+
+
+# cluster.py는 두 시장 수익률 행렬을 driver의 numpy로 계산한다(cluster.py 머리말의 실행 예와 같은 값)
+CLUSTER_CONF = {"spark.driver.memory": "4g"}
+# 군집 실패는 더 늦은 분할이 있을 때의 안전장치나 의미 검사 통과 0개처럼 다시 돌려도 같은 결과라 재시도하지 않는다
+CLUSTER_RETRIES = 0
 
 
 def collect(script: str, *args: str) -> str:

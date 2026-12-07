@@ -19,11 +19,23 @@ def test_monthly_cluster_order(dag):
     assert {t.task_id for t in dag.roots} == {"cluster"}
     assert dag.get_task("cluster_candidates").upstream_task_ids == {"cluster"}
     assert dag.get_task("load_cluster").upstream_task_ids == {"cluster_candidates"}
-    assert all(t.retries == 2 for t in dag.tasks)
+
+
+
+def test_cluster_task_has_no_retries(dag):
+    assert dag.get_task("cluster").retries == 0
+    assert dag.get_task("cluster_candidates").retries == 2
+    assert dag.get_task("load_cluster").retries == 2
+
+
+def test_cluster_driver_memory(dag):
+    assert "--conf spark.driver.memory=4g" in dag.get_task("cluster").bash_command
 
 
 def test_monthly_cluster_commands_cover_both_markets(dag):
-    assert dag.get_task("cluster").bash_command == f"{SPARK}/cluster.py"
+    assert dag.get_task("cluster").bash_command == (
+        "spark-submit --master $SPARK_MASTER_URL --jars $JDBC_JAR --conf spark.driver.memory=4g "
+        "/opt/project/pipelines/spark/cluster.py")
     assert dag.get_task("cluster_candidates").bash_command == f"{SPARK}/cluster_candidates.py"
     assert dag.get_task("load_cluster").bash_command == f"{SPARK}/load_service_db.py --table cluster"
 

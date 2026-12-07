@@ -11,7 +11,7 @@ from accounts.views import IpThrottle
 from market.recommend import trend_down
 from risk.calc import TOL, PortfolioRisk, correlation, group_risk_share, portfolio_risk, warnings
 from risk.candidates import Ranked, ranked_candidates
-from risk.curation import TARGET_MARGIN, joint_corr, select, size_card
+from risk.curation import TARGET_MARGIN, held_exclusions, joint_corr, select, size_card
 from risk.data import Unavailable, load_assets
 from risk.groups import Groups, fallback_group, group_assets
 from risk.profiles import PROFILES
@@ -22,8 +22,8 @@ STOCK_FIELDS = ("market", "symbol", "name", "currency", "asset_class", "risk_buc
 CASH_FIELDS = ("cash_currency", "currency", "asset_class", "risk_bucket", "quantity")
 # 큐레이션 후보의 수익률을 한 번에 읽는 개수(설계 6.3 고르기 9번)
 CHUNK = 10
-# 줄 선 후보 가운데 위에서 몇 개까지 볼지(이미 고른 가지라 계산 없이 건너뛴 후보도 센다). 카드가 나오지 않는
-# 포트폴리오(목표를 넘었는데 현금이 많아 사면 σ가 오르기만 하는 등)에서 후보 전부를 읽으면 실제 데이터로 31초·쿼리 2천 개가 걸렸다(JMC-57 최종 리뷰). 100개면 묶음 10번, 약 1초다
+# 계산해 보는 후보 수(명세서 3.5 큐레이션 6번. 이미 고른 가지라 건너뛴 후보는 세지 않는다). 카드가 나오지 않는
+# 포트폴리오(목표를 넘었는데 현금이 많아 사면 σ가 오르기만 하는 등)에서 후보 전부를 읽으면 실제 데이터로 31초·쿼리 2천 개가 걸렸다(JMC-57 최종 리뷰). 100개면 묶음 10번 남짓, 약 1~2초다
 MAX_TRIES = 100
 
 
@@ -166,8 +166,6 @@ def propose_holdings(holdings: list[dict], profile_key: str) -> dict:
     profile = PROFILES[profile_key]
     p = _prepare(holdings)
     assets, ids, weights, sigmas, corr = list(p.assets), list(p.groups.ids), p.weights, p.sigmas, p.corr
-    # 자산 한도의 '5개'는 사용자가 보낸 행 수다. 아래에서 붙이는 계산용 현금 칸은 세지 않는다
-    check_assets = len(holdings) >= 5
 
     cash = next((n for n, a in enumerate(assets) if a.get("cash_currency") == "KRW"), None)
     added_cash = cash is None
@@ -183,26 +181,30 @@ def propose_holdings(holdings: list[dict], profile_key: str) -> dict:
         cash = len(assets) - 1
 
     before = portfolio_risk(weights, sigmas, corr, p.total)
-    steps, w = [], weights
-    if before.sigma_p > profile.target_sigma + TOL:
-        w = rebalance(w, before.sigma_p, cash, profile.target_sigma)
-        steps.append("rebalance")
-    step = concentrate(w, sigmas, corr, ids, cash, profile, check_assets)
-    if step.ran:
-        w = step.weights
-        steps.append("concentration")
 
-    quantities = [a["quantity"] for a in assets]
-    if steps:
+    def plan(check_assets: bool):
+        steps, w = [], weights
+        if before.sigma_p > profile.target_sigma + TOL:
+            w = rebalance(w, before.sigma_p, cash, profile.target_sigma)
+            steps.append("rebalance")
+        step = concentrate(w, sigmas, corr, ids, cash, profile, check_assets)
+        if step.ran:
+            w = step.weights
+            steps.append("concentration")
+        if not steps:
+            return steps, np.array([a["quantity"] for a in assets], dtype=float), weights, before, weights * p.total
         # 원화 1단위 값. 원화 현금은 수량이 원이라 1이다
         unit = np.array([1.0 if n == cash else a["value_krw"] / a["quantity"] for n, a in enumerate(assets)])
-        q_after = to_quantities(unit, w, p.total, cash, np.array([_trade_step(a) for a in assets]))
-        values_after = q_after * unit
-        w_after = values_after / p.total
-        after = portfolio_risk(w_after, sigmas, corr, p.total)
-    else:
-        q_after, w_after, after = np.array(quantities, dtype=float), weights, before
-        values_after = weights * p.total
+        q = to_quantities(unit, w, p.total, cash, np.array([_trade_step(a) for a in assets]))
+        return steps, q, q * unit / p.total, portfolio_risk(q * unit / p.total, sigmas, corr, p.total), q * unit
+
+    # 자산 한도의 '5개'는 응답 행 수다(명세서 3.6). 계산용 현금 칸은 돈이 옮겨져 새 행으로 나갈 때만 센다:
+    # 그 행까지 5개면 조정안을 그대로 evaluate에 넣었을 때 자산 한도를 보기 때문이다
+    check_assets = len(holdings) >= 5
+    steps, q_after, w_after, after, values_after = plan(check_assets)
+    if not check_assets and added_cash and len(holdings) + 1 >= 5 and q_after[cash] > 0:
+        check_assets = True
+        steps, q_after, w_after, after, values_after = plan(check_assets)
 
     rows = []
     # 명세서 4.3: 원화 현금 행이 없었으면 제안 현금이 생길 때만 끝에 새 행으로 낸다
@@ -274,12 +276,14 @@ def curate_holdings(holdings: list[dict], profile_key: str) -> dict:
     """명세서 3.5 큐레이션과 4.3의 응답. Unavailable·ValidationError는 부르는 쪽이 처리한다."""
     profile = PROFILES[profile_key]
     p = _prepare(holdings)
-    sigma_before = portfolio_risk(p.weights, p.sigmas, p.corr, p.total).sigma_p
+    risk_before = portfolio_risk(p.weights, p.sigmas, p.corr, p.total)
+    sigma_before = risk_before.sigma_p
     values = p.weights * p.total
     cash = next((n for n, a in enumerate(p.assets) if a.get("cash_currency") == "KRW"), None)
     held = {(a["market"], a["symbol"]) for a in p.assets if "market" in a}
     held_branches = {p.groups.parents[g][0] or g for g in p.groups.ids}
-    ranked = ranked_candidates(set(p.groups.ids), held, profile)[:MAX_TRIES]
+    ranked = ranked_candidates(held_exclusions(p.groups.ids, risk_before.risk_share, profile.cluster_limit), held,
+                               profile)
     # 자산 한도의 '5개'(명세서 3.6)는 후보를 넣은 뒤의 행 수로 센다
     check_assets = len(holdings) + 1 >= 5
     loaded: dict[int, tuple[dict, object] | None] = {}
@@ -287,13 +291,16 @@ def curate_holdings(holdings: list[dict], profile_key: str) -> dict:
     def load(k: int) -> tuple[dict, object] | None:
         """k번째 후보의 (자산, 주간 수익률). 시세가 없어 못 읽은 후보는 None."""
         if k not in loaded:
-            # 설계 6.3 고르기 9번: 전 후보의 수익률을 읽지 않는다. 카드 5장에 보통 한두 묶음이면 찬다
-            start = k // CHUNK * CHUNK
-            chunk = ranked[start:start + CHUNK]
+            # 설계 6.3 고르기 9번: 전 후보의 수익률을 읽지 않는다. 카드 5장에 보통 한두 묶음이면 찬다.
+            # select는 회차마다 보유 가지 후보만 또는 그 밖 후보만 시도하므로 같은 쪽 후보로 묶는다. 위치대로 묶으면
+            # 시도가 수백 위치에 흩어져 묶음 읽기가 70번(7초)을 넘었다(4단계 최종 리뷰)
+            side = ranked[k].branch in held_branches
+            idx = [j for j in range(k, len(ranked))
+                   if j not in loaded and (ranked[j].branch in held_branches) == side][:CHUNK]
             assets, meta, keep = _load_candidates(
-                [{"market": r.cand.market, "symbol": r.cand.symbol, "quantity": 1} for r in chunk])
-            loaded.update({start + n: None for n in range(len(chunk))})
-            loaded.update({start + n: (assets[col], meta["returns"][col]) for col, n in enumerate(keep)})
+                [{"market": ranked[j].cand.market, "symbol": ranked[j].cand.symbol, "quantity": 1} for j in idx])
+            loaded.update({j: None for j in idx})
+            loaded.update({idx[n]: (assets[col], meta["returns"][col]) for col, n in enumerate(keep)})
         return loaded[k]
 
     position = {id(r): k for k, r in enumerate(ranked)}
@@ -322,7 +329,12 @@ def curate_holdings(holdings: list[dict], profile_key: str) -> dict:
             "_forecast": a["forecast_method"], "_method": c.method, "_rec": r.recommend["method"],
         }
 
-    chosen = select(ranked, held_branches, try_card)
+    chosen = select(ranked, held_branches, try_card, max_tries=MAX_TRIES)
+    over_target = sigma_before > profile.target_sigma * TARGET_MARGIN + TOL
+    empty_reason = None
+    if not chosen:
+        # 명세서 4.3: 목표를 넘은 채 원화 현금이 남았으면 카드보다 그 현금을 위험 낮추는 데 먼저 쓰는 쪽이 맞다
+        empty_reason = "cash_first" if over_target and cash is not None and values[cash] > 0 else "none_found"
 
     methods = sorted({a["forecast_method"] for a in p.assets if a["forecast_method"]}
                      | {x["_forecast"] for x in chosen if x["_forecast"]})
@@ -333,6 +345,7 @@ def curate_holdings(holdings: list[dict], profile_key: str) -> dict:
         "as_of": p.meta["as_of"],
         "method": "+".join([*methods, "lw@1", *clusters, *fallback, *recs]),
         "sigma_before": sigma_before,
-        "over_target": sigma_before > profile.target_sigma * TARGET_MARGIN + TOL,
+        "over_target": over_target,
         "items": [{k: v for k, v in x.items() if not k.startswith("_")} for x in chosen],
+        "empty_reason": empty_reason,
     }

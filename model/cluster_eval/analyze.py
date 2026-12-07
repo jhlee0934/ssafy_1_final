@@ -24,6 +24,9 @@ OUT = HERE / "out"
 ANNUAL = np.sqrt(252)
 START = "2018-01"
 POOL_WINDOW, POOL_MIN_RET, POOL_TOP = 252, 200, 0.5
+# 비교 실험의 일간 군집 설정(옛 서비스 방식 cluster@1의 값). 서비스 배치(cluster.py)는 주간 합동 군집이라 쓰지 않는다
+DAILY_WINDOW, DAILY_MIN_RETURNS = 252, 200
+N_CLUSTERS = {"kr": 25, "us": 30}
 CRISIS_Q = 0.1
 METRICS = ("vol", "mdd", "crash_ret", "avg_vol", "div_ratio")
 # 마지막 시점에 어느 묶음에 들었는지 보는 대형주(JMC-48 셀프리뷰에서 미국 대형주가 군집 밖이었다)
@@ -193,7 +196,7 @@ def cluster_groups(lr: np.ndarray, value: np.ndarray, index_lr: np.ndarray, t: i
 
     w = cfg["window"]
     # 명세서 3.5의 1번 '252일 중 200일'을 창 길이에 비례해 늘린다
-    cols = np.flatnonzero(window_mask(lr, t, w, round(cluster.MIN_RETURNS * w / cluster.WINDOW)))
+    cols = np.flatnonzero(window_mask(lr, t, w, round(DAILY_MIN_RETURNS * w / DAILY_WINDOW)))
     if cfg["top"]:
         cols = top_value(value, t, w, cols, cfg["top"])
     R = lr[t - w + 1: t + 1, cols].T
@@ -205,7 +208,7 @@ def cluster_groups(lr: np.ndarray, value: np.ndarray, index_lr: np.ndarray, t: i
     else:
         m = index_lr[t - w + 1: t + 1]
     E = residualize(R, m)
-    labels = cluster.cluster_labels(E, round(cluster.N_CLUSTERS[market] * cfg["k_scale"]), n=w)
+    labels = cluster.cluster_labels(E, round(N_CLUSTERS[market] * cfg["k_scale"]), n=w)
     coh = cluster.cohesion(E, labels)
     # 서비스(assign)는 남는 군집이 없으면 실패하지만, 실험은 그 달을 전부 업종 대체 묶음으로 두고 비교를 이어 간다
     th = cluster.MIN_COHESION + (mean_pair_corr(E) if cfg.get("rel") else 0.0)
@@ -291,7 +294,9 @@ def summarize(months: pd.DataFrame, crisis: set[str]) -> pd.DataFrame:
 
 def load_panel(market: str) -> dict:
     z = np.load(OUT / f"panel_{market}.npz")
-    meta = pd.read_csv(OUT / f"meta_{market}.csv", dtype=str).set_index("symbol").reindex(z["symbols"])
+    # 미국 티커 "NA"를 pandas 기본 결측 문자열로 읽지 않게 빈 칸만 결측으로 본다
+    meta = pd.read_csv(OUT / f"meta_{market}.csv", dtype=str, keep_default_na=False, na_values=[""])
+    meta = meta.set_index("symbol").reindex(z["symbols"])
     panel = {k: z[k] for k in z.files}
     panel["sector"] = meta["sector"].to_numpy(dtype=object)
     panel["lr"] = log_returns(panel["close"])

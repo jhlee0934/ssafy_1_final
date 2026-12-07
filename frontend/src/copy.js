@@ -51,6 +51,18 @@ export const PROFILES = [
   { value: 'aggressive', name: '공격형', target: 0.22, desc: '1년 동안 평가액이 오르내리는 폭을 22% 안팎까지 받아들이는 성향입니다.' },
 ]
 
+// 명세서 3.9: 가치 갈래는 국내만이라 미국 종목 추천 점수의 근거 옆에 붙인다
+export const US_BRANCHES_NOTE = '미국 종목은 가치 갈래 없이 추세·모멘텀·실적 세 갈래로 계산합니다.'
+
+// 명세서 5.3의 7번: 조정안은 비중만 옮겨 묶음 쏠림(cluster_over_limit)이 남을 수 있다. 남은 쏠림은 큐레이션 카드가 다른 묶음 종목으로 푼다
+export const PROPOSAL_TO_CURATION_NOTE = '조정안으로 다 풀지 못한 묶음 쏠림은 큐레이션 카드에서 그 묶음 밖 종목을 더해 나눠 볼 수 있습니다.'
+
+// 명세서 4.3: 큐레이션 카드가 0장일 때의 사유(empty_reason). 화면 연결은 6단계에서 한다
+export const EMPTY_REASON = {
+  cash_first: '위험도가 목표보다 높은 상태라, 남은 원화 현금으로 새 종목을 더하면 위험도가 더 낮아지지 않습니다. 조정안에서 위험 자산 비중을 먼저 확인해 보세요.',
+  none_found: '지금 포트폴리오에 더했을 때 투자성향 기준선을 지키는 후보가 없습니다.',
+}
+
 // 명세서 3.5의 대체 묶음 asset-<asset_class>는 이름이 없어 화면이 붙인다
 export const GROUP_NAMES = { equity: '주식 ETF', bond: '채권', commodity: '원자재', cash: '현금', other: '기타' }
 

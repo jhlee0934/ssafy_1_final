@@ -33,8 +33,15 @@ def make_fx(last=AS_OF, days=1100, rate=1400.0, seed=99):
     FxDaily.objects.bulk_create(FxDaily(date=d.date(), usdkrw=float(r)) for d, r in zip(dates, rates))
 
 
-def make_cluster(inst, cluster_id, name="군집", *, as_of=AS_OF, method="cluster@1", role="core", parent_id=None,
-                 parent_name=None):
+def make_cluster(inst, cluster_id, name="군집", *, as_of=AS_OF, method="cluster@2", role="core", parent_id=None,
+                 parent_name=None, anchor=True):
+    # 명세서 3.5의 6번: 묶음 읽기는 두 시장에 다 있는 군집 기준일만 쓴다(배치는 두 시장을 함께 적재한다).
+    # 한 시장만 다루는 테스트도 그 날을 쓰게, 다른 시장에 표식 행이 없으면 하나 둔다
+    other = "us" if inst.market == "kr" else "kr"
+    if anchor and not Cluster.objects.filter(instrument__market=other, as_of=as_of).exists():
+        mark, _ = Instrument.objects.get_or_create(market=other, symbol="ANCHOR",
+                                                   defaults={"currency": "USD" if other == "us" else "KRW"})
+        Cluster.objects.create(instrument=mark, as_of=as_of, cluster_id="g-0", method="cluster@2", role="weak")
     return Cluster.objects.create(instrument=inst, as_of=as_of, cluster_id=cluster_id, cluster_name=name, method=method,
                                   role=role, parent_id=parent_id, parent_name=parent_name)
 

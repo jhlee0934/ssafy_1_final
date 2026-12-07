@@ -27,8 +27,8 @@ def make_stock(market, symbol, *, sector="반도체", is_etf=False, active=True,
     return inst
 
 
-def make_recommend(inst, *, as_of=AS_OF, total=50.0, s_trend=50.0, s_momentum=50.0, s_earnings=50.0, ema=False,
-                   situations=None, method="rec3@1") -> RecommendScore:
+def make_recommend(inst, *, as_of=AS_OF, total=50.0, s_trend=50.0, s_momentum=50.0, s_earnings=50.0, s_value=None,
+                   ema=False, situations=None, method="rec3@1") -> RecommendScore:
     return RecommendScore.objects.create(instrument=inst, as_of=as_of, total=total, s_trend=s_trend,
-                                         s_momentum=s_momentum, s_earnings=s_earnings, ema=ema,
+                                         s_momentum=s_momentum, s_earnings=s_earnings, s_value=s_value, ema=ema,
                                          situations=situations, method=method)

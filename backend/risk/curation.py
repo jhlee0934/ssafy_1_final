@@ -112,9 +112,9 @@ def size_card(values: np.ndarray, cash: int | None, sigmas: np.ndarray, corr: np
     # 넣기 전부터 한도를 넘은 자산·묶음은 넣은 뒤 더 커지지만 않으면 통과다. 아니면 집중 경고가 있는 포트폴리오에는
     # 어떤 카드도 나오지 않는다(JMC-57 계획 '정한 것' 2번)
     asset_limits = np.append(np.maximum(profile.asset_limit, base.risk_share), profile.asset_limit)
-    # 보유 위험이 0(원화 현금만)이면 후보가 위험의 전부라 묶음·자산 한도를 지킬 수 없다. 자산 5개 미만에서 자산 한도를
-    # 보지 않는 것(명세서 3.6)과 같은 이유로 σ 기준선만 본다
-    lone = sigma_before <= 0
+    # 넣은 뒤 위험 자산 묶음이 2개 이하면 어느 묶음이든 위험의 절반 이상이라 묶음·자산 한도를 지킬 수 없다. 자산 5개
+    # 미만에서 자산 한도를 보지 않는 것(명세서 3.6)과 같은 이유로 σ 기준선만 본다(명세서 3.5 큐레이션 8번)
+    few = len({g for g, v in zip(ids, values) if v > 0 and g != "asset-cash"} | {ids[-1]}) <= 2
 
     def risk(weights):
         return portfolio_risk(weights, sigmas, corr, 1.0)
@@ -123,7 +123,7 @@ def size_card(values: np.ndarray, cash: int | None, sigmas: np.ndarray, corr: np
         r = risk(weights)
         if check_sigma and r.sigma_p > profile.target_sigma * TARGET_MARGIN + TOL:
             return False
-        if lone:
+        if few:
             return True
         if any(s > max(profile.cluster_limit, base_group.get(g, 0.0)) + TOL
                for g, s in group_risk_share(r.risk_share, ids).items()):
@@ -153,11 +153,18 @@ def size_card(values: np.ndarray, cash: int | None, sigmas: np.ndarray, corr: np
     return Sized(quantity, quantity * price_krw, m.cash_used, float(m.weights[-1]), sigma_after)
 
 
+def held_exclusions(ids: list[str], contributions: np.ndarray, cluster_limit: float) -> set[str]:
+    """후보에서 뺄 보유 묶음: 위험 기여가 군집 한도의 절반 이상인 것만(명세서 3.5 큐레이션 5번)."""
+    # 1주만 가진 하위 군집까지 빼면 그 군집의 더 나은 후보가 사라진다. 한도의 절반이면 카드 하나로 넘을 수 있는 거리다
+    share = group_risk_share(contributions, ids)
+    return {g for g, s in share.items() if s >= 0.5 * cluster_limit}
+
+
 def select(ordered: list, held_branches: set[str], try_card: Callable[[object], dict | None],
-           limit: int = LIMIT) -> list[dict]:
+           limit: int = LIMIT, max_tries: int | None = None) -> list[dict]:
     """설계 6.3 고르기 7·8번. 보유하지 않은 가지에서 가지마다 하나, 모자라면 보유한 가지에서 하위 군집마다 하나.
-    limit장이 차면 남은 후보는 계산하지 않는다(고르기 9번)."""
-    out = []
+    limit장이 차거나 try_card를 max_tries번 불렀으면 남은 후보는 계산하지 않는다(고르기 9번)."""
+    out, tries = [], 0
     for held in (False, True):
         taken = set()
         for c in ordered:
@@ -168,6 +175,9 @@ def select(ordered: list, held_branches: set[str], try_card: Callable[[object], 
             key = c.cluster_id if held else c.branch
             if key in taken:
                 continue
+            if tries == max_tries:
+                return out
+            tries += 1
             card = try_card(c)
             if card is not None:
                 taken.add(key)

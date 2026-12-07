@@ -8,7 +8,10 @@ import argparse
 import csv
 import io
 from functools import reduce
+from pathlib import Path
 from typing import Callable
+
+import pandas as pd
 
 from pyspark.sql import Column, DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
@@ -207,13 +210,22 @@ ACCOUNTS_KR = {
 # 앞에 있을수록 우선한다. 회사·연도마다 쓰는 계정이 달라 기간마다 있는 것 중 가장 앞의 것을 고른다.
 CONCEPTS_US = {
     "revenue": [("us-gaap", "Revenues"), ("us-gaap", "RevenueFromContractWithCustomerExcludingAssessedTax"),
-                ("us-gaap", "SalesRevenueNet"), ("ifrs-full", "Revenue")],
-    "op_income": [("us-gaap", "OperatingIncomeLoss"), ("ifrs-full", "ProfitLossFromOperatingActivities")],
+                ("us-gaap", "SalesRevenueNet"), ("ifrs-full", "Revenue"),
+                ("us-gaap", "RevenueFromContractWithCustomerIncludingAssessedTax"),
+                # 은행(JPM 등)은 이자비용을 뺀 순영업수익만 낸다
+                ("us-gaap", "RevenuesNetOfInterestExpense")],
+    # 명세서 2.3: 영업이익 태그가 없는 회사(은행·보험·일부 제약·에너지)는 세전이익을 맨 뒤 순위로 쓴다
+    "op_income": [("us-gaap", "OperatingIncomeLoss"), ("ifrs-full", "ProfitLossFromOperatingActivities"),
+                  ("us-gaap", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"),
+                  # CVX·DE·WELL은 지분법 손익을 더하기 전 세전이익 태그만 쓴다
+                  ("us-gaap", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments")],
     "net_income": [("us-gaap", "NetIncomeLoss"), ("ifrs-full", "ProfitLoss")],
     "assets": [("us-gaap", "Assets"), ("ifrs-full", "Assets")],
     "liabilities": [("us-gaap", "Liabilities"), ("ifrs-full", "Liabilities")],
     "equity": [("us-gaap", "StockholdersEquity"), ("ifrs-full", "Equity")],
 }
+# 명세서 2.2: 회사 재편으로 CIK가 바뀐 종목의 옛 CIK(수집 스크립트와 같은 표)
+CIK_ALIAS = Path(__file__).resolve().parents[1] / "collect" / "sec_cik_alias.csv"
 # 명세서 2.3: 자체 분류. 여기 없는 원천 값(shelf, delisting_notice 등)은 그대로 쓴다.
 EVENT_TYPE = {
     "rights_offering": "dilution", "cb": "dilution", "bw": "dilution", "eb": "dilution",
@@ -355,7 +367,8 @@ def _financial_kr(spark: SparkSession, raw_root: str) -> DataFrame:
     return long.select("symbol", "period_end", "metric", "value")
 
 
-def _financial_us(spark: SparkSession, raw_root: str) -> DataFrame:
+def _us_versions(spark: SparkSession, raw_root: str) -> tuple[DataFrame, DataFrame]:
+    """(가장 늦게 낸 값, 최초 공시 값). 열은 cik, metric, prio, kind, start, end, value."""
     raw = _raw_csv(spark, raw_root, "us", "sec", "facts_major.csv")
     rank = {(t, c): (m, i) for m, cs in CONCEPTS_US.items() for i, (t, c) in enumerate(cs)}
     key = F.concat_ws("|", "taxonomy", "concept")
@@ -380,13 +393,30 @@ def _financial_us(spark: SparkSession, raw_root: str) -> DataFrame:
         return facts.withColumn("_rn", F.row_number().over(w)).where("_rn = 1").drop("_rn", "filed", "dt")
 
     # 같은 기간이 여러 번 공시되면(다음 해 보고서의 비교 수치, 정정) 가장 늦게 낸 값을 쓴다
-    latest = version(F.col("filed").desc())
+    return version(F.col("filed").desc()), version(F.col("filed").asc())
+
+
+def _pick_us(spark: SparkSession, raw_root: str, long: DataFrame) -> DataFrame:
+    """(cik, metric, prio, period_end, value)에서 기간마다 우선순위가 가장 높은 계정을 고르고 티커를 붙인다."""
+    best = Window.partitionBy("cik", "metric", "period_end").orderBy("prio")
+    long = long.withColumn("_rn", F.row_number().over(best)).where("_rn = 1").drop("_rn", "prio")
+    alias = spark.createDataFrame(pd.read_csv(CIK_ALIAS, dtype=str)[["cik", "old_cik"]])
+    old = long.join(alias.withColumnRenamed("cik", "_new").withColumnRenamed("old_cik", "cik"), "cik")
+    old = old.withColumn("cik", F.col("_new")).drop("_new")
+    first = long.groupBy("cik", "metric").agg(F.min("period_end").alias("_first"))
+    # 새 CIK가 비교 수치로 낸 기간(전년 동기 등)과 겹치면 새 CIK 값을 쓴다
+    old = old.join(first, ["cik", "metric"], "left").where(
+        F.col("_first").isNull() | (F.col("period_end") < F.col("_first"))).drop("_first")
+    return long.unionByName(old).join(_universe_us(spark, raw_root), "cik").select("symbol", "period_end", "metric", "value")
+
+
+def _financial_us(spark: SparkSession, raw_root: str) -> DataFrame:
+    latest, first = _us_versions(spark, raw_root)
     stock = latest.where(F.col("kind") == "stock").select("cik", "metric", "prio", F.col("end").alias("period_end"), "value")
     quarter = latest.where(F.col("kind") == "q")
 
     # 4분기 손익 = 연간 − 같은 회계연도 안에 끝나는 1~3분기. 10-K는 4분기 값을 따로 내지 않는 경우가 많다.
     # 연간만 나중에 고쳐 내는 회사가 있어(분사 반영 등) 최초 공시 값끼리 뺀다. 늦은 값끼리 빼면 HPQ 2014가 −264억 달러가 된다.
-    first = version(F.col("filed").asc())
     q, a = first.where(F.col("kind") == "q").alias("q"), first.where(F.col("kind") == "fy").alias("a")
     q4 = a.join(
         q,
@@ -401,11 +431,19 @@ def _financial_us(spark: SparkSession, raw_root: str) -> DataFrame:
     direct = quarter.select("cik", "metric", "prio", F.col("end").alias("period_end"), "value")
     # 4분기 값을 직접 낸 회사는 그 값을 쓴다
     q4 = q4.join(direct, ["cik", "metric", "prio", "period_end"], "left_anti")
-    long = direct.unionByName(q4).unionByName(stock)
+    return _pick_us(spark, raw_root, direct.unionByName(q4).unionByName(stock))
 
-    best = Window.partitionBy("cik", "metric", "period_end").orderBy("prio")
-    long = long.withColumn("_rn", F.row_number().over(best)).where("_rn = 1")
-    return long.join(_universe_us(spark, raw_root), "cik").select("symbol", "period_end", "metric", "value")
+
+def financial_fy(spark: SparkSession, raw_root: str, market: str) -> DataFrame:
+    """연간 손익(미국만). 분기 손익을 내지 않는 20-F 발행사의 추천 실적 갈래가 쓴다(명세서 3.9)."""
+    if market != "us":
+        return spark.createDataFrame([], "market string, symbol string, period_end date, "
+                                         + ", ".join(f"{c} double" for c in FLOW_COLS))
+    latest, _ = _us_versions(spark, raw_root)
+    fy = latest.where(F.col("kind") == "fy").select("cik", "metric", "prio", F.col("end").alias("period_end"), "value")
+    long = _pick_us(spark, raw_root, fy)
+    wide = long.groupBy("symbol", "period_end").pivot("metric", FLOW_COLS).agg(F.first("value"))
+    return wide.select(F.lit(market).alias("market"), "symbol", "period_end", *FLOW_COLS)
 
 
 SHARE_COLS = ["market", "symbol", "date", "shares", "market_cap", "source"]
@@ -482,6 +520,7 @@ TABLES: dict[str, Callable[[SparkSession, str, str], DataFrame]] = {
     "price_daily": price_daily,
     "macro_daily": macro_daily,
     "financial_q": financial_q,
+    "financial_fy": financial_fy,
     "share_count": share_count,
     "event": event,
     "disclosure": disclosure,

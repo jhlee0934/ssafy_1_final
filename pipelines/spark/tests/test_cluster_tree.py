@@ -7,7 +7,7 @@ import pytest
 import cluster_tree
 from cluster_tree import market_return, residualize, sqrt_cap_weights, weekly_returns
 
-# 옮겨 온 공용 함수 테스트는 cluster@1의 일간 창(252)으로 짠 값이라 그대로 둔다
+# 옮겨 온 공용 함수 테스트는 비교 실험의 일간 창(252)으로 짠 값이라 그대로 둔다
 N = 252
 WEEKS = pd.date_range("2026-01-02", periods=105, freq="W-FRI")
 
@@ -299,6 +299,10 @@ def test_build_tree_sector_nodes_for_unclustered(monkeypatch):
     sec = t.nodes[t.nodes.kind == "sector"].set_index("node_id")
     n_un = 40 - (t.members.symbol.str.startswith("K0") & ~t.members.symbol.isin([f"K{i:03d}" for i in range(25)])).sum()
     assert sec.loc["kr-sector-반도체", "size_kr"] == n_un and sec.loc["kr-sector-반도체", "parent_id"] is None
+
+
+def test_short_name_strips_trailing_ampersand():
+    assert cluster_tree.short_name("Deere & Company") == "Deere"
 
 
 def test_short_name():

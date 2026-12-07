@@ -13,7 +13,7 @@ from typing import Callable
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-from common import GOLD, RAW, SILVER, get_spark, jdbc_props, jdbc_url, latest_partition, pg_connect
+from common import GOLD, RAW, SILVER, get_spark, gold_as_of, jdbc_props, jdbc_url, latest_partition, pg_connect
 from silver import MARKETS, _latest_csv
 
 # 증분 적재가 다시 들여다보는 기간. 이 안에서 종가가 달라진 종목을 수정주가 변경으로 본다.
@@ -25,16 +25,6 @@ def _stage(df: DataFrame, stg: str, mode: str = "overwrite") -> None:
     df.write.option("batchsize", 10000).jdbc(
         jdbc_url() + "?reWriteBatchedInserts=true", stg, mode=mode, properties=jdbc_props()
     )
-
-
-def _gold_as_of(spark: SparkSession, table: str, market: str, as_of: str | None) -> str | None:
-    """gold 표에서 적재할 as_of. 맞는 경로가 없으면 None이고, 로더는 실패하지 않고 건너뛴다(설계 5.6)."""
-    if as_of is None:
-        # 두 시장의 최신 거래일은 흔히 하루씩 달라서 그 시장 폴더가 있는 as_of만 본다
-        return latest_partition(spark, f"{GOLD}/{table}", require=f"market={market}")
-    # --as-of를 줬는데 그날 gold가 없으면 다른 날짜로 바꿔 넣지 않는다
-    path = spark._jvm.org.apache.hadoop.fs.Path(f"{GOLD}/{table}/as_of={as_of}/market={market}/_SUCCESS")
-    return as_of if path.getFileSystem(spark._jsc.hadoopConfiguration()).exists(path) else None
 
 
 def instrument(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
@@ -218,7 +208,7 @@ def calendar(spark: SparkSession, market: str, full: bool, as_of: str | None) ->
 
 
 def vol_forecast(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
-    picked = _gold_as_of(spark, "vol_forecast", market, as_of)
+    picked = gold_as_of(spark, "vol_forecast", market, as_of)
     if picked is None:
         # 설계 5.6: predict가 아직 안 돈 날에도 daily DAG의 다른 적재는 돌아야 한다
         print(f"vol_forecast market={market} skipped: no gold")
@@ -249,7 +239,7 @@ RISK_SCORE_COLS = ["total", "grade", "s_vol", "s_drawdown", "s_liquidity", "s_fi
                    "new_listing", "insufficient", "suspended", "method"]
 FUNDAMENTALS_COLS = ["per", "pbr", "per_sector_pct", "per_5y_pct", "pbr_sector_pct", "pbr_5y_pct",
                      "op_income_yoy", "ma200_gap", "ma200_days"]
-RECOMMEND_SCORE_COLS = ["total", "s_trend", "s_momentum", "s_earnings", "ema", "situations", "method"]
+RECOMMEND_SCORE_COLS = ["total", "s_trend", "s_momentum", "s_earnings", "s_value", "ema", "situations", "method"]
 # 명세서 2.5: 30일보다 오래된 as_of는 지운다
 AS_OF_KEEP_DAYS = 30
 # 군집은 매월 첫 일요일에 직전 금요일 기준으로 돌아 기준일 간격이 28일이나 35일이다. 한 시장만 적재된 달에도
@@ -289,7 +279,7 @@ def _merge_as_of(cur, table: str, stg: str, cols: list[str], market: str, as_of:
 
 def _load_as_of(spark: SparkSession, name: str, cols: list[str], market: str, as_of: str | None) -> None:
     """gold/{name}의 한 as_of를 batch_{name}에 병합한다(risk_score·fundamentals·recommend_score)."""
-    as_of = _gold_as_of(spark, name, market, as_of)
+    as_of = gold_as_of(spark, name, market, as_of)
     if as_of is None:
         print(f"{name} market={market} skipped: no gold")
         return
@@ -321,8 +311,11 @@ SENTIMENT_COLS = ["score", "score_5d", "s_momentum", "s_strength", "s_breadth", 
                   "method"]
 
 
-def _merge_sentiment(cur, stg: str) -> int:
-    """stg 전체를 batch_market_sentiment에 (market, date)로 병합한다. 커서만으로 시험할 수 있게 SQL만 따로 둔다."""
+def _merge_sentiment(cur, stg: str, market: str) -> int:
+    """stg 전체를 batch_market_sentiment에 (market, date)로 병합하고, 그 시장에서 stg에 없는 날짜는 지운다.
+
+    커서만으로 시험할 수 있게 SQL만 따로 둔다.
+    """
     cur.execute(
         f"""
         INSERT INTO batch_market_sentiment (market, date, {", ".join(SENTIMENT_COLS)})
@@ -330,7 +323,18 @@ def _merge_sentiment(cur, stg: str) -> int:
         ON CONFLICT (market, date) DO UPDATE SET {", ".join(f"{c} = EXCLUDED.{c}" for c in SENTIMENT_COLS)}
         """
     )
-    return cur.rowcount
+    n = cur.rowcount
+    # 매일 전 기간을 다시 계산하므로 원천이 늦어 gold에서 빠진 날짜(명세서 3.10)는 서비스에서도 뺀다.
+    # stg가 비면 잘못 만든 gold일 수 있어 아무것도 지우지 않는다
+    cur.execute(
+        f"""
+        DELETE FROM batch_market_sentiment t WHERE t.market = %s
+          AND EXISTS (SELECT 1 FROM {stg})
+          AND NOT EXISTS (SELECT 1 FROM {stg} s WHERE s.market = t.market AND s.date = t.date)
+        """,
+        [market],
+    )
+    return n
 
 
 def market_sentiment(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
@@ -344,7 +348,7 @@ def market_sentiment(spark: SparkSession, market: str, full: bool, as_of: str | 
     _stage(spark.read.parquet(path).select("market", "date", *SENTIMENT_COLS), stg)
     with pg_connect() as conn, conn.cursor() as cur:
         # fx_daily와 같이 시장당 수천 행이라 매번 전체를 병합한다. 거시 원천이 과거 값을 고쳐도 따라간다
-        n = _merge_sentiment(cur, stg)
+        n = _merge_sentiment(cur, stg, market)
         cur.execute(f"DROP TABLE {stg}")
     print(f"market_sentiment market={market} upserted={n}")
 
@@ -353,13 +357,13 @@ CLUSTER_COLS = ["cluster_id", "cluster_name", "method", "role", "parent_id", "pa
 META_COLS = ["as_of", "node_id", "kind", "parent_id", "name", "hub", "cohesion", "lift", "size_kr", "size_us", "top"]
 
 
-def _with_cluster2_cols(df: DataFrame) -> DataFrame:
-    """cluster@1 gold(2026-12-04 전)에는 소속·상위 열이 없다. 그 as_of를 다시 넣을 때 기본값으로 채운다."""
-    defaults = {"role": F.lit("core"), "parent_id": F.lit(None).cast("string"), "parent_name": F.lit(None).cast("string")}
-    for c, v in defaults.items():
-        if c not in df.columns:
-            df = df.withColumn(c, v)
-    return df
+def orphan_candidates(clusters: DataFrame, cands: DataFrame) -> int:
+    """후보 (cluster_id, symbol) 가운데 같은 as_of 군집의 hub·core 행에 없는 수.
+
+    cluster_candidates.py가 다른 실행의 군집을 읽었으면 큐레이션이 옛 후보를 새 군집 ID로 읽게 되어 적재 전에 막는다.
+    """
+    core = clusters.where(F.col("role").isin("hub", "core")).select("cluster_id", "symbol")
+    return cands.select("cluster_id", "symbol").join(core, ["cluster_id", "symbol"], "left_anti").count()
 
 
 def _merge_meta(cur, stg: str, as_of: str) -> tuple[int, int]:
@@ -400,35 +404,37 @@ def _merge_candidates(cur, stg: str, market: str, as_of: str) -> tuple[int, int]
 
 def cluster(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
     """gold/cluster와 같은 as_of의 gold/cluster_candidate를 한 트랜잭션에 넣는다(명세서 4.2)."""
-    as_of = _gold_as_of(spark, "cluster", market, as_of)
+    as_of = gold_as_of(spark, "cluster", market, as_of)
     if as_of is None:
         print(f"cluster market={market} skipped: no gold")
         return
-    if _gold_as_of(spark, "cluster_candidate", market, as_of) is None:
+    if gold_as_of(spark, "cluster_candidate", market, as_of) is None:
         # 짝이 없는 군집만 넣으면 큐레이션이 옛 후보를 새 군집 ID로 읽는다
         raise RuntimeError(f"gold/cluster_candidate as_of={as_of} market={market} 이 없다. cluster_candidates.py를 먼저 돌린다")
     stg, stg_cand, stg_meta = (f"stg_cluster_{market}", f"stg_cluster_candidate_{market}",
                                f"stg_cluster_meta_{market}")
-    clusters = _with_cluster2_cols(spark.read.parquet(f"{GOLD}/cluster/as_of={as_of}/market={market}"))
+    clusters = spark.read.parquet(f"{GOLD}/cluster/as_of={as_of}/market={market}")
     cands = spark.read.parquet(f"{GOLD}/cluster_candidate/as_of={as_of}/market={market}")
     meta_path = f"{GOLD}/cluster_meta/as_of={as_of}"
     jpath = spark._jvm.org.apache.hadoop.fs.Path(f"{meta_path}/_SUCCESS")
-    # cluster@1 as_of에는 트리 노드가 없다. 그때는 batch_cluster_meta를 건드리지 않는다
-    meta = (spark.read.parquet(meta_path).select(*META_COLS)
-            if jpath.getFileSystem(spark._jsc.hadoopConfiguration()).exists(jpath) else None)
+    if not jpath.getFileSystem(spark._jsc.hadoopConfiguration()).exists(jpath):
+        # 트리 노드가 없으면 /clusters/tree가 503이고 상위 군집 이름이 비어 화면이 군집을 '기타'로 보인다
+        raise RuntimeError(f"gold/cluster_meta as_of={as_of} 이 없다. cluster.py를 다시 돌린다")
+    meta = spark.read.parquet(meta_path).select(*META_COLS)
+    orphans = orphan_candidates(clusters, cands)
+    if orphans:
+        raise RuntimeError(f"gold/cluster_candidate as_of={as_of} market={market} 에 군집 핵심 소속이 아닌 후보 {orphans}개")
     staged, staged_cand = clusters.count(), cands.count()
     _stage(clusters, stg)
     _stage(cands, stg_cand)
-    if meta is not None:
-        _stage(meta, stg_meta)
+    _stage(meta, stg_meta)
     with pg_connect() as conn, conn.cursor() as cur:
         upserted, deleted = _merge_as_of(cur, "batch_cluster", stg, CLUSTER_COLS, market, as_of, CLUSTER_KEEP_DAYS)
         inserted, deleted_cand = _merge_candidates(cur, stg_cand, market, as_of)
-        nodes = _merge_meta(cur, stg_meta, as_of)[0] if meta is not None else None
+        nodes = _merge_meta(cur, stg_meta, as_of)[0]
         cur.execute(f"DROP TABLE {stg}")
         cur.execute(f"DROP TABLE {stg_cand}")
-        if meta is not None:
-            cur.execute(f"DROP TABLE {stg_meta}")
+        cur.execute(f"DROP TABLE {stg_meta}")
     print(f"cluster market={market} as_of={as_of} staged={staged} upserted={upserted} unmatched={staged - upserted} "
           f"deleted={deleted} candidates staged={staged_cand} inserted={inserted} deleted={deleted_cand} nodes={nodes}")
 

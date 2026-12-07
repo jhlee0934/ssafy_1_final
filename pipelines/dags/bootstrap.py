@@ -6,7 +6,7 @@ from airflow import DAG
 from airflow.models.baseoperator import chain
 from airflow.operators.bash import BashOperator
 
-from common import DEFAULT_ARGS, MARKETS, spark_submit
+from common import CLUSTER_CONF, CLUSTER_RETRIES, DEFAULT_ARGS, MARKETS, spark_submit
 
 # BashOperator에 env를 주지 않는다: 주면 컨테이너 환경변수(.env의 POSTGRES_*, HDFS_URL 등)가 사라진다
 with DAG(
@@ -33,7 +33,7 @@ with DAG(
         )
     ]
     silver = BashOperator(task_id="silver", bash_command=spark_submit("silver.py"))
-    # 학습은 여기서 한 번만 돈다. 매월 재학습은 6단계 monthly_train이 맡는다(설계 7절)
+    # 학습은 여기서 한 번만 돈다. 매월 재학습은 7단계 monthly_train이 맡는다(설계 7절)
     jobs = [
         BashOperator(task_id=job, bash_command=spark_submit(f"{job}.py"))
         for job in ("features", "train", "predict", "risk_score")
@@ -52,7 +52,9 @@ with DAG(
     load = BashOperator(task_id="load_service_db", bash_command=spark_submit("load_service_db.py", "--full"))
     # 명세서 2.5 완료 기준이 bootstrap 뒤 batch_cluster를 요구한다. 곁가지라 실패해도 색인은 돈다.
     # 군집 후보가 위험 점수를 읽고, 적재는 새 종목이 batch_instrument에 들어간 뒤여야 한다
-    cluster = BashOperator(task_id="cluster", bash_command=spark_submit("cluster.py"))
+    cluster = BashOperator(
+        task_id="cluster", bash_command=spark_submit("cluster.py", conf=CLUSTER_CONF), retries=CLUSTER_RETRIES
+    )
     cluster_candidates = BashOperator(task_id="cluster_candidates", bash_command=spark_submit("cluster_candidates.py"))
     load_cluster = BashOperator(
         task_id="load_cluster", bash_command=spark_submit("load_service_db.py", "--table", "cluster")

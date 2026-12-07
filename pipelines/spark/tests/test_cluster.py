@@ -1,6 +1,7 @@
 from datetime import date, timedelta
 
 import pandas as pd
+import pytest
 from pyspark.sql import Row
 
 import cluster
@@ -43,9 +44,32 @@ def test_members_by_market():
     assert len(cluster.members_by_market(m[m.market == "kr"])["us"]) == 0
 
 
-def test_prev_numbers_ignores_cluster1():
-    # 설계 5.5: cluster@1에서 넘어가는 달은 물려받지 않는다. 약한 소속은 번호 결정에 넣지 않는다(5.3의 7번)
-    rows = [Row(market="kr", symbol="005930", cluster_id="kr-3", parent_id=None, role="core", method="cluster@1"),
-            Row(market="kr", symbol="000660", cluster_id="g-7", parent_id="gp-2", role="hub", method="cluster@2"),
+def test_prev_numbers_core_only():
+    # 약한 소속은 경계에서 흔들려 번호 결정에 넣지 않는다(설계 5.3의 7번)
+    rows = [Row(market="kr", symbol="000660", cluster_id="g-7", parent_id="gp-2", role="hub", method="cluster@2"),
             Row(market="us", symbol="MU", cluster_id="g-7", parent_id="gp-2", role="weak", method="cluster@2")]
     assert cluster.prev_numbers(rows) == ({"kr:000660": 7}, {"kr:000660": 2})
+
+
+def test_cluster_targets_drop_etf_and_us_investment_companies(spark):
+    # SEC는 폐쇄형 펀드·BDC 같은 투자회사에 SIC를 주지 않아 업종 코드가 빈 문자열이다(2026-12-07 미국 380종목)
+    inst = spark.createDataFrame(
+        [("A", False, ""), ("B", False, "3674"), ("C", False, None), ("D", True, "3674")],
+        "symbol string, is_etf boolean, industry_code string")
+    assert sorted(r.symbol for r in cluster.cluster_targets(inst, "us").collect()) == ["B", "C"]
+    assert sorted(r.symbol for r in cluster.cluster_targets(inst, "kr").collect()) == ["A", "B", "C"]
+
+
+def test_empty_adr_table_fails(spark):
+    with pytest.raises(ValueError):
+        cluster.adr_symbols(spark.createDataFrame([], "us_symbol string, kr_symbol string"))
+    table = spark.createDataFrame([("TSM", "005930")], "us_symbol string, kr_symbol string")
+    assert cluster.adr_symbols(table) == ["TSM"]
+
+
+def test_plain_gives_python_types():
+    # Spark의 pickle 역직렬화가 numpy 스칼라를 받지 못해 트리 노드 쓰기가 멈췄다(2026-12-07 monthly_cluster)
+    import numpy as np
+    got = [cluster._plain(v) for v in (np.float64(0.31), np.str_("g-1"), np.int64(3), np.float32("nan"), None, "x")]
+    assert got == [0.31, "g-1", 3, None, None, "x"]
+    assert [type(v) for v in got[:3]] == [float, str, int]

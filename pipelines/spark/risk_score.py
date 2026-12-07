@@ -174,8 +174,7 @@ def score(instrument: DataFrame, price_vals: DataFrame, fin_vals: DataFrame, vol
 
 def main() -> None:
     # common은 import할 때 HDFS_URL을 읽으므로 main 안에서 가져온다(계산 함수 테스트가 환경변수에 묶이지 않게)
-    from common import GOLD, SILVER, get_spark
-    from load_service_db import _gold_as_of
+    from common import GOLD, SILVER, get_spark, gold_as_of
 
     p = argparse.ArgumentParser()
     p.add_argument("--market", choices=MARKETS)
@@ -189,7 +188,7 @@ def main() -> None:
 
         prices = silver("price_daily")
         as_of = args.as_of or market_as_of(prices)
-        has_vol = _gold_as_of(spark, "vol_forecast", market, as_of) is not None
+        has_vol = gold_as_of(spark, "vol_forecast", market, as_of) is not None
         if args.as_of and not has_vol:
             # 손으로 준 날짜에 그 시장 예측이 없으면(그 시장은 그날 장이 없었거나 predict 전) 가격 변동 갈래가 빈 점수를 남기지 않는다.
             # --market 없이 돌리면 다른 시장도 같은 날짜로 돌기 때문이다. 예측 없이 내는 대체 경로는 기본 as_of에만 남긴다
