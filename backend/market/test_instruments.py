@@ -137,7 +137,7 @@ class InstrumentDetailTests(TestCase):
         make_recommend(make_stock("kr", "005930"), total=72.5, s_earnings=None, situations="ma_breakout", ema=True)
         rec = self.get("kr", "005930").json()["recommend"]
         assert rec["total"] == 72.5 and rec["ema"] is True and rec["situations"] == ["ma_breakout"]
-        assert rec["branches"][2] == {"key": "earnings", "score": None} and rec["as_of"] == "2026-12-01"
+        assert rec["branches"][2] == {"key": "earnings", "score": None, "weight": 1.0} and rec["as_of"] == "2026-12-01"
 
     def test_detail_kr_fx_null(self):
         make_stock("kr", "005930")

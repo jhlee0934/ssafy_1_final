@@ -1,20 +1,67 @@
 """추천 점수 응답 모양(명세서 3.9, 4.3). 종목 상세·목록·큐레이션이 같은 모양을 써야 화면이 한 가지로 읽는다."""
+import logging
 from functools import reduce
 from operator import or_
 
+from django.core.cache import cache
 from django.db.models import Q
 
 from market.models import RecommendScore
 from market.queries import recommend_as_of
+from market.sentiment import latest_sentiment
 
 # 갈래는 목록으로 내려 JMC-56(가치·수급)처럼 갈래가 늘어도 응답 모양이 그대로이고 여기에만 넣으면 된다
 BRANCHES = [("trend", "s_trend"), ("momentum", "s_momentum"), ("earnings", "s_earnings")]
+EQUAL = {key: 1.0 for key, _ in BRANCHES}
+# 명세서 3.9: 실적 갈래가 빈 종목은 총점에서만 중앙값으로 둔다(배치 recommend_score.MISSING_EARNINGS와 같은 값)
+MISSING_EARNINGS = 50.0
+# 지수 곁가지가 계속 실패하면 몇 주 전 F로 줄 세우게 된다. 추천 기준일보다 이만큼 넘게 늦은 지수는 버리고 균등으로 돈다
+# (긴 연휴에도 두 배치가 같은 거래일 축이라 함께 멈춰 벌어지지 않는다)
+SENTIMENT_STALE_DAYS = 10
+
+logger = logging.getLogger(__name__)
 
 
-def payload(rs: RecommendScore) -> dict:
+def branch_weights(f: float | None) -> dict[str, float]:
+    """설계 6.5: F = 0 · 50 · 100의 세 기준점 사이를 직선으로 잇는다. 지수가 없으면 균등."""
+    if f is None:
+        return dict(EQUAL)
+    if f < 50:
+        t = (50 - f) / 50
+        return {"trend": 1.0, "momentum": 1 - 0.5 * t, "earnings": 1 + t}
+    t = (f - 50) / 50
+    return {"trend": 1 - 0.5 * t, "momentum": 1.0, "earnings": 1 + t}
+
+
+def current_weights() -> dict[str, dict[str, float]]:
+    """시장 → 갈래 비중. 요청마다 한 번 읽어 payload에 넘긴다(행마다 읽지 않게). 지수가 없거나 오래된 시장은 빠진다(균등)."""
+    rec = recommend_as_of()
+    out = {}
+    for m, ms in latest_sentiment().items():
+        if m in rec and (rec[m] - ms.date).days > SENTIMENT_STALE_DAYS:
+            # 화면은 균등으로 조용히 돌아가므로 지수 곁가지가 멈춘 것을 로그로 알린다. 요청마다 쌓이지 않게 날짜마다 한 번
+            if cache.add(f"sentiment:stale:{m}:{ms.date}", True, 86400):
+                logger.warning("market sentiment %s stale: %s vs recommend %s, equal weights", m, ms.date, rec[m])
+            continue
+        out[m] = branch_weights(ms.score_5d)
+    return out
+
+
+def _total(rs: RecommendScore, weights: dict[str, float]) -> float | None:
+    # 균등이면 배치 총점을 그대로 쓴다. 다시 계산해도 같지만 배치가 정한 값이 기준이다
+    if rs.total is None or weights == EQUAL:
+        return rs.total
+    scores = {"trend": rs.s_trend, "momentum": rs.s_momentum,
+              "earnings": MISSING_EARNINGS if rs.s_earnings is None else rs.s_earnings}
+    return sum(weights[k] * scores[k] for k in scores) / sum(weights.values())
+
+
+def payload(rs: RecommendScore, weights: dict[str, float] | None = None) -> dict:
+    """weights는 current_weights()[시장]. 없으면(지수가 없는 시장) 균등이다."""
+    w = weights or EQUAL
     return {
-        "total": rs.total,
-        "branches": [{"key": key, "score": getattr(rs, col)} for key, col in BRANCHES],
+        "total": _total(rs, w),
+        "branches": [{"key": key, "score": getattr(rs, col), "weight": w[key]} for key, col in BRANCHES],
         "situations": rs.situations.split(",") if rs.situations else [],
         "ema": rs.ema,
         "as_of": rs.as_of.isoformat(),

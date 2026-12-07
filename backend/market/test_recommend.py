@@ -20,8 +20,8 @@ class RecommendTests(TestCase):
                             situations="ma_breakout,earnings_growth", ema=False)
         assert payload(rs) == {
             "total": 72.5,
-            "branches": [{"key": "trend", "score": 80.0}, {"key": "momentum", "score": 65.0},
-                         {"key": "earnings", "score": None}],
+            "branches": [{"key": "trend", "score": 80.0, "weight": 1.0}, {"key": "momentum", "score": 65.0, "weight": 1.0},
+                         {"key": "earnings", "score": None, "weight": 1.0}],
             "situations": ["ma_breakout", "earnings_growth"], "ema": False, "as_of": "2026-12-01", "method": "rec3@1",
         }
 
@@ -42,3 +42,68 @@ class RecommendTests(TestCase):
         make_recommend(a, situations="ma_breakdown", ema=True)
         make_recommend(b, situations="ma_breakout")
         assert trend_down([a.id, b.id, c.id]) == {a.id: True}
+
+
+@override_settings(CACHES=LOCMEM)
+class BranchWeightTests(TestCase):
+    """설계 6.5: 시장 심리 지수의 5일 평균 F로 갈래 비중을 연속으로 바꾼다."""
+
+    def setUp(self):
+        cache.clear()
+
+    def test_branch_weights_anchor_points(self):
+        from market.recommend import branch_weights
+        self.assertEqual(branch_weights(0), {"trend": 1.0, "momentum": 0.5, "earnings": 2.0})
+        self.assertEqual(branch_weights(50), {"trend": 1.0, "momentum": 1.0, "earnings": 1.0})
+        self.assertEqual(branch_weights(100), {"trend": 0.5, "momentum": 1.0, "earnings": 2.0})
+        self.assertEqual(branch_weights(75), {"trend": 0.75, "momentum": 1.0, "earnings": 1.5})
+        self.assertEqual(branch_weights(None), {"trend": 1.0, "momentum": 1.0, "earnings": 1.0})
+
+    def test_no_sentiment_equal_weights(self):
+        from market.recommend import current_weights
+        rs = make_recommend(make_stock("kr", "005930"), total=61.0, s_trend=80.0, s_momentum=60.0, s_earnings=43.0)
+        out = payload(rs, current_weights().get("kr"))
+        self.assertEqual(out["total"], 61.0)
+        self.assertEqual([b["weight"] for b in out["branches"]], [1.0, 1.0, 1.0])
+
+    def test_weighted_total(self):
+        from market.recommend import current_weights
+        from market.test_sentiment import make_sentiment
+        make_sentiment("kr", score_5d=0.0)
+        rs = make_recommend(make_stock("kr", "005930"), total=63.3, s_trend=80.0, s_momentum=60.0, s_earnings=None)
+        out = payload(rs, current_weights()["kr"])
+        self.assertAlmostEqual(out["total"], (1 * 80 + 0.5 * 60 + 2 * 50) / 3.5)
+        self.assertEqual([b["weight"] for b in out["branches"]], [1.0, 0.5, 2.0])
+
+    def test_weighted_total_keeps_null_total(self):
+        from market.test_sentiment import make_sentiment
+        make_sentiment("kr", score_5d=0.0)
+        rs = make_recommend(make_stock("kr", "005930"), total=None, s_trend=None, s_momentum=60.0)
+        from market.recommend import current_weights
+        self.assertIsNone(payload(rs, current_weights()["kr"])["total"])
+
+    def test_stale_sentiment_falls_back_to_equal(self):
+        # 명세서 3.9: 추천 as_of보다 10일 넘게 늦은 지수는 버린다
+        from market.recommend import current_weights
+        from market.test_sentiment import make_sentiment
+        make_recommend(make_stock("kr", "005930"))
+        make_sentiment("kr", AS_OF - timedelta(days=11), score_5d=0.0)
+        make_sentiment("us", AS_OF - timedelta(days=11), score_5d=0.0)
+        make_recommend(make_stock("us", "MU"))
+        with self.assertLogs("market.recommend", "WARNING") as logs:
+            self.assertEqual(current_weights(), {})
+            current_weights()
+        # 같은 날짜의 낡은 지수는 요청마다가 아니라 한 번만 알린다
+        self.assertEqual(len(logs.records), 2)
+        self.assertIn("kr", logs.output[0])
+
+    def test_recent_sentiment_is_used(self):
+        from market.recommend import current_weights
+        from market.test_sentiment import make_sentiment
+        make_recommend(make_stock("kr", "005930"))
+        make_sentiment("kr", AS_OF - timedelta(days=10), score_5d=0.0)
+        # 추천 행이 없는 시장은 비교할 기준일이 없어 지수를 그대로 둔다(그 시장에 다시 매길 추천도 없다)
+        make_sentiment("us", AS_OF - timedelta(days=30), score_5d=100.0)
+        weights = current_weights()
+        self.assertEqual(weights["kr"]["earnings"], 2.0)
+        self.assertEqual(weights["us"]["trend"], 0.5)

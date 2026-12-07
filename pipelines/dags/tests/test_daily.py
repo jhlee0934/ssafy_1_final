@@ -22,9 +22,11 @@ ORDER = {
 }
 # 곁가지: 실패해도 위험 점수 적재(본 체인)를 막지 않는다
 FUND_SIDE = {"fundamentals": {"risk_score"}, "load_fundamentals": {"load_service_db", "fundamentals"},
-             "recommend_score": {"risk_score"}, "load_recommend_score": {"load_service_db", "recommend_score"}}
+             "recommend_score": {"risk_score"}, "load_recommend_score": {"load_service_db", "recommend_score"},
+             # 시장 심리 지수는 batch_instrument와 조인하지 않아 load_service_db를 기다리지 않는다
+             "market_sentiment": {"silver"}, "load_market_sentiment": {"market_sentiment"}}
 SIDE = {"daily_kr": {"kr_fsc": {"kr_dart"}, "kis_flow": {"kis_update"}, **FUND_SIDE}, "daily_us": FUND_SIDE}
-SIDE_LOADS = {"load_fundamentals", "load_recommend_score"}
+SIDE_LOADS = {"load_fundamentals", "load_recommend_score", "load_market_sentiment"}
 
 
 @pytest.fixture(scope="module")
@@ -47,9 +49,10 @@ def test_chain_and_retries(bag, dag_id):
         assert dag.get_task(down).upstream_task_ids == {up}
     for task, ups in SIDE[dag_id].items():
         assert dag.get_task(task).upstream_task_ids == ups and not dag.get_task(task).downstream_task_ids - SIDE_LOADS
-    for table in ("fundamentals", "recommend_score"):
+    for table in ("fundamentals", "recommend_score", "market_sentiment"):
         assert dag.get_task(f"load_{table}").bash_command.endswith(f"load_service_db.py --market {dag_id[-2:]} --table {table}")
-    assert dag.get_task("recommend_score").bash_command.endswith(f"recommend_score.py --market {dag_id[-2:]}")
+    for job in ("recommend_score", "market_sentiment"):
+        assert dag.get_task(job).bash_command.endswith(f"{job}.py --market {dag_id[-2:]}")
     assert all(t.retries == 2 for t in dag.tasks)
 
 

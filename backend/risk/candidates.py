@@ -7,7 +7,7 @@ from operator import or_
 from django.db.models import Q
 
 from market.models import RiskScore
-from market.recommend import latest, payload
+from market.recommend import current_weights, latest, payload
 from risk.curation import rec_risk_score
 from risk.data import latest_as_of
 from risk.groups import Candidate, curation_candidates
@@ -43,13 +43,15 @@ def ranked_candidates(held_groups: set[str], held_assets: set[tuple[str, str]], 
     # 위험 점수는 예측과 같은 as_of를 읽는다(load_assets와 같은 기준). 시장마다 한 번씩만 읽는다
     risks = {r.instrument_id: r for r in RiskScore.objects.filter(_at(latest_as_of()), instrument_id__in=ids)}
     recs = latest(ids)
+    # 설계 6.5: 시장 심리 지수로 갈래 비중을 바꾼 총점으로 줄 세운다
+    weights = current_weights()
     out = []
     for c in cands:
         r, rec = risks.get(c.instrument_id), recs.get(c.instrument_id)
         # 설계 6.3 거르기 2·3번: 거래정지·이력 부족과 점수를 모르는 후보는 상한을 지키는지 알 수 없어 뺀다
         if r is None or rec is None or rec.total is None or r.total is None or r.suspended or r.insufficient:
             continue
-        rec_payload = payload(rec)
+        rec_payload = payload(rec, weights.get(c.market))
         # 60일 평균 아래로 막 내려선 종목은 뺀다. 이 문구는 보유 종목 경고용(설계 6.6)이라 추천 카드의 근거로 달 수 없다
         if "ma_breakdown" in rec_payload["situations"]:
             continue

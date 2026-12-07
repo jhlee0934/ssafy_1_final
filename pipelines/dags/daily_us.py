@@ -62,5 +62,13 @@ with DAG(
     chain(trading_day, kis_update, us_fred, us_sec, raw_upload, raw_upload_ref, silver, *jobs, load, index_es)
     jobs[-1] >> fundamentals
     [load, fundamentals] >> load_fundamentals
+    # 시장 심리 지수(명세서 3.10)도 부가 기능이라 곁가지다. batch_instrument와 조인하지 않아 load_service_db를 기다리지 않는다
+    market_sentiment = BashOperator(task_id="market_sentiment", bash_command=spark_submit("market_sentiment.py", "--market", "us"))
+    load_market_sentiment = BashOperator(
+        task_id="load_market_sentiment",
+        bash_command=spark_submit("load_service_db.py", "--market", "us", "--table", "market_sentiment"),
+    )
+
     jobs[-1] >> recommend_score
     [load, recommend_score] >> load_recommend_score
+    silver >> market_sentiment >> load_market_sentiment

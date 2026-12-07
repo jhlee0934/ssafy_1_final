@@ -317,6 +317,38 @@ def recommend_score(spark: SparkSession, market: str, full: bool, as_of: str | N
     _load_as_of(spark, "recommend_score", RECOMMEND_SCORE_COLS, market, as_of)
 
 
+SENTIMENT_COLS = ["score", "score_5d", "s_momentum", "s_strength", "s_breadth", "s_volatility", "s_junk", "s_safe_haven",
+                  "method"]
+
+
+def _merge_sentiment(cur, stg: str) -> int:
+    """stg 전체를 batch_market_sentiment에 (market, date)로 병합한다. 커서만으로 시험할 수 있게 SQL만 따로 둔다."""
+    cur.execute(
+        f"""
+        INSERT INTO batch_market_sentiment (market, date, {", ".join(SENTIMENT_COLS)})
+        SELECT market, date, {", ".join(SENTIMENT_COLS)} FROM {stg}
+        ON CONFLICT (market, date) DO UPDATE SET {", ".join(f"{c} = EXCLUDED.{c}" for c in SENTIMENT_COLS)}
+        """
+    )
+    return cur.rowcount
+
+
+def market_sentiment(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
+    """gold/market_sentiment 전 기간을 batch_market_sentiment에 병합한다(명세서 3.10)."""
+    path = f"{GOLD}/market_sentiment/market={market}"
+    fs_path = spark._jvm.org.apache.hadoop.fs.Path(f"{path}/_SUCCESS")
+    if not fs_path.getFileSystem(spark._jsc.hadoopConfiguration()).exists(fs_path):
+        print(f"market_sentiment market={market} skipped: no gold")
+        return
+    stg = f"stg_market_sentiment_{market}"
+    _stage(spark.read.parquet(path).select("market", "date", *SENTIMENT_COLS), stg)
+    with pg_connect() as conn, conn.cursor() as cur:
+        # fx_daily와 같이 시장당 수천 행이라 매번 전체를 병합한다. 거시 원천이 과거 값을 고쳐도 따라간다
+        n = _merge_sentiment(cur, stg)
+        cur.execute(f"DROP TABLE {stg}")
+    print(f"market_sentiment market={market} upserted={n}")
+
+
 CLUSTER_COLS = ["cluster_id", "cluster_name", "method", "role", "parent_id", "parent_name"]
 META_COLS = ["as_of", "node_id", "kind", "parent_id", "name", "hub", "cohesion", "lift", "size_kr", "size_us", "top"]
 
@@ -411,11 +443,12 @@ LOADERS: dict[str, Callable[[SparkSession, str, bool, str | None], None]] = {
     "risk_score": risk_score,
     "fundamentals": fundamentals,
     "recommend_score": recommend_score,
+    "market_sentiment": market_sentiment,
     "cluster": cluster,
 }
 # 다른 표가 batch_instrument의 id를 외래키로 가지므로 instrument를 먼저 넣는다(설계 5.3)
 LOAD_ORDER = ["instrument", "price_daily", "fx_daily", "disclosure", "calendar", "vol_forecast", "risk_score"]
-# fundamentals는 DAG 곁가지(load_fundamentals)에서 --table로만 넣는다: 실패해도 본 적재를 막지 않게. recommend_score도 같다
+# fundamentals는 DAG 곁가지(load_fundamentals)에서 --table로만 넣는다: 실패해도 본 적재를 막지 않게. recommend_score·market_sentiment도 같다
 # cluster는 월 1회 monthly_cluster와 bootstrap 곁가지에서 --table cluster로만 넣는다(명세서 2.4)
 
 

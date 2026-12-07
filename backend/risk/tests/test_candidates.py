@@ -72,3 +72,14 @@ class RankedCandidateTests(TestCase):
         self.cand("A", "g-1")
         r = ranked_candidates(set(), set(), NEUTRAL)[0]
         assert r.branch == "g-1" and r.cluster_id == "g-1"
+
+    def test_order_uses_sentiment_weighted_total(self):
+        # 설계 6.5: 극단적 공포(F = 0)면 실적 비중이 2배가 되어, 균등이면 앞서던 모멘텀 종목을 실적 종목이 앞선다
+        from market.test_sentiment import make_sentiment
+        RecommendScore.objects.filter(instrument=self.cand("MOM", "g-1", rec=70.0)).update(
+            s_trend=60.0, s_momentum=100.0, s_earnings=50.0)
+        RecommendScore.objects.filter(instrument=self.cand("EARN", "g-2", rec=66.7)).update(
+            s_trend=60.0, s_momentum=40.0, s_earnings=100.0)
+        assert self.symbols() == ["MOM", "EARN"]
+        make_sentiment("kr", score_5d=0.0)
+        assert self.symbols() == ["EARN", "MOM"]
