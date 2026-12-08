@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>후속 작업 순서와 취합 시점</title>
+<meta name="claude:search" content="두 사람이 나눠 맡은 개발 카드의 작업 순서를 세로 흐름도로 보여 주는 페이지. 사람별 두 줄에 카드가 위에서 아래로 놓이고, 카드 순서 화살표, 여러 카드를 이어서 한 뒤 함께 리뷰하는 취합 지점이 검은 띠로 표시된다. 아래에 취합마다 올리는 MR 표와 이어서 작업할 때의 브랜치 규칙이 있다. 간트 차트나 스윔레인 다이어그램과 비슷하다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: 팀 작업 메모. 차분하고 정확하게, 결론 먼저.
+IDEA: 철도 노선도 같은 두 줄 스윔레인. 검은 띠는 두 노선이 만나는 환승역(취합).
+PICTURE: 세로로 내려가는 두 줄 카드, 줄 사이를 건너는 선행 화살표, 네 개의 검은 취합 띠.
+COLOUR and TYPE: 흰 바탕, 정훈 파랑·지환 주황(기존 초안과 같음), 선행은 주홍 한 색, 취합은 먹색. Noto Sans KR.
+LAYOUT: 제목과 범례 → 그림(첫 화면의 중심) → 취합 표 → 이어서 작업할 때의 규칙 → 남은 메모.
+*/
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#121417);--ink:light-dark(#16181d,#e9ebef);--mute:light-dark(#5b616e,#9aa1ad);
+--line:light-dark(#b9bec7,#4a505b);--soft:light-dark(#f4f5f7,#1b1e23);--band:light-dark(#fafafb,#16191d);
+--jh:light-dark(#1d5fc4,#7aa9ff);--jhbg:light-dark(#eaf1fc,#172338);
+--jw:light-dark(#b8600c,#f0a45a);--jwbg:light-dark(#fdf1e4,#30230f);
+--pre:light-dark(#d93a1f,#ff7a5c);--bar:light-dark(#16181d,#e9ebef);--bartx:light-dark(#ffffff,#121417)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans KR","Malgun Gothic","Apple SD Gothic Neo",sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,48px) max(5vw,16px);max-width:1240px;margin:0 auto}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.15;margin:0 0 10px;text-wrap:balance}
+h2{font-size:22px;line-height:1.3;margin:40px 0 12px}
+p{margin:0 0 10px;max-width:70ch}
+.lede{font-size:17px}
+.meta{color:var(--mute);font-size:14px}
+.legend{display:flex;flex-wrap:wrap;gap:10px 22px;margin:18px 0 8px;font-size:14px;color:var(--mute)}
+.legend span{display:inline-flex;align-items:center;gap:8px}
+.sw{width:26px;height:16px;border-radius:4px;border:2px solid}
+.sw.jh{background:var(--jhbg);border-color:var(--jh)}.sw.jw{background:var(--jwbg);border-color:var(--jw)}
+.sw.dash{border-style:dashed;border-color:var(--mute);background:transparent}
+.ln{width:32px;height:0;border-top:2px solid var(--line)}.ln.pre{border-color:var(--pre)}
+.bar{width:32px;height:12px;border-radius:3px;background:var(--bar)}
+.scroll{overflow-x:auto}
+.fig{margin:8px 0 0}
+.fig svg{display:block;width:100%;min-width:760px;height:auto}
+figcaption{color:var(--mute);font-size:14px;margin-top:8px}
+svg text{font-family:inherit}
+.c-jh{fill:var(--jhbg);stroke:var(--jh);stroke-width:2}.c-jw{fill:var(--jwbg);stroke:var(--jw);stroke-width:2}
+.c-x{fill:none;stroke:var(--mute);stroke-width:1.6;stroke-dasharray:6 5}
+.t-id{font-size:13px;font-weight:700}.t-jh{fill:var(--jh)}.t-jw{fill:var(--jw)}.t-x{fill:var(--mute)}
+.t-ttl{font-size:17px;font-weight:700;fill:var(--ink)}.t-det{font-size:13px;fill:var(--mute)}
+.t-lane{font-size:19px;font-weight:700}
+.t-band{font-size:14px;font-weight:700;fill:var(--mute)}
+.bandbg{fill:var(--band)}
+.ord{stroke:var(--line);stroke-width:2;fill:none}
+.pre{stroke:var(--pre);stroke-width:2;fill:none}
+.t-pre{font-size:13px;fill:var(--pre);font-weight:700;paint-order:stroke;stroke:var(--bg);stroke-width:5px;stroke-linejoin:round}
+.mbar{fill:var(--bar)}.t-bar{fill:var(--bartx);font-size:15px}.t-bar b{font-weight:700}
+.end{fill:var(--soft);stroke:var(--line);stroke-width:1.5}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font-size:14px;color:var(--mute);font-weight:700}
+td:first-child{font-weight:700;white-space:nowrap}
+ol,ul{padding-left:1.3em;max-width:75ch}li{margin:6px 0}
+code{font-size:14px;background:var(--soft);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+.dim{color:var(--mute)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute);font-weight:700}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<main class="band">
+<h1>후속 작업 순서: 2~3장씩 이어서 하고, 네 번 모여 리뷰한다</h1>
+<p class="lede">각자 자기 줄을 위에서부터 한다. 검은 띠(취합)에서 그 묶음의 MR을 모두 올리고 서로 리뷰해 develop에 병합한 뒤 다음 묶음을 시작한다. 상대 카드가 필요한 카드는 그 카드가 병합되는 취합 뒤 묶음에 놓았다. 그래서 묶음을 건너는 선행은 화살표 없이 취합 띠가 대신한다.</p>
+<p class="meta">2026-12-08 초안 · 노션 작업 보드 기준 · 새 카드 JMC-75·76 등록 · 프론트 카드(65~69)와 새 카드의 담당은 이전 초안의 배치이고 노션에는 아직 비어 있다</p>
+
+<div class="legend" aria-hidden="true">
+<span><i class="sw jh"></i>정훈</span>
+<span><i class="sw jw"></i>지환</span>
+<span><i class="sw dash"></i>노션에 없는 카드</span>
+<span><i class="ln"></i>카드 순서</span>
+<span><i class="bar"></i>취합: MR 서로 리뷰 → develop 병합</span>
+</div>
+
+<figure class="fig">
+<div class="scroll"><svg id="flow" role="img" aria-label="정훈과 지환의 작업 카드가 네 묶음으로 나뉘어 위에서 아래로 놓이고, 묶음 사이마다 취합 지점이 있다. 선행 작업 화살표는 모두 앞선 취합을 지나 이어진다."></svg></div>
+<figcaption>선행이 걸린 카드는 모두 앞 카드보다 아래 묶음에 있다. 그래서 앞 카드는 그사이 취합에서 병합되고, 모든 브랜치를 develop에서 딴다. 무엇을 넘겨주는지는 취합 띠에 적었다(번호는 JMC-n).</figcaption>
+</figure>
+
+<h2>취합마다 올리는 MR과 풀리는 일</h2>
+<div class="scroll">
+<table class="stack">
+<thead><tr><th>취합</th><th>정훈 MR</th><th>지환 MR</th><th>이 취합 뒤 시작할 수 있는 것</th></tr></thead>
+<tbody>
+<tr><td>취합 ①</td><td>JMC-75 투자성향 템플릿, ETF 보강<span class="dim">(미등록)</span>, JMC-60 실시간 인프라</td><td>JMC-59 성과 API, JMC-63 뉴스·피드</td><td>JMC-76 시뮬레이션(성과 함수, 조정안 함수), JMC-61 Flink 알림 잡(실시간 인프라)</td></tr>
+<tr><td>취합 ②</td><td>JMC-76 시뮬레이션, JMC-61 Flink 알림 잡</td><td>JMC-64 대시보드 데이터, JMC-65 프론트 공통</td><td>JMC-62 알림 API(Flink 잡, 조정안 API), JMC-67 종목 화면(LLM 모듈·카드 재료·디자인 기준), JMC-66 주 화면(조정안 API·디자인 기준), JMC-68 성과 화면(시뮬레이션 결과)</td></tr>
+<tr><td>취합 ③</td><td>JMC-62 알림 API, JMC-67 종목 화면</td><td>JMC-66 주 화면, JMC-68 성과 화면</td><td>JMC-69 알림 내역(알림 API), JMC-65 토스트를 실제 WebSocket으로 확인</td></tr>
+<tr><td>취합 ④</td><td>군집 탐색 화면<span class="dim">(미등록)</span></td><td>JMC-69 첫 화면·피드·알림 내역</td><td>7단계: JMC-70 ES·Kibana, JMC-71 DAG 일정, JMC-72 시연·발표</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>이어서 작업할 때 지킬 것</h2>
+<ol>
+<li><b>모든 카드는 develop에서 딴다.</b> 같은 묶음이라도 브랜치는 카드마다 따로다(예: JMC-59와 JMC-63). 같은 묶음 안에는 서로 기대는 카드가 없게 짰다.</li>
+<li><b>MR을 올린 직후, 브랜치를 바꾸기 전에 <code>notion-task-finish</code>(리뷰)를 부른다.</b> 이 스킬은 현재 브랜치로 카드를 찾는다. 그다음 <code>notion-task-link</code>로 다음 카드를 꺼내면 develop에서 새 브랜치를 딴다.</li>
+<li><b>리뷰 댓글이 오면 하던 작업을 커밋하거나 <code>git stash</code>해 둔다.</b> 그 카드에 <code>notion-task-link</code>를 부르면 카드 브랜치로 바꾸고 <code>self-review</code>(수정)로 이어 간다.</li>
+<li><b>같은 묶음의 카드가 같은 파일을 고치면 취합 때 충돌이 난다.</b> 첫 MR이 병합된 뒤 나머지 MR의 작성자가 <code>git pull --rebase origin develop</code>으로 풀고 다시 푸시한다.</li>
+<li><b>상대 카드에 기대는 일은 그 카드가 병합된 취합 뒤에 시작한다.</b> 그림은 이 규칙을 배치로 지켰다. 응답 모양만 맞춰 미리 만들 수는 있지만, 실제 데이터로 확인하고 MR을 올리는 것은 앞 카드가 병합된 다음이다.</li>
+<li><b>취합에서는 한 사람이 최대 3건을 리뷰한다.</b> MR마다 <code>peer-review</code>로 보고, 둘 다 병합되면 다음 묶음 카드를 '작업 중'으로 옮긴다.</li>
+<li><b>한 묶음이 너무 길어지면 그 자리에서 취합한다.</b> 묶음은 상한이지 약속이 아니다. 앞당겨 취합해도 선행 규칙은 그대로 지켜진다.</li>
+</ol>
+
+<h2>남은 메모</h2>
+<ul>
+<li>점선 카드 두 장(ETF 보강, 군집 탐색 화면)은 이전 초안에 있었지만 노션에는 없다. 할지 정하면 등록하고, 하지 않으면 그 자리를 비운다. 빼도 다른 카드의 순서는 바뀌지 않는다.</li>
+<li>JMC-62의 새 알림 세 종류(점검·급한·전환)는 일별 배치 뒤 Django 명령으로 돌아서 Flink 잡 없이 확인할 수 있다. Flink 쪽 알림(1~5번)만 JMC-61을 기다린다.</li>
+<li>JMC-65의 토스트는 묶음 2에서 응답 모양으로 만들고, 실제 연결은 JMC-62가 병합된 취합 ③ 뒤에 확인한다.</li>
+<li>처음 순서에서 JMC-60을 묶음 1로 당기고 JMC-61·66을 한 묶음씩 미뤘다. 같은 묶음 안에서 앞 카드 브랜치를 이어 따는 방식은 지금 스킬과 맞지 않는다. 스킬은 브랜치를 늘 develop에서 따고, 리뷰 diff도 develop을 기준으로 본다.</li>
+<li>주기별 시뮬레이션(JMC-76)의 결과를 보고 초기 비율, 심리 지수 폭 ±10%p, 허용 폭 ±5%p를 다시 정할 수 있다. 바뀌면 JMC-75의 상수만 고친다.</li>
+</ul>
+</main>
+
+<script>
+{
+const W=1110,LX={jh:170,jw:690},CW=290,CH=76,STEP=112,BAR=46;
+// 묶음별 카드: [담당, 번호, 제목, 설명, 미등록 여부]
+const bands=[
+ {jh:[['JMC-75 · 새 카드','투자성향 템플릿·조정안','비율 템플릿·심리 지수·덜기/채우기'],['노션 미등록','ETF 보강','종류 늘리기·군집 배정',1],['JMC-60','실시간 인프라','kis_ws·replay·dart_poll']],
+  jw:[['JMC-59','성과·벤치마크 API','성과 함수·벤치마크 비교'],['JMC-63','뉴스·피드·관심도','/news·/feed·LLM 요약 모듈']]},
+ {jh:[['JMC-76 · 새 카드','주기별 시뮬레이션','2020년~ · 시드 3 × 주기 3'],['JMC-61','Flink 알림 잡','급변·손절선 감지']],
+  jw:[['JMC-64','대시보드 데이터','업황·실적 카드 재료'],['JMC-65','프론트 공통','디자인 기준·용어 바꾸기·토스트']]},
+ {jh:[['JMC-62','알림 API','ws/alerts · 점검·급한·전환 알림'],['JMC-67','종목 화면','전체 목록·종목 대시보드']],
+  jw:[['JMC-66','주 화면','점검 카드·영수증 조정안·반영했어요'],['JMC-68','성과 화면','평가액 차트·시뮬레이션 9개']]},
+ {jh:[['노션 미등록','군집 탐색 화면','위험 색·내 종목 강조',1]],
+  jw:[['JMC-69','첫 화면·피드·알림 내역','새 알림 종류 → 점검 카드']]}
+];
+// 취합 띠에는 그 취합에서 병합되어 다음 묶음으로 넘어가는 것을 적는다(선행 화살표 대신)
+const mergeTx=[
+ '<b>취합 ①</b>  MR 5건 · 조정안 API(75) → 76·66·62 · 실시간 인프라(60) → 61 · 성과 함수(59) → 76·68 · LLM·피드(63) → 67·69',
+ '<b>취합 ②</b>  MR 4건 · 시뮬레이션 결과(76) → 68 · Flink 잡(61) → 62 · 카드 재료(64) → 67 · 디자인 기준(65) → 66~69·군집',
+ '<b>취합 ③</b>  MR 4건 · 알림 API(62) → 69 · 토스트 실제 연결',
+ '<b>취합 ④</b>  MR 2건 · 후속 작업 끝'
+];
+const pos={};let y=64,out=[],bars=[],bandsBg=[];
+bands.forEach((b,i)=>{
+ const n=Math.max(b.jh.length,b.jw.length),top=y,h=20+n*STEP-(STEP-CH)+24;
+ bandsBg.push(`<rect class="bandbg" x="0" y="${top}" width="${W}" height="${h}"/><text class="t-band" x="14" y="${top+24}">묶음 ${i+1}</text>`);
+ for(const who of ['jh','jw'])b[who].forEach((c,r)=>{
+  const cy=top+20+r*STEP,x=LX[who],key=c[0].split(' ')[0]==='노션'?c[1]:c[0].split(' ')[0];
+  pos[key]={x,y:cy,who,band:i};
+  const cls=c[3]?'c-x':'c-'+who,tc=c[3]?'t-x':'t-'+who;
+  out.push(`<rect class="${cls}" x="${x}" y="${cy}" width="${CW}" height="${CH}" rx="10"/>
+<text class="t-id ${tc}" x="${x+16}" y="${cy+21}">${c[0]}</text><text class="t-ttl" x="${x+16}" y="${cy+44}">${c[1]}</text><text class="t-det" x="${x+16}" y="${cy+64}">${c[2]}</text>`);
+ });
+ y=top+h;
+ bars.push(`<rect class="mbar" x="0" y="${y}" width="${W}" height="${BAR}" rx="8"/><text class="t-bar" x="20" y="${y+29}">${mergeTx[i].replace(/<b>(.*?)<\/b>/,'<tspan font-weight="700">$1</tspan>')}</text>`);
+ y+=BAR;
+});
+const endY=y+34;
+// 카드 순서(줄 안). 앞 카드에 실제로 기대는 경우는 선행 색으로 그린다
+const lanes={jh:['JMC-75','ETF 보강','JMC-60','JMC-76','JMC-61','JMC-62','JMC-67','군집 탐색 화면'],jw:['JMC-59','JMC-63','JMC-64','JMC-65','JMC-66','JMC-68','JMC-69']};
+const adjPre={};
+const lines=[],labels=[];
+const mx=k=>pos[k].x+CW/2;
+for(const who in lanes){const L=lanes[who];
+ L.forEach((k,i)=>{const a=pos[k],nx=L[i+1];
+  const x=mx(k),y1=a.y+CH,y2=nx?pos[nx].y-4:endY-4;
+  const p=nx&&(k+'>'+nx) in adjPre;
+  lines.push(`<line class="${p?'pre':'ord'}" x1="${x}" y1="${y1}" x2="${x}" y2="${y2}" marker-end="url(#${p?'mp':'mo'})"/>`);
+  if(p&&adjPre[k+'>'+nx])labels.push(`<text class="t-pre" x="${x+10}" y="${(y1+y2)/2+5}">${adjPre[k+'>'+nx]}</text>`);
+ });}
+const head=`<text class="t-lane t-jh" x="${LX.jh+CW/2}" y="40" text-anchor="middle">정훈</text><text class="t-lane t-jw" x="${LX.jw+CW/2}" y="40" text-anchor="middle">지환</text>`;
+const end=`<rect class="end" x="${LX.jh}" y="${endY}" width="${LX.jw+CW-LX.jh}" height="58" rx="10"/><text class="t-ttl" x="${(LX.jh+LX.jw+CW)/2}" y="${endY+36}" text-anchor="middle">7단계: JMC-70 ES·Kibana · JMC-71 DAG 일정 · JMC-72 시연·발표</text>`;
+const H=endY+80;
+const defs=`<defs><marker id="mo" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--line)"/></marker><marker id="mp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--pre)"/></marker></defs>`;
+const s=document.getElementById('flow');
+s.setAttribute('viewBox',`0 0 ${W} ${H}`);
+// 그리는 순서: 묶음 배경 → 화살표 → 취합 띠(화살표가 띠 밑으로 지나가 '병합을 건넌다'를 보이게) → 카드 → 글자
+s.innerHTML=defs+head+bandsBg.join('')+lines.join('')+bars.join('')+out.join('')+end+labels.join('');
+}
+</script>
+</body>
+</html>
