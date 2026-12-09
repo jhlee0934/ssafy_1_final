@@ -4,6 +4,7 @@ from django.urls import include, path, re_path
 from config import api
 from market import views as market_views
 from portfolio import views as portfolio_views
+from risk import performance_views
 from risk import views as risk_views
 
 urlpatterns = [
@@ -17,6 +18,8 @@ urlpatterns = [
     path("api/portfolio/proposal", risk_views.proposal),
     path("api/portfolio/curation", risk_views.curation),
     path("api/portfolio/allocation-preview", risk_views.allocation_preview),
+    path("api/portfolio/performance", performance_views.performance),
+    path("api/portfolio/benchmark", performance_views.benchmark),
     path("api/watchlist", market_views.watchlist),
     path("api/instruments", market_views.instrument_list),
     path("api/instruments/search", market_views.search_view),

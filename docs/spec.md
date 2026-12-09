@@ -449,6 +449,11 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 
 **평가액 시계열** `V_t`: 스냅숏 사이 구간은 수량이 고정이라고 보고, 일별 종가와 환율로 매일의 원화 평가액을 계산한다. 두 시장의 거래일이 다르면 직전 종가를 쓴다.
 
+- 달력은 보유했던 종목과 벤치마크 일봉 날짜의 합집합이다. 원화 현금은 1, 달러 현금은 그날(없으면 직전) `usdkrw`로 평가한다. 시작일 이전까지 거슬러도 시세가 한 번도 없는 종목만 0으로 본다(거래정지 종목은 1년 안의 마지막 종가).
+- 스냅숏 적용일은 저장 시각을 한국 시각(Asia/Seoul)으로 바꾼 날짜 이상인 첫 달력일이다. 서버 시각이 UTC라 한국 아침 저장이 전날로 잡히지 않게 한다. 그런 날이 없으면(종가가 아직 없는 날 저장) 마지막 달력일에 적용한다.
+- 같은 날 스냅숏이 여럿이면 마지막 것만 쓴다(하루 종가 하나로는 중간 상태를 평가할 수 없다). 그날 하나라도 `from_proposal`이면 참으로 본다.
+- 첫 스냅숏 이전은 보유를 몰라 시계열에 넣지 않는다. 계산은 `risk/performance.py`의 순수 함수이고 주기별 시뮬레이션(JMC-76)도 같은 함수를 쓴다.
+
 **수익률(입출금 제외)**: 시간가중수익률. 스냅숏 `k`가 적용되기 직전 평가액을 `V⁻`, 직후를 `V⁺`라 하면 구간 수익률은 `V⁻_{k+1} ÷ V⁺_k − 1`이고 구간을 곱해 연결한다. 스냅숏 시점의 `V⁺ − V⁻`는 입출금으로 본다.
 
 **차트에 겹치는 선**
@@ -460,6 +465,8 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 
 **함께 보여 주는 값**: 기간 수익률, 실현 변동성(일별, 연환산), 최대 낙폭. 포트폴리오와 벤치마크를 나란히.
 
+연환산의 √252와 아래 비교표의 '최근 252거래일'은 위 합친 달력의 행 수로 센다. 국내·미국이 섞이거나 국내 포트폴리오에 SPY를 고르면 달력이 1년에 약 260행을 넘어, 휴장일의 0 수익률로 변동성이 조금 낮게 나오고 252행은 1년보다 조금 짧다. 차이가 작아 시장별 달력으로 나누지 않는다.
+
 **벤치마크 비교** (기준 통화 원화, 선택지 SPY·KODEX 200)
 
 | 지표 | 계산 |
@@ -470,7 +477,7 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 | 최대 낙폭 | 최근 252거래일, 현재 비중 고정 |
 | 주식 비중 | `asset_class = equity`인 자산의 비중 합. 항상 같이 표시한다 |
 
-상장 이력이 짧은 자산이 있으면 모든 자산이 있는 공통 구간만 쓰고, 그 구간의 시작일을 응답에 넣는다.
+상장 이력이 짧은 자산이 있으면 모든 자산이 있는 공통 구간만 쓰고, 그 구간의 시작일을 응답에 넣는다. 원화 현금은 주간 수익률을 0으로 둔다. 최대 낙폭은 공통 구간 안의 마지막 252거래일 일별 원화 수익률에 현재 비중을 곱해 낸다.
 
 ### 3.9 추천 점수
 
@@ -606,8 +613,8 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 | `POST /portfolio/proposal` | 보유 목록(과 고른 카드)을 받아 3.6의 조정안을 준다 |
 | `GET /portfolio/allocation-preview?risk_profile=&stock=&bond=&cash=` | 저장 전 비율로 적용 비율·목표 변동성을 미리 본다(3.6). 로그인 없이 호출, 세 비율은 함께 주거나 모두 뺀다(빼면 저장 비율 또는 템플릿). 시장 몫은 저장 포트폴리오로, 없으면 반반. 응답 `{applied, target_sigma, sentiment, market_share}` |
 | `POST /portfolio/curation` | 보유 목록을 받아 3.5의 큐레이션을 준다 |
-| `GET /portfolio/performance?benchmark=&from=` | 3.8의 시계열과 요약값 |
-| `POST /portfolio/benchmark` | 보유 목록과 벤치마크를 받아 3.8의 비교표를 준다 |
+| `GET /portfolio/performance?benchmark=&from=` | 3.8의 시계열과 요약값(아래). 로그인 필요 |
+| `POST /portfolio/benchmark` | 보유 목록과 벤치마크를 받아 3.8의 비교표를 준다(아래). 로그인 필요 |
 | `GET /feed` | 개인화 뉴스·공시(4.4) |
 | `GET /ranking/attention` | 관심도 랭킹(4.4). 로그인 없이 호출 가능 |
 | `POST /events` | 활동 로그. 서버가 `user_key`를 붙여 `user.event`로 보낸다 |
@@ -761,6 +768,36 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 - `PUT /portfolio` 요청: `{"holdings": [...], "from_proposal": false}`. 행 검사는 evaluate와 같고(빈 목록은 허용, 100행까지), 종목 행에 `avg_price`·`stop_price`(선택, null 가능, 0 이상 10¹⁵ 이하)를 더한다. 현금 행에는 둘을 넣을 수 없다. 없는 종목은 그 행의 `symbol` 오류. 스냅숏의 `items`는 검증한 `holdings` 그대로다.
 - CSV 1차 형식은 자체 템플릿이다: `market,symbol,quantity,avg_price` (현금은 `market`에 `cash`, `symbol`에 통화, `avg_price` 열은 선택). 표준 `csv` 모듈로 읽고 필요한 열만 쓴다(열 이름은 대소문자·앞뒤 공백 무시). 인코딩은 UTF-8(BOM 허용)을 먼저, 안 되면 CP949. 응답은 `{"rows": [{"line", ...GET의 종목·현금 행(stop_price 없음)}], "errors": [{"line", "message"}]}`이고 `line`은 파일 줄 번호(헤더가 1)다. 1MB 초과, 데이터 100줄 초과, 필수 열 없음, 해석할 수 없는 파일은 400 `fields.file`. 증권사별 형식은 확장이다.
 - 계산 결과를 주는 응답에는 항상 `as_of`와 `method`를 넣는다.
+
+`GET /portfolio/performance` 응답(3.8):
+
+```json
+{"benchmark": "kodex200", "from": "2026-03-02", "as_of": "2026-12-04", "method": "twr@1",
+ "series": [{"date": "2026-03-02", "value_krw": 10000000, "benchmark_krw": 10000000, "index": 1.0, "usdkrw": 1462.3}],
+ "snapshots": [{"date": "2026-03-02", "flow_krw": 10000000, "from_proposal": false}],
+ "drawdowns": [{"start": "2026-04-07", "end": "2026-04-21", "depth": -0.081}],
+ "summary": {"portfolio": {"return": 0.052, "volatility": 0.184, "max_drawdown": -0.081},
+             "benchmark": {"return": 0.031, "volatility": 0.162, "max_drawdown": -0.074}},
+ "price_range_krw": [9800000, 11200000]}
+```
+
+- `benchmark`는 `kodex200`(기본, 국내 `069500`)이나 `spy`(미국 `SPY`, 원화 환산). 그 밖은 400 `fields.benchmark`. `from`은 `YYYY-MM-DD`(형식 오류는 400 `fields.from`)이고, 첫 적용일보다 앞서면 첫 적용일로 당긴다. `from` 앞의 스냅숏은 그날 보유로 모여 지수가 `from`에서 1.0으로 다시 출발한다.
+- `series`는 달력일마다 그날 스냅숏을 적용한 뒤의 평가액(`value_krw`), 같은 입출금을 넣은 벤치마크 선(`benchmark_krw`), 시간가중 지수(`index`), 그날(없으면 직전) 환율(`usdkrw`, 2주 안에 환율이 없으면 `null`)이다. `usdkrw`는 화면이 금액만 달러로 바꿔 보이는 데 쓰고, 수익률·변동성·낙폭은 원화 기준 그대로다. `snapshots`는 적용일과 그날 입출금(`flow_krw`, 첫날은 그날 평가액), `drawdowns`는 지수가 고점 대비 −5% 아래인 구간(끝나지 않았으면 `end`는 마지막 날)이다.
+- `summary.benchmark`는 벤치마크 원화 가격 비율로 낸다(입출금 없는 시간가중과 같다). 수익률이 2개 미만이면 `volatility`는 `null`.
+- `price_range_krw`는 마지막 스냅숏 보유의 3.3 가격 범위(evaluate의 `price_range_krw`와 같은 값)이고 배치가 없거나 평가할 수 없으면 `null`.
+- 스냅숏이 없거나 `from`이 마지막 종가일보다 뒤면 `series`·`snapshots`·`drawdowns`는 `[]`, `summary`·`price_range_krw`는 `null`이고 200이다. 첫 저장이 마지막 종가일보다 뒤면(배치 뒤 오늘 저장) 마지막 종가일 하나로 보여 준다.
+
+`POST /portfolio/benchmark` 요청은 `{"holdings": [...], "benchmark": "kodex200"}`(행 검사와 503은 evaluate와 같다). 응답(3.8):
+
+```json
+{"benchmark": "spy", "as_of": {"kr": "2026-12-04", "us": "2026-12-04"}, "method": "har@1+lw@1+bench@1",
+ "common_start": "2023-12-15",
+ "sigma_ratio": 1.3132, "beta": 0.9096, "correlation": 0.7186,
+ "max_drawdown": {"portfolio": -0.2143, "benchmark": -0.2051},
+ "equity_weight": {"portfolio": 0.5713, "benchmark": 1.0}}
+```
+
+- `method`는 보유와 벤치마크의 예측 방법에 `lw@1+bench@1`을 붙인 것이다. 현금만 있거나 공통 구간이 2주 미만이면 `beta`·`correlation`은 `null`이다. 성과 응답의 `method`는 `twr@1`이다. `sigma_ratio`는 evaluate와 같은 `σ_p`를 벤치마크의 원화 예측 변동성으로 나눈 값이다. 벤치마크 둘은 모두 주식 ETF라 `equity_weight.benchmark`는 1.0이다.
 
 ### 4.4 추천
 
