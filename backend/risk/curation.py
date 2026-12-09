@@ -103,38 +103,48 @@ class Sized:
     sigma_after: float
 
 
-def size_card(values: np.ndarray, cash: int | None, sigmas: np.ndarray, corr: np.ndarray, ids: list[str],
-              price_krw: float, profile: Profile, check_assets: bool, sigma_before: float) -> Sized | None:
-    """설계 6.3 수량: 이 후보만 넣었을 때 기준선을 지키는 주식 수. sigmas·corr·ids는 보유 n개 + 후보(끝)."""
-    n = len(values)
-    base = portfolio_risk(values / values.sum(), sigmas[:n], corr[:n, :n], 1.0)
-    base_group = group_risk_share(base.risk_share, ids[:n])
-    # 넣기 전부터 한도를 넘은 자산·묶음은 넣은 뒤 더 커지지만 않으면 통과다. 아니면 집중 경고가 있는 포트폴리오에는
-    # 어떤 카드도 나오지 않는다(JMC-57 계획 '정한 것' 2번)
-    asset_limits = np.append(np.maximum(profile.asset_limit, base.risk_share), profile.asset_limit)
+def limits_ok(weights: np.ndarray, sigmas: np.ndarray, corr: np.ndarray, ids: list[str], values: np.ndarray,
+              profile: Profile, check_assets: bool, base_shares: np.ndarray, base_group: dict[str, float]) -> bool:
+    """후보(끝 칸)를 넣은 weights가 묶음·자산 한도를 지키는지. values·base_shares·base_group은 넣기 전 보유 n개."""
     # 넣은 뒤 위험 자산 묶음이 2개 이하면 어느 묶음이든 위험의 절반 이상이라 묶음·자산 한도를 지킬 수 없다. 자산 5개
     # 미만에서 자산 한도를 보지 않는 것(명세서 3.6)과 같은 이유로 σ 기준선만 본다(명세서 3.5 큐레이션 8번)
-    few = len({g for g, v in zip(ids, values) if v > 0 and g != "asset-cash"} | {ids[-1]}) <= 2
+    if len({g for g, v in zip(ids, values) if v > 0 and g != "asset-cash"} | {ids[-1]}) <= 2:
+        return True
+    r = portfolio_risk(weights, sigmas, corr, 1.0)
+    # 넣기 전부터 한도를 넘은 자산·묶음은 넣은 뒤 더 커지지만 않으면 통과다. 아니면 집중 경고가 있는 포트폴리오에는
+    # 어떤 카드도 나오지 않는다(JMC-57 계획 '정한 것' 2번)
+    if any(s > max(profile.cluster_limit, base_group.get(g, 0.0)) + TOL
+           for g, s in group_risk_share(r.risk_share, ids).items()):
+        return False
+    asset_limits = np.append(np.maximum(profile.asset_limit, base_shares), profile.asset_limit)
+    return not (check_assets and np.any(r.risk_share > asset_limits + TOL))
+
+
+def _base(values, sigmas, corr, ids):
+    n = len(values)
+    base = portfolio_risk(values / values.sum(), sigmas[:n], corr[:n, :n], 1.0)
+    return base.risk_share, group_risk_share(base.risk_share, ids[:n])
+
+
+def size_card(values: np.ndarray, cash: int | None, sigmas: np.ndarray, corr: np.ndarray, ids: list[str],
+              price_krw: float, profile: Profile, check_assets: bool, sigma_before: float,
+              target_sigma: float) -> Sized | None:
+    """설계 6.3 수량: 이 후보만 넣었을 때 기준선을 지키는 주식 수. sigmas·corr·ids는 보유 n개 + 후보(끝)."""
+    base_shares, base_group = _base(values, sigmas, corr, ids)
 
     def risk(weights):
         return portfolio_risk(weights, sigmas, corr, 1.0)
 
     def within(weights, check_sigma: bool) -> bool:
-        r = risk(weights)
-        if check_sigma and r.sigma_p > profile.target_sigma * TARGET_MARGIN + TOL:
+        if check_sigma and risk(weights).sigma_p > target_sigma * TARGET_MARGIN + TOL:
             return False
-        if few:
-            return True
-        if any(s > max(profile.cluster_limit, base_group.get(g, 0.0)) + TOL
-               for g, s in group_risk_share(r.risk_share, ids).items()):
-            return False
-        return not (check_assets and np.any(r.risk_share > asset_limits + TOL))
+        return limits_ok(weights, sigmas, corr, ids, values, profile, check_assets, base_shares, base_group)
 
     def weights_at(w):
         return mix(values, cash, amount_for_weight(values, cash, w)).weights
 
     # 목표 × 0.95를 이미 넘었으면 기준선 탐색이 0주만 낸다. 그때는 σ_p를 가장 낮추는 비중을 쓴다(설계 6.3, 계획 1번)
-    over = sigma_before > profile.target_sigma * TARGET_MARGIN + TOL
+    over = sigma_before > target_sigma * TARGET_MARGIN + TOL
     if over:
         kink = float(values[cash] / values.sum()) if cash is not None else None
         w = min_sigma_weight(lambda w: risk(weights_at(w)).sigma_p, profile.card_cap, kink)
@@ -183,3 +193,27 @@ def select(ordered: list, held_branches: set[str], try_card: Callable[[object], 
                 taken.add(key)
                 out.append(card)
     return out
+
+
+def bundle_card(values: np.ndarray, cash: int, sigmas: np.ndarray, corr: np.ndarray, ids: list[str], price_krw: float,
+                profile: Profile, check_assets: bool, budget: float) -> Sized | None:
+    """조정안 카드 묶음의 한 장(설계 4.4 1번): 총액을 고정하고 원화 현금에서 budget 안으로 담는다. 변동성 목표는
+    보지 않고(4단계에서 경고만 한다) 묶음·자산 한도와 카드 상한만 지킨다. values 등은 앞서 담은 카드를 포함한다."""
+    total = float(values.sum())
+    base_shares, base_group = _base(values, sigmas, corr, ids)
+    # 원화 현금보다 많이 담으면 mix가 새 돈을 넣어 총액이 바뀐다. budget은 원화 현금 안이지만 한 번 더 막는다
+    cap = min(profile.card_cap, budget / total, float(values[cash]) / total)
+
+    def ok(weights):
+        return limits_ok(weights, sigmas, corr, ids, values, profile, check_assets, base_shares, base_group)
+
+    w = max_weight(lambda w: ok(mix(values, cash, w * total).weights), cap)
+    quantity = math.floor(w * total / price_krw + 1e-9)
+    if quantity <= 0:
+        return None
+    m = mix(values, cash, quantity * price_krw)
+    # 묶음·자산 위험 기여는 비중에 단조가 아니어서 내림한 끝점을 다시 본다(size_card와 같다)
+    if not ok(m.weights):
+        return None
+    return Sized(quantity, quantity * price_krw, m.cash_used, float(m.weights[-1]),
+                 portfolio_risk(m.weights, sigmas, corr, 1.0).sigma_p)

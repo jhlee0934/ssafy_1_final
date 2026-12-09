@@ -3,7 +3,7 @@ from django.test import SimpleTestCase
 
 from risk.calc import TOL, group_risk_share, portfolio_risk
 from risk.profiles import PROFILES
-from risk.proposal import concentrate, rebalance, to_quantities
+from risk.proposal import concentrate, grow, to_quantities, trim
 
 NEUTRAL, STABLE = PROFILES["neutral"], PROFILES["stable"]
 
@@ -25,27 +25,129 @@ C = corr_matrix(3)
 SIGMA_P = 0.25 * np.sqrt(0.65)
 
 
+def ALL_STOCK(n):
+    """마지막 칸만 원화 현금이고 나머지는 모두 주식인 자산군 목록."""
+    return ["stock"] * (n - 1) + ["cash"]
+
+
 def shares(w, s, c, ids):
     r = portfolio_risk(w, s, c, 1.0)
     return r, group_risk_share(r.risk_share, ids)
 
 
-class RebalanceTests(SimpleTestCase):
-    def test_rebalance_scales_to_target(self):
-        w = rebalance(W, SIGMA_P, cash=2, target=0.14)
-        assert np.allclose(w[:2], 0.5 * 0.14 / SIGMA_P) and np.isclose(w.sum(), 1.0)
-        assert np.isclose(portfolio_risk(w, S, C, 1.0).sigma_p, 0.14)
+STOCK2 = ["stock", "stock", "bond", "cash"]
+APPLIED = {"stock": .60, "bond": .25, "cash": .15}
 
+
+class TrimTests(SimpleTestCase):
+    def check(self, got, want):
+        assert len(got) == len(want), (got, want)
+        for g, w in zip(got, want):
+            self.assertAlmostEqual(float(g), w, places=6)
+
+    def test_trim_reverts_grown_stock_first(self):
+        t = trim(np.array([600., 200., 50., 150.]), STOCK2, 3, APPLIED, {0: .5, 1: .5}, np.zeros(4))
+        self.check(t.values, [400, 200, 50, 350])
+        self.assertAlmostEqual(t.sold, 200, places=6)
+        assert t.fill.keys() == {"bond"} and t.trimmed == ["stock"]
+        self.assertAlmostEqual(t.fill["bond"], 200, places=6)
+
+    def test_trim_reverts_then_proportional(self):
+        # 0번만 커졌다(.875 > .85). 되돌림 목표 .85 × 600 = 510이라 190을 덜고, 남은 10은 510:100으로 나눈다
+        t = trim(np.array([700., 100., 50., 150.]), STOCK2, 3, APPLIED, {0: .85, 1: .15}, np.zeros(4))
+        self.check(t.values, [510 - 10 * 510 / 610, 100 - 10 * 100 / 610, 50, 350])
+
+    def test_new_stock_only_in_proportional_part(self):
+        # 2번은 직전 스냅숏 뒤에 산 종목이다. 되돌림(1번 .25 > .2 → 목표 120, 80 덜기)에서는 줄지 않고
+        # 남은 120을 400:120:200으로 나누는 단계에서만 준다
+        t = trim(np.array([400., 200., 200., 50., 150.]), ["stock", "stock", "stock", "bond", "cash"], 4, APPLIED,
+                 {0: .8, 1: .2}, np.zeros(5))
+        self.check(t.values, [400 - 120 * 400 / 720, 120 - 120 * 120 / 720, 200 - 120 * 200 / 720, 50, 350])
+
+    def test_short_cash_trims_classes_inside_band(self):
+        # 주식 +4.2%p·채권 +3.8%p는 각각 폭 안이지만 현금이 −8%p라 경고가 난다. 둘 다 적용 비율까지 덜어 현금을 채운다
+        neutral = {"stock": .55, "bond": .30, "cash": .15}
+        t = trim(np.array([592., 338., 70.]), ["stock", "bond", "cash"], 2, neutral, None, np.array([1., 0., 0.]))
+        self.check(t.values, [550, 300, 150])
+        assert t.trimmed == ["stock", "bond"] and t.fill == {}
+        # 현금이 정확히 5%p 모자라면 폭 안이라 덜지 않는다
+        t = trim(np.array([580., 320., 100.]), ["stock", "bond", "cash"], 2, neutral, None, np.array([1., 0., 0.]))
+        self.check(t.values, [580, 320, 100])
+        assert t.trimmed == []
+
+    def test_trim_without_snapshot_follows_risk_share(self):
+        t = trim(np.array([600., 200., 200.]), ["stock", "stock", "cash"], 2, {"stock": .60, "bond": 0., "cash": .40},
+                 None, np.array([.9, .1, 0.]))
+        self.check(t.values, [420, 180, 400])
+
+    def test_risk_share_overflow_moves_to_next(self):
+        # 0번 몫 190이 평가액 100을 넘어 남은 90을 1번이 진다
+        t = trim(np.array([100., 700., 200.]), ["stock", "stock", "cash"], 2, {"stock": .60, "bond": 0., "cash": .40},
+                 None, np.array([.95, .05, 0.]))
+        self.check(t.values, [0, 600, 400])
+
+    def test_zero_risk_share_falls_back_to_value(self):
+        t = trim(np.array([600., 200., 200.]), ["stock", "stock", "cash"], 2, {"stock": .60, "bond": 0., "cash": .40},
+                 None, np.array([0., -.1, 0.]))
+        self.check(t.values, [450, 150, 400])
+
+    def test_trim_skips_group_at_band(self):
+        # 차이 정확히 5%p는 허용 폭 안이다(경계 포함)
+        t = trim(np.array([600., 250., 150.]), ["stock", "bond", "cash"], 2, {"stock": .55, "bond": .30, "cash": .15},
+                 None, np.zeros(3))
+        assert t.sold == 0 and t.fill == {} and t.trimmed == []
+        self.check(t.values, [600, 250, 150])
+
+    def test_bond_trimmed_proportionally(self):
+        t = trim(np.array([300., 300., 100., 300.]), ["stock", "bond", "bond", "cash"], 3,
+                 {"stock": .30, "bond": .30, "cash": .40}, None, np.zeros(4))
+        self.check(t.values, [300, 225, 75, 400])
+        assert t.trimmed == ["bond"]
+
+    def test_cash_within_band_still_funds_fill(self):
+        t = trim(np.array([490., 320., 190.]), ["stock", "bond", "cash"], 2, {"stock": .55, "bond": .30, "cash": .15},
+                 None, np.zeros(3))
+        assert t.sold == 0 and t.fill.keys() == {"stock"}
+        self.assertAlmostEqual(t.fill["stock"], 40, places=6)
+
+    def test_usd_cash_is_not_spent(self):
+        # 현금군 190 중 원화는 30뿐이다. 달러 현금은 환전을 제안하지 않으므로 쓰지 않는다
+        t = trim(np.array([490., 320., 30., 160.]), ["stock", "bond", "cash", "cash"], 2,
+                 {"stock": .55, "bond": .30, "cash": .15}, None, np.zeros(4))
+        self.assertAlmostEqual(t.fill["stock"], 30, places=6)
+
+    def test_short_groups_scaled_when_money_short(self):
+        # 주식 .40(적용 .50), 채권 .10(.20), 현금 .50(.30): 필요 100 + 100, 쓸 돈 min(500, 500 − 300) = 200 …
+        # 원화 현금을 100만 두고 나머지 400은 달러라 쓸 돈 100 → 50씩
+        t = trim(np.array([400., 100., 100., 400.]), ["stock", "bond", "cash", "cash"], 2,
+                 {"stock": .50, "bond": .20, "cash": .30}, None, np.zeros(4))
+        self.assertAlmostEqual(t.fill["stock"], 50, places=6)
+        self.assertAlmostEqual(t.fill["bond"], 50, places=6)
+        self.assertAlmostEqual(t.short["stock"], 50, places=6)
+
+
+class GrowTests(SimpleTestCase):
+    def test_grow_proportional_and_none(self):
+        v = np.array([400., 100., 0., 500.])
+        assert np.allclose(grow(v, [0, 1], 50, 3), [440, 110, 0, 450])
+        assert np.allclose(v, [400, 100, 0, 500])
+        assert grow(v, [], 50, 3) is None
+        assert grow(v, [2], 50, 3) is None
+
+
+class QuantityTests(SimpleTestCase):
     def test_spec_example_quantities(self):
-        # 명세서 4.3: 34주씩, 원화 현금 1,600,000
-        w = rebalance(W, SIGMA_P, cash=2, target=0.14)
+        # 두 종목을 목표 14%까지 같은 비율로 줄인 비중(34.72주) → 반올림해 35주씩, 원화 현금 1,500,000
+        w = np.array([0.5, 0.5, 0.0]) * (0.14 / SIGMA_P)
+        w[2] = 1.0 - w.sum()
         q = to_quantities(np.array([50_000, 50_000, 1]), w, 5_000_000, cash=2, step=np.array([1, 1, 0]))
-        assert list(q) == [34, 34, 1_600_000]
+        assert list(q) == [35, 35, 1_500_000]
 
     def test_fractional_quantity_not_floored_to_integer(self):
         q = to_quantities(np.array([100_000, 50_000, 1]), np.array([0.25, 0.25, 0.5]), 2_750_000,
                           cash=2, step=np.array([1e-6, 1, 0]))
-        assert np.isclose(q[0], 6.875) and q[1] == 13 and q[2] == 2_750_000 - 6.875 * 100_000 - 13 * 50_000
+        # 정수 행은 13.75주 → 14주, 소수 행은 자르지 않는다
+        assert np.isclose(q[0], 6.875) and q[1] == 14 and q[2] == 2_750_000 - 6.875 * 100_000 - 14 * 50_000
 
     def test_fractional_and_usd_are_cut_to_their_step(self):
         # 소수 주식은 소수 6자리, 달러 현금은 센트까지. 잘린 차액은 원화 현금으로 간다
@@ -66,6 +168,22 @@ class RebalanceTests(SimpleTestCase):
                           cash=2, step=np.array([1, 1e-6, 0]))
         assert q[0] == 0 and q[2] >= 0 and np.isclose(q[1], 13)
 
+    def test_expensive_share_rounds_to_nearest(self):
+        # 1주 130만 원짜리 1.98주를 1주로 내리면 비중 3%p가 원화 현금으로 가 1단계에서 맞춘 비율이 허용 폭 밖으로 나간다
+        q = to_quantities(np.array([1_300_000, 1]), np.array([0.066, 0.934]), 39_000_000, cash=1, step=np.array([1, 0]))
+        assert list(q) == [2, 39_000_000 - 2_600_000]
+
+    def test_rounding_up_prefers_zero_rows_then_larger_shortfall(self):
+        # 남은 현금으로 한 주만 올릴 수 있으면 0주가 될 행(0.6주)이 먼저다. 그다음은 모자란 금액이 큰 행이다
+        # 소수 주식 행(77%)이 남은 돈을 거의 다 써 올림에 쓸 현금이 130만 원뿐이다
+        q = to_quantities(np.array([1_000_000, 1_000_000, 100_000, 1]), np.array([0.06, 0.17, 0.77, 0.0]), 10_000_000,
+                          cash=3, step=np.array([1, 1, 1e-6, 0]))
+        assert list(q[:2]) == [1, 1] and q[3] == 300_000
+        # 1.6주(모자란 금액 60만 원)와 2.9주(9만 원), 남은 현금 105만 원: 금액이 큰 1.6주를 먼저 올린다(비율에 더 크게 듣는다)
+        q = to_quantities(np.array([1_000_000, 100_000, 1_000, 1]), np.array([0.16, 0.029, 0.775, 0.036]), 10_000_000,
+                          cash=3, step=np.array([1, 1, 1e-6, 0]))
+        assert list(q[:2]) == [2, 2] and q[3] == 50_000
+
     def test_sub_one_share_rounds_to_nearest(self):
         # 내림이면 0주가 되는 행만 반올림한다: 0.6주 → 1주, 0.4주 → 0주
         q = to_quantities(np.array([1_000_000, 1_000_000, 1]), np.array([0.06, 0.04, 0.9]), 10_000_000,
@@ -80,7 +198,7 @@ class ConcentrateTests(SimpleTestCase):
         w, s, c = np.array([0.3, 0.3, 0.15, 0.15, 0.1]), np.array([0.4, 0.4, 0.1, 0.1, 0.0]), corr_matrix(5)
         ids = ["A", "A", "B", "C", "asset-cash"]
         assert shares(w, s, c, ids)[1]["A"] > 0.5
-        step = concentrate(w, s, c, ids, cash=4, profile=NEUTRAL, check_assets=False)
+        step = concentrate(w, s, c, ids, cash=4, profile=NEUTRAL, check_assets=False, groups=ALL_STOCK(5))
         g = shares(step.weights, s, c, ids)[1]
         assert step.ran and max(g.values()) <= 0.5 + TOL
         # 원화 현금은 받지 않는다
@@ -91,20 +209,22 @@ class ConcentrateTests(SimpleTestCase):
         # 50회 동안 번갈아 깎아 어느 한쪽이 거의 사라지는 일이 없게 한다
         w, s, c = np.array([0.3, 0.3, 0.3, 0.1]), np.array([0.4, 0.4, 0.1, 0.0]), corr_matrix(4)
         ids = ["A", "A", "B", "asset-cash"]
-        step = concentrate(w, s, c, ids, cash=3, profile=NEUTRAL, check_assets=False)
+        step = concentrate(w, s, c, ids, cash=3, profile=NEUTRAL, check_assets=False, groups=ALL_STOCK(4))
         g = shares(step.weights, s, c, ids)[1]
         assert step.ran and max(g["A"], g["B"]) < 0.53 and step.weights[0] > 0.09
 
     def test_concentrate_never_cuts_krw_cash(self):
-        # 원화 현금과 달러 현금은 같은 asset-cash 묶음이다. 그 묶음이 넘어도 원화 현금(σ 0)은 줄이지 않는다
+        # 원화 현금과 달러 현금은 같은 asset-cash 묶음이다. 그 묶음이 넘어도 현금군은 줄이지 않는다:
+        # 원화 현금은 σ 0이고, 달러 현금을 줄여 원화로 보내면 환전 제안이 된다
         w, s, c = np.array([0.6, 0.3, 0.1]), np.array([0.08, 0.03, 0.0]), corr_matrix(3, rho=0.0)
         step = concentrate(w, s, c, ["asset-cash", "asset-bond", "asset-cash"], cash=2, profile=NEUTRAL,
-                           check_assets=False)
-        assert np.isclose(step.weights[2], 0.1) and step.weights[0] < 0.6
+                           check_assets=False, groups=["cash", "bond", "cash"])
+        assert not step.ran and np.allclose(step.weights, w)
 
-    def test_concentrate_stops_when_no_recipient(self):
-        # 위험 자산이 모두 한 묶음이면 받을 곳이 없다
-        step = concentrate(W, S, C, ["kr-7", "kr-7", "asset-cash"], cash=2, profile=STABLE, check_assets=False)
+    def test_concentrate_stops_when_cash_does_not_help(self):
+        # 위험 자산이 모두 한 묶음이면 줄인 몫이 원화 현금으로 가도 그 묶음의 위험 기여 비율은 그대로라 멈춘다
+        step = concentrate(W, S, C, ["kr-7", "kr-7", "asset-cash"], cash=2, profile=STABLE, check_assets=False,
+                           groups=ALL_STOCK(3))
         assert not step.ran and np.allclose(step.weights, W)
 
     def test_concentration_can_push_sigma_over_target(self):
@@ -113,9 +233,9 @@ class ConcentrateTests(SimpleTestCase):
         s = np.array([0.08, 0.08, 0.08, 1.0, 0.0])
         c = corr_matrix(5, rho=0.0, blocks={(0, 1): 0.9, (0, 2): 0.9, (1, 2): 0.9})
         ids = ["A", "A", "A", "B", "asset-cash"]
-        assert portfolio_risk(w, s, c, 1.0).sigma_p <= STABLE.target_sigma
-        step = concentrate(w, s, c, ids, cash=4, profile=STABLE, check_assets=False)
-        assert step.ran and portfolio_risk(step.weights, s, c, 1.0).sigma_p > STABLE.target_sigma + TOL
+        assert portfolio_risk(w, s, c, 1.0).sigma_p <= 0.08
+        step = concentrate(w, s, c, ids, cash=4, profile=STABLE, check_assets=False, groups=ALL_STOCK(5))
+        assert step.ran and portfolio_risk(step.weights, s, c, 1.0).sigma_p > 0.08 + TOL
 
     def test_no_asset_limit_under_five(self):
         # 자산 a의 위험 기여 0.36: 자산 한도(0.3)는 넘고 묶음 한도(0.5)는 넘지 않는다.
@@ -125,6 +245,30 @@ class ConcentrateTests(SimpleTestCase):
         ids = ["a", "b", "c", "d", "e", "asset-cash"]
         r, g = shares(w, s, c, ids)
         assert NEUTRAL.asset_limit < r.risk_share[0] < NEUTRAL.cluster_limit
-        assert not concentrate(w, s, c, ids, cash=5, profile=NEUTRAL, check_assets=False).ran
-        step = concentrate(w, s, c, ids, cash=5, profile=NEUTRAL, check_assets=True)
+        assert not concentrate(w, s, c, ids, cash=5, profile=NEUTRAL, check_assets=False, groups=ALL_STOCK(6)).ran
+        step = concentrate(w, s, c, ids, cash=5, profile=NEUTRAL, check_assets=True, groups=ALL_STOCK(6))
         assert step.ran and portfolio_risk(step.weights, s, c, 1.0).risk_share[0] <= NEUTRAL.asset_limit + TOL
+
+    def test_concentrate_keeps_freed_weight_in_class(self):
+        # 주식 A·B가 한 묶음(위험 대부분), 주식 D는 다른 묶음, 채권 C. 줄인 몫은 같은 주식인 D로만 간다
+        w = np.array([0.3, 0.3, 0.1, 0.2, 0.1])
+        s, c = np.array([0.4, 0.4, 0.1, 0.05, 0.0]), corr_matrix(5)
+        ids = ["A", "A", "D", "asset-bond", "asset-cash"]
+        groups = ["stock", "stock", "stock", "bond", "cash"]
+        assert shares(w, s, c, ids)[1]["A"] > 0.5
+        step = concentrate(w, s, c, ids, cash=4, profile=NEUTRAL, check_assets=False, groups=groups)
+        assert step.ran and step.weights[2] > 0.1
+        assert np.isclose(step.weights[3], 0.2) and np.isclose(step.weights[4], 0.1)
+        assert np.isclose(step.weights[:3].sum(), 0.7)
+
+    def test_concentrate_sends_to_cash_without_same_class(self):
+        # 주식이 모두 묶음 A 안이라 같은 자산군에 받을 곳이 없다: 원화 현금이 받고 채권은 그대로다
+        w = np.array([0.4, 0.4, 0.1, 0.1])
+        s, c = np.array([0.4, 0.4, 0.05, 0.0]), corr_matrix(4)
+        ids = ["A", "A", "asset-bond", "asset-cash"]
+        _, g0 = shares(w, s, c, ids)
+        step = concentrate(w, s, c, ids, cash=3, profile=STABLE, check_assets=False,
+                           groups=["stock", "stock", "bond", "cash"])
+        _, g1 = shares(step.weights, s, c, ids)
+        assert step.ran and step.weights[3] > 0.1 and np.isclose(step.weights[2], 0.1)
+        assert g1["A"] < g0["A"]

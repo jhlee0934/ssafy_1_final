@@ -1,12 +1,15 @@
+from datetime import date
+
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from market.models import Instrument, PriceDaily
 from portfolio.models import Holding, PortfolioSnapshot
-from risk.tests.fixtures import make_instrument
+from risk.tests.fixtures import make_index_etfs, make_instrument
 from risk.tests.test_evaluate import LOCMEM
 
 URL = "/api/portfolio"
@@ -20,6 +23,7 @@ class PortfolioApiTests(TestCase):
         cache.clear()
         self.user = get_user_model().objects.create_user(email="a@example.com", password="pw-123456789")
         self.client.force_login(self.user)
+        make_index_etfs(("kr",))
 
     def put(self, body):
         return self.client.put(URL, body, content_type="application/json")
@@ -45,6 +49,20 @@ class PortfolioApiTests(TestCase):
         assert again["holdings"] == body["holdings"]
         snap = PortfolioSnapshot.objects.get()
         assert snap.items == [STOCK, KRW] and snap.from_proposal is False
+
+    def test_put_from_proposal_moves_check_base_date(self):
+        make_instrument("kr", "005930")
+        get_user_model().objects.update(check_base_date=date(2026, 1, 1))
+        assert self.put({"holdings": [STOCK, KRW], "from_proposal": True}).status_code == 200
+        self.user.refresh_from_db()
+        assert self.user.check_base_date == timezone.localdate()
+
+    def test_put_without_from_proposal_keeps_check_base_date(self):
+        make_instrument("kr", "005930")
+        get_user_model().objects.update(check_base_date=date(2026, 1, 1))
+        assert self.put({"holdings": [STOCK, KRW]}).status_code == 200
+        self.user.refresh_from_db()
+        assert self.user.check_base_date == date(2026, 1, 1)
 
     def test_put_empty_clears(self):
         make_instrument("kr", "005930")

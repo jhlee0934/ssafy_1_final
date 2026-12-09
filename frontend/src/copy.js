@@ -59,7 +59,6 @@ export const PROPOSAL_TO_CURATION_NOTE = '조정안으로 다 풀지 못한 묶�
 
 // 명세서 4.3: 큐레이션 카드가 0장일 때의 사유(empty_reason). 화면 연결은 6단계에서 한다
 export const EMPTY_REASON = {
-  cash_first: '위험도가 목표보다 높은 상태라, 남은 원화 현금으로 새 종목을 더하면 위험도가 더 낮아지지 않습니다. 조정안에서 위험 자산 비중을 먼저 확인해 보세요.',
   none_found: '지금 포트폴리오에 더했을 때 투자성향 기준선을 지키는 후보가 없습니다.',
 }
 
@@ -87,6 +86,8 @@ export function assetLabel(asset) {
   return asset.name || asset.symbol
 }
 
+const GROUP_NAME = { stock: '주식', bond: '채권', cash: '현금' }
+
 const sameAsset = (w) => (a) => (w.cash_currency ? a.cash_currency === w.cash_currency : a.market === w.market && a.symbol === w.symbol)
 
 // evaluate의 warnings를 문장으로(명세서 5.3). 이름 뒤 조사가 받침에 따라 달라지지 않게 '한 자산이', '묶음이'로 받는다
@@ -94,6 +95,9 @@ export function warningText(w, result, profileName) {
   const p = result.profile
   if (w.type === 'sigma_over_target') {
     return `포트폴리오 위험도 ${formatPct(result.sigma_p)}가 ${profileName} 기준 ${formatPct(p.target_sigma)}를 넘습니다`
+  }
+  if (w.type === 'allocation_off') {
+    return `${GROUP_NAME[w.group]} 비율 ${formatPct(w.current)}가 이번 기준 ${formatPct(w.applied)}에서 5%p 넘게 벗어났습니다`
   }
   if (w.type === 'asset_over_limit') {
     const a = result.assets.find(sameAsset(w))
@@ -113,8 +117,8 @@ export function formatQuantity(q) {
 
 // 조정안 문장(명세서 5.3의 7번). '줄이세요'처럼 권유로 읽히지 않게 "~한 수량입니다"로 쓴다
 const STEP_TEXT = {
-  rebalance: '전체 비중을 같은 비율로 줄여 위험도를 기준에 맞춘 수량입니다',
-  concentration: '한 묶음에 쏠린 비중을 다른 위험 자산으로 옮긴 수량입니다',
+  allocation: '자산군 비율을 이번 기준에 맞춘 수량입니다',
+  concentration: '한 묶음에 쏠린 비중을 같은 자산군의 다른 자산으로 옮긴 수량입니다',
 }
 
 export function proposalStepText(step) {
@@ -124,7 +128,14 @@ export function proposalStepText(step) {
 export function proposalNote(proposal) {
   // 표를 고친 직후처럼 경고가 없는 표로 요청하면 바꿀 것이 없는 응답이 온다
   if (!proposal.unresolved) return proposal.steps.length ? null : '지금 표는 기준을 넘지 않아 바꿀 수량이 없습니다'
-  if (!proposal.steps.length) return '비중을 나눠 받을 다른 위험 자산이 없어 바꿀 수량이 없습니다'
+  if (!proposal.steps.length) {
+    // 바꾼 수량이 없는 까닭은 여럿이라(원화 부족, 늘릴 자산 없음, 2단계 건너뜀, 변동성은 줄이지 않음) 응답이 밝힌 사유만 쓴다
+    const reasons = new Set((proposal.unplaced || []).map((u) => u.reason))
+    // 둘이 함께 오면 쓸 원화가 일부 있었는데 늘릴 자산이 없어 그대로 남은 것이라 no_growable이 직접 원인이다
+    if (reasons.has('no_growable')) return '늘릴 수 있는 보유 자산이 없어 바꿀 수량이 없습니다'
+    if (reasons.has('no_krw_cash')) return '모자란 자산군을 채울 원화 현금이 없어 바꿀 수량이 없습니다'
+    return '지금 수량으로는 아래 항목을 풀 수 없습니다'
+  }
   // 원인(거래 단위, 받을 묶음 부족)은 경우마다 달라 짐작해 쓰지 않는다
   return '이 수량으로 바꿔도 아래 항목은 기준을 넘습니다'
 }
@@ -135,6 +146,9 @@ export function remainingText(w, proposal, result, profileName) {
   const p = result.profile
   if (w.type === 'sigma_over_target') {
     return `조정 뒤 위험도 ${formatPct(proposal.after.sigma_p)}가 ${profileName} 기준 ${formatPct(p.target_sigma)}를 넘습니다`
+  }
+  if (w.type === 'allocation_off') {
+    return `조정 뒤 ${GROUP_NAME[w.group]} 비율 ${formatPct(w.current)}가 이번 기준 ${formatPct(w.applied)}에서 5%p 넘게 벗어납니다`
   }
   if (w.type === 'asset_over_limit') {
     return `'${assetLabel(proposal.assets.find(sameAsset(w)))}' 한 자산의 위험 기여가 기준 ${formatPct(p.asset_limit)}를 넘습니다`

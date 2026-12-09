@@ -69,3 +69,31 @@ def check_duplicates(rows):
     if any(errors):
         raise serializers.ValidationError(errors)
     return rows
+
+
+class AllocationQuerySerializer(serializers.Serializer):
+    """GET /portfolio/allocation-preview 쿼리. 세 비율은 함께 주거나 모두 뺀다(빼면 저장 비율 또는 템플릿)."""
+    risk_profile = serializers.ChoiceField(list(PROFILES), required=False)
+    stock = serializers.IntegerField(min_value=0, max_value=100, required=False)
+    bond = serializers.IntegerField(min_value=0, max_value=100, required=False)
+    cash = serializers.IntegerField(min_value=0, max_value=100, required=False)
+
+    def validate(self, attrs):
+        given = [g for g in ("stock", "bond", "cash") if g in attrs]
+        if given and (len(given) < 3 or sum(attrs[g] for g in given) != 100):
+            raise serializers.ValidationError("세 비율을 모두 넣고 합이 100이어야 합니다.")
+        attrs["ratios"] = {g: attrs.pop(g) for g in given} if given else None
+        return attrs
+
+
+class CardSerializer(serializers.Serializer):
+    market = serializers.ChoiceField(["kr", "us"])
+    symbol = serializers.CharField(max_length=20)
+
+    def validate_symbol(self, value):
+        return value.upper()
+
+
+class ProposalSerializer(EvaluateSerializer):
+    # 설계 4.4 1번: 사용자가 고른 카드 묶음. 빼면 서버가 고르고, 빈 목록이면 카드 없이 보유 주식을 늘린다
+    cards = CardSerializer(many=True, required=False, max_length=5)

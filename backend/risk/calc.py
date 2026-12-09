@@ -97,9 +97,9 @@ TOL = 1e-9
 
 
 def warnings(result: PortfolioRisk, assets: list[dict], group_share: dict[str, float], profile: Profile,
-             check_assets: bool | None = None) -> list[dict]:
+             target_sigma: float, check_assets: bool | None = None) -> list[dict]:
     out = []
-    if result.sigma_p > profile.target_sigma + TOL:
+    if result.sigma_p > target_sigma + TOL:
         out.append({"type": "sigma_over_target"})
     # 명세서 3.6: 자산이 5개 미만이면 자산 한도를 지킬 수 없으므로 자산 경고를 내지 않는다.
     # proposal은 계산용 현금 칸을 붙이므로 사용자가 보낸 행 수로 정해 넘긴다

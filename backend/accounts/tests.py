@@ -1,6 +1,12 @@
+from datetime import date
+
+from dateutil.relativedelta import relativedelta
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
+from django.utils import timezone
+
+from risk.allocation import next_check_date
 
 
 class UserManagerTests(TestCase):
@@ -36,7 +42,8 @@ class AuthApiTests(TestCase):
     def test_signup_creates_user_and_logs_in(self):
         r = self.signup()
         assert r.status_code == 201, r.content
-        assert set(r.json()) == {"email", "nickname", "risk_profile"}
+        assert set(r.json()) == {"email", "nickname", "risk_profile", "allocation", "allocation_custom", "check_months",
+                                 "check_base_date", "next_check_date"}
         assert self.client.get("/api/auth/me").status_code == 200
         assert len(get_user_model().objects.get().user_key) == 32
 
@@ -82,6 +89,63 @@ class AuthApiTests(TestCase):
                               content_type="application/json")
         assert r.status_code == 200
         assert r.json()["nickname"] == "새이름" and r.json()["risk_profile"] == "stable"
+
+    def patch(self, data):
+        return self.client.patch("/api/auth/me", data, content_type="application/json")
+
+    def test_me_has_template_allocation_and_checkup(self):
+        self.signup()
+        me = self.client.get("/api/auth/me").json()
+        today = timezone.localdate()
+        assert me["allocation"] == {"stock": 55, "bond": 30, "cash": 15} and me["allocation_custom"] is False
+        assert me["check_months"] == 6 and me["check_base_date"] == today.isoformat()
+        assert me["next_check_date"] == (today + relativedelta(months=6)).isoformat()
+
+    def test_patch_allocation_must_sum_100(self):
+        self.signup()
+        r = self.patch({"allocation": {"stock": 60, "bond": 30, "cash": 20}})
+        assert r.status_code == 400 and "allocation" in r.json()["fields"]
+
+    def test_patch_allocation_rejects_out_of_range(self):
+        self.signup()
+        assert self.patch({"allocation": {"stock": -5, "bond": 90, "cash": 15}}).status_code == 400
+        assert self.patch({"allocation": {"stock": 101, "bond": 0, "cash": -1}}).status_code == 400
+
+    def test_patch_allocation_saves_and_null_resets(self):
+        self.signup()
+        r = self.patch({"allocation": {"stock": 60, "bond": 25, "cash": 15}})
+        assert r.status_code == 200, r.content
+        assert r.json()["allocation"] == {"stock": 60, "bond": 25, "cash": 15} and r.json()["allocation_custom"] is True
+        r = self.patch({"allocation": None})
+        assert r.json()["allocation"] == {"stock": 55, "bond": 30, "cash": 15} and r.json()["allocation_custom"] is False
+
+    def test_changing_profile_resets_allocation(self):
+        self.signup()
+        self.patch({"allocation": {"stock": 60, "bond": 25, "cash": 15}})
+        r = self.patch({"risk_profile": "aggressive"})
+        assert r.json()["allocation"] == {"stock": 75, "bond": 15, "cash": 10} and r.json()["allocation_custom"] is False
+
+    def test_same_profile_patch_keeps_allocation(self):
+        self.signup()
+        self.patch({"allocation": {"stock": 60, "bond": 25, "cash": 15}})
+        assert self.patch({"risk_profile": "neutral"}).json()["allocation_custom"] is True
+
+    def test_profile_and_allocation_in_same_patch_keeps_allocation(self):
+        self.signup()
+        r = self.patch({"risk_profile": "aggressive", "allocation": {"stock": 80, "bond": 10, "cash": 10}})
+        assert r.json()["allocation"] == {"stock": 80, "bond": 10, "cash": 10}
+
+    def test_changing_check_months_keeps_base_date(self):
+        self.signup()
+        get_user_model().objects.update(check_base_date=date(2026, 6, 8))
+        r = self.patch({"check_months": 2})
+        body = r.json()
+        assert body["check_months"] == 2 and body["check_base_date"] == "2026-06-08"
+        assert body["next_check_date"] == next_check_date(date(2026, 6, 8), 2, timezone.localdate()).isoformat()
+
+    def test_check_months_only_2_6_12(self):
+        self.signup()
+        assert self.patch({"check_months": 3}).status_code == 400
 
     def test_patch_password_requires_current_and_keeps_session(self):
         self.signup()

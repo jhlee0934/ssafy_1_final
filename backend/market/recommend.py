@@ -35,8 +35,9 @@ def branch_weights(f: float | None) -> dict[str, float]:
     return {"trend": 1 - 0.5 * t, "momentum": 1.0, "earnings": 1 + t}
 
 
-def current_weights() -> dict[str, dict[str, float]]:
-    """시장 → 갈래 비중. 요청마다 한 번 읽어 payload에 넘긴다(행마다 읽지 않게). 지수가 없거나 오래된 시장은 빠진다(균등)."""
+def current_scores() -> dict[str, float]:
+    """시장 → 지금 쓸 심리 지수(5일 평균). 추천 갈래 비중과 조정안의 적용 비율(설계 2026-12-08 4.2)이 같은 값을 읽는다.
+    지수가 없거나, 5일이 안 차 비었거나, 오래된 시장은 빠진다."""
     rec = recommend_as_of()
     out = {}
     for m, ms in latest_sentiment().items():
@@ -45,8 +46,14 @@ def current_weights() -> dict[str, dict[str, float]]:
             if cache.add(f"sentiment:stale:{m}:{ms.date}", True, 86400):
                 logger.warning("market sentiment %s stale: %s vs recommend %s, equal weights", m, ms.date, rec[m])
             continue
-        out[m] = branch_weights(ms.score_5d)
+        if ms.score_5d is not None:
+            out[m] = ms.score_5d
     return out
+
+
+def current_weights() -> dict[str, dict[str, float]]:
+    """시장 → 갈래 비중. 요청마다 한 번 읽어 payload에 넘긴다(행마다 읽지 않게). 빠진 시장은 payload가 균등으로 돈다."""
+    return {m: branch_weights(f) for m, f in current_scores().items()}
 
 
 def _row_weights(rs: RecommendScore, weights: dict[str, float]) -> dict[str, float]:

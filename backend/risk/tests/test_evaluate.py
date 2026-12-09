@@ -5,12 +5,18 @@ import numpy as np
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 
-from market.models import FxDaily, PriceDaily
-from risk.tests.fixtures import AS_OF, make_cluster, make_fx, make_instrument, make_recommend
+from market.models import FxDaily, PriceDaily, VolForecast
+from accounts.models import User
+from market.models import MarketSentiment
+from market.recommend import current_scores
+from risk.allocation import target_sigma
+from risk.data import index_sigmas
+from risk.profiles import PROFILES, TEMPLATES
+from risk.tests.fixtures import AS_OF, make_cluster, make_fx, make_index_etfs, make_instrument, make_recommend
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 TOP_KEYS = {"as_of", "method", "total_krw", "sigma_p", "monthly_loss_krw", "price_range_krw", "effective_n",
-            "diversification", "profile", "warnings", "assets", "clusters"}
+            "diversification", "profile", "warnings", "assets", "clusters", "allocation"}
 STOCK_KEYS = {"market", "symbol", "name", "currency", "asset_class", "risk_bucket", "price", "quantity", "value_krw",
               "weight", "sigma", "risk_share", "color_ratio", "cluster_id", "score", "fallback", "role",
               "trend_down"}
@@ -29,9 +35,116 @@ KRW = {"cash_currency": "KRW", "quantity": 1_000_000}
 class EvaluateTests(TestCase):
     def setUp(self):
         cache.clear()
+        # 설계 4.3: 목표 변동성은 시장 지수 σ × 성향 배수다. 국내 지수 σ를 0.5로 두면 국내만 가진 중립형 목표가 0.5다
+        make_index_etfs(("kr",), sigma=0.5)
 
     def post(self, body):
         return self.client.post("/api/portfolio/evaluate", body, content_type="application/json")
+
+    def us_ready(self):
+        # 미국 몫이 생기면(현금만 가져 반반인 경우 포함) SPY와 환율이 있어야 목표를 낸다
+        make_fx()
+        make_index_etfs(("us",))
+
+    def sentiment(self, market, score_5d, day=AS_OF):
+        MarketSentiment.objects.create(market=market, date=day, score=score_5d, score_5d=score_5d, method="sent@1")
+
+    def test_allocation_block_and_target_from_index(self):
+        make_instrument("kr", "005930")
+        body = self.post({"holdings": [stock("kr", "005930"), KRW]}).json()
+        alloc = body["allocation"]
+        assert alloc["base"] == TEMPLATES["neutral"] and alloc["applied"] == TEMPLATES["neutral"]
+        assert alloc["sentiment"] == {"score": 50.0, "zone": "neutral", "markets": {"kr": None, "us": None}}
+        assert alloc["market_share"] == {"kr": 1.0, "us": 0.0}
+        assert set(alloc["current"]) == {"stock", "bond", "cash"}
+        # 국내 지수 σ 0.5 × 배수가 상한(중립 25%·안정 15%)에 걸린다
+        self.assertAlmostEqual(body["profile"]["target_sigma"], 0.25)
+        stable = self.post({"holdings": [stock("kr", "005930"), KRW], "risk_profile": "stable"}).json()
+        self.assertAlmostEqual(stable["profile"]["target_sigma"], 0.15)
+
+    def test_target_mixes_markets_by_share(self):
+        make_fx()
+        # 국내 지수(setUp)와 다른 시드라야 두 지수 수익률이 같지 않다
+        make_index_etfs(("us",), sigma=0.2, seed=70)
+        make_instrument("kr", "A", seed=1)
+        make_instrument("us", "B", seed=2)
+        body = self.post({"holdings": [stock("kr", "A", 10), stock("us", "B", 1)]}).json()
+        shares = body["allocation"]["market_share"]
+        sig, rho = index_sigmas(shares)
+        expected = target_sigma(sig, shares, PROFILES["neutral"], rho)
+        self.assertAlmostEqual(body["profile"]["target_sigma"], expected)
+        assert 0 < shares["us"] < 1
+        # 무작위 지수 수익률은 상관이 1보다 낮아, 목표가 두 시장 항의 단순 합보다 작다
+        assert rho < 0.9 and expected < target_sigma(sig, shares, PROFILES["neutral"], 1.0)
+
+    def test_greed_index_lowers_applied_stock(self):
+        make_instrument("kr", "005930")
+        make_recommend(make_instrument("kr", "R", seed=3), as_of=AS_OF)
+        self.sentiment("kr", 78.0)
+        alloc = self.post({"holdings": [stock("kr", "005930"), KRW]}).json()["allocation"]
+        self.assertAlmostEqual(alloc["applied"]["stock"], 0.55 - 0.056)
+        assert alloc["sentiment"]["zone"] == "extreme_greed" and alloc["sentiment"]["markets"]["kr"] == 78.0
+
+    def test_fear_index_keeps_kr_stock(self):
+        make_instrument("kr", "005930")
+        make_recommend(make_instrument("kr", "R", seed=3), as_of=AS_OF)
+        self.sentiment("kr", 20.0)
+        alloc = self.post({"holdings": [stock("kr", "005930"), KRW]}).json()["allocation"]
+        assert alloc["applied"] == TEMPLATES["neutral"] and alloc["sentiment"]["zone"] == "extreme_fear"
+
+    def test_stale_index_is_ignored(self):
+        make_instrument("kr", "005930")
+        make_recommend(make_instrument("kr", "R", seed=3), as_of=AS_OF)
+        self.sentiment("kr", 78.0, AS_OF - timedelta(days=11))
+        alloc = self.post({"holdings": [stock("kr", "005930"), KRW]}).json()["allocation"]
+        assert alloc["sentiment"]["score"] == 50.0 and alloc["applied"] == TEMPLATES["neutral"]
+
+    def test_allocation_off_warning(self):
+        make_instrument("kr", "005930")
+        warnings = self.post({"holdings": [stock("kr", "005930")]}).json()["warnings"]
+        off = [w for w in warnings if w["type"] == "allocation_off"]
+        assert [w["group"] for w in off] == ["stock", "bond", "cash"]
+        assert off[0] == {"type": "allocation_off", "group": "stock", "current": 1.0, "applied": 0.55}
+
+    def test_kr_only_does_not_need_fx(self):
+        make_instrument("kr", "005930")
+        assert not FxDaily.objects.exists()
+        assert self.post({"holdings": [stock("kr", "005930")]}).status_code == 200
+
+    def test_missing_index_etf_is_503(self):
+        make_fx()
+        make_instrument("us", "B", seed=2)
+        assert self.post({"holdings": [stock("us", "B", 1)]}).status_code == 503
+
+    def test_saved_ratio_used_for_logged_in_user(self):
+        user = User.objects.create_user(email="a@example.com", password="pw-123456789", stock_pct=60, bond_pct=25,
+                                        cash_pct=15)
+        self.client.force_login(user)
+        make_instrument("kr", "005930")
+        alloc = self.post({"holdings": [stock("kr", "005930"), KRW]}).json()["allocation"]
+        assert alloc["base"] == {"stock": .60, "bond": .25, "cash": .15}
+
+    def test_preview_other_profile_uses_template(self):
+        user = User.objects.create_user(email="a@example.com", password="pw-123456789", stock_pct=60, bond_pct=25,
+                                        cash_pct=15)
+        self.client.force_login(user)
+        make_instrument("kr", "005930")
+        body = self.post({"holdings": [stock("kr", "005930"), KRW], "risk_profile": "aggressive"}).json()
+        assert body["allocation"]["base"] == TEMPLATES["aggressive"]
+
+    def test_allocation_preview_with_unsaved_ratio(self):
+        make_fx()
+        make_index_etfs(("us",), sigma=0.2)
+        r = self.client.get("/api/portfolio/allocation-preview?stock=80&bond=10&cash=10")
+        body = r.json()
+        assert r.status_code == 200, body
+        assert body["applied"] == {"stock": .80, "bond": .10, "cash": .10}
+        assert body["market_share"] == {"kr": .5, "us": .5}
+        sig, rho = index_sigmas(body["market_share"])
+        self.assertAlmostEqual(body["target_sigma"], target_sigma(sig, body["market_share"], PROFILES["neutral"], rho))
+
+    def test_allocation_preview_rejects_bad_sum(self):
+        assert self.client.get("/api/portfolio/allocation-preview?stock=80&bond=10&cash=20").status_code == 400
 
     def test_response_shape_and_profile_defaults_to_neutral(self):
         make_instrument("kr", "005930")
@@ -40,7 +153,7 @@ class EvaluateTests(TestCase):
         assert r.status_code == 200, body
         assert set(body) == TOP_KEYS
         assert set(body["assets"][0]) == STOCK_KEYS and set(body["assets"][1]) == CASH_KEYS
-        assert body["profile"] == {"target_sigma": 0.14, "asset_limit": 0.30, "cluster_limit": 0.50}
+        assert body["profile"] == {"target_sigma": 0.25, "asset_limit": 0.30, "cluster_limit": 0.50}
         assert body["method"] == "har@1+lw@1+sector_fallback"
         assert np.isclose(sum(a["risk_share"] for a in body["assets"]), 1.0)
         assert isinstance(body["total_krw"], int) and isinstance(body["monthly_loss_krw"], int)
@@ -54,19 +167,22 @@ class EvaluateTests(TestCase):
         assert "trend_down" not in assets[2]
 
     def test_risk_profile_param_overrides(self):
-        r = self.post({"holdings": [KRW], "risk_profile": "stable"})
-        assert r.json()["profile"]["target_sigma"] == 0.08
+        make_instrument("kr", "005930")
+        r = self.post({"holdings": [stock("kr", "005930")], "risk_profile": "stable"})
+        self.assertAlmostEqual(r.json()["profile"]["target_sigma"], 0.15)
 
     def test_unknown_risk_profile_is_400(self):
         r = self.post({"holdings": [KRW], "risk_profile": "yolo"})
         assert r.status_code == 400 and set(r.json()["fields"]) == {"risk_profile"}
 
     def test_krw_cash_only(self):
-        # 경계 사례 3
+        # 경계 사례 3. 현금만 가지면 시장 몫이 반반이라 미국 지수도 읽는다
+        self.us_ready()
         r = self.post({"holdings": [KRW]})
         body = r.json()
         assert r.status_code == 200 and body["sigma_p"] == 0 and body["assets"][0]["color_ratio"] == 0
-        assert body["price_range_krw"] == [1_000_000, 1_000_000] and body["warnings"] == []
+        assert body["price_range_krw"] == [1_000_000, 1_000_000]
+        assert [w["type"] for w in body["warnings"]] == ["allocation_off"] * 3
 
     def test_empty_holdings_is_400(self):
         r = self.post({"holdings": []})
@@ -91,6 +207,7 @@ class EvaluateTests(TestCase):
     def test_us_value_uses_fx_on_or_before_us_as_of(self):
         make_instrument("us", "AAPL")
         make_fx(rate=1400.0)
+        make_index_etfs(("us",))
         usd = {"holdings": [{"cash_currency": "USD", "quantity": 10}]}
         sigma = self.post(usd).json()["assets"][0]["sigma"]
         # 미국 기준일 뒤에 쌓인 환율은 환산에도 변동성에도 쓰지 않는다(MR !45 리뷰)
@@ -104,6 +221,7 @@ class EvaluateTests(TestCase):
         from unittest import mock
 
         from risk.views import EvaluateThrottle
+        self.us_ready()
         with mock.patch.object(EvaluateThrottle, "THROTTLE_RATES", {"evaluate": "2/min"}):
             codes = [self.post({"holdings": [KRW]}).status_code for _ in range(3)]
         assert codes == [200, 200, 429]
@@ -178,7 +296,7 @@ class EvaluateTests(TestCase):
     def test_evaluate_cluster_hub_and_parent(self):
         a = make_instrument("kr", "005930", seed=1)
         u = make_instrument("us", "MU", seed=2)
-        make_fx()
+        self.us_ready()
         make_cluster(a, "g-3", "반도체 · 삼성전자", method="cluster@2", role="hub", parent_id="gp-1", parent_name="반도체 묶음")
         make_cluster(u, "g-3", "반도체 · 삼성전자", method="cluster@2", role="core", parent_id="gp-1", parent_name="반도체 묶음")
         body = self.post({"holdings": [stock("kr", "005930"), stock("us", "MU")]}).json()
@@ -197,11 +315,13 @@ class EvaluateTests(TestCase):
 
     def test_unavailable_is_503(self):
         make_instrument("kr", "005930", forecast=False)
+        # 지수 ETF의 예측까지 없어야 배치 결과가 하나도 없는 상태다
+        VolForecast.objects.all().delete()
         r = self.post({"holdings": [stock("kr", "005930")]})
         assert r.status_code == 503 and r.json() == {"detail": "배치 결과가 아직 없습니다."}
 
     def test_thirty_assets_under_300ms(self):
-        make_fx()
+        self.us_ready()
         holdings = []
         for n in range(30):
             market = "kr" if n < 20 else "us"
