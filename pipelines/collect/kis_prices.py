@@ -1,9 +1,9 @@
-"""KIS 일봉 백필: 국내 보통주, 미국 시장 ETF, 미국 보통주.
+"""KIS 일봉 백필: 국내 보통주, 국내·미국 ETF, 미국 보통주.
 
 사용법:
     python kis_prices.py kr        # 코스피·코스닥 보통주 (DART company_info 기준, 스팩 제외)
     python kis_prices.py kr_etf    # 국내 ETF (etf_category.csv의 market=kr)
-    python kis_prices.py us_etf    # 미국 시장·업황 ETF
+    python kis_prices.py us_etf    # 미국 ETF (etf_category.csv의 market=us, 거래소는 Nasdaq Trader 파일)
     python kis_prices.py us        # 미국 보통주 (자산 규모 큰 순서)
     python kis_prices.py all
     python kis_prices.py retry     # 실패 종목만 천천히 재시도 (us 단계 끝에서도 자동 실행)
@@ -33,16 +33,6 @@ from common import log, raw_dir, write_meta
 
 START = date(2016, 1, 1)
 WORKERS = 8  # 응답 지연(~0.9초)을 겹치기 위한 동시 요청 수. 총 속도는 kis.RL(초당 10회)이 제한
-US_ETF = {  # symbol: (KIS 거래소, 설명)
-    "SPY": ("AMS", "S&P 500"), "QQQ": ("NAS", "나스닥 100"), "IWM": ("AMS", "러셀 2000"),
-    "SOXX": ("NAS", "반도체(SOX 대체)"), "SMH": ("NAS", "반도체"), "XLK": ("AMS", "기술"),
-    "XLF": ("AMS", "금융"), "XLE": ("AMS", "에너지"), "XLV": ("AMS", "헬스케어"),
-    "TLT": ("NAS", "미 장기국채"), "GLD": ("AMS", "금"), "EWY": ("AMS", "한국 MSCI"),
-    # 안전자산(명세서 3.7): SHY·IEF는 단기·중기 국채, AGG는 중기 종합채권이라 bond·safe,
-    # BIL(1~3개월 국채)은 머니마켓 ETF처럼 cash·safe로 분류한다(etf_category.csv)
-    "SHY": ("NAS", "미 단기국채 1~3년"), "IEF": ("NAS", "미 중기국채 7~10년"),
-    "AGG": ("AMS", "미 종합채권"), "BIL": ("AMS", "미 초단기국채 1~3개월"),
-}
 KIS_EXCD = {"NASDAQ": "NAS", "NYSE": "NYS", "NYSE American": "AMS", "NYSE Arca": "AMS"}
 ETF_CATEGORY = Path(__file__).with_name("etf_category.csv")
 OVERLAP_DAYS = 30  # update 모드에서 다시 받아 기존 종가와 맞춰 볼 구간
@@ -200,9 +190,10 @@ def us_one(symbol: str, excd: str) -> pd.DataFrame:
 
 def us_etf() -> None:
     out = raw_dir("us", "kis_etf_daily")
-    jobs = [(s, out / f"{s}.csv", lambda s=s, e=e: us_one(s, e)) for s, (e, _) in US_ETF.items()]
+    targets = us_etf_targets()
+    jobs = [(s, out / f"{s}.csv", lambda s=s, e=e: us_one(s, e)) for s, e in targets.items()]
     run_parallel("ETF", jobs, every=4)
-    write_meta("us", "kis_etf_daily", {"source": "KIS 해외주식 기간별시세", "symbols": US_ETF})
+    write_meta("us", "kis_etf_daily", {"source": "KIS 해외주식 기간별시세", "symbols": targets})
 
 
 def us_universe() -> pd.DataFrame:
@@ -245,6 +236,31 @@ def kr_etf_codes() -> list[str]:
         raise SystemExit(f"{ETF_CATEGORY.name}이 없습니다. 국내 ETF 목록은 이 분류표에서 읽습니다.")
     cat = pd.read_csv(ETF_CATEGORY, dtype=str, keep_default_na=False)
     return cat.loc[cat["market"] == "kr", "symbol"].tolist()
+
+
+def us_etf_targets(category: Path = ETF_CATEGORY, symbols_dir: Path | None = None) -> dict[str, str]:
+    """분류표의 미국 ETF → KIS 거래소 코드. 거래소는 us_symbols.py가 받아 둔 Nasdaq Trader 파일에서 찾는다."""
+    from us_symbols import EXCH
+
+    d = symbols_dir or raw_dir("us", "symbols")
+    cat = pd.read_csv(category, dtype=str, keep_default_na=False)
+    nas = pd.read_csv(d / "nasdaqlisted.csv", dtype=str, keep_default_na=False)
+    oth = pd.read_csv(d / "otherlisted.csv", dtype=str, keep_default_na=False)
+    listed = pd.concat([
+        pd.DataFrame({"symbol": nas["Symbol"], "exchange": "NASDAQ", "etf": nas["ETF"]}),
+        pd.DataFrame({"symbol": oth["ACT Symbol"], "exchange": oth["Exchange"].map(EXCH), "etf": oth["ETF"]}),
+    ]).drop_duplicates("symbol").set_index("symbol")
+    out, bad = {}, []
+    for s in cat.loc[cat["market"] == "us", "symbol"]:
+        row = listed.loc[s] if s in listed.index else None
+        # 오타·ETF 아닌 종목·KIS가 받지 않는 거래소(Cboe BZX·IEX)를 수집 전에 멈춰 조용한 종목 실패를 막는다
+        if row is None or row["etf"] != "Y" or row["exchange"] not in KIS_EXCD:
+            bad.append(s if row is None else f"{s}({row['exchange']}, ETF={row['etf']})")
+            continue
+        out[s] = KIS_EXCD[row["exchange"]]
+    if bad:
+        raise SystemExit(f"{category.name}의 미국 ETF를 KIS로 받을 수 없습니다: {bad}")
+    return out
 
 
 def kr_etf() -> None:
@@ -328,7 +344,7 @@ def update(target: str) -> None:
         uni.to_csv(out / "_universe.csv", index=False)
         items = [(s, _safe(s), e) for s, e in zip(uni["symbol"], uni["excd"])]
     else:
-        items = [(s, s, e) for s, (e, _) in US_ETF.items()]
+        items = [(s, s, e) for s, e in us_etf_targets().items()]
     stats: list[str] = []
     jobs = []
     for name, stem, excd in items:  # 유니버스에서 빠진 종목의 파일은 건드리지 않는다

@@ -15,7 +15,7 @@ class Groups:
     ids: list[str]
     names: dict[str, str | None]
     methods: list[str]
-    roles: list[str | None]  # 자산 순서. hub·core·weak, 대체 묶음은 None
+    roles: list[str | None]  # 자산 순서. hub·core·weak·etf, 대체 묶음은 None
     hubs: dict[str, dict | None]  # 묶음 ID → {"market", "symbol", "name"}
     parents: dict[str, tuple[str | None, str | None]]  # 묶음 ID → (상위 군집 ID, 이름)
 

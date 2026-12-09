@@ -38,6 +38,9 @@ LINKAGE = "ward"
 # 명세서 3.5의 5번: 군집 안 평균 잔차 상관이 이보다 낮으면 묶음으로 쓰지 않는다. 2026-12-01 ward에서 국내 359종목(0.061),
 # 미국 1,718종목(0.016)·597종목(0.057) 군집은 서로 무관한 종목이 남아 모인 것인데 대형주 이름이 붙었다. 그다음으로 낮은 군집은 국내 0.179, 미국 0.141이었다
 MIN_COHESION = 0.1
+# 명세서 3.5 ETF 배정: 업종·테마 ETF를 붙일 핵심 소속 평균 상관 하한.
+# 0.15에서 XLY(경기소비재)가 소재·화학 군집에 0.24로 붙어 그것만 빠지는 0.25로 올렸다(2026-12-04 군집, 나머지 최저 0.27)
+MIN_ETF_CORR = 0.25
 
 
 def weekly_returns(close: pd.DataFrame) -> pd.DataFrame:
@@ -81,10 +84,23 @@ def market_residuals(close: pd.DataFrame, cap: pd.Series) -> tuple[pd.Index, np.
 
     서비스 배치(cluster.py)와 실험(model/cluster_eval/joint.py)이 같은 계산을 쓰게 한곳에 둔다(설계 5.7 마지막 줄).
     """
+    R, Rm, m, c = _with_market(close, cap)
+    return R.columns, residualize(Rm, m), c
+
+
+def _with_market(close: pd.DataFrame, cap: pd.Series):
+    """주말 종가 → (주간 수익률 표, 종목 × 주 배열, 시장 수익률, 그 종목의 시가총액)."""
     R = weekly_returns(close)
     c = cap.reindex(R.columns).to_numpy(dtype=float)
     Rm = R.to_numpy().T
-    return R.columns, residualize(Rm, market_return(Rm, sqrt_cap_weights(c))), c
+    return R, Rm, market_return(Rm, sqrt_cap_weights(c)), c
+
+
+def etf_residuals(close_etf: pd.DataFrame, close: pd.DataFrame, cap: pd.Series) -> tuple[pd.Index, np.ndarray]:
+    """ETF 주말 종가 → (남은 ETF, ETF × 104주 잔차). 주식 군집과 같은 시장 수익률에 회귀해야 잔차끼리 상관을 비교할 수 있다."""
+    m = _with_market(close, cap)[2]
+    R = weekly_returns(close_etf)
+    return R.columns, residualize(R.to_numpy().T, m)
 
 
 def partial_corr(resid: np.ndarray, n: int) -> np.ndarray:
@@ -298,6 +314,32 @@ def attach_weak(E: np.ndarray, core: np.ndarray, min_weak: float) -> np.ndarray:
         ok = score[np.arange(len(rest)), best] >= min_weak
         out[rest[ok]] = kept[best[ok]]
     return out
+
+
+def etf_best_clusters(E_etf: np.ndarray, etf_market: np.ndarray, etf_symbol: np.ndarray, E: np.ndarray, u: Universe,
+                      members: pd.DataFrame) -> pd.DataFrame:
+    """ETF마다 핵심 소속과의 평균 상관이 가장 큰 하위 군집(market, symbol, cluster_id, rho). 문턱 아래도 남긴다."""
+    core = members[members.role.isin(["hub", "core"])]
+    cid = dict(zip(zip(core.market, core.symbol), core.cluster_id))
+    ids = sorted(set(cid.values()))
+    label = np.array([ids.index(cid[k]) + 1 if k in cid else 0 for k in zip(u.market, u.symbol)])
+    out = pd.DataFrame({"market": etf_market, "symbol": etf_symbol, "cluster_id": None, "rho": np.nan})
+    if len(E_etf) and ids:
+        kept, M = _cluster_means(_unit_rows(E), label)
+        # 인버스 ETF는 군집과 반대로 움직이는 헤지라 집중 위험이 아니다. 절댓값을 쓰지 않아 음수 상관은 max에서 진다
+        score = _unit_rows(E_etf) @ M.T
+        best = score.argmax(axis=1)
+        out["cluster_id"] = [ids[kept[b] - 1] for b in best]
+        out["rho"] = score[np.arange(len(best)), best]
+    return out
+
+
+def assign_etfs(best: pd.DataFrame, members: pd.DataFrame, min_corr: float = MIN_ETF_CORR) -> pd.DataFrame:
+    """etf_best_clusters 중 rho ≥ min_corr인 ETF를 그 하위 군집의 role "etf" 행으로(members와 같은 열)."""
+    names = members.drop_duplicates("cluster_id").set_index("cluster_id")[["cluster_name", "parent_id", "parent_name"]]
+    hit = best[best["rho"] >= min_corr]
+    rows = hit[["market", "symbol", "cluster_id"]].join(names, on="cluster_id").assign(role="etf")
+    return rows[list(members.columns)].reset_index(drop=True)
 
 
 def _cap_key(cap: float) -> float:

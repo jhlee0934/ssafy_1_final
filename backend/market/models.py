@@ -145,7 +145,7 @@ class Cluster(models.Model):
     cluster_id = models.CharField(max_length=60)  # 명세서 4.2: "g-7". 업종 묶음 "kr-sector-반도체"도 같은 칸에 든다
     cluster_name = models.CharField(max_length=100, null=True)
     method = models.CharField(max_length=30)
-    # 설계(합동 군집) 5.5: hub·core·weak
+    # 설계(합동 군집) 5.5: hub·core·weak, 명세서 3.5 ETF 배정: etf
     role = models.CharField(max_length=10, db_default="core")
     parent_id = models.CharField(max_length=60, null=True)  # "gp-3". 업종 묶음은 비어 있다
     parent_name = models.CharField(max_length=100, null=True)

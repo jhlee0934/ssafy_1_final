@@ -15,7 +15,8 @@ from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
 from cluster_tree import (  # noqa: F401 (MIN_COHESION·cluster_labels·cohesion·adjusted_rand는 S4-2 실험이 cluster.*로 쓴다)
-    METHOD, MIN_COHESION, WEEKS, Universe, adjusted_rand, build_tree, cluster_labels, cohesion, market_residuals,
+    METHOD, MIN_COHESION, WEEKS, Universe, adjusted_rand, assign_etfs, build_tree, cluster_labels, cohesion,
+    etf_best_clusters, etf_residuals, market_residuals,
 )
 
 CLUSTER_SCHEMA = ("market string, symbol string, as_of date, cluster_id string, cluster_name string, method string, "
@@ -43,6 +44,20 @@ def cluster_targets(inst: DataFrame, market: str) -> DataFrame:
     if market == "us":
         stocks = stocks.where(F.coalesce(F.col("industry_code"), F.lit("-")) != "")
     return stocks
+
+
+def etf_targets(inst: DataFrame, category: DataFrame) -> DataFrame:
+    """군집에 붙일 ETF(명세서 3.5 ETF 배정): 업종·테마 주식 ETF. 시장 전체 지수(broad)와 채권·원자재·현금 ETF는 뺀다.
+
+    category는 한 시장의 etf_category.csv 행이다. 시장 전체를 따르는 ETF는 시장 수익률을 뺀 잔차가 작아
+    어느 군집에 붙든 근거가 약하다(2026-12-08 결정).
+    """
+    # HDFS ref의 분류표가 broad 열이 생기기 전 것이면 빈 열로 채우지 말고 멈춘다. 채우면 지수 ETF까지 군집에 붙는다
+    if "broad" not in category.columns:
+        raise ValueError("etf_category.csv에 broad 열이 없다. raw_upload.py --ref로 새 분류표를 올렸는지 확인한다")
+    broad = category.where(F.lower("broad") == "true").select("symbol")
+    return (inst.where(F.coalesce(F.col("is_etf"), F.lit(False)) & (F.col("asset_class") == "equity"))
+            .join(broad, "symbol", "left_anti"))
 
 
 def adr_symbols(table: DataFrame) -> list[str]:
@@ -103,7 +118,7 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--as-of", help="기준일 상한. 그 이하 마지막 금요일을 쓴다")
     # 첫 cluster@2 as_of(2026-12-04 이후, 설계 5.5) 전에도 결과를 확인하고 실험과 맞춰 보려고 둔다
-    p.add_argument("--dry-run", metavar="DIR", help="gold에 쓰지 않고 드라이버의 DIR에 members.csv·nodes.csv만 쓴다")
+    p.add_argument("--dry-run", metavar="DIR", help="gold에 쓰지 않고 드라이버의 DIR에 members.csv·nodes.csv·etf_scores.csv만 쓴다")
     args = p.parse_args()
 
     spark = get_spark("cluster")
@@ -130,9 +145,10 @@ def main() -> None:
     fx = {"kr": 1.0, "us": float(fx_row.value)}
     # 설계 5.1: 국내 원주가 있는 회사의 미국 상장주는 원주와 서로를 끌어당겨 가짜 "시장을 넘는 군집"을 만든다
     adr = adr_symbols(_ref(spark, RAW, "adr_kr.csv", ["us_symbol", "kr_symbol"]))
+    category = _ref(spark, RAW, "etf_category.csv", ["market", "symbol", "broad"])
 
     fridays = [as_of - timedelta(weeks=WEEKS - i) for i in range(WEEKS + 1)]
-    resid, meta = [], []
+    resid, meta, etf_resid, etf_keys = [], [], [], []
     for m in MARKETS:
         stocks = cluster_targets(inst[m], m)
         if m == "us":
@@ -145,6 +161,13 @@ def main() -> None:
         ).select("symbol", "cap").toPandas().set_index("symbol").cap
         cols, E_m, cap = market_residuals(close, caps)
         resid.append(E_m)
+        # 명세서 3.5 ETF 배정: 주식과 같은 창·같은 시장 수익률로 잔차를 만들어야 군집 핵심 종목과 상관을 비교할 수 있다
+        etfs = etf_targets(inst[m], category.where(F.col("market") == m))
+        we = weekly_closes(prices[m], etfs, as_of).toPandas()
+        close_etf = we.pivot(index="week", columns="symbol", values="close").reindex(fridays)
+        ecols, E_e = etf_residuals(close_etf, close, caps)
+        etf_resid.append(E_e)
+        etf_keys += [(m, s) for s in ecols]
         info = stocks.select("symbol", "name", "sector", "industry_code").toPandas().set_index("symbol").reindex(cols)
         meta.append(pd.DataFrame({
             "symbol": cols, "market": m, "name": info["name"].to_numpy(), "sector": info["sector"].to_numpy(),
@@ -168,19 +191,28 @@ def main() -> None:
                 pass
     prev_child, prev_parent = prev_numbers(rows)
     tree = build_tree(E, u, prev_child, prev_parent)
+    # ETF는 트리를 다 만든 뒤 붙인다. 번호·이름·중심 종목·상위 군집·통계에 들어가지 않게 하려는 순서다
+    best = etf_best_clusters(np.vstack(etf_resid), np.array([k[0] for k in etf_keys], dtype=object),
+                             np.array([k[1] for k in etf_keys], dtype=object), E, u, tree.members)
+    etf_rows = assign_etfs(best, tree.members)
+    members = pd.concat([tree.members, etf_rows], ignore_index=True)
     st = tree.stats
+    # cluster_eval 파티션끼리 스키마가 달라지면 읽기가 깨지므로 ETF 수는 STAT_COLS가 아니라 로그에만 남긴다
     summary = (f"cluster as_of={as_of} prev_as_of={prev_as_of} fx={fx['us']} adr_excluded={len(adr)} "
-               + " ".join(f"{c}={round(st[c], 4) if c.startswith('ari') and st[c] is not None else st[c]}" for c in STAT_COLS))
+               + " ".join(f"{c}={round(st[c], 4) if c.startswith('ari') and st[c] is not None else st[c]}" for c in STAT_COLS)
+               + f" etf_target={len(best)} etf_kr={int((etf_rows.market == 'kr').sum())}"
+               + f" etf_us={int((etf_rows.market == 'us').sum())}")
     if args.dry_run:
         import os
         os.makedirs(args.dry_run, exist_ok=True)
-        tree.members.to_csv(f"{args.dry_run}/members.csv", index=False)
+        members.to_csv(f"{args.dry_run}/members.csv", index=False)
+        best.to_csv(f"{args.dry_run}/etf_scores.csv", index=False)
         tree.nodes.to_csv(f"{args.dry_run}/nodes.csv", index=False)
         print(summary + f" dry_run={args.dry_run}")
         spark.stop()
         return
 
-    for m, part in members_by_market(tree.members).items():
+    for m, part in members_by_market(members).items():
         out = [(r.market, r.symbol, as_of, r.cluster_id, r.cluster_name, METHOD, r.role, r.parent_id, r.parent_name)
                for r in part.itertuples()]
         spark.createDataFrame(out, CLUSTER_SCHEMA).write.mode("overwrite").parquet(
