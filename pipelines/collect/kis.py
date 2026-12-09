@@ -59,6 +59,21 @@ def _token_from_file_or_issue() -> str:
     return j["access_token"]
 
 
+def approval_key() -> str:
+    """실시간(WebSocket) 접속키. pipelines/stream/kis_ws.py가 시세 구독에만 쓴다."""
+    r = S.post(f"{BASE}/oauth2/Approval", json={"grant_type": "client_credentials",
+                                                "appkey": ENV["KIS_APP_KEY"], "secretkey": ENV["KIS_APP_SECRET"]},
+               timeout=30)
+    try:
+        j = r.json()
+    except ValueError:
+        j = {}
+    if "approval_key" not in j:
+        raise RuntimeError(f"KIS 접속키 발급 실패: HTTP {r.status_code} {j.get('error_code', '')} "
+                           f"{j.get('error_description', j.get('msg1', ''))}")
+    return j["approval_key"]
+
+
 def get(path: str, tr_id: str, params: dict) -> dict:
     last = ""
     for attempt in range(8):

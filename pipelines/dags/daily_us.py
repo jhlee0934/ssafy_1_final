@@ -6,7 +6,7 @@ from airflow.models.baseoperator import chain
 from airflow.operators.bash import BashOperator
 from airflow.operators.python import ShortCircuitOperator
 
-from common import DEFAULT_ARGS, RAW_DT, collect, is_trading_day, spark_submit
+from common import DEFAULT_ARGS, RAW_DT, collect, is_trading_day, spark_submit, stream
 
 # 화~토 08:00 KST: 뉴욕 장 마감(16:00 ET) 뒤. data_interval_end가 뉴욕 시간으로 전날 저녁이라 그날을 미국 거래일로 본다.
 with DAG(
@@ -73,3 +73,11 @@ with DAG(
     jobs[-1] >> recommend_score
     [load, recommend_score] >> load_recommend_score
     jobs[-1] >> market_sentiment >> load_market_sentiment
+    # 종목별 예측 변동성을 실시간 경로로 보낸다(명세서 2.4·2.6). 곁가지다: realtime 프로필(kafka)이 꺼진 날
+    # 접속 실패가 본 체인과 index_es를 막지 않게 한다
+    publish_ref = BashOperator(task_id="publish_ref", bash_command=spark_submit("publish_ref.py", "--market", "us"))
+    load >> publish_ref
+    # 미국 새 공시를 알림 경로로 보낸다(명세서 2.6). batch_disclosure에 새로 들어온 행을 읽으므로 load_service_db 뒤다.
+    # publish_ref와 같은 이유로 곁가지다
+    sec_publish = BashOperator(task_id="sec_publish", bash_command=stream("sec_publish.py"))
+    load >> sec_publish

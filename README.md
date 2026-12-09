@@ -62,6 +62,13 @@ data/               수집 데이터와 산출물 (git 제외)
    | 웹 화면 (Vite 개발 서버) | http://localhost:5173 |
    | API 상태 | http://localhost:8001/api/health |
 
+   실시간 경로(Kafka·Flink, KIS 실시간 체결가 `kis-ws`, DART 신규 공시 `dart-poll`)는 `realtime` 프로필로 띄운다. 장이 닫힌 시간에는 녹화한 틱(`data/tick/kr/YYYYMMDD.jsonl.gz`)을 리플레이로 다시 보낸다(명세서 2.6).
+
+   ```bash
+   docker compose -f infra/docker-compose.yml --env-file .env --profile realtime up -d --build
+   docker compose -f infra/docker-compose.yml --env-file .env --profile realtime run --rm --entrypoint python kis-ws replay.py --date 2026-12-09 --speed 60
+   ```
+
    종목 검색은 Elasticsearch 색인 `instrument`를 읽는다. 색인은 `bootstrap`과 매일 `daily_us` DAG가 만든다. 색인은 HDFS silver를 읽으므로 `bootstrap`(최소 `silver` 단계)이 먼저 돌아 있어야 한다. 색인이 없으면 검색 API가 503("검색 색인이 아직 없습니다")을 준다.
 
    `bootstrap` 때 `service` 프로필이 내려가 있어 `index_es`만 실패했다면, `service`·`batch` 프로필을 함께 띄우고 아래 명령으로 다시 만든다(또는 Airflow에서 그 태스크만 Clear).

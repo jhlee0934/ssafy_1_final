@@ -265,7 +265,7 @@ backend/            Django (인증, 포트폴리오·리밸런싱 API, Channels 
 frontend/           Vue (트리맵, 종목 대시보드, 추천, 실시간 알림)                ← 빈 폴더
 pipelines/
   collect/          출처별 수집 스크립트 (KIS, DART, ECOS, SEC, FRED ...)        ← 코드 있음
-  stream/           Kafka 프로듀서 (KIS 실시간, DART 공시 폴링, 틱 리플레이)      ← 빈 폴더
+  stream/           Kafka 프로듀서 (KIS 실시간, DART 공시 폴링, 틱 리플레이)
   dags/             Airflow DAG (collect 스크립트를 태스크로 감싼다)
   spark/            배치: 변동성 예측, 공분산, 위험 점수                          ← 빈 폴더
   flink/            실시간: 장중 변동성, 급변·손절선 감지                         ← 빈 폴더

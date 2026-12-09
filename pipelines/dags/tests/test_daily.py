@@ -25,8 +25,11 @@ FUND_SIDE = {"fundamentals": {"risk_score"}, "load_fundamentals": {"load_service
              "recommend_score": {"risk_score"}, "load_recommend_score": {"load_service_db", "recommend_score"},
              # 시장 심리 지수는 batch_instrument와 조인하지 않아 load_service_db를 기다리지 않는다.
              # silver 바로 뒤에 두면 본 체인(features·predict·risk_score)과 Spark 자원을 다툰다
-             "market_sentiment": {"risk_score"}, "load_market_sentiment": {"market_sentiment"}}
-SIDE = {"daily_kr": {"kr_fsc": {"kr_dart"}, **FUND_SIDE}, "daily_us": FUND_SIDE}
+             "market_sentiment": {"risk_score"}, "load_market_sentiment": {"market_sentiment"},
+             # realtime 프로필이 꺼진 날 Kafka 접속 실패가 본 체인과 index_es를 막지 않는다
+             "publish_ref": {"load_service_db"}}
+# 미국 공시는 batch_disclosure에 적재된 새 행을 보낸다(국내는 dart_poll이 장중에 보낸다)
+SIDE = {"daily_kr": {"kr_fsc": {"kr_dart"}, **FUND_SIDE}, "daily_us": {**FUND_SIDE, "sec_publish": {"load_service_db"}}}
 SIDE_LOADS = {"load_fundamentals", "load_recommend_score", "load_market_sentiment"}
 
 
@@ -57,9 +60,15 @@ def test_chain_and_retries(bag, dag_id):
         assert dag.get_task(task).upstream_task_ids == ups and not dag.get_task(task).downstream_task_ids - SIDE_LOADS
     for table in ("fundamentals", "recommend_score", "market_sentiment"):
         assert dag.get_task(f"load_{table}").bash_command.endswith(f"load_service_db.py --market {dag_id[-2:]} --table {table}")
-    for job in ("recommend_score", "market_sentiment"):
+    for job in ("recommend_score", "market_sentiment", "publish_ref"):
         assert dag.get_task(job).bash_command.endswith(f"{job}.py --market {dag_id[-2:]}")
     assert all(t.retries == 2 for t in dag.tasks)
+
+
+def test_us_new_disclosures_go_to_kafka(bag):
+    assert bag.dags["daily_us"].get_task("sec_publish").bash_command == (
+        "cd /opt/project/pipelines/stream && python sec_publish.py")
+    assert "sec_publish" not in bag.dags["daily_kr"].task_ids
 
 
 @pytest.mark.parametrize("dag_id,market", [("daily_kr", "kr"), ("daily_us", "us")])

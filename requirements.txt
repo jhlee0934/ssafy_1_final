@@ -2,3 +2,9 @@ pandas==2.2.3
 requests>=2.31,<3
 # 군집 배치(pipelines/spark/cluster.py)의 계층 군집·t 분포. Airflow·Spark 이미지가 이 파일로 깐다
 scipy>=1.14,<1.16
+# 실시간 경로(pipelines/stream 프로듀서, pipelines/spark/publish_ref.py)의 Kafka 클라이언트
+confluent-kafka>=2.6,<3
+# kis_ws.py의 KIS WebSocket 접속
+websockets>=13,<16
+# kis_ws.py가 서비스 DB에서 보유·관심 종목을 읽는다
+psycopg[binary]>=3.2,<3.3

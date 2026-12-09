@@ -81,3 +81,7 @@ with DAG(
     [load, recommend_score] >> load_recommend_score
     jobs[-1] >> market_sentiment >> load_market_sentiment
     kr_dart >> kr_fsc
+    # 종목별 예측 변동성을 실시간 경로로 보낸다(명세서 2.4·2.6). 곁가지다: realtime 프로필(kafka)이 꺼진 날
+    # 접속 실패가 본 체인를 막지 않게 한다
+    publish_ref = BashOperator(task_id="publish_ref", bash_command=spark_submit("publish_ref.py", "--market", "kr"))
+    load >> publish_ref
