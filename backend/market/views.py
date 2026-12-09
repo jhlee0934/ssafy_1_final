@@ -4,7 +4,7 @@ from operator import or_
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Avg, Case, Count, F, FloatField, OuterRef, Q, RowRange, Subquery, When, Window
+from django.db.models import Avg, Case, Count, F, FloatField, OuterRef, Q, RowRange, Subquery, Value, When, Window
 from rest_framework import serializers, status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import ValidationError
@@ -114,8 +114,7 @@ class ListParams(serializers.Serializer):
     market = serializers.ChoiceField(MARKETS, required=False)
     sector = serializers.CharField(max_length=50, required=False)
     grade = serializers.IntegerField(min_value=1, max_value=5, required=False)
-    # 명세서 4.3의 attention은 관심도 랭킹(6단계)이 생길 때 더한다
-    sort = serializers.ChoiceField(["score", "value"], default="score")
+    sort = serializers.ChoiceField(["score", "value", "attention"], default="score")
     order = serializers.ChoiceField(["asc", "desc"], default="desc")
 
 
@@ -150,10 +149,12 @@ def instrument_list(request):
         # 두 시장을 한 줄로 세우므로 미국 거래대금은 원화로 바꾼다. 환율이 아직 없으면 미국 행은 값 없음으로 뒤에 선다
         key = Case(When(instrument__market="us", then=day_value * fx if fx else None), default=day_value,
                    output_field=FloatField())
+    elif p["sort"] == "attention":
+        key = _attention_key()
     else:
         key = F("total")
-    key = key.asc(nulls_last=True) if p["order"] == "asc" else key.desc(nulls_last=True)
-    qs = qs.order_by(key, "instrument__market", "instrument__symbol")
+    keys = [] if key is None else [key.asc(nulls_last=True) if p["order"] == "asc" else key.desc(nulls_last=True)]
+    qs = qs.order_by(*keys, "instrument__market", "instrument__symbol")
 
     paginator = PageNumberPagination()
     page = paginator.paginate_queryset(qs, request)
@@ -170,6 +171,21 @@ def instrument_list(request):
     resp.data["as_of"] = {m: d.isoformat() for m, d in as_of.items()}
     resp.data["method"] = method
     return resp
+
+
+def _attention_key():
+    from feed.es import FeedUnavailable
+    from feed.views import attention_cached
+
+    # 뉴스 검색 서버가 꺼져도 목록 화면은 멈추지 않게, 관심도 없이(모두 값 없음) 기본 순서로 준다
+    try:
+        rows = attention_cached()
+    except FeedUnavailable:
+        rows = []
+    whens = [When(instrument__market=r["market"], instrument__symbol=r["symbol"], then=Value(r["ratio"]))
+             for r in rows]
+    # 상수로는 ORDER BY를 할 수 없다(Postgres). 관심도가 없으면 None을 돌려 정렬 키를 뺀다
+    return Case(*whens, default=Value(None), output_field=FloatField()) if whens else None
 
 
 def _fx(as_of: date) -> dict | None:

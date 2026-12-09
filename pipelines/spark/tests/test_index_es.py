@@ -1,4 +1,5 @@
 import os
+import time
 import uuid
 from unittest import mock
 from datetime import date, timedelta
@@ -129,3 +130,107 @@ def test_publish_keeps_old_alias_on_bad_docs(es):
         index_es.publish(client, [{**doc("kr", "B"), "unknown": 1}], alias, stamp="3")
     assert list(client.indices.get_alias(name=alias)) == [first]
     assert not client.indices.exists(index=f"{alias}-3")
+
+
+NEWS_COLS = "doc_id,market,symbol,title,description,link,originallink,published_at\n"
+
+
+def news_row(doc_id, symbol, published_at, market="kr"):
+    return {"doc_id": doc_id, "market": market, "symbol": symbol, "title": f"기사 {doc_id}", "description": "요약",
+            "link": f"https://n.news.naver.com/{doc_id}", "originallink": "", "published_at": published_at}
+
+
+def test_news_docs_from_files(tmp_path):
+    import gzip
+
+    for name, n in (("a.csv.gz", 2), ("b.csv.gz", 1)):
+        rows = "".join(f"d{name}{i},kr,005930,제목,요약,L{i},,2026-12-08T09:30:00+09:00\n" for i in range(n))
+        with gzip.open(tmp_path / name, "wt", encoding="utf-8") as f:
+            f.write(NEWS_COLS + rows)
+    docs = index_es.news_docs(sorted(tmp_path.glob("*.csv.gz")))
+    assert len(docs) == 3
+    assert docs[0]["published_at"] == "2026-12-08T09:30:00+09:00" and docs[0]["symbol"] == "005930"
+    assert docs[0]["originallink"] == ""
+
+
+def test_recent_news_files_skip_indexed(tmp_path):
+    d = tmp_path / "kr" / "news"
+    d.mkdir(parents=True)
+    now = time.time()
+    for name, age in (("old.csv.gz", 30 * 3600), ("done.csv.gz", 2 * 3600), ("new.csv.gz", 600)):
+        (d / name).write_bytes(b"")
+        os.utime(d / name, (now - age, now - age))
+    assert [p.name for p in index_es.recent_news_files(tmp_path, 24)] == ["done.csv.gz", "new.csv.gz"]
+    since = (d / "done.csv.gz").stat().st_mtime
+    assert [p.name for p in index_es.recent_news_files(tmp_path, 24, since)] == ["new.csv.gz"]
+
+
+@pytest.fixture
+def news_index(es):
+    client, alias = es
+    index = f"{alias}-news"
+    yield client, index
+    if client.indices.exists(index=index):
+        client.indices.delete(index=index)
+
+
+def _now_iso(days_ago=0):
+    from datetime import datetime, timezone
+
+    return (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat()
+
+
+def test_same_link_two_symbols(news_index):
+    # 한 기사가 두 종목 검색에 걸리면 종목마다 따로 보여야 한다
+    client, index = news_index
+    index_es.upsert_news(client, [news_row("x", "005930", _now_iso()), news_row("x", "006400", _now_iso())], index)
+    assert client.count(index=index)["count"] == 2
+
+
+def test_upsert_is_idempotent_and_prunes(news_index):
+    client, index = news_index
+    docs = [news_row("a", "005930", _now_iso()), news_row("old", "005930", _now_iso(31))]
+    assert index_es.upsert_news(client, docs, index) == 2
+    index_es.upsert_news(client, [news_row("a", "005930", _now_iso())], index)
+    client.indices.refresh(index=index)
+    ids = sorted(h["_source"]["doc_id"] for h in client.search(index=index, size=10)["hits"]["hits"])
+    assert ids == ["a"]
+
+
+def test_publish_custom_key(es):
+    client, alias = es
+    mapping = index_es.MAPPING_PATH.with_name("disclosure.json")
+    docs = [{"market": "kr", "symbol": "005930", "title": f"공시 {i}", "form": "A", "event_type": None,
+             "source_id": str(i), "url": None, "filed_at": "2026-12-01T00:00:00+00:00"} for i in range(2)]
+    index_es.publish(client, docs, alias, stamp="1", mapping=mapping,
+                     doc_key=lambda d: f"{d['market']}:{d['symbol']}:{d['source_id']}")
+    assert client.count(index=alias)["count"] == 2
+
+
+def test_disclosure_docs_drop_structured_notes():
+    # 은행 구조화채권 투자설명서(424B2)가 1년치 공시의 3분의 2라 피드가 그것으로 찬다. 희석성 공모(424B1·4·5)는 남긴다
+    from datetime import datetime, timezone
+
+    class Cur:
+        description = [type("C", (), {"name": n}) for n in
+                       ("market", "symbol", "title", "form", "event_type", "source_id", "url", "filed_at")]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def execute(self, sql, params):
+            # 걸러 내기는 DB가 한다(1년치의 3분의 2를 가져와 버리지 않게). 양식이 비어 있는 공시는 남긴다
+            assert "<> ALL" in sql and "COALESCE(d.form" in sql
+            Cur.noise = set(params[1])
+
+        def fetchall(self):
+            t = datetime(2026, 12, 1, tzinfo=timezone.utc)
+            forms = ("424B2", "424B3", "FWP", "424B5", "10-Q")
+            return [("us", "JPM", f, f, None, f, None, t) for f in forms if f not in Cur.noise]
+
+    conn = type("Conn", (), {"cursor": lambda self: Cur()})()
+    assert [d["form"] for d in index_es.disclosure_docs(conn)] == ["424B5", "10-Q"]
+    assert Cur.noise == {"424B2", "424B3", "FWP"}

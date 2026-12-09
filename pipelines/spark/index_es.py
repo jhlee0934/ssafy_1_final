@@ -1,14 +1,20 @@
-"""silver instrument·price_daily → Elasticsearch instrument 색인(명세서 2.7).
+"""Elasticsearch 색인(명세서 2.7).
 
-    spark-submit --master $SPARK_MASTER_URL /opt/project/pipelines/spark/index_es.py
+    spark-submit --master $SPARK_MASTER_URL /opt/project/pipelines/spark/index_es.py   # instrument(silver)
+    spark-submit /opt/project/pipelines/spark/index_es.py news [--hours 24]           # news(data/raw/*/news)
+    spark-submit /opt/project/pipelines/spark/index_es.py disclosure                  # disclosure(서비스 DB)
 
 두 시장 문서를 합쳐 1만 건 안팎이라 Spark 커넥터 없이 드라이버로 모아 파이썬 클라이언트로 넣는다.
 새 색인을 만든 뒤 별칭을 옮기므로 검색은 색인하는 동안에도 이전 색인을 본다.
 """
+import argparse
+import csv
+import gzip
 import json
 import os
 import re
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from elasticsearch import Elasticsearch, helpers
@@ -25,6 +31,14 @@ CORP_MARKERS = re.compile(r"\(주\)|㈜|주식회사")
 # 새 색인 건수가 이전 색인의 이 비율보다 적으면 별칭을 옮기지 않는다
 MIN_KEEP = 0.9
 DOC_FIELDS = ["market", "symbol", "name", "currency", "exchange", "is_etf", "asset_class"]
+NEWS_MAPPING = MAPPING_PATH.with_name("news.json")
+DISCLOSURE_MAPPING = MAPPING_PATH.with_name("disclosure.json")
+# 랭킹은 8일, 종목 뉴스는 최근 20건이면 되므로 30일 지난 기사는 지운다(계획서 Decisions)
+NEWS_KEEP_DAYS = 30
+DISCLOSURE_DAYS = 365
+# 은행 구조화채권 투자설명서(424B2)·재판매(424B3)·자유서식 광고(FWP)는 1년치 공시의 3분의 2인데 위험과 관계가 없다.
+# 희석성 공모로 세는 424B1·424B4·424B5(명세서 3.2)는 남긴다
+NOISE_FORMS = {"424B2", "424B3", "FWP"}
 
 
 def _is_syllable(c: str) -> bool:
@@ -63,7 +77,8 @@ def documents(instrument: DataFrame, prices: DataFrame, as_of: str) -> list[dict
     return [{**r.asDict(), "name": r.name.strip() if r.name else r.name, "name_chosung": chosung(r.name)} for r in rows]
 
 
-def publish(es: Elasticsearch, docs: list[dict], alias: str = "instrument", stamp: str | None = None) -> str:
+def publish(es: Elasticsearch, docs: list[dict], alias: str = "instrument", stamp: str | None = None,
+            mapping: Path = MAPPING_PATH, doc_key=lambda d: f"{d['market']}:{d['symbol']}") -> str:
     # 빈 색인으로 별칭을 옮기면 검색이 통째로 비므로 만들기 전에 멈춘다
     if not docs:
         raise ValueError("색인할 문서가 없다")
@@ -78,9 +93,9 @@ def publish(es: Elasticsearch, docs: list[dict], alias: str = "instrument", stam
             f"의도한 감소(유니버스 규칙 변경 등)면 별칭 {alias}와 그 색인을 지운 뒤 다시 돌린다"
         )
     new = f"{alias}-{stamp or datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
-    es.indices.create(index=new, **json.loads(MAPPING_PATH.read_text(encoding="utf-8")))
+    es.indices.create(index=new, **json.loads(mapping.read_text(encoding="utf-8")))
     try:
-        helpers.bulk(es, ({"_index": new, "_id": f"{d['market']}:{d['symbol']}", "_source": d} for d in docs))
+        helpers.bulk(es, ({"_index": new, "_id": doc_key(d), "_source": d} for d in docs))
         es.indices.refresh(index=new)
         # 같은 종목이 두 번 들어오면 _id가 겹쳐 건수가 줄어든다
         count = es.count(index=new)["count"]
@@ -99,6 +114,75 @@ def publish(es: Elasticsearch, docs: list[dict], alias: str = "instrument", stam
         if name != new:
             es.indices.delete(index=name)
     return new
+
+
+def news_docs(paths: list[Path]) -> list[dict]:
+    docs = []
+    for p in paths:
+        with gzip.open(p, "rt", encoding="utf-8") as f:
+            docs += list(csv.DictReader(f))
+    return docs
+
+
+def upsert_news(es: Elasticsearch, docs: list[dict], index: str = "news", keep_days: int = NEWS_KEEP_DAYS) -> int:
+    # 매시 쌓이는 기사라 instrument처럼 통째로 바꾸지 않고 한 색인에 덮어쓴다
+    if not es.indices.exists(index=index):
+        es.indices.create(index=index, **json.loads(NEWS_MAPPING.read_text(encoding="utf-8")))
+    # 한 기사가 두 종목 검색에 걸리면 종목마다 보여야 해서 _id에 종목을 넣는다(doc_id는 link의 SHA-1)
+    ok, _ = helpers.bulk(es, ({"_index": index, "_id": f"{d['market']}:{d['symbol']}:{d['doc_id']}", "_source": d}
+                              for d in docs), refresh=True)
+    # 적재를 refresh해야 지울 대상(30일 지난 새 문서)이 보인다
+    es.delete_by_query(index=index, query={"range": {"published_at": {"lt": f"now-{keep_days}d"}}}, refresh=True)
+    return ok
+
+
+def disclosure_docs(conn, days: int = DISCLOSURE_DAYS) -> list[dict]:
+    with conn.cursor() as cur:
+        cur.execute("""
+            SELECT i.market, i.symbol, d.title, d.form, d.event_type, d.source_id, d.url, d.filed_at
+            FROM batch_disclosure d JOIN batch_instrument i ON i.id = d.instrument_id
+            WHERE d.filed_at >= now() - make_interval(days => %s)
+              AND COALESCE(d.form, '') <> ALL(%s)""", (days, sorted(NOISE_FORMS)))
+        cols = [c.name for c in cur.description]
+        return [{**dict(zip(cols, r)), "filed_at": r[-1].isoformat()} for r in cur.fetchall()]
+
+
+def recent_news_files(raw: Path, hours: int, since: float = 0.0) -> list[Path]:
+    cutoff = time.time() - hours * 3600
+    return sorted(p for p in raw.glob("*/news/*.csv.gz")
+                  if p.stat().st_mtime >= cutoff and p.stat().st_mtime > since)
+
+
+def main_news(hours: int) -> None:
+    raw = Path(__file__).resolve().parents[2] / "data" / "raw"
+    # 마지막으로 색인한 파일의 수정 시각. 시간 창만으로 고르면 01시 전체 회차 파일(약 29만 행)을 뒤 회차들이 다시 넣는다
+    mark = raw / "_news_indexed.json"
+    since = json.loads(mark.read_text())["mtime"] if mark.exists() else 0.0
+    files = recent_news_files(raw, hours, since)
+    # 고를 때의 시각을 남긴다. 색인 중 같은 이름으로 덮어쓴 파일이 있어도 다음 회차가 다시 넣게
+    newest = max((p.stat().st_mtime for p in files), default=since)
+    es = Elasticsearch(os.environ["ELASTICSEARCH_URL"], request_timeout=30)
+    n = upsert_news(es, news_docs(files)) if files else 0
+    # 색인이 끝난 뒤에만 옮겨, 실패한 회차의 파일은 다음 회차가 넣는다. 쓰다 죽어 깨진 마크가 남지 않게 바꿔치기한다
+    if files:
+        tmp = mark.with_name(mark.name + ".tmp")
+        tmp.write_text(json.dumps({"mtime": newest}))
+        os.replace(tmp, mark)
+    print(f"index_es news files={len(files)} docs={n}")
+
+
+def main_disclosure() -> None:
+    from common import pg_connect
+
+    conn = pg_connect()
+    try:
+        docs = disclosure_docs(conn)
+    finally:
+        conn.close()
+    es = Elasticsearch(os.environ["ELASTICSEARCH_URL"], request_timeout=30)
+    new = publish(es, docs, "disclosure", mapping=DISCLOSURE_MAPPING,
+                  doc_key=lambda d: f"{d['market']}:{d['symbol']}:{d['source_id']}")
+    print(f"index_es index={new} docs={len(docs)}")
 
 
 def main() -> None:
@@ -121,4 +205,15 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("target", nargs="?", default="instrument", choices=["instrument", "news", "disclosure"])
+    # 이미 넣은 파일은 _news_indexed.json으로 거르므로 이 창은 색인이 오래 멈췄다 돌아올 때 메울 범위의 상한이다.
+    # 하루 넘게 멈췄다면 --hours를 늘려 손으로 한 번 돌린다
+    parser.add_argument("--hours", type=int, default=24)
+    args = parser.parse_args()
+    if args.target == "news":
+        main_news(args.hours)
+    elif args.target == "disclosure":
+        main_disclosure()
+    else:
+        main()
