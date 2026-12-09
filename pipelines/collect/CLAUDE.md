@@ -44,7 +44,7 @@ export PYTHONIOENCODING=utf-8      # Windows 콘솔(cp949)에서 한글 로그�
 - 의존 순서:
   - `kr_dart.py corps`의 `company_info.csv`(corp_cls Y=코스피, K=코스닥)가 국내 KIS 유니버스다.
   - `us_symbols.py`의 `universe.csv`와 `us_sec.py`의 `facts_major.csv.gz`(Assets)가 미국 KIS 유니버스와 수집 순서를 정한다.
-- `kis.py`는 KIS 클라이언트다. 토큰은 `data/.kis_token.json`에 24시간 캐시. 시세 조회 TR만 쓴다: 일봉 국내 `FHKST03010100`·해외 `HHDFS76240000`, 현재가 국내 `FHKST01010100`·해외 `HHDFS76200200`, 국내 수급 공매도 일별추이 `FHPST04830000`·투자자매매동향 일별 `FHPTJ04160001`.
+- `kis.py`는 KIS 클라이언트다. 토큰은 `data/.kis_token.json`에 24시간 캐시. 시세 조회 TR만 쓴다: 일봉 국내 `FHKST03010100`·해외 `HHDFS76240000`, 현재가 국내 `FHKST01010100`·해외 `HHDFS76200200`, 국내 수급 공매도 일별추이 `FHPST04830000`·투자자매매동향 일별 `FHPTJ04160001`. 실시간은 접속키 `/oauth2/Approval`과 국내 체결가 `H0STCNT0` 구독만 쓴다(`pipelines/stream/kis_ws.py`).
 - 상장주식수는 출처가 셋이다(명세서 2.2): 국내 과거 `kr_fsc.py`, 미국 과거 `facts_major.csv.gz`의 `dei:EntityCommonStockSharesOutstanding`, 두 시장 현재 `kis_quotes.py`.
 - `kis_prices.py`는 스레드 8개. 실패 종목은 `_failed.csv`에 바로 기록되고, `us` 단계 뒤 `retry("kr")`, `retry("us")`가 자동 실행된다(대상: 유니버스 중 파일이 없는 종목).
 

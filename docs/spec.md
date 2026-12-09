@@ -50,13 +50,13 @@
 
 ### 2.1 인프라 (`infra/`)
 
-`infra/docker-compose.yml` 하나에 프로필 셋을 둔다. 고정한 버전: Airflow 2.10.5(Python 3.11), PySpark 3.5.4, OpenJDK 17, Hadoop 3.3.6, PostgreSQL 16, PostgreSQL JDBC 42.7.4. `batch` 프로필과 `service` 프로필의 postgres·redis·backend·frontend·elasticsearch(8.17.4)가 정의돼 있고, kibana와 `realtime`은 6장의 단계에 맞춰 더한다.
+`infra/docker-compose.yml` 하나에 프로필 셋을 둔다. 고정한 버전: Airflow 2.10.5(Python 3.11), PySpark 3.5.4, OpenJDK 17, Hadoop 3.3.6, PostgreSQL 16, PostgreSQL JDBC 42.7.4, Kafka 3.9.0(`apache/kafka`), Flink 1.20.1(PyFlink 같은 버전, Kafka 커넥터 3.3.0-1.20). `batch`·`service`·`realtime` 프로필이 정의돼 있고, kibana는 7단계에 더한다.
 
 | 프로필 | 서비스 | 비고 |
 | --- | --- | --- |
 | `service` | postgres, redis, backend(Django ASGI), frontend(Vite 개발 서버 또는 nginx 정적 파일), elasticsearch, kibana | redis는 Channels 레이어와 Django 캐시 |
 | `batch` | airflow(webserver, scheduler), namenode, datanode, spark(master, worker 1) | postgres는 `batch`에도 속해 함께 뜬다. 색인 적재에는 `service`의 elasticsearch가 떠 있어야 한다 |
-| `realtime` | kafka(KRaft, 브로커 1), flink(jobmanager, taskmanager), stream 프로듀서들 | |
+| `realtime` | kafka(KRaft, 브로커 1), kafka-init(토픽 생성 후 종료), flink-jobmanager, flink-taskmanager, 프로듀서 kis-ws·dart-poll | postgres도 함께 뜬다(kis-ws가 보유·관심 종목을 읽는다). Kafka는 컨테이너끼리 `kafka:9092`, 호스트에서 `127.0.0.1:9094`(`localhost`는 IPv6로 먼저 붙으려다 실패한다). Flink 화면은 호스트 8082(8081은 spark-master). Flink 이미지는 `infra/flink/Dockerfile`(PyFlink와 Kafka 커넥터를 더한다). 프로듀서는 Airflow 이미지를 그대로 쓴다 |
 
 - backend는 뜰 때 `migrate`를 적용하고 daphne로 호스트 8001번(컨테이너 8000, 호스트 8000은 Windows가 예약하는 경우가 있다)을, frontend는 Vite 개발 서버로 5173번을 연다. 둘 다 코드 폴더를 붙여 고치면 바로 반영된다(frontend는 Windows 바인드 마운트라 폴링).
 - Elasticsearch 이미지는 nori 플러그인을 설치한 것을 `infra/elasticsearch/Dockerfile`로 만든다. Kibana는 같은 버전. 개발용 단일 노드이고 보안(인증·TLS)을 꺼서 9200번을 `127.0.0.1`에만 연다. 색인 매핑은 `infra/elasticsearch/*.json`이고(2.7), airflow와 backend에 읽기 전용으로 붙인다. 접속 주소는 환경변수 `ELASTICSEARCH_URL`(컨테이너 안 `http://elasticsearch:9200`)이다.
@@ -115,8 +115,8 @@ DAG는 `pipelines/collect/` 스크립트와 `spark-submit`을 부르기만 한�
 
 | DAG | 일정(KST) | 태스크 순서 |
 | --- | --- | --- |
-| `daily_kr` | 평일 18:30 | `kis_prices update(kr, kr_etf)` → `kr_ecos` → `kr_dart disclosures, events` → HDFS raw 적재(바뀐 파일, 곁가지 `kr_fsc`가 연휴 앞에 바꾼 파일을 놓치지 않게 14일을 되돌아본다) → `silver` → `features` → `predict` → `risk_score` → `load_service_db` → `publish_ref`. 곁가지: `kr_dart` 뒤 `kr_fsc`(7일 전이 속한 달부터. 하루 늦게 올라오는 지난달 마지막 거래일을 다음 달 초에 받는다. 받은 파일은 다음 회차가 올린다), `risk_score` 뒤 `fundamentals` → (`load_service_db`도 끝나면) `load_fundamentals`(`load_service_db --table fundamentals`), 같은 모양으로 `recommend_score` → `load_recommend_score`(3.9), `risk_score` 뒤 `market_sentiment` → `load_market_sentiment`(3.10. 종목 표와 조인하지 않아 `load_service_db`를 기다리지 않는다. `silver` 바로 뒤에 두면 본 체인과 Spark 자원을 다툰다). 곁가지가 실패해도 본 체인은 돈다 |
-| `daily_us` | 화~토 08:00 | `kis_prices update(us, us_etf)` → `us_fred` → `us_sec`(공시·이벤트, `daily` 모드) → 이하 `daily_kr`과 같고 끝에 `index_es`를 더한다(`kr_fsc` 곁가지는 없다). 새 공시는 `disclosure.new`로도 보낸다 |
+| `daily_kr` | 평일 18:30 | `kis_prices update(kr, kr_etf)` → `kr_ecos` → `kr_dart disclosures, events` → HDFS raw 적재(바뀐 파일, 곁가지 `kr_fsc`가 연휴 앞에 바꾼 파일을 놓치지 않게 14일을 되돌아본다) → `silver` → `features` → `predict` → `risk_score` → `load_service_db`. 곁가지: `kr_dart` 뒤 `kr_fsc`(7일 전이 속한 달부터. 하루 늦게 올라오는 지난달 마지막 거래일을 다음 달 초에 받는다. 받은 파일은 다음 회차가 올린다), `risk_score` 뒤 `fundamentals` → (`load_service_db`도 끝나면) `load_fundamentals`(`load_service_db --table fundamentals`), 같은 모양으로 `recommend_score` → `load_recommend_score`(3.9), `risk_score` 뒤 `market_sentiment` → `load_market_sentiment`(3.10. 종목 표와 조인하지 않아 `load_service_db`를 기다리지 않는다. `silver` 바로 뒤에 두면 본 체인과 Spark 자원을 다툰다), `load_service_db` 뒤 `publish_ref`(`gold/vol_forecast` → `ref.instrument`. `realtime` 프로필의 kafka가 꺼져 있으면 실패하지만 본 체인과 `index_es`를 막지 않는다). 곁가지가 실패해도 본 체인은 돈다 |
+| `daily_us` | 화~토 08:00 | `kis_prices update(us, us_etf)` → `us_fred` → `us_sec`(공시·이벤트, `daily` 모드) → 이하 `daily_kr`과 같고 끝에 `index_es`를 더한다(`kr_fsc` 곁가지는 없다). `load_service_db` 뒤 곁가지 `sec_publish`가 새로 적재된 공시를 `disclosure.new`로 보낸다(2.6) |
 | `monthly_cluster` | 매월 첫 일 10:00 | `cluster`(두 시장) → `cluster_candidates` → `load_cluster`(`load_service_db --table cluster`). cron은 `0 10 * * 0#1`(일·요일을 함께 쓰면 OR가 된다). 토요일은 `daily_us`가 silver를 덮어쓰는 중이라(08:00 시작, 3시간 넘게 걸린다) 일간 DAG가 없는 일요일에 둔다 |
 | `monthly_train` | 매월 첫 토 12:00 | `train`(두 시장) → 검증 지표 기록 → 채택 기준을 통과한 모델만 `current`로 지정 |
 | `quarterly_fin` | 분기 공시 마감 다음 주 | `kr_dart financials` → `us_sec`(재무) → `kis_quotes`(두 시장) → `silver` → `fundamentals` → `load_service_db --table fundamentals`. 붙이기 전(7단계)까지 `kis_quotes.py`는 손으로 돌린다 |
@@ -124,7 +124,7 @@ DAG는 `pipelines/collect/` 스크립트와 `spark-submit`을 부르기만 한�
 | `tick_archive` | 평일 16:00 | 프로듀서가 남긴 틱 파일을 HDFS `tick`으로 올린다 |
 | `bootstrap` | 수동 1회 | 호스트 `data/raw` 전체를 HDFS raw로 올리고 `silver` → `features` → `train` → `predict` → `risk_score` → `load_service_db` → `index_es`를 한 번 돈다(`fundamentals` → `load_fundamentals`와 `recommend_score` → `load_recommend_score`는 `daily_kr`처럼 곁가지, `risk_score` 뒤 `cluster` → `cluster_candidates` → (`load_service_db`도 끝나면) `load_cluster`도 곁가지). 학습은 `monthly_train`을 붙이기 전까지 여기서만 돈다 |
 
-- `daily_*`의 `publish_ref`는 5단계에 더한다. 지금은 `daily_kr`이 `load_service_db`에서, `daily_us`가 `load_service_db` → `index_es`에서 끝난다. `index_es`는 `--market` 없이 두 시장을 함께 색인한다(2.7의 별칭 하나에 두 시장이 들어간다). 색인은 하루 한 번 `daily_us`에서만 돈다: 거래대금 순위·상장 종목은 하루 사이에 크게 바뀌지 않고, 두 DAG가 같은 별칭을 동시에 색인하면 한쪽 정리 단계가 다른 쪽 새 색인을 지울 수 있다. 그래서 국내 거래대금 순위는 다음 날 아침에 반영되고, 미국 휴장일이거나 `daily_us`가 중간에 실패하면 그만큼 더 늦어진다. 새 색인 문서가 이전 색인보다 10% 넘게 적으면 실패하는데, 의도한 감소면 별칭과 그 색인을 지운 뒤 다시 돌린다. `bootstrap`·`daily_us`는 `service` 프로필의 elasticsearch가 떠 있어야 한다.
+- `index_es`는 `--market` 없이 두 시장을 함께 색인한다(2.7의 별칭 하나에 두 시장이 들어간다). 색인은 하루 한 번 `daily_us`에서만 돈다: 거래대금 순위·상장 종목은 하루 사이에 크게 바뀌지 않고, 두 DAG가 같은 별칭을 동시에 색인하면 한쪽 정리 단계가 다른 쪽 새 색인을 지울 수 있다. 그래서 국내 거래대금 순위는 다음 날 아침에 반영되고, 미국 휴장일이거나 `daily_us`가 중간에 실패하면 그만큼 더 늦어진다. 새 색인 문서가 이전 색인보다 10% 넘게 적으면 실패하는데, 의도한 감소면 별칭과 그 색인을 지운 뒤 다시 돌린다. `bootstrap`·`daily_us`는 `service` 프로필의 elasticsearch가 떠 있어야 한다.
 - 모든 태스크는 재시도 2회(`cluster`만 0회: 더 늦은 분할 안전장치·의미 검사 통과 0개처럼 다시 돌려도 같은 실패이고, driver 메모리 4g로 돈다), 실패하면 2.7의 `pipeline-log` 색인에 기록한다(Elasticsearch를 붙이기 전에는 Airflow 로그만 쓴다).
 - 휴장일에는 `calendar_*.csv`를 보고 건너뛴다(ShortCircuit).
 - `features`·`train`·`predict`·`risk_score`의 기본 `as_of`는 거래량이 있는 마지막 날이다. 미완성 봉은 받을 때 거른다: `kis_prices.py`는 받는 시각이 그날 캘린더 `close_utc` 전이면 그날 봉(미국 장 전 자리표시 행 포함)을 저장하지 않는다. 그래서 장중에 받은 raw를 언제 계산해도 그날은 `as_of`가 되지 않는다. 이 규칙 전에 장중에 받아 둔 봉은 다음 `update`가 뺀다.
@@ -169,7 +169,7 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 | 토픽 | 만드는 쪽 | 값 | 설정 |
 | --- | --- | --- | --- |
 | `price.tick` | `kis_ws.py`, `replay.py` | `market, currency, symbol, ts, price, volume, prev_close, replay` | 보존 1일 |
-| `disclosure.new` | `dart_poll.py`, `daily_us` | `market, symbol, source_id, form, title, event_type, filed_at, url` | 보존 7일 |
+| `disclosure.new` | `dart_poll.py`, `sec_publish.py`(`daily_us`) | `market, symbol, source_id, form, title, event_type, filed_at, url` | 보존 7일 |
 | `ref.instrument` | `publish_ref.py` | `market, symbol, sigma_ann, as_of` | compact |
 | `rule.stoploss` | Django | `market, symbol, user_key, stop_price`(해제는 `null`) | compact, 키에 `:{user_key}`를 덧붙인다 |
 | `alert.event` | Flink | `alert_id, type(surge/stoploss), market, currency, symbol, user_key, ts, price, day_return, sigma_daily, multiple, rv_intraday, stop_price` | 보존 7일 |
@@ -178,9 +178,10 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 
 **프로듀서** (`pipelines/stream/`, 상시 실행)
 
-- `kis_ws.py`: KIS WebSocket 국내 실시간 체결가를 구독해 `price.tick`으로 보낸다. 접속키 발급과 시세 구독만 하고 주문·잔고 API는 호출하지 않는다. 구독 대상은 서비스 DB의 보유·관심 국내 종목(보유자 수 순)이고 세션 한도를 넘으면 자른다. 5분마다 목록을 다시 읽어 바뀐 만큼만 구독을 고친다. 받은 틱은 `data/tick/kr/YYYYMMDD.jsonl.gz`에도 그대로 붙인다(녹화).
-- `dart_poll.py`: 장중 10분마다 DART 공시 목록을 받아, 처음 보는 접수번호만 `disclosure.new`로 보낸다. 본 접수번호는 파일에 저장한다. `event_type`은 `kr_dart.py`의 희석성 판별 함수를 그대로 불러 붙인다.
-- `replay.py`: 녹화 파일 하나를 읽어 원래 간격의 `1/배속`으로 다시 보낸다. `ts`는 현재 시각으로 바꾸고 `replay: true`를 넣는다. 인자: `--date`, `--speed`(기본 10).
+- `kis_ws.py`: KIS WebSocket 국내 실시간 체결가를 구독해 `price.tick`으로 보낸다. 접속키 발급과 시세 구독만 하고 주문·잔고 API는 호출하지 않는다. 구독 대상은 서비스 DB의 보유·관심 국내 종목 중 상장 중(`active`)인 것(보유자 수 순)이고 세션 한도를 넘으면 자른다. 5분마다 목록을 다시 읽어 바뀐 만큼만 구독을 고친다. 받은 틱은 `data/tick/kr/YYYYMMDD.jsonl.gz`에도 그대로 붙인다(녹화). 한 줄은 `price.tick` 값 그대로이고, `ts`는 받은 시각이 아니라 체결 시각(KST `HHMMSS`를 그날 날짜에 붙여 UTC로)이다. 구독은 40종목까지(7장), 순서는 보유자 수 → 관심 등록자 수 → 종목코드. 접속은 캘린더 장 시간 앞뒤 10분에만 하고, 끊기면 1초부터 두 배씩 최대 60초 쉬고 다시 붙어 전부 다시 구독한다. `--list`는 구독할 종목만 찍는다.
+- `dart_poll.py`: 장중 10분마다 DART 공시 목록을 받아, 처음 보는 접수번호만 `disclosure.new`로 보낸다. 본 접수번호는 `data/stream/dart_seen.txt`에 두고 접수일(앞 8자리)이 7일보다 오래되면 지운다. 조회 구간은 직전 거래일부터 오늘까지다(장 마감 뒤·금요일 저녁 공시를 다음 거래일 첫 조회에서 받는다). seen 파일이 없으면(첫 실행) 받은 목록을 본 것으로만 적고 보내지 않는다. 값은 배치가 `batch_disclosure`에 넣는 값과 같다: 유형 A·B, 코스피·코스닥 상장사, `form`은 제목 앞 `[...]`과 끝 `(...)`을 뗀 이름, `filed_at`은 접수일 KST 0시, `event_type`은 `kr_dart.py`의 희석성 판별 함수(`dilution_etype`·`is_correction`)로 희석성 원공시면 `dilution`, 아니면 `null`. `--once`는 시간과 관계없이 한 번만 돈다.
+- `sec_publish.py`(상시 실행이 아니라 `daily_us`의 `load_service_db` 뒤 곁가지로 하루 한 번): SEC 공시는 하루 한 번 벌크 zip으로만 받아 폴링하지 않는다. 지난 회차에 본 `batch_disclosure.id`(`data/stream/sec_last_id.txt`)보다 큰 미국 행을 읽어 `disclosure.new`로 보낸다. 값은 그 행 그대로라 배치 값과 같다. 새로 편입된 종목은 과거 공시 전체가 새 id로 들어오므로 `filed_at`이 7일 안인 행만 보내고 기준 id는 끝까지 올린다. 은행 구조화 채권·상품 공시 `424B2`·`424B3`는 미국 공시 대부분을 차지하고(JPM은 주 400건 넘게) 희석성 이벤트가 없어 보내지 않는다. `FWP`는 수집 대상 양식이 아니지만 공시 색인과 같은 목록으로 함께 거른다. 이벤트가 붙은 행은 양식과 관계없이 보낸다. 기준 파일이 없거나(첫 실행) 기준 id가 DB 끝 id보다 크면(DB를 새로 만듦) 지금 끝 id만 적고 보내지 않는다. Kafka 전송이 실패하면 기준 id를 남기고 태스크를 실패시킨다(다음 회차가 다시 보낸다).
+- `replay.py`: 녹화 파일 하나를 읽어 원래 간격의 `1/배속`으로 다시 보낸다. `ts`는 현재 시각으로 바꾸고 `replay: true`를 넣는다. 인자: `--date YYYY-MM-DD`, `--speed`(기본 10). 녹화 중 죽어 gzip 끝이 잘린 파일은 잘린 곳 앞까지만 보낸다. 컨테이너에서는 `run --rm --entrypoint python kis-ws replay.py …`, 호스트에서는 `127.0.0.1:9094`로 붙는다.
 - 미국 장중 감시는 확장이다. 구조는 같고 `market`만 다르다.
 
 **Flink 잡** (`pipelines/flink/alert_job.py`, PyFlink DataStream)
@@ -575,7 +576,7 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 | `Portfolio` | user(1:1), updated_at |
 | `Holding` | portfolio, instrument(현금이면 null), cash_currency(현금일 때 `KRW / USD`), quantity(현금이면 금액), avg_price, stop_price(null 가능). instrument와 cash_currency 중 정확히 하나, 한 포트폴리오에 같은 종목·같은 통화는 한 행 |
 | `PortfolioSnapshot` | portfolio, taken_at, items(JSON: 자산별 수량과 현금), from_proposal |
-| `Alert` | user, type(`surge / stoploss / disclosure`), instrument, payload(JSON), created_at, read_at |
+| `Alert` | user, type(`surge / stoploss / disclosure`), alert_id, instrument, payload(JSON), created_at, read_at. (user, alert_id) 유일 |
 
 - 탈퇴하면 사용자와 딸린 행을 모두 지우고, 그 사용자의 손절선 해제 메시지를 `rule.stoploss`로 보낸다.
 - LLM 키를 넣을 열은 만들지 않는다.
@@ -783,9 +784,10 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 | --- | --- | --- |
 | `alert.event` `surge` | 그 종목을 보유한 사용자 | `Alert` 저장 후 그룹으로 전송 |
 | `alert.event` `stoploss` | `user_key`의 사용자 | 같음 |
-| `disclosure.new` | 그 종목을 보유했거나 관심 등록한 사용자 | `batch_disclosure`에도 넣고(중복은 무시) 알림 전송 |
+| `disclosure.new` | 그 종목을 보유했거나 관심 등록한 사용자 | `batch_disclosure`에도 넣고(이미 있으면 무시) 알림 전송. `alert_id`는 `disclosure:{market}:{source_id}` |
 
-- 같은 `alert_id`는 한 번만 저장한다. 접속해 있지 않던 사용자는 다음 접속 때 `GET /alerts`로 받는다.
+- 한 사용자에게 같은 `alert_id`는 한 번만 저장한다(급변·공시 알림은 같은 `alert_id`가 여러 사용자에게 간다). 미국 공시는 한 CIK의 티커(BRK.A·BRK.B)가 접수번호를 같이 쓰므로 둘 다 가진 사용자는 한 번만 받는다. 접속해 있지 않던 사용자는 다음 접속 때 `GET /alerts`로 받는다.
+- 공시 알림은 `batch_disclosure`에 행이 이미 있어도 보낸다. 미국 공시(`sec_publish`)는 적재된 행을 보내고, 국내 장 마감 뒤 공시는 `daily_kr`이 다음 날 `dart_poll`보다 먼저 적재한다. 넣은 행이 새것인지로 알림을 거르면 이 둘이 빠지므로 중복은 `alert_id`로만 거른다.
 - 알림 본문은 사실만 담는다: 종목, 현재가, 등락률, "평소 하루 변동의 N배", 손절선 가격, 공시 제목과 링크.
 - 실시간 시세 화면은 만들지 않는다. 장중 가격은 자기 보유 종목의 알림 안에서만 보인다(7장의 약관 확인).
 
@@ -881,7 +883,7 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 
 | 항목 | 왜 필요한가 | 그때까지 |
 | --- | --- | --- |
-| KIS 실시간 시세의 약관상 표시 범위, WebSocket 세션당 구독 한도 | 4.5의 표시 범위, 2.6의 구독 수 | 알림 안에서만 보여 주고 구독은 보수적으로 잡는다 |
+| KIS 실시간 시세의 약관상 표시 범위, WebSocket 세션당 구독 한도 | 4.5의 표시 범위, 2.6의 구독 수 | 알림 안에서만 보여 주고 구독은 40종목(`kis_ws.MAX_SUBS`, KIS가 안내하는 세션당 41건에서 하나 남김)으로 잡는다. 공지·약관 원문 확인은 남았다 |
 | 네이버 뉴스 키(NAVER API HUB) 발급 | 뉴스, 피드, 관심도 랭킹, 뉴스 피처 | 공시만으로 피드를 만들고 랭킹은 거래대금 기준으로 대신한다 |
 | KRX 승인 | 종목 마스터·ETF 정보 보강 | DART `company_info`와 `etf_category.csv`를 쓴다 |
 | 국내 ETF 1차 목록 | 채권 구역, KODEX 200 벤치마크 | KODEX 200과 대표 채권·머니마켓 ETF 몇 개로 시작한다 |

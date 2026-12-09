@@ -7,6 +7,7 @@ DEFAULT_ARGS = {"retries": 2, "retry_delay": timedelta(minutes=5)}
 MARKETS = ("kr", "us")
 MARKET_TZ = {"kr": "Asia/Seoul", "us": "America/New_York"}
 COLLECT = "/opt/project/pipelines/collect"
+STREAM = "/opt/project/pipelines/stream"
 # raw 적재 dt(KST 날짜). 정기 실행은 logical_date가 회차 시작이라 회차가 끝나는 날(data_interval_end)이 된다.
 # 손으로 돌리면 data_interval이 직전에 끝난 회차라 end가 전날일 수 있어, 실행 시각인 logical_date를 쓴다(bootstrap과 같은 규칙).
 # 그래야 같은 날 bootstrap보다 dt가 앞서지 않아 '최근 dt가 이긴다'(설계 5.3)가 지켜진다. 이때 --changed-since(data_interval_start)는
@@ -41,3 +42,8 @@ CLUSTER_RETRIES = 0
 def collect(script: str, *args: str) -> str:
     # 수집 스크립트는 같은 폴더의 common.py와 CSV를 상대 경로로 가져온다
     return f"cd {COLLECT} && python {script} {' '.join(args)}".rstrip()
+
+
+def stream(script: str, *args: str) -> str:
+    # 프로듀서는 같은 폴더의 streamlib.py를 상대 경로로 가져온다
+    return f"cd {STREAM} && python {script} {' '.join(args)}".rstrip()

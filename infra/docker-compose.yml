@@ -1,7 +1,9 @@
 # 실행(저장소 루트에서):
 #   docker compose -f infra/docker-compose.yml --env-file .env --profile batch up -d --build
 #   docker compose -f infra/docker-compose.yml --env-file .env --profile service up -d --build
-# service는 postgres·redis·backend·frontend·elasticsearch까지 있다. kibana와 realtime은 뒤 단계에 더한다(명세서 2.1, 6장).
+#   docker compose -f infra/docker-compose.yml --env-file .env --profile realtime up -d --build
+# service는 postgres·redis·backend·frontend·elasticsearch까지 있다. kibana는 7단계에 더한다(명세서 2.1, 6장).
+# realtime은 kafka·flink와 상시 프로듀서(kis-ws, dart-poll)다. kis-ws가 보유·관심 종목을 읽으므로 postgres도 함께 뜬다.
 # 색인 적재(index_es)는 batch의 airflow가 service의 elasticsearch에 쓰므로 두 프로필을 함께 띄운다.
 name: jmc
 
@@ -28,6 +30,8 @@ x-airflow: &airflow
     HADOOP_CONF_DIR: /opt/hadoop-conf
     # index_es.py의 드라이버가 이 컨테이너에서 돌며 색인을 쓴다
     ELASTICSEARCH_URL: http://elasticsearch:9200
+    # publish_ref.py의 드라이버가 realtime 프로필의 kafka에 쓴다
+    KAFKA_BOOTSTRAP: kafka:9092
   volumes:
     # pipelines/collect/common.py의 ROOT가 /opt/project가 되어 수집 스크립트가 고치지 않고 돈다
     - ../pipelines:/opt/project/pipelines
@@ -58,6 +62,23 @@ x-spark: &spark
   environment:
     HADOOP_CONF_DIR: /opt/hadoop-conf
 
+# 상시 프로듀서(pipelines/stream). Airflow 이미지에 Python 3.11과 수집 의존성(requirements.txt)이 이미 있어 그대로 쓴다
+x-stream: &stream
+  <<: *pipeline-image
+  profiles: [realtime]
+  env_file: ../.env
+  environment:
+    KAFKA_BOOTSTRAP: kafka:9092
+    POSTGRES_HOST: postgres
+  working_dir: /opt/project/pipelines/stream
+  volumes:
+    # 프로듀서가 수집 쪽 kis·kr_dart를 가져온다
+    - ../pipelines:/opt/project/pipelines:ro
+    # 틱 녹화(data/tick), 본 공시 접수번호(data/stream), KIS 토큰을 쓴다
+    - ../data:/opt/project/data
+    - ../.env:/opt/project/.env:ro
+  restart: unless-stopped
+
 x-hadoop: &hadoop
   image: apache/hadoop:3.3.6
   profiles: [batch]
@@ -67,8 +88,10 @@ x-hadoop: &hadoop
 services:
   postgres:
     image: postgres:16
-    # backend(service 프로필)도 쓰지만 batch만 띄워도 떠야 한다
-    profiles: [service, batch]
+    # backend(service 프로필)와 kis-ws(realtime)도 쓰지만 batch만 띄워도 떠야 한다
+    profiles: [service, batch, realtime]
+    # 상시 프로듀서(x-stream)는 PC·Docker를 다시 켜면 스스로 뜬다. 그때 프로듀서가 기대는 postgres·kafka도 같이 떠야 장중 녹화가 이어진다
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -283,6 +306,123 @@ services:
       retries: 10
       start_period: 60s
 
+  kafka:
+    image: apache/kafka:3.9.0
+    profiles: [realtime]
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # 컨테이너끼리는 kafka:9092, 호스트에서 돌리는 리플레이·테스트는 127.0.0.1:9094로 붙는다
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://127.0.0.1:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      # 토픽은 create-topics.sh로만 만든다. 켜 두면 오타 난 토픽 이름이 조용히 생겨 메시지가 엉뚱한 곳에 쌓인다
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    ports:
+      - "127.0.0.1:9094:9094"
+    volumes:
+      - kafkadata:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+
+  kafka-init:
+    image: apache/kafka:3.9.0
+    profiles: [realtime]
+    command: ["bash", "/opt/create-topics.sh"]
+    volumes:
+      - ./kafka/create-topics.sh:/opt/create-topics.sh:ro
+    restart: "no"
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  flink-jobmanager:
+    build:
+      context: ./flink
+    image: jmc-flink:local
+    profiles: [realtime]
+    command: ["jobmanager"]
+    environment:
+      FLINK_PROPERTIES: &flink-properties |
+        jobmanager.rpc.address: flink-jobmanager
+        taskmanager.numberOfTaskSlots: 2
+        parallelism.default: 1
+        jobmanager.memory.process.size: 1024m
+        taskmanager.memory.process.size: 1536m
+    ports:
+      # 호스트 8081은 spark-master 화면이 쓴다
+      - "127.0.0.1:8082:8081"
+    volumes:
+      # Flink 잡(pipelines/flink, JMC-61)을 이 컨테이너에서 올린다
+      - ../pipelines:/opt/project/pipelines:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8081/overview > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  flink-taskmanager:
+    image: jmc-flink:local
+    profiles: [realtime]
+    command: ["taskmanager"]
+    environment:
+      FLINK_PROPERTIES: *flink-properties
+    volumes:
+      - ../pipelines:/opt/project/pipelines:ro
+    depends_on:
+      flink-jobmanager:
+        condition: service_healthy
+    healthcheck:
+      # 태스크매니저가 잡매니저에 등록돼야 잡을 받을 수 있다
+      test: ["CMD-SHELL", "curl -fs http://flink-jobmanager:8081/overview | grep -q '\"taskmanagers\":[1-9]'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  kis-ws:
+    <<: *stream
+    entrypoint: ["python", "kis_ws.py"]
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # 프로듀서는 장 밖에서도 5분마다 이 파일을 갱신한다(streamlib.heartbeat)
+      test: ["CMD-SHELL", "find /tmp/kis_ws.alive -mmin -15 | grep -q ."]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  dart-poll:
+    <<: *stream
+    entrypoint: ["python", "dart_poll.py"]
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    healthcheck:
+      # 장중 10분, 장 밖 5분마다 갱신한다(streamlib.heartbeat)
+      test: ["CMD-SHELL", "find /tmp/dart_poll.alive -mmin -15 | grep -q ."]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
 volumes:
   pgdata:
   # HDFS 데이터는 호스트 폴더가 아니라 Docker 볼륨에 둔다(Windows 바인드 마운트는 느리고 권한이 맞지 않는다)
@@ -291,3 +431,4 @@ volumes:
   airflow-logs:
   frontend-node-modules:
   esdata:
+  kafkadata:
