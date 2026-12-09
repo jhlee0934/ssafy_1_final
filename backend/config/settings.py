@@ -52,6 +52,7 @@ INSTALLED_APPS = [
     "accounts",
     "market",
     "risk",
+    "feed",
     "portfolio",
 ]
 

@@ -2,6 +2,7 @@ from django.contrib import admin
 from django.urls import include, path, re_path
 
 from config import api
+from feed import views as feed_views
 from market import views as market_views
 from portfolio import views as portfolio_views
 from risk import performance_views
@@ -26,6 +27,10 @@ urlpatterns = [
     path("api/instruments/<str:market>/<str:symbol>", market_views.instrument_detail),
     path("api/instruments/<str:market>/<str:symbol>/prices", market_views.instrument_prices),
     path("api/instruments/<str:market>/<str:symbol>/disclosures", market_views.instrument_disclosures),
+    path("api/instruments/<str:market>/<str:symbol>/news", feed_views.instrument_news),
+    path("api/ranking/attention", feed_views.attention_ranking),
+    path("api/events", feed_views.events),
+    path("api/feed", feed_views.feed),
     path("api/clusters/tree", market_views.clusters_tree),
     path("api/market/sentiment", market_views.market_sentiment),
     # 앱별 API는 이 줄 위에 include로 더한다. 맨 끝에 둬야 다른 경로를 가리지 않는다

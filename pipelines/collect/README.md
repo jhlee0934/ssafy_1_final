@@ -19,9 +19,10 @@ python kis_flow.py backfill  # KIS 국내 수급(공매도·투자자별 매매)
 python kis_flow.py update    # 최근 14일을 다시 받아 합친다(손으로만 돌린다. 서비스에 쓰지 않아 DAG에서 뺐다)
 python kis_quotes.py all     # KIS 현재가 스냅샷: 상장주식수·시가총액·PER·PBR 현재값 (국내 약 5분·미국 약 10분)
 python kr_fsc.py             # 공공데이터포털 주식시세정보: 국내 일별 상장주식수·시가총액 (2020~, 거래일당 1회 호출)
+python news_naver.py hot     # NAVER API HUB 뉴스: 보유·관심 종목(서비스 DB). all은 국내 전체 + 미국 상위 300 (약 2,900회)
 ```
 
-필요한 `.env` 값: `ECOS_API_KEY`, `DART_API_KEY`, `SEC_USER_AGENT`(“이름 이메일” 형식, SEC 규정), KIS는 `KIS_APP_KEY`·`KIS_APP_SECRET`(시세 조회만 한다), `kr_fsc.py`는 `DATA_GO_KR_KEY`(data.go.kr에서 '금융위원회_주식시세정보' 활용신청 필요).
+필요한 `.env` 값: `ECOS_API_KEY`, `DART_API_KEY`, `SEC_USER_AGENT`(“이름 이메일” 형식, SEC 규정), KIS는 `KIS_APP_KEY`·`KIS_APP_SECRET`(시세 조회만 한다), `kr_fsc.py`는 `DATA_GO_KR_KEY`(data.go.kr에서 '금융위원회_주식시세정보' 활용신청 필요), `news_naver.py`는 `NAVER_CLIENT_ID`·`NAVER_CLIENT_SECRET`(NAVER API HUB, 결제수단 등록 필요)과 서비스 DB 접속값 `POSTGRES_*`.
 
 ## 출처별 내용
 
@@ -33,6 +34,7 @@ python kr_fsc.py             # 공공데이터포털 주식시세정보: 국내 
 | KR | `kr_fsc.py` | 공공데이터포털 금융위원회_주식시세정보 | `fsc_stock/YYYYMM.csv.gz` (일별 `lstgStCnt` 상장주식수, `mrktTotAmt` 시가총액, 원천 필드 그대로) | PER·PBR 시가총액과 5년 범위 |
 | KR | `kis_flow.py` | KIS 공매도 일별추이(`FHPST04830000`)·종목별 투자자매매동향 일별(`FHPTJ04160001`) | `kis_flow/short_sale/{code}.csv`(공매도 수량·거래량 비중·거래대금·거래대금 비중), `kis_flow/investor/{code}.csv`(외국인·기관계·개인 순매수 수량·대금(백만 원), 거래대금(원)), 2016-12-01부터 | 추천 점수 수급 갈래 실험(JMC-56, `model/recommend_value/RESULT.md`) |
 | KR·US | `kis_quotes.py` | KIS 현재가 시세 | `kis_quote/quote_YYYYMMDD.csv` (국내 `lstn_stcn`·`hts_avls`(억원), 미국 `shar`·`tomv`, PER·PBR·EPS·BPS) | 상장주식수 현재값. 미국 클래스주처럼 `dei`가 없는 종목을 메운다 |
+| KR·US | `news_naver.py` | NAVER API HUB 뉴스 검색 | `news/{YYYYMMDDTHHMM}.csv.gz` (`doc_id, market, symbol, title, description, link, originallink, published_at`, 본문 없음) | 종목 뉴스, 피드, 관심도 랭킹(`news` 색인) |
 | US | `us_symbols.py` | Nasdaq Trader, SEC | `universe.csv` (보통주 후보 + CIK, 시장·통화 필드 포함) | 미국 종목 마스터 |
 | US | `us_fred.py` | FRED | `DFF`, `DGS3MO`, `DGS10`, `VIXCLS`, `DEXKOUS`, `SP500` 등 | 현금 기대수익률, 시장 피처, 지수 |
 | US | `us_sec.py` | SEC EDGAR 벌크 | `facts_major.csv.gz`, `company_profile.csv`(SIC 업종), `filings.csv.gz`, `events.csv` | 재무 갈래, 이벤트 갈래(증자·상장폐지 경고 등), 과거 상장주식수(`dei:EntityCommonStockSharesOutstanding`, 클래스가 나뉜 회사는 빠짐). CIK가 바뀐 회사의 옛 CIK 재무도 받는다(`sec_cik_alias.csv`, 새 CIK가 유니버스에 있을 때) |
@@ -60,7 +62,6 @@ python make_calendar.py
 |---|---|---|
 | 국내 일별 시세·종목 기본정보 | KRX OPEN API 서비스별 이용 승인 대기 (`Unauthorized API Call`) | KRX 마이페이지에서 승인 확인 후 `kr_krx.py` 작성 |
 | 국내 장중 시세, 해외 업황 지표, **미국 일별 시세** | KIS 앱키 미발급 | KIS Developers 발급 후 `kis_*.py` 작성 |
-| 뉴스 | 네이버 검색 API가 NAVER API HUB로 옮겨져 기존 개발자센터 키로는 검색 권한이 없음 | ncloud.com 가입(카드 등록 필요할 수 있음) → 콘솔 → Application Services → NAVER API HUB 이용 신청 → Application 등록 후 검색 선택 → 인증 정보에서 Client ID·Secret 확인. 이후 `kr_news.py` 작성 |
 
 ## 미국 이벤트 매핑 (국내 희석성 공시 대응)
 

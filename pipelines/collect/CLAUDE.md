@@ -20,6 +20,7 @@ export PYTHONIOENCODING=utf-8      # Windows 콘솔(cp949)에서 한글 로그�
 ../../.venv/Scripts/python kis_flow.py {backfill|update}  # 국내 수급(공매도·투자자별 매매). 백필 실측 약 8.5시간(공매도 2시간, 투자자 6.5시간), update는 최근 14일
 ../../.venv/Scripts/python kis_quotes.py {kr|us|all}   # 현재가 스냅샷(상장주식수·시가총액·PER·PBR 현재값)
 ../../.venv/Scripts/python kr_fsc.py [YYYYMM]          # 국내 일별 상장주식수·시가총액(공공데이터포털), 기본 2020-01부터
+../../.venv/Scripts/python news_naver.py {hot|all}      # 네이버 뉴스. hot은 서비스 DB(POSTGRES_*)에서 보유·관심 종목을 읽는다
 ```
 
 `kis_quotes.py`·`kis_flow.py`·`kis_prices.py`를 동시에 돌리면 프로세스끼리 KIS 한도를 나눠 써서 둘 다 느려진다. 하나씩 돌린다.
@@ -71,6 +72,6 @@ export PYTHONIOENCODING=utf-8      # Windows 콘솔(cp949)에서 한글 로그�
 - 동작: `DART_API_KEY`, `ECOS_API_KEY`, `DATA_GO_KR_KEY`, `SEC_USER_AGENT`, `KIS_APP_KEY`/`KIS_APP_SECRET`(실전)
 - `DATA_GO_KR_KEY`는 서비스마다 활용신청을 따로 한다. 신청하지 않은 서비스는 `SERVICE_KEY_IS_NOT_REGISTERED_ERROR`로 온다. `kr_fsc.py`는 '금융위원회_주식시세정보' 신청이 필요하다
 - `KRX_API`: 키는 유효하지만 서비스별 이용 승인 대기(401 `Unauthorized API Call`)
-- `NAVER_CLIENT_ID/SECRET`: 개발자센터 키라 검색 권한이 없다(024). 검색 API가 NAVER API HUB로 옮겨져 재발급이 필요하다.
+- `NAVER_CLIENT_ID/SECRET`: NAVER API HUB 키로 동작(12/08 재발급, 결제수단 등록 필요). 옛 개발자센터 키는 검색 권한이 없어 024가 온다.
   - 엔드포인트 `GET https://naverapihub.apigw.ntruss.com/search/v1/news`, 헤더 `X-NCP-APIGW-API-KEY-ID` / `X-NCP-APIGW-API-KEY`
-  - 하루 25,000회 한도: 보유·관심 종목은 1시간마다, 나머지는 하루 1~2회
+  - 하루 25,000회 한도: 보유·관심 종목은 1시간마다(`hourly_news`), 국내 전체·미국 상위 300은 01시 하루 1회. `news_naver.py`는 한 회차 3,500회가 넘으면 부르기 전에 멈춘다

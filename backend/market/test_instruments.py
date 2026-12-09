@@ -95,7 +95,7 @@ class InstrumentListTests(TestCase):
 
     def test_bad_params_are_400(self):
         make_stock("kr", "005930")
-        for key, value in [("sort", "attention"), ("order", "up"), ("grade", "6"), ("market", "jp")]:
+        for key, value in [("sort", "views"), ("order", "up"), ("grade", "6"), ("market", "jp")]:
             r = self.client.get(self.URL, {key: value})
             assert r.status_code == 400 and key in r.json()["fields"], (key, r.content)
 
