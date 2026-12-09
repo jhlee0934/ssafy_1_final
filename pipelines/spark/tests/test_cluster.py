@@ -73,3 +73,30 @@ def test_plain_gives_python_types():
     got = [cluster._plain(v) for v in (np.float64(0.31), np.str_("g-1"), np.int64(3), np.float32("nan"), None, "x")]
     assert got == [0.31, "g-1", 3, None, None, "x"]
     assert [type(v) for v in got[:3]] == [float, str, int]
+
+
+INST_SCHEMA = "symbol string, is_etf boolean, asset_class string"
+
+
+def test_etf_targets_equity_non_broad_only(spark):
+    # 결정(2026-12-08): 시장 전체 지수 ETF와 채권·원자재 ETF는 대체 묶음에 남는다
+    inst = spark.createDataFrame([("A", False, "equity"), ("SOXX", True, "equity"), ("SPY", True, "equity"),
+                                  ("TLT", True, "bond"), ("GLD", True, "commodity")], INST_SCHEMA)
+    category = spark.createDataFrame([("us", "SOXX", "false"), ("us", "SPY", "true"), ("us", "TLT", "false"),
+                                      ("us", "GLD", "false")], "market string, symbol string, broad string")
+    assert sorted(r.symbol for r in cluster.etf_targets(inst, category).collect()) == ["SOXX"]
+
+
+def test_etf_targets_require_broad_column(spark):
+    # HDFS ref의 분류표가 옛것이면 조용히 모든 ETF를 붙이거나 빼지 않고 멈춘다
+    inst = spark.createDataFrame([("SOXX", True, "equity")], INST_SCHEMA)
+    category = spark.createDataFrame([("us", "SOXX")], "market string, symbol string")
+    with pytest.raises(ValueError, match="broad"):
+        cluster.etf_targets(inst, category)
+
+
+def test_prev_numbers_ignore_etf_role():
+    # ETF는 군집 번호를 물려받는 데 쓰지 않는다
+    rows = [Row(market="kr", symbol="000660", cluster_id="g-7", parent_id="gp-2", role="hub", method="cluster@2"),
+            Row(market="us", symbol="SOXX", cluster_id="g-7", parent_id="gp-2", role="etf", method="cluster@2")]
+    assert cluster.prev_numbers(rows) == ({"kr:000660": 7}, {"kr:000660": 2})

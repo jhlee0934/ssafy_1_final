@@ -324,3 +324,77 @@ def test_market_residuals_drops_short_and_aligns_cap():
     close.loc[:30, "B"] = np.nan  # 74주뿐이라 빠진다
     cols, E, cap = cluster_tree.market_residuals(close, pd.Series({"C": 4.0, "A": 1.0, "B": 9.0}))
     assert list(cols) == ["A", "C"] and E.shape == (2, 104) and list(cap) == [1.0, 4.0]
+
+
+def _etf_world(seed: int = 7):
+    """g-1(요인 f1) core 3종목, g-2(요인 f2) core 3종목과 요인 f3을 따르는 weak 1종목."""
+    rng = np.random.default_rng(seed)
+    f1, f2, f3 = (rng.standard_normal(104) for _ in range(3))
+    E = np.vstack(_block(rng, 3, .5, factor=f1) + _block(rng, 3, .5, factor=f2) + _block(rng, 1, .8, factor=f3))
+    syms = ["A", "B", "C", "D", "E", "F", "W"]
+    u = _universe(0, 7)
+    u = cluster_tree.Universe(symbol=np.array(syms), market=u.market, name=u.name, sector=u.sector, code3=u.code3,
+                              cap_krw=u.cap_krw)
+    rows = [("us", s, "g-1", "반도체 · A, B", "hub" if s == "A" else "core", "gp-1", "반도체 · A") for s in "ABC"]
+    rows += [("us", s, "g-2", "에너지 · D", "hub" if s == "D" else "core", "gp-2", "에너지 · D") for s in "DEF"]
+    rows += [("us", "W", "g-2", "에너지 · D", "weak", "gp-2", "에너지 · D")]
+    members = pd.DataFrame(rows, columns=["market", "symbol", "cluster_id", "cluster_name", "role", "parent_id",
+                                          "parent_name"])
+    return rng, (f1, f2, f3), E, u, members
+
+
+def _best(E_etf, E, u, members, sym="SOXX"):
+    return cluster_tree.etf_best_clusters(np.atleast_2d(E_etf), np.array(["us"]), np.array([sym]), E, u, members)
+
+
+def test_assign_etfs_joins_most_correlated_cluster():
+    # 업종 ETF는 같이 움직이는 하위 군집에 role "etf"로 붙고, 이름·상위 군집은 그 군집 것을 쓴다
+    rng, (f1, _, _), E, u, members = _etf_world()
+    best = _best(f1 + 0.3 * rng.standard_normal(104), E, u, members)
+    assert best.cluster_id.tolist() == ["g-1"] and best.rho[0] > cluster_tree.MIN_ETF_CORR
+    got = cluster_tree.assign_etfs(best, members)
+    assert got.to_dict("records") == [{"market": "us", "symbol": "SOXX", "cluster_id": "g-1",
+                                       "cluster_name": "반도체 · A, B", "role": "etf", "parent_id": "gp-1",
+                                       "parent_name": "반도체 · A"}]
+
+
+def test_assign_etfs_below_threshold_left_out():
+    rng, _, E, u, members = _etf_world()
+    best = _best(rng.standard_normal(104), E, u, members)
+    assert len(best) == 1 and best.rho[0] < cluster_tree.MIN_ETF_CORR
+    got = cluster_tree.assign_etfs(best, members)
+    assert got.empty and list(got.columns) == list(members.columns)
+
+
+def test_assign_etfs_inverse_not_attached():
+    # 인버스 ETF는 군집과 반대로 움직이는 헤지라 집중 위험이 아니다. 절댓값으로 비교하면 붙어 버린다
+    rng, (f1, _, _), E, u, members = _etf_world()
+    best = _best(-(f1 + 0.3 * rng.standard_normal(104)), E, u, members)
+    assert best.rho[0] < 0 and cluster_tree.assign_etfs(best, members).empty
+
+
+def test_assign_etfs_uses_core_not_weak():
+    # 군집과의 상관은 핵심 소속으로만 잰다. 약한 소속 한 종목과만 같이 움직이는 ETF는 그 군집에 붙지 않는다
+    rng, (_, _, f3), E, u, members = _etf_world()
+    best = _best(f3 + 0.3 * rng.standard_normal(104), E, u, members)
+    assert best.rho[0] < cluster_tree.MIN_ETF_CORR and cluster_tree.assign_etfs(best, members).empty
+
+
+def test_etf_residuals_removes_stock_market():
+    # ETF 잔차는 주식과 같은 시장 수익률(√시가총액 가중)에 회귀한 나머지다. 시장 수익률을 그대로 따르면 0
+    rng = np.random.default_rng(0)
+    close = pd.DataFrame(np.exp(np.cumsum(rng.normal(0, 0.03, (105, 3)), axis=0)), columns=["A", "B", "C"])
+    cap = pd.Series({"A": 1.0, "B": 4.0, "C": 9.0})
+    m = market_return(weekly_returns(close).to_numpy().T, sqrt_cap_weights(cap.to_numpy()))
+    index = pd.DataFrame({"IDX": 100 * np.exp(np.concatenate([[0.0], np.cumsum(m)]))}, index=close.index)
+    cols, E = cluster_tree.etf_residuals(index, close, cap)
+    assert list(cols) == ["IDX"] and E.shape == (1, 104) and np.abs(E).max() < 1e-9
+
+
+def test_etf_residuals_drops_short_history():
+    rng = np.random.default_rng(0)
+    close = pd.DataFrame(np.exp(np.cumsum(rng.normal(0, 0.03, (105, 3)), axis=0)), columns=["A", "B", "C"])
+    etf = pd.DataFrame(np.exp(np.cumsum(rng.normal(0, 0.02, (105, 2)), axis=0)), columns=["OLD", "NEW"])
+    etf.iloc[:22, 1] = np.nan  # 수익률 82주
+    cols, E = cluster_tree.etf_residuals(etf, close, pd.Series({"A": 1.0, "B": 1.0, "C": 1.0}))
+    assert list(cols) == ["OLD"] and E.shape == (1, 104)

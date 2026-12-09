@@ -43,7 +43,7 @@ python kr_fsc.py             # 공공데이터포털 주식시세정보: 국내 
 
 | 파일 | 열 | 내용 |
 |---|---|---|
-| `etf_category.csv` | `market, symbol, name, asset_class, risk_bucket, leveraged` | 수집하는 ETF의 자산 분류(명세서 3.7). 미국 16개(채권 '안전' SHY·IEF·AGG와 현금성 BIL 포함), 국내 5개. 미국 행을 더하면 `kis_prices.py`의 `US_ETF`에도 거래소와 함께 더한다. `kis_prices.py kr_etf`(국내 ETF 일봉)가 국내 목록을 여기서 읽는다 |
+| `etf_category.csv` | `market, symbol, name, asset_class, risk_bucket, leveraged, broad` | 수집하는 ETF의 자산 분류(명세서 3.7)와 시장 전체 지수 표시(`broad`, 3.5 군집 배정에서 뺀다). 미국 35개, 국내 26개. `kis_prices.py kr_etf`·`us_etf`가 목록을 여기서 읽고, 미국 거래소 코드는 `data/raw/us/symbols/`의 Nasdaq Trader 파일에서 찾는다(`us_symbols.py`를 먼저 돌린다). 형식은 `tests/test_kis_etf.py`가 검사한다 |
 | `sector_map.csv` | `market, code_prefix, sector` | 국내 KSIC(`induty_code`)·미국 SIC를 자체 업종 15개에 매핑. 기본은 앞 2자리, 섞인 곳만 3~5자리 행이 있고 가장 긴 접두어가 이긴다 |
 | `sector_override.csv` | `market, symbol, sector, name` | 업종 코드로는 나눌 수 없는 종목의 업종. `sector_map.csv`보다 먼저 쓴다. 지금은 지주회사(KSIC `64992`, 기본 산업재) 중 금융지주 9곳을 '금융'으로, 제약 지주 3곳을 '헬스케어'로 둔다 |
 | `calendar_kr.csv`, `calendar_us.csv` | `market, date, open_utc, close_utc` | 거래일만 행이 있다. 과거는 대표 종목 일봉 날짜, 이후는 `make_calendar.py`의 휴장일 표로 만든다 |

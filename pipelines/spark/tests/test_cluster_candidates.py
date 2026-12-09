@@ -68,6 +68,13 @@ def test_candidates_exclude_weak(spark):
     assert [r.symbol for r in rows] == ["C", "H"]
 
 
+def test_candidates_exclude_etf_role(spark):
+    # 군집에 붙은 ETF는 이번 범위에서 카드 후보가 아니다(결정 2026-12-08). 추천 점수(3.9)에 ETF 갈래가 없다
+    rows = _run(spark, {"SOXX": "g-1", "H": "g-1", "C": "g-1"},
+                [("SOXX", 1.0, 10.0), ("H", 30.0, 10.0), ("C", 20.0, 10.0)], roles={"SOXX": "etf", "H": "hub"})
+    assert [r.symbol for r in rows] == ["C", "H"]
+
+
 def test_candidates_rank_across_markets(spark):
     # 설계 5.5: 위험 점수는 시장마다 백분위라 두 시장을 함께 줄 세운다
     rows = _run(spark, {"005930": "g-1", "MU": "g-1"}, [("005930", 30.0, 10.0), ("MU", 20.0, 10.0)],
