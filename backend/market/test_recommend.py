@@ -122,6 +122,20 @@ class BranchWeightTests(TestCase):
         self.assertEqual(len(logs.records), 2)
         self.assertIn("kr", logs.output[0])
 
+    def test_current_scores_skip_null_and_stale(self):
+        # 설계 2026-12-08 4.2: 적용 비율도 갈래 비중과 같은 지수를 읽는다. 5일 평균이 비거나 오래된 시장은 뺀다
+        from market.recommend import current_scores
+        from market.test_sentiment import make_sentiment
+        make_recommend(make_stock("kr", "005930"))
+        make_recommend(make_stock("us", "MU"))
+        make_sentiment("kr", AS_OF, score_5d=None)
+        make_sentiment("us", AS_OF - timedelta(days=11), score_5d=70.0)
+        with self.assertLogs("market.recommend", "WARNING"):
+            self.assertEqual(current_scores(), {})
+        make_sentiment("kr", AS_OF + timedelta(days=1), score_5d=62.0)
+        # 같은 날짜의 낡은 지수는 한 번만 알리므로 두 번째 호출은 로그 없이 지나간다
+        self.assertEqual(current_scores(), {"kr": 62.0})
+
     def test_recent_sentiment_is_used(self):
         from market.recommend import current_weights
         from market.test_sentiment import make_sentiment

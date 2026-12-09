@@ -2,17 +2,52 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password as check_password_rules
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from rest_framework import serializers
+
+from risk.allocation import next_check_date
+from risk.profiles import GROUPS, TEMPLATES
 
 User = get_user_model()
 
 
+class AllocationSerializer(serializers.Serializer):
+    stock = serializers.IntegerField(min_value=0, max_value=100)
+    bond = serializers.IntegerField(min_value=0, max_value=100)
+    cash = serializers.IntegerField(min_value=0, max_value=100)
+
+    def validate(self, attrs):
+        if sum(attrs.values()) != 100:
+            raise serializers.ValidationError("세 비율의 합이 100이어야 합니다.")
+        return attrs
+
+
+def _allocation_pct(user) -> dict[str, int]:
+    if user.stock_pct is not None:
+        return {"stock": user.stock_pct, "bond": user.bond_pct, "cash": user.cash_pct}
+    return {g: round(v * 100) for g, v in TEMPLATES[user.risk_profile].items()}
+
+
 class UserSerializer(serializers.ModelSerializer):
     # user_key는 가명 ID라 응답에 내보내지 않는다(Kafka·ES에서만 쓴다)
+    allocation = serializers.SerializerMethodField()
+    allocation_custom = serializers.SerializerMethodField()
+    next_check_date = serializers.SerializerMethodField()
+
     class Meta:
         model = User
-        fields = ["email", "nickname", "risk_profile"]
-        read_only_fields = ["email"]
+        fields = ["email", "nickname", "risk_profile", "allocation", "allocation_custom", "check_months",
+                  "check_base_date", "next_check_date"]
+        read_only_fields = fields
+
+    def get_allocation(self, user):
+        return _allocation_pct(user)
+
+    def get_allocation_custom(self, user):
+        return user.stock_pct is not None
+
+    def get_next_check_date(self, user):
+        return next_check_date(user.check_base_date, user.check_months, timezone.localdate()).isoformat()
 
 
 class SignupSerializer(serializers.ModelSerializer):
@@ -49,10 +84,11 @@ class SignupSerializer(serializers.ModelSerializer):
 class MeUpdateSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, required=False)
     current_password = serializers.CharField(write_only=True, required=False)
+    allocation = AllocationSerializer(required=False, allow_null=True)
 
     class Meta:
         model = User
-        fields = ["nickname", "risk_profile", "password", "current_password"]
+        fields = ["nickname", "risk_profile", "password", "current_password", "allocation", "check_months"]
 
     def validate(self, attrs):
         if "password" in attrs:
@@ -67,6 +103,13 @@ class MeUpdateSerializer(serializers.ModelSerializer):
     def update(self, user, data):
         data.pop("current_password", None)
         password = data.pop("password", None)
+        # 설계 4.1: 성향을 바꾸면 사용자 비율을 지우고 새 템플릿으로 돌아간다. 같은 요청에 비율이 오면 그 비율이 이긴다
+        profile_changed = "risk_profile" in data and data["risk_profile"] != user.risk_profile
+        if "allocation" in data:
+            alloc = data.pop("allocation")
+            user.stock_pct, user.bond_pct, user.cash_pct = (alloc[g] for g in GROUPS) if alloc else (None, None, None)
+        elif profile_changed:
+            user.stock_pct = user.bond_pct = user.cash_pct = None
         for k, v in data.items():
             setattr(user, k, v)
         if password:

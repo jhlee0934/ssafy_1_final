@@ -28,9 +28,9 @@ def df_with_lengths(lengths, constant=(), same_as=None, weeks=156):
 
 class ProfileTests(SimpleTestCase):
     def test_profiles_match_spec_3_6(self):
-        assert PROFILES["stable"] == Profile(0.08, 0.20, 0.40, 60, 0.10)
-        assert PROFILES["neutral"] == Profile(0.14, 0.30, 0.50, 70, 0.15)
-        assert PROFILES["aggressive"] == Profile(0.22, 0.40, 0.60, 80, 0.20)
+        assert PROFILES["stable"] == Profile(0.20, 0.40, 60, 0.10, 0.6, 0.15)
+        assert PROFILES["neutral"] == Profile(0.30, 0.50, 70, 0.15, 1.0, 0.25)
+        assert PROFILES["aggressive"] == Profile(0.40, 0.60, 80, 0.20, 1.3, 0.35)
 
 
 class PreparationTests(SimpleTestCase):
@@ -125,22 +125,22 @@ class WarningTests(SimpleTestCase):
 
     def test_no_asset_warning_under_five_assets(self):
         r = risk_with_shares([0.9, 0.05, 0.03, 0.02])
-        w = warnings(r, stocks(4), {"kr-sector-반도체": 0.9, "kr-sector-은행": 0.1}, self.neutral)
+        w = warnings(r, stocks(4), {"kr-sector-반도체": 0.9, "kr-sector-은행": 0.1}, self.neutral, 0.14)
         assert not any(x["type"] == "asset_over_limit" for x in w)
         assert {"type": "cluster_over_limit", "cluster_id": "kr-sector-반도체"} in w
 
     def test_asset_warning_names_market_and_symbol(self):
         r = risk_with_shares([0.35, 0.2, 0.15, 0.15, 0.15])
-        w = warnings(r, stocks(5), {"a": 0.35, "b": 0.35, "c": 0.3}, self.neutral)
+        w = warnings(r, stocks(5), {"a": 0.35, "b": 0.35, "c": 0.3}, self.neutral, 0.14)
         assert w == [{"type": "asset_over_limit", "market": "kr", "symbol": "000000"}]
 
     def test_limit_boundary_uses_tolerance(self):
         # 명세서 4.3: 부동소수 오차로 경계값이 흔들리지 않게 1e-9 허용 오차로 판정한다
-        assert warnings(risk_with_shares([1.0], 0.14 + 1e-12), stocks(1), {"a": 0.5 + 1e-12}, self.neutral) == []
+        assert warnings(risk_with_shares([1.0], 0.14 + 1e-12), stocks(1), {"a": 0.5 + 1e-12}, self.neutral, 0.14) == []
 
     def test_sigma_over_target(self):
-        assert {"type": "sigma_over_target"} in warnings(risk_with_shares([1.0], 0.15), stocks(1), {}, self.neutral)
-        assert warnings(risk_with_shares([1.0], 0.14), stocks(1), {}, self.neutral) == []
+        assert {"type": "sigma_over_target"} in warnings(risk_with_shares([1.0], 0.15), stocks(1), {}, self.neutral, 0.14)
+        assert warnings(risk_with_shares([1.0], 0.14), stocks(1), {}, self.neutral, 0.14) == []
 
 
 class ReviewRegressionTests(SimpleTestCase):
@@ -154,5 +154,5 @@ class ReviewRegressionTests(SimpleTestCase):
 
     def test_asset_warning_for_cash_names_currency(self):
         assets = [{"cash_currency": "USD"}, *stocks(4)]
-        w = warnings(risk_with_shares([0.35, 0.2, 0.15, 0.15, 0.15]), assets, {}, PROFILES["neutral"])
+        w = warnings(risk_with_shares([0.35, 0.2, 0.15, 0.15, 0.15]), assets, {}, PROFILES["neutral"], 0.14)
         assert w == [{"type": "asset_over_limit", "cash_currency": "USD"}]

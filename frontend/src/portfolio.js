@@ -165,14 +165,18 @@ export function clusterBars(result, clusterLimit) {
 }
 
 // 명세서 5.3의 7번 '편집 표에 반영': 수량만 바꾼다(단가·손절선은 그대로).
-// 0주도 넣어 사용자가 보고 지우게 하고(4.3), 표에 없던 원화 현금은 끝에 더한다.
+// 0주도 넣어 사용자가 보고 지우게 하고(4.3), 표에 없던 원화 현금·카드·기준 채권 ETF 행은 끝에 더한다.
+// 새 행을 버리면 그만큼 줄인 원화 현금만 남아 총액이 사라진 채 from_proposal 스냅숏으로 저장된다
 // 수량을 못 읽어 요청에서 빠진 행은 조정안에 없으므로 손대지 않는다
 export function applyProposalRows(rows, assets) {
   const byKey = new Map(assets.map((a) => [assetKey(a), a]))
   const out = rows.map((r) => (byKey.has(r.key) ? { ...r, quantity: String(byKey.get(r.key).quantity_after) } : r))
   const present = new Set(rows.map((r) => r.key))
   for (const a of assets) {
-    if (a.cash_currency && !present.has(assetKey(a))) out.push(toRow({ cash_currency: a.cash_currency, quantity: String(a.quantity_after) }))
+    if (present.has(assetKey(a))) continue
+    const { cash_currency, market, symbol, name, currency, is_etf, asset_class } = a
+    out.push(toRow(cash_currency ? { cash_currency, quantity: String(a.quantity_after) }
+      : { market, symbol, name, currency, is_etf, asset_class, quantity: String(a.quantity_after) }))
   }
   return out
 }

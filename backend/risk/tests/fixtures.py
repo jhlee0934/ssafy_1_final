@@ -48,3 +48,10 @@ def make_cluster(inst, cluster_id, name="군집", *, as_of=AS_OF, method="cluste
 
 def make_candidate(inst, cluster_id, rank, *, as_of=AS_OF):
     return ClusterCandidate.objects.create(instrument=inst, as_of=as_of, cluster_id=cluster_id, rank=rank)
+
+
+def make_index_etfs(markets=("kr", "us"), sigma=0.3, seed=50):
+    """목표 변동성의 시장 지수 ETF(설계 2026-12-08 4.3). 미국 몫이 있는 평가는 환율도 필요하니 make_fx()를 함께 부른다."""
+    from risk.profiles import INDEX_ETF
+    for n, m in enumerate(markets):
+        make_instrument(m, INDEX_ETF[m], sigma=sigma, is_etf=True, sector=None, seed=seed + n)

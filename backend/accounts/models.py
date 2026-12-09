@@ -4,6 +4,7 @@ import hmac
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser, UserManager as DjangoUserManager
 from django.db import models
+from django.utils import timezone
 
 
 def make_user_key(email: str) -> str:
@@ -39,7 +40,7 @@ class User(AbstractUser):
     """로그인 ID는 email(명세서 4.2)."""
 
     class RiskProfile(models.TextChoices):
-        # 명세서 3.6: 목표 변동성 8% / 14% / 22%
+        # 설계 2026-12-08 4.1: 성향마다 주식·채권·현금 템플릿 비율과 종목 위험 점수 상한(risk/profiles.py)
         STABLE = "stable", "안정형"
         NEUTRAL = "neutral", "중립형"
         AGGRESSIVE = "aggressive", "공격형"
@@ -49,6 +50,13 @@ class User(AbstractUser):
     nickname = models.CharField(max_length=30, blank=True)
     risk_profile = models.CharField(max_length=10, choices=RiskProfile.choices, default=RiskProfile.NEUTRAL)
     user_key = models.CharField(max_length=32, unique=True, editable=False)
+    # 설계 4.1: 사용자가 고친 기준 비율(%). 셋 다 비어 있으면 성향 템플릿을 쓴다
+    stock_pct = models.PositiveSmallIntegerField(null=True)
+    bond_pct = models.PositiveSmallIntegerField(null=True)
+    cash_pct = models.PositiveSmallIntegerField(null=True)
+    # 설계 4.8: 점검 주기(개월)와 점검 기준일. 기준일은 '반영했어요'로 저장할 때 그날로 바뀐다
+    check_months = models.PositiveSmallIntegerField(choices=[(2, "2개월"), (6, "6개월"), (12, "1년")], default=6)
+    check_base_date = models.DateField(default=timezone.localdate)
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []

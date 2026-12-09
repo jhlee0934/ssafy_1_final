@@ -3,18 +3,91 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from risk.allocation import current_allocation
 from risk.calc import TOL, group_risk_share, portfolio_risk
-from risk.profiles import Profile
+from risk.profiles import BAND, Profile
 
 CUT = 0.95
 
 
-def rebalance(weights: np.ndarray, sigma_p: float, cash: int, target: float) -> np.ndarray:
-    """1단계: 원화 현금 외 비중을 목표 ÷ σ_p배로 줄이고 줄인 몫을 원화 현금 칸(cash)에 더한다."""
-    w = weights * (target / sigma_p)
-    w[cash] = weights[cash]
-    w[cash] += 1.0 - w.sum()
-    return w
+@dataclass
+class Trim:
+    values: np.ndarray
+    fill: dict[str, float]
+    sold: float
+    trimmed: list[str]
+    # 쓸 원화가 모자라 못 채운 금액(필요 − 채울 금액). 조정안이 unplaced로 알린다
+    short: dict[str, float]
+
+
+def _cut(values: np.ndarray, idx: list[int], amount: float, weights: np.ndarray) -> None:
+    """amount를 idx 칸에서 weights 비례로 덜어낸다(values를 바꾼다). 칸 평가액을 넘는 몫은 남은 칸에
+    같은 방식으로 다시 나누고, 남은 칸의 가중치가 모두 0이면 평가액 비례로 바꾼다."""
+    active = [n for n in idx if values[n] > TOL]
+    while amount > TOL and active:
+        w = np.maximum(weights[active], 0.0)
+        if w.sum() <= TOL:
+            w = values[active].copy()
+        take = np.minimum(values[active], amount * w / w.sum())
+        values[active] -= take
+        amount -= take.sum()
+        active = [n for n in active if values[n] > TOL]
+
+
+def trim(values: np.ndarray, groups: list[str], cash: int, applied: dict[str, float], prev: dict[int, float] | None,
+         risk_share: np.ndarray, band: float = BAND) -> Trim:
+    """조정안 1단계 앞부분(설계 4.4 1번): 넘치는 주식·채권을 덜어 원화 현금 칸에 더하고, 모자란 자산군의 채울 금액을 낸다.
+    prev는 칸 번호 → 직전 from_proposal 스냅숏의 주식 자산군 안 비중, None이면 스냅숏이 없다."""
+    v = values.astype(float).copy()
+    total = float(v.sum())
+    cur = current_allocation(v, groups)
+    sold, trimmed = 0.0, []
+    # 현금만 폭 밖으로 모자라면 주식·채권이 각각 폭 안이어도 적용 비율을 넘는 몫을 덜어 채운다.
+    # 아니면 조정안이 evaluate가 낸 현금 allocation_off를 풀지 못한다(탐욕 구간에서 적용 현금이 오를 때 흔하다)
+    cash_short = applied["cash"] - cur["cash"] > band + TOL
+    for g in ("stock", "bond"):
+        amount = (cur[g] - applied[g]) * total
+        if cur[g] - applied[g] <= (TOL if cash_short else band + TOL):
+            continue
+        idx = [n for n, x in enumerate(groups) if x == g]
+        if g == "stock" and prev is not None:
+            stock_sum = float(v[idx].sum())
+            # 계획 결정 2: 덜고 난 주식 합을 기준으로 해야 되돌린 뒤 비중이 직전 비중과 같아진다
+            goal = {n: w * (stock_sum - amount) for n, w in prev.items() if n in idx}
+            grown = sorted((n for n in goal if v[n] / stock_sum > prev[n] + TOL),
+                           key=lambda n: v[n] / stock_sum - prev[n], reverse=True)
+            left = amount
+            for n in grown:
+                take = min(left, v[n] - goal[n])
+                v[n] -= take
+                left -= take
+            # 남은 몫은 새로 산 종목까지 포함한 주식 전체에서 평가액 비례로 던다
+            _cut(v, idx, left, v.copy())
+        elif g == "stock":
+            # 계획 결정 1: 스냅숏이 없으면 양의 위험 기여에 비례해 던다
+            _cut(v, idx, amount, risk_share)
+        else:
+            _cut(v, idx, amount, v.copy())
+        sold += amount
+        trimmed.append(g)
+    v[cash] += sold
+    # 설계 4.4: 현금군은 판 돈을 더하기 전 값으로 세고, 적용 비율을 넘는 몫 중 원화 현금만 쓴다(환전은 제안하지 않는다)
+    spend = sold + min(float(values[cash]), max(0.0, cur["cash"] * total - applied["cash"] * total))
+    need = {g: (applied[g] - cur[g]) * total for g in ("stock", "bond") if applied[g] - cur[g] > band + TOL}
+    scale = min(1.0, spend / sum(need.values())) if need else 1.0
+    return Trim(v, {g: x * scale for g, x in need.items()}, sold, trimmed,
+                {g: x * (1 - scale) for g, x in need.items()})
+
+
+def grow(values: np.ndarray, idx: list[int], amount: float, cash: int) -> np.ndarray | None:
+    """idx 칸을 평가액 비례로 amount만큼 늘리고 원화 현금 칸에서 뺀다. 늘릴 칸이 없으면 None."""
+    base = values[idx].sum() if idx else 0.0
+    if base <= TOL:
+        return None
+    v = values.astype(float).copy()
+    v[idx] += amount * values[idx] / base
+    v[cash] -= amount
+    return v
 
 
 @dataclass
@@ -38,24 +111,27 @@ def _worst(weights, sigmas, corr, ids, profile: Profile, check_assets: bool) -> 
 
 
 def concentrate(weights: np.ndarray, sigmas: np.ndarray, corr: np.ndarray, ids: list[str], cash: int,
-                profile: Profile, check_assets: bool, max_iter: int = 50) -> Step:
-    """2단계: 가장 크게 넘는 대상을 5%(상대)씩 줄여 원화 현금이 아닌 나머지 칸에 비중 비례로 나눈다."""
+                profile: Profile, check_assets: bool, groups: list[str], max_iter: int = 50) -> Step:
+    """2단계: 가장 크게 넘는 대상을 5%(상대)씩 줄여 같은 자산군의 다른 칸(원화 현금 제외)에 비중 비례로 나눈다.
+    같은 자산군에 받을 칸이 없으면 원화 현금 칸이 받는다(설계 4.4 2번: 1단계에서 맞춘 비율을 틀지 않게)."""
     w, ran = weights.copy(), False
     target, excess = _worst(w, sigmas, corr, ids, profile, check_assets)
     for _ in range(max_iter):
         if target is None:
             break
-        # 원화 현금은 달러 현금과 같은 asset-cash 묶음이지만 σ가 0이라 줄이지 않는다(명세서 3.6 "원화 현금 외")
-        target = [n for n in target if n != cash]
-        others = [n for n in range(len(w)) if n != cash and n not in target]
-        pool = w[others].sum()
-        # 위험 자산이 모두 대상 안에 있으면 받을 곳이 없다. 남은 초과는 remaining으로 나간다
-        if pool <= 0:
-            break
+        # 현금군은 줄이지 않는다. 원화 현금은 σ가 0이고, 달러 현금·머니마켓 ETF를 줄여 원화로 보내면 환전 제안이 된다(설계 4.4)
+        target = [n for n in target if groups[n] != "cash"]
         cut = w.copy()
-        freed = cut[target].sum() * (1 - CUT)
-        cut[target] *= CUT
-        cut[others] += freed * cut[others] / pool
+        for g in {groups[n] for n in target}:
+            mine = [n for n in target if groups[n] == g]
+            others = [n for n in range(len(w)) if groups[n] == g and n != cash and n not in target]
+            freed = cut[mine].sum() * (1 - CUT)
+            cut[mine] *= CUT
+            pool = w[others].sum()
+            if pool > 0:
+                cut[others] += freed * w[others] / pool
+            else:
+                cut[cash] += freed
         next_target, next_excess = _worst(cut, sigmas, corr, ids, profile, check_assets)
         # 위험 묶음이 둘뿐이면 한쪽을 줄일수록 다른 쪽이 넘어 번갈아 깎인다. 최대 초과가 줄지 않는 회차는 버리고 멈춘다
         if next_target is not None and next_excess >= excess - TOL:
@@ -66,7 +142,7 @@ def concentrate(weights: np.ndarray, sigmas: np.ndarray, corr: np.ndarray, ids: 
 
 def to_quantities(unit_krw: np.ndarray, weights: np.ndarray, total: float, cash: int,
                   step: np.ndarray) -> np.ndarray:
-    """제안 비중 → 제안 수량. 칸마다 거래 단위(step: 정수 주식 1, 소수 주식 1e-6, 달러 현금 0.01)로 내리고,
+    """제안 비중 → 제안 수량. 칸마다 거래 단위(step: 정수 주식 1, 소수 주식 1e-6, 달러 현금 0.01)로 내리고(정수 주식은 반올림),
     남는 금액은 원화 현금 칸에 둔다(명세서 4.3)."""
     ideal = weights * total / unit_krw
     unit = np.where(step > 0, step, 1.0)
@@ -74,10 +150,13 @@ def to_quantities(unit_krw: np.ndarray, weights: np.ndarray, total: float, cash:
     q = np.where(step > 0, np.floor(ideal / unit + 1e-9) * unit, ideal)
     q[cash] = 0.0
     left = total - float(q @ unit_krw)
-    # 명세서 4.3: 내림이면 0주가 되는 정수 주식 중 0.5주 이상만 1주로 올린다. 비싼 주식이 통째로 사라지지 않게.
-    # 2단계 뒤에는 원화 현금이 받은 몫이 없어 남은 돈이 모자랄 수 있으므로, 남은 원화 현금으로 낼 수 있을 때만 올린다
-    for n in np.flatnonzero((step == 1) & (q == 0) & (ideal >= 0.5 - 1e-9)):
+    # 명세서 4.3: 정수 주식은 반올림한다(0.5주 이상이면 한 주 더). 내리기만 하면 비싼 주식의 자투리가 모두 원화 현금으로 가
+    # 1단계에서 맞춘 비율이 허용 폭 밖으로 밀린다(1주 130만 원짜리 1.98주 → 1주면 3%p). 남은 원화 현금으로 낼 수 있을 때만
+    # 올리고, 돈이 모자라면 0주가 될 행(종목이 통째로 사라지지 않게) → 모자란 금액이 큰 행 순서로 올린다
+    short = ideal - q
+    ups = np.flatnonzero((step == 1) & (short >= 0.5 - 1e-9))
+    for n in sorted(ups, key=lambda n: (q[n] > 0, -short[n] * unit_krw[n])):
         if left >= unit_krw[n]:
-            q[n], left = 1.0, left - unit_krw[n]
+            q[n], left = q[n] + 1.0, left - unit_krw[n]
     q[cash] = round(left)
     return q

@@ -6,14 +6,14 @@ import numpy as np
 import pandas as pd
 from django.test import SimpleTestCase
 
-from risk.calc import correlation
-from risk.curation import (amount_for_weight, held_exclusions, joint_corr, max_weight, min_sigma_weight, mix,
-                           rec_risk_score, select, size_card)
+from risk.calc import correlation, group_risk_share, portfolio_risk
+from risk.curation import (amount_for_weight, bundle_card, held_exclusions, joint_corr, limits_ok, max_weight,
+                           min_sigma_weight, mix, rec_risk_score, select, size_card)
 from risk.profiles import PROFILES, Profile
 
 NEUTRAL = PROFILES["neutral"]
 # 한도를 풀어 σ 기준선만 보게 한 중립형
-LOOSE = Profile(0.14, 1.0, 1.0, 70, 0.15)
+LOOSE = Profile(1.0, 1.0, 70, 0.15, 1.0, 1.0)
 
 
 def weekly(seed, n=156):
@@ -66,14 +66,14 @@ class SearchTests(SimpleTestCase):
 
 
 class SizeCardTests(SimpleTestCase):
-    def sized(self, values, cash, sigmas, corr, ids, price, profile=NEUTRAL, check_assets=False):
+    def sized(self, values, cash, sigmas, corr, ids, price, profile=NEUTRAL, check_assets=False, target=0.14):
         held = np.asarray(values, dtype=float)
         w = held / held.sum()
         s = np.asarray(sigmas, dtype=float)
         c = np.asarray(corr, dtype=float)
         n = len(held)
         before = math.sqrt(max((w * s[:n]) @ c[:n, :n] @ (w * s[:n]), 0.0))
-        return size_card(held, cash, s, c, ids, price, profile, check_assets, before), before
+        return size_card(held, cash, s, c, ids, price, profile, check_assets, before, target), before
 
     def test_size_card_within_target_hits_sigma_line(self):
         # 주식(σ 0.10) 900만 원 + 원화 현금 100만 원, 후보 σ 0.70 상관 0. 목표 14% × 0.95 = 13.3%에서 멈춘다
@@ -134,6 +134,55 @@ class SizeCardTests(SimpleTestCase):
         corr = np.array([[1, 0.5, 0, 0], [0.5, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], dtype=float)
         got, _ = self.sized([5e6, 5e6, 1e7], 2, [0.2, 0.2, 0.0, 0.2], corr, ["g-1", "g-1", "asset-cash", "g-2"], 1000.0)
         assert got is not None and got.quantity > 0
+
+
+def flat_corr(n, rho=0.3):
+    """칸 n개 상관 행렬. 원화 현금 칸은 σ가 0이라 상관값이 결과에 영향을 주지 않는다."""
+    c = np.full((n, n), rho)
+    np.fill_diagonal(c, 1.0)
+    return c
+
+
+class BundleCardTests(SimpleTestCase):
+    # 주식 100만 원(σ .2) + 원화 현금 100만 원, 후보 σ .2·1만 원. 위험 묶음이 둘뿐이라 한도는 보지 않는다
+    VALUES = np.array([1_000_000.0, 1_000_000.0])
+    IDS = ["A", "asset-cash", "B"]
+
+    def bundle(self, budget, sigma=0.2):
+        return bundle_card(self.VALUES, 1, np.array([0.2, 0.0, sigma]), flat_corr(3), self.IDS, 10_000, NEUTRAL,
+                           False, budget)
+
+    def test_bundle_budget_binds(self):
+        b = self.bundle(200_000)
+        assert b.quantity == 20 and b.amount == 200_000 and b.cash_used == 200_000
+
+    def test_bundle_card_cap_binds(self):
+        # 0.15 × 200만 원 = 30만 원
+        assert self.bundle(500_000).quantity == 30
+
+    def test_bundle_ignores_target_sigma(self):
+        s = np.array([0.2, 0.0, 0.9])
+        before = portfolio_risk(self.VALUES / self.VALUES.sum(), s[:2], flat_corr(2), 1.0).sigma_p
+        assert size_card(self.VALUES, 1, s, flat_corr(3), self.IDS, 10_000, NEUTRAL, False, before, 0.05) is None
+        b = self.bundle(200_000, sigma=0.9)
+        assert b.quantity == 20 and b.sigma_after > before
+
+    def test_bundle_respects_cumulative_cluster_limit(self):
+        # A·B·C 세 묶음(C는 앞서 담은 카드) + 원화 현금, 후보도 C. C의 위험 기여가 한도 50%에서 멈춘다
+        values = np.array([300_000.0, 300_000.0, 150_000.0, 250_000.0])
+        sigmas = np.array([0.1, 0.1, 0.3, 0.0, 0.3])
+        ids = ["A", "B", "C", "asset-cash", "C"]
+        corr = flat_corr(5)
+        b = bundle_card(values, 3, sigmas, corr, ids, 1_000, NEUTRAL, False, 150_000)
+        assert b is not None and 0 < b.quantity < 150
+
+        def ok(q):
+            w = mix(values, 3, q * 1_000.0).weights
+            base = portfolio_risk(values / values.sum(), sigmas[:4], corr[:4, :4], 1.0)
+            return limits_ok(w, sigmas, corr, ids, values, NEUTRAL, False, base.risk_share,
+                             group_risk_share(base.risk_share, ids[:4]))
+
+        assert ok(b.quantity) and not ok(b.quantity + 1)
 
 
 class JointCorrTests(SimpleTestCase):

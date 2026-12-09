@@ -141,6 +141,17 @@ test('applyProposalRows: 수량만 바꾸고 0주는 남기고 새 원화 현금
   assert.equal(out[3].zone, 'cash')
 })
 
+test('applyProposalRows: 조정안이 붙인 카드·기준 채권 행도 끝에 더한다', () => {
+  const rows = [toRow({ cash_currency: 'KRW', quantity: 1000000 })]
+  const out = applyProposalRows(rows, [
+    { cash_currency: 'KRW', quantity_before: 1000000, quantity_after: 150000 },
+    { market: 'kr', symbol: 'C1', name: '종목C1', currency: 'KRW', is_etf: false, asset_class: 'equity', quantity_before: 0, quantity_after: 150 },
+    { market: 'kr', symbol: '114260', name: 'KODEX 국고채3년', currency: 'KRW', is_etf: true, asset_class: 'bond', quantity_before: 0, quantity_after: 70 },
+  ])
+  assert.deepEqual(out.map((r) => [r.key, r.zone, r.quantity]), [['cash:KRW', 'cash', '150000'], ['kr:C1', 'stock', '150'], ['kr:114260', 'bond', '70']])
+  assert.equal(out[2].name, 'KODEX 국고채3년')
+})
+
 test('applyProposalRows: 소수 수량과 기존 달러 현금', () => {
   const rows = [row({ ...SAMSUNG, market: 'us', symbol: 'NVDA' }, '2.5'), toRow({ cash_currency: 'USD', quantity: 1000 })]
   const out = applyProposalRows(rows, [

@@ -61,3 +61,17 @@ def ranked_candidates(held_groups: set[str], held_assets: set[tuple[str, str]], 
         out.append(Ranked(c, r.total, r.grade, rec_payload))
     # 같은 요청은 늘 같은 카드가 나오도록 시장·종목코드로 동점을 가른다
     return sorted(out, key=lambda x: (-x.recommend["total"], x.cand.market, x.cand.symbol))
+
+
+def risky_holdings(instrument_ids: list[int], profile: Profile) -> dict[int, dict]:
+    """보유 종목 중 추천 후보를 거르는 기준에 걸리는 것(설계 4.4 3번). 점수를 모르면 위험 종목으로 보지 않는다(계획 결정 4)."""
+    if not instrument_ids:
+        return {}
+    out = {}
+    for r in RiskScore.objects.filter(_at(latest_as_of()), instrument_id__in=instrument_ids):
+        rr = rec_risk_score(r.s_drawdown, r.s_liquidity, r.s_financial, r.s_event)
+        reasons = [k for k, hit in (("suspended", r.suspended), ("insufficient", r.insufficient),
+                                    ("rec_risk_over_cap", rr is not None and rr > profile.rec_risk_cap)) if hit]
+        if reasons:
+            out[r.instrument_id] = {"reasons": reasons, "rec_risk_score": rr}
+    return out

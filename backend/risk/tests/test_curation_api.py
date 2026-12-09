@@ -6,7 +6,7 @@ from django.test import TestCase, override_settings
 
 from market.models import FxDaily, PriceDaily
 from risk import views
-from risk.tests.fixtures import AS_OF, make_candidate, make_cluster, make_instrument, make_recommend
+from risk.tests.fixtures import AS_OF, make_candidate, make_cluster, make_fx, make_index_etfs, make_instrument, make_recommend
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 TOP_KEYS = {"as_of", "method", "sigma_before", "over_target", "items", "empty_reason"}
@@ -32,6 +32,8 @@ class CurationApiTests(TestCase):
         make_cluster(self.held, "g-1", "반도체 · H1", method="cluster@2", parent_id="gp-1", parent_name="가지 gp-1")
         set_close(self.held, 100)
         self.seed = 10
+        # 국내 지수 σ 0.14 × 중립형 배수 1.0 = 목표 14%(예전 고정값과 같다)
+        make_index_etfs(("kr",), sigma=0.14)
 
     def candidate(self, symbol, cluster_id, *, parent="gp-2", rec=60.0, sigma=0.2, market="kr",
                   risk=(20.0, 20.0, 20.0), price=None):
@@ -108,6 +110,9 @@ class CurationApiTests(TestCase):
         assert it["weight"] <= 0.15 + 1e-9 and it["quantity"] == 300 and it["new_money_krw"] == 0
 
     def test_cash_only_portfolio_gets_cards(self):
+        # 현금만 있으면 시장 몫이 반반이라 미국 지수(SPY)와 환율도 읽는다
+        make_fx()
+        make_index_etfs(("us",), sigma=0.14)
         self.candidate("C1", "g-2", price=1000)
         r = self.post([KRW])
         body = r.json()
@@ -130,12 +135,12 @@ class CurationApiTests(TestCase):
         assert body["over_target"] is True and body["items"]
         assert all(x["sigma_after"] <= body["sigma_before"] - 0.001 for x in body["items"])
 
-    def test_over_target_with_cash_reports_reason(self):
-        # 명세서 4.3: 목표를 넘었는데 원화 현금이 있으면 카드 대신 현금부터 쓰라는 사유를 낸다(계산 규칙은 그대로)
+    def test_over_target_with_cash_gives_none_found(self):
+        # 설계 4.5: cash_first 사유는 없어졌다. 남은 현금은 조정안의 비율 맞추기가 다룬다
         hot = make_instrument("kr", "HOT", sigma=0.9, seed=5)
         make_cluster(hot, "g-9", "묶음 g-9", parent_id="gp-9", parent_name="가지 gp-9")
         body = self.post([{"market": "kr", "symbol": "HOT", "quantity": 10_000}, KRW]).json()
-        assert body["over_target"] is True and body["items"] == [] and body["empty_reason"] == "cash_first"
+        assert body["over_target"] is True and body["items"] == [] and body["empty_reason"] == "none_found"
 
     def test_no_cards_reason(self):
         body = self.post(self.held_rows()).json()

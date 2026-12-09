@@ -109,16 +109,30 @@ test('formatQuantity: 정수는 천 단위, 소수는 최대 6자리', () => {
   assert.equal(formatQuantity(1.5399411), '1.539941')
 })
 
-const PROP = { steps: ['rebalance'], unresolved: true, after: { sigma_p: 0.091 },
+const PROP = { steps: ['allocation'], unresolved: true, after: { sigma_p: 0.091 },
   assets: [{ market: 'kr', symbol: '005930', name: '삼성전자' }] }
 const PROP_RESULT = { profile: { target_sigma: 0.08, asset_limit: 0.2, cluster_limit: 0.4 },
   clusters: [{ cluster_id: 'kr-7', name: '반도체' }] }
 
 test('proposalNote: 빈 steps·남은 초과·모두 해소', () => {
-  assert.equal(proposalNote({ steps: [], unresolved: true }), '비중을 나눠 받을 다른 위험 자산이 없어 바꿀 수량이 없습니다')
+  // 바꾼 수량이 없으면 unplaced 사유로 이유를 고르고, 사유가 없으면 원인을 짐작하지 않는다
+  assert.equal(proposalNote({ steps: [], unresolved: true }), '지금 수량으로는 아래 항목을 풀 수 없습니다')
+  assert.equal(proposalNote({ steps: [], unresolved: true, unplaced: [{ group: 'stock', amount_krw: 1, reason: 'no_krw_cash' }] }),
+    '모자란 자산군을 채울 원화 현금이 없어 바꿀 수량이 없습니다')
+  assert.equal(proposalNote({ steps: [], unresolved: true, unplaced: [{ group: 'bond', amount_krw: 1, reason: 'no_growable' }] }),
+    '늘릴 수 있는 보유 자산이 없어 바꿀 수량이 없습니다')
+  const both = [{ group: 'stock', amount_krw: 1, reason: 'no_krw_cash' }, { group: 'stock', amount_krw: 1, reason: 'no_growable' }]
+  assert.equal(proposalNote({ steps: [], unresolved: true, unplaced: both }), '늘릴 수 있는 보유 자산이 없어 바꿀 수량이 없습니다')
   assert.equal(proposalNote(PROP), '이 수량으로 바꿔도 아래 항목은 기준을 넘습니다')
-  assert.equal(proposalNote({ steps: ['rebalance'], unresolved: false }), null)
+  assert.equal(proposalNote({ steps: ['allocation'], unresolved: false }), null)
   assert.equal(proposalNote({ steps: [], unresolved: false }), '지금 표는 기준을 넘지 않아 바꿀 수량이 없습니다')
+})
+
+test('allocation_off: 경고와 남은 항목 문장', () => {
+  const w = { type: 'allocation_off', group: 'stock', current: 0.82, applied: 0.69 }
+  assert.equal(warningText(w, RESULT, '중립형'), '주식 비율 82.0%가 이번 기준 69.0%에서 5%p 넘게 벗어났습니다')
+  assert.equal(remainingText({ ...w, group: 'cash', current: 0.3, applied: 0.15 }, PROP, PROP_RESULT, '안정형'),
+    '조정 뒤 현금 비율 30.0%가 이번 기준 15.0%에서 5%p 넘게 벗어납니다')
 })
 
 test('remainingText: 세 종류, 묶음 이름은 evaluate clusters에서, 없으면 groupName', () => {
@@ -129,7 +143,7 @@ test('remainingText: 세 종류, 묶음 이름은 evaluate clusters에서, 없�
 })
 
 test('큐레이션 빈 사유 문구(명세서 4.3)에 판정어가 없다', () => {
-  assert.deepEqual(Object.keys(EMPTY_REASON).sort(), ['cash_first', 'none_found'])
+  assert.deepEqual(Object.keys(EMPTY_REASON).sort(), ['none_found'])
   for (const t of Object.values(EMPTY_REASON)) {
     for (const w of BANNED_WORDS) assert.ok(!t.includes(w), w)
     assert.doesNotMatch(t, /좋|나쁘|싸다|비싸|사세요|파세요/)
@@ -137,7 +151,8 @@ test('큐레이션 빈 사유 문구(명세서 4.3)에 판정어가 없다', () 
 })
 
 test('조정안 문장에 판정어·권유어가 없다', () => {
-  const texts = [proposalStepText('rebalance'), proposalStepText('concentration'), proposalNote({ steps: [], unresolved: true }), proposalNote(PROP)]
+  const texts = [proposalStepText('allocation'), proposalStepText('concentration'), proposalNote({ steps: [], unresolved: true }), proposalNote(PROP),
+    ...['no_krw_cash', 'no_growable'].map((reason) => proposalNote({ steps: [], unresolved: true, unplaced: [{ reason }] }))]
   for (const t of texts) assert.doesNotMatch(t, /좋|나쁘|안전|싸다|비싸|사라|팔아|사세요|파세요|줄이세요/)
 })
 
