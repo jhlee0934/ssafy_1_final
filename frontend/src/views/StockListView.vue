@@ -2,11 +2,12 @@
 import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
+import AttentionStrip from '../components/stocks/AttentionStrip.vue'
 import BranchBars from '../components/stocks/BranchBars.vue'
 import Term from '../components/Term.vue'
-import { FLAG_TEXT, GRADE_NAMES, US_PRICE_BRANCH_NOTE, displayScore, gradeName, gradeOf } from '../copy.js'
+import { FLAG_TEXT, GRADE_NAMES, US_PRICE_BRANCH_NOTE, displayScore, formatKrw, gradeName, largeKrw, gradeOf } from '../copy.js'
 import { latest } from '../portfolio.js'
-import { SECTORS, listError, listParams } from '../stocks.js'
+import { SECTORS, SORT_COLUMNS, listError, listParams, nextSort, shortName } from '../stocks.js'
 
 const PAGE_SIZE = 50 // 명세서 4.3 /instruments 페이지 크기
 const MARKETS = [{ value: '', label: '전체 시장' }, { value: 'kr', label: '국내' }, { value: 'us', label: '미국' }]
@@ -40,6 +41,22 @@ function setFilter(key, value) {
   delete query.page
   router.replace({ query })
 }
+// push: 뒤로 가기가 이전 정렬로 돌아간다. 쪽 번호는 새 정렬의 첫 쪽으로
+function sortBy(key) {
+  const query = { ...route.query, ...nextSort(filters.value, key) }
+  delete query.page
+  for (const k of ['sort', 'order']) if (query[k] === undefined) delete query[k]
+  router.push({ query })
+}
+const arrow = (key) => (filters.value.sort === key ? (filters.value.order === 'asc' ? ' ▲' : ' ▼') : '')
+const ariaSort = (key) => (filters.value.sort === key ? (filters.value.order === 'asc' ? 'ascending' : 'descending') : undefined)
+
+// 관심도 랭킹은 한 번 받아 위쪽 띠와 관심도 열에 함께 쓴다. 검색 서버가 꺼지면(503) 띠를 숨기고 열은 '-'
+const ranking = ref(null)
+api('/ranking/attention').then((r) => { ranking.value = r }, () => {})
+const attentionRatios = computed(() => new Map((ranking.value?.results ?? []).map((r) => [`${r.market}:${r.symbol}`, r.ratio])))
+const attentionOf = (r) => attentionRatios.value.get(`${r.market}:${r.symbol}`) ?? null
+
 function goPage(n) {
   router.push({ query: { ...route.query, page: n > 1 ? n : undefined } })
 }
@@ -80,6 +97,8 @@ watch(() => route.query, load, { immediate: true })
       <p v-if="data" class="muted">{{ data.count.toLocaleString('ko-KR') }}개 · 기준일 {{ asOfText }}</p>
     </header>
 
+    <AttentionStrip v-if="ranking?.results?.length" :ranking="ranking" />
+
     <form class="filters" @submit.prevent>
       <label>시장
         <select :value="filters.market" @change="setFilter('market', $event.target.value)">
@@ -96,18 +115,6 @@ watch(() => route.query, load, { immediate: true })
         <select :value="filters.grade" @change="setFilter('grade', $event.target.value)">
           <option value="">전체 등급</option>
           <option v-for="(g, i) in GRADE_NAMES" :key="g" :value="String(i + 1)">{{ g }}</option>
-        </select>
-      </label>
-      <label>정렬
-        <select :value="filters.sort" @change="setFilter('sort', $event.target.value === 'score' ? '' : $event.target.value)">
-          <option value="score">종목 위험 점수</option>
-          <option value="value">거래대금</option>
-        </select>
-      </label>
-      <label>순서
-        <select :value="filters.order" @change="setFilter('order', $event.target.value === 'desc' ? '' : $event.target.value)">
-          <option value="desc">높은 순</option>
-          <option value="asc">낮은 순</option>
         </select>
       </label>
     </form>
@@ -127,17 +134,22 @@ watch(() => route.query, load, { immediate: true })
       <table class="data-table list" :aria-busy="loading">
         <thead>
           <tr>
-            <th scope="col">종목</th><th scope="col">업종</th><th scope="col" class="num">종목 위험 점수</th>
-            <th scope="col">네 갈래</th><th scope="col">표시</th>
+            <th scope="col">종목</th><th scope="col">업종</th>
+            <th scope="col" class="num" :aria-sort="ariaSort('score')"><button type="button" class="sort" @click="sortBy('score')">{{ SORT_COLUMNS[0].label }}<span aria-hidden="true">{{ arrow('score') }}</span></button></th>
+            <th scope="col">네 갈래</th>
+            <th v-for="c in SORT_COLUMNS.slice(1)" :key="c.key" scope="col" class="num" :aria-sort="ariaSort(c.key)">
+              <button type="button" class="sort" @click="sortBy(c.key)">{{ c.label }}<span aria-hidden="true">{{ arrow(c.key) }}</span></button>
+            </th>
+            <th scope="col">표시</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="r in data.results" :key="`${r.market}:${r.symbol}`">
             <th scope="row">
-              <RouterLink :to="`/stocks/${r.market}/${r.symbol}`" class="name">{{ r.name }}</RouterLink>
+              <RouterLink :to="`/stocks/${r.market}/${r.symbol}`" class="name" :title="shortName(r.name, r.market) !== r.name ? r.name : undefined">{{ shortName(r.name, r.market) }}</RouterLink>
               <span class="code">{{ r.market === 'kr' ? '국내' : '미국' }} · {{ r.symbol }}</span>
             </th>
-            <td>{{ r.is_etf ? 'ETF' : (r.sector ?? '-') }}</td>
+            <td class="sector">{{ r.is_etf ? 'ETF' : (r.sector ?? '-') }}</td>
             <td class="num">
               <template v-if="r.total !== null">
                 <strong>{{ displayScore(r.total) }}</strong>
@@ -146,6 +158,9 @@ watch(() => route.query, load, { immediate: true })
               <span v-else class="muted">없음</span>
             </td>
             <td><BranchBars :score="r" compact /></td>
+            <td class="num"><span v-if="r.value_krw != null" :title="formatKrw(r.value_krw)">{{ largeKrw(r.value_krw) }}</span><template v-else>-</template></td>
+            <!-- 랭킹은 상위 10만 준다(feed/es.py TOP). 나머지의 '-'가 '자료 없음'으로 읽히지 않게 이유를 붙인다 -->
+            <td class="num"><template v-if="attentionOf(r) != null">{{ attentionOf(r).toFixed(1) }}배</template><span v-else :title="ranking ? '관심도 상위 10에 들지 않음' : undefined">-</span></td>
             <td>
               <span v-for="f in r.flags" :key="f" class="chip flag" :title="FLAG_TEXT[f]">{{ FLAG_SHORT[f] ?? f }}</span>
             </td>
@@ -165,21 +180,24 @@ watch(() => route.query, load, { immediate: true })
 </template>
 
 <style scoped>
-.head { display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
+.head { display: flex; align-items: baseline; gap: var(--space-3); flex-wrap: wrap; }
 .head h1 { margin: 0; }
 .head p { margin: 0; }
-.filters { display: flex; gap: 0.75rem; flex-wrap: wrap; }
-.filters label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--text-muted); }
-.legend { margin: 0; font-size: 0.8rem; color: var(--text-muted); line-height: 1.6; }
+.filters { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.filters label { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--fs-xs); color: var(--text-muted); }
+.legend { margin: 0; font-size: var(--fs-xs); color: var(--text-muted); line-height: 1.6; }
 .list { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
 .list[aria-busy='true'] { opacity: 0.6; }
-.list th, .list td { padding: 0.5rem 0.75rem; vertical-align: middle; }
+.list th, .list td { padding: var(--space-2) var(--space-2); vertical-align: middle; }
 .list tbody th { font-weight: 400; }
 .name { display: block; font-weight: 600; color: var(--text); }
-.code { font-size: 0.75rem; color: var(--text-muted); }
-.grade { display: block; font-size: 0.75rem; color: var(--text-muted); }
-.dot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; margin-right: 0.25rem; }
-.flag { margin: 0 0.25rem 0.25rem 0; cursor: help; }
-.pager { display: flex; align-items: center; justify-content: center; gap: 1rem; font-size: 0.9rem; }
-.form-error { display: flex; align-items: center; gap: 0.75rem; }
+.code { font-size: var(--fs-xs); color: var(--text-muted); }
+.grade { display: block; font-size: var(--fs-xs); color: var(--text-muted); }
+.dot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; margin-right: var(--space-1); }
+.sector { white-space: nowrap; }
+.sort { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
+.sort:hover { color: var(--text); }
+.flag { margin: 0 var(--space-1) var(--space-1) 0; cursor: help; }
+.pager { display: flex; align-items: center; justify-content: center; gap: var(--space-3); font-size: var(--fs-md); }
+.form-error { display: flex; align-items: center; gap: var(--space-2); }
 </style>

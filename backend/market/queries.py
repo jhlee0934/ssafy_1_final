@@ -105,3 +105,10 @@ def latest_close(inst: Instrument, as_of: date) -> float | None:
     row = (PriceDaily.objects.filter(instrument=inst, date__lte=as_of, date__gte=as_of - timedelta(days=365))
            .order_by("-date").values_list("close", flat=True).first())
     return row
+
+
+def last_trade_date(inst: Instrument, as_of: date) -> date | None:
+    # 거래정지 중에도 KIS 일봉은 거래량 0인 기준가 행을 매일 주므로 마지막 행 날짜를 쓰지 않는다.
+    # latest_close와 달리 1년 하한을 두지 않는다: 오래 정지된 종목도 마지막 체결일은 보여 준다
+    return (PriceDaily.objects.filter(instrument=inst, date__lte=as_of, volume__gt=0)
+            .order_by("-date").values_list("date", flat=True).first())

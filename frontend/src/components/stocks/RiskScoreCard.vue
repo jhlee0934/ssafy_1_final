@@ -35,11 +35,11 @@ const total = computed(() => props.score?.total ?? null)
 </template>
 
 <style scoped>
-.total { display: flex; align-items: baseline; gap: 0.4rem; margin: 0 0 0.75rem; }
+.total { display: flex; align-items: baseline; gap: var(--space-1); margin: 0 0 var(--space-2); }
 .total strong { font-size: 2rem; font-variant-numeric: tabular-nums; }
 .of { color: var(--text-muted); }
-.grade { margin-left: 0.5rem; font-weight: 600; }
-.dot { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 50%; margin-right: 0.3rem; }
-.note { font-size: 0.8rem; margin: 0.6rem 0 0; line-height: 1.5; }
-.flags { margin: 0.6rem 0 0; padding-left: 1.1rem; font-size: 0.8rem; color: var(--grade-4); }
+.grade { margin-left: var(--space-2); font-weight: 600; }
+.dot { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 50%; margin-right: var(--space-1); }
+.note { font-size: var(--fs-xs); margin: var(--space-2) 0 0; line-height: 1.5; }
+.flags { margin: var(--space-2) 0 0; padding-left: 1.1rem; font-size: var(--fs-xs); color: var(--grade-4); }
 </style>
