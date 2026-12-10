@@ -119,7 +119,7 @@ function onClick({ data }) {
 
 <style scoped>
 .toggle { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
-.toggle button { border: 0; background: transparent; padding: 0.3rem 0.75rem; font: inherit; font-size: 0.85rem; cursor: pointer; color: var(--text-muted); }
+.toggle button { border: 0; background: transparent; padding: 0.3rem 0.75rem; font: inherit; font-size: var(--fs-sm); cursor: pointer; color: var(--text-muted); }
 .toggle button[aria-pressed='true'] { background: var(--background); color: var(--text); font-weight: 600; }
 .toggle button:focus-visible, .risk-table button:focus-visible { outline-offset: -2px; }
 .chart { height: 360px; width: 100%; }
@@ -130,5 +130,5 @@ function onClick({ data }) {
 .risk-table thead th[aria-sort='descending'] button::after { content: ' ▼'; }
 .risk-table tbody th { font-weight: 600; }
 .risk-table a { color: inherit; }
-.legend { margin: 0.5rem 0 0; font-size: 0.75rem; color: var(--text-muted); }
+.legend { margin: var(--space-2) 0 0; font-size: var(--fs-xs); color: var(--text-muted); }
 </style>

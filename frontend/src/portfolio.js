@@ -1,5 +1,5 @@
 // 주 화면(명세서 5.3)의 편집 행과 계산 없는 도우미. 스토어·컴포넌트는 이 함수만 부르고 node --test로 검사한다
-import { groupLabel } from './copy.js'
+import { assetLabel, groupLabel } from './copy.js'
 
 // 명세서 3.7: 입력 4구역은 저장하지 않고 종목 속성에서 만든다
 export function zoneOf(item) {
@@ -178,5 +178,55 @@ export function applyProposalRows(rows, assets) {
     out.push(toRow(cash_currency ? { cash_currency, quantity: String(a.quantity_after) }
       : { market, symbol, name, currency, is_etf, asset_class, quantity: String(a.quantity_after) }))
   }
+  return out
+}
+
+// 설계 4.8 조정안 영수증: 나가는 돈(덜기)과 들어가는 돈(채우기)을 한 장에. 총액 고정이라 두 합계가 같다
+// (달러 현금은 1·2단계가 건드리지 않고, 거래 단위 자투리는 원화 현금 행에 이미 들어 있다).
+// excluded는 '빼고 다시 보기'로 뺀 종목 [{key, label, before, krw}]. 서버는 그 평가액을 원화 현금으로 바꾼 표로 계산해
+// 응답에 그 행이 없으므로, 덜기에 0주 행으로 넣고 그 돈을 원화 현금 차이에 되돌려 더한다
+export function receipt(proposal, excluded = []) {
+  const cardKeys = new Set(proposal.cards.map(assetKey))
+  const line = (a) => ({ key: assetKey(a), label: assetLabel(a), before: a.quantity_before, after: a.quantity_after, krw: Math.abs(a.diff_krw) })
+  const take = excluded.map((x) => ({ ...x, krw: Math.round(x.krw), after: 0 }))
+  const freed = take.reduce((t, x) => t + x.krw, 0)
+  // 서버는 diff_krw를 행마다 반올림해 합이 몇 원 어긋날 수 있다. 원화 현금 행은 나머지 행의 차액으로 맞춰 두 합계를 같게 한다
+  const othersDiff = proposal.assets.filter((a) => a.cash_currency !== 'KRW').reduce((t, a) => t + a.diff_krw, 0)
+  const cards = []
+  const grow = []
+  let keepCash = 0
+  for (const asset of proposal.assets) {
+    const krwCash = asset.cash_currency === 'KRW'
+    const a = krwCash ? { ...asset, diff_krw: freed - othersDiff } : asset
+    if (a.diff_krw < 0) take.push(krwCash ? { ...line(a), label: '원화 현금에서' } : line(a))
+    else if (a.diff_krw > 0) {
+      if (krwCash) keepCash = a.diff_krw
+      else (cardKeys.has(assetKey(a)) ? cards : grow).push(line(a))
+    }
+  }
+  const sum = (xs) => xs.reduce((t, x) => t + x.krw, 0)
+  return { take, cards, grow, keepCash, takeTotal: sum(take), fillTotal: sum(cards) + sum(grow) + keepCash }
+}
+
+// 명세서 3.6: 허용 폭 5%p, 정확히 5%p는 안. evaluate와 같은 1e-9 허용 오차
+const BAND = 0.05
+export function largestGap({ applied, current }) {
+  let best = null
+  for (const group of ['stock', 'bond', 'cash']) {
+    const diff = current[group] - applied[group]
+    if (Math.abs(diff) > BAND + 1e-9 && (!best || Math.abs(diff) > Math.abs(best.diff))) best = { group, diff }
+  }
+  return best
+}
+
+// 설계 4.4의 3 '빼고 다시 보기': 뺀 종목을 원화 현금으로 바꾼 보유 목록. 평가액은 지금 표로 계산한 evaluate 결과에서 읽는다
+export function withoutExcluded(holdings, excludedKeys, assets) {
+  if (!excludedKeys.length) return holdings
+  const gone = new Set(excludedKeys)
+  const freed = assets.filter((a) => gone.has(assetKey(a))).reduce((t, a) => t + a.value_krw, 0)
+  const out = holdings.filter((h) => !gone.has(assetKey(h))).map((h) => ({ ...h }))
+  const cash = out.find((h) => h.cash_currency === 'KRW')
+  if (cash) cash.quantity += freed
+  else out.push({ cash_currency: 'KRW', quantity: freed })
   return out
 }

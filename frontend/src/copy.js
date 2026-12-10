@@ -1,3 +1,4 @@
+import { factText } from './rationale.js'
 import { trendMonths } from './stocks.js'
 
 // 화면 문장 틀은 이 파일 한 곳에 모은다(명세서 5.5). 판정어를 쓰지 않는다: copy.test.js가 검사한다
@@ -38,8 +39,6 @@ export function formatPct(ratio) {
 // 추천 카드 목록(명세서 5.3 8번). 근거 문장은 '사실 → 이론의 해석' 순서로만 나오고, 목록 아래에 이 한 줄을 둔다(지환 12/05)
 export const RATIONALE_NOTE = '이론의 해석이며 앞으로의 수익을 뜻하지 않습니다.'
 // 큐레이션 응답 over_target일 때 목록 위에 띄운다. 조정안은 현금으로 옮기라고 하고 카드는 예상 변동성을 낮추는 종목만 내서,
-// 두 화면의 말이 엇갈리지 않게 조정안을 함께 가리킨다(지환 12/05)
-export const OVER_TARGET_NOTE = '지금 포트폴리오가 투자성향 기준을 넘어 예상 변동성을 낮추는 종목만 골랐습니다. 조정안도 함께 확인해 보세요.'
 
 export const DISCLAIMER = '투자 권유가 아닌 참고용 정보이며, 과거 데이터 기준 예측은 실제와 다를 수 있습니다.'
 export const FALLBACK_NOTE = '데이터가 부족해 시장 평균으로 계산'
@@ -54,13 +53,8 @@ export const PROFILES = [
 // 명세서 3.9: 가치 갈래는 국내만이라 미국 종목 추천 점수의 근거 옆에 붙인다
 export const US_BRANCHES_NOTE = '미국 종목은 가치 갈래 없이 추세·모멘텀·실적 세 갈래로 계산합니다.'
 
-// 명세서 5.3의 7번: 조정안은 비중만 옮겨 묶음 쏠림(cluster_over_limit)이 남을 수 있다. 남은 쏠림은 큐레이션 카드가 다른 묶음 종목으로 푼다
-export const PROPOSAL_TO_CURATION_NOTE = '조정안으로 다 풀지 못한 묶음 쏠림은 큐레이션 카드에서 그 묶음 밖 종목을 더해 나눠 볼 수 있습니다.'
-
-// 명세서 4.3: 큐레이션 카드가 0장일 때의 사유(empty_reason). 화면 연결은 6단계에서 한다
-export const EMPTY_REASON = {
-  none_found: '지금 포트폴리오에 더했을 때 투자성향 기준선을 지키는 후보가 없습니다.',
-}
+// 설계 2026-12-10 주 화면: 카드 묶음은 조정안 채우기 칸 안에만 있다. 2단계가 비중만 옮겨 남은 묶음 쏠림은 카드를 묶음 밖 후보로 바꿔 푼다
+export const PROPOSAL_TO_CURATION_NOTE = '묶음 쏠림이 남으면 채우기 칸의 카드를 그 묶음 밖 후보로 바꿔 볼 수 있습니다.'
 
 // 명세서 3.5의 대체 묶음 asset-<asset_class>는 이름이 없어 화면이 붙인다
 export const GROUP_NAMES = { equity: '주식 ETF', bond: '채권', commodity: '원자재', cash: '현금', other: '기타' }
@@ -317,4 +311,52 @@ export const NO_SECTOR_NOTE = 'ETF이거나 업종이 없어 업종 비교를 �
 // 명세서 4.4 관심도: 최근 24시간 기사 수 ÷ 직전 7일 하루 평균
 export function attentionText({ ratio, count_24h }) {
   return `24시간 기사 ${count_24h}건 · 평소의 ${ratio.toFixed(1)}배`
+}
+
+// 설계 4.8 점검 카드와 조정안 영수증
+export const NOTHING_TO_DO = '지금은 조정할 것이 없습니다'
+export const KEEP_CASH_NOTE = '시장 심리가 공포 구간으로 내려가면 이 현금을 채울 후보를 알려 드립니다.'
+
+// gap은 portfolio.js largestGap의 결과. 세 자산군 이름이 모두 받침으로 끝나 '이'로 받는다
+export function checkupHeadline(gap) {
+  if (!gap) return '기준 안에 있습니다'
+  return `${GROUP_NAME[gap.group]}이 기준보다 ${(Math.abs(gap.diff) * 100).toFixed(1)}%p ${gap.diff > 0 ? '많습니다' : '적습니다'}`
+}
+
+export function nextCheckText(iso) {
+  const [, m, d] = iso.split('-').map(Number)
+  return `${m}월 ${d}일`
+}
+
+// 지수가 없거나 오래된 시장만 있으면 zone이 null이다(명세서 3.6 sentiment)
+export function sentimentText(sentiment) {
+  if (!sentiment?.zone || !Number.isFinite(sentiment.score)) return '시장 심리 지수 없음'
+  return `시장 심리 ${SENTIMENT_ZONES[sentiment.zone]}(${Math.round(sentiment.score)})`
+}
+
+// 설계 4.4의 3: 추천용 위험 점수는 화면 총점과 달라(가격 변동 갈래 제외) 총점과 비교하지 않고 이유로 쓴다
+const RISKY_REASONS = { suspended: '기준일에 체결이 없어', insufficient: '거래일이 60일보다 적어', rec_risk_over_cap: '하락·재무 점수가 높아' }
+// 조정안은 위험 종목을 따로 다루지 않아 다른 종목처럼 덜기도(1단계) 늘리기도(2단계 집중 완화) 한다.
+// 같은 화면의 영수증 행과 말이 어긋나지 않게 끝 문장을 그 변화에 맞춘다(MR !78 리뷰)
+const RISKY_TAIL = { grow: '조정안이 이 종목을 늘렸습니다', take: '조정안이 이 종목을 줄였습니다' }
+export function riskyText(r, change = null) {
+  const tail = RISKY_TAIL[change] ?? '수량은 그대로 두었습니다'
+  return `${r.name}: ${r.reasons.map((x) => RISKY_REASONS[x] ?? x).join(', ')} 투자성향 기준을 넘는 종목으로 봅니다. ${tail}`
+}
+
+export function cardRelation(card) {
+  return card.branch === 'held' ? `보유한 가지의 다른 묶음 '${card.cluster_name}'` : `보유하지 않은 가지의 '${card.cluster_name}' 묶음`
+}
+
+// 설계 6.6: evaluate assets[].trend_down은 추천 상황 키 ma_breakdown이다. 사실 문장만 쓰고 해석은 붙이지 않는다
+export function trendDownText(asset) {
+  return `${asset.name}: ${factText('ma_breakdown', asset.trend_down)}`
+}
+
+// 설계 4.6 '내 정보' 미리 보기. allocation-preview 응답(명세서 4.3)
+export function previewText({ applied, target_sigma, sentiment }) {
+  const ratios = `주식 ${Math.round(applied.stock * 100)}% / 채권 ${Math.round(applied.bond * 100)}% / 현금 ${Math.round(applied.cash * 100)}%`
+  const tail = `${ratios}, 예상 변동성 목표 ${formatPct(target_sigma)}`
+  if (!sentiment?.zone || !Number.isFinite(sentiment.score)) return `시장 심리 지수가 없어 기준 비율 그대로 ${tail}`
+  return `지금 시장 심리(${SENTIMENT_ZONES[sentiment.zone]} ${Math.round(sentiment.score)})를 반영하면 ${tail}`
 }

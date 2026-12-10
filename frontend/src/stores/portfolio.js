@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ApiError, api } from '../api.js'
-import { applyProposalRows, assetKey, debounce, evaluatePayload, latest, parseAmount, sameHoldings, savePayload, toNumber, toRow } from '../portfolio.js'
+import { applyProposalRows, assetKey, debounce, evaluatePayload, latest, parseAmount, sameHoldings, savePayload, toNumber, toRow, withoutExcluded } from '../portfolio.js'
+import { useAuthStore } from './auth.js'
 
 const QUANTITY_MISSING = '수량을 넣어 주세요.'
 // 조정안을 반영하면 0주 행이나 0원 현금 행이 남는다(명세서 4.3). 반영 안내는 조정안과 함께 지워지므로 행 오류로 이유를 알린다
@@ -47,6 +48,10 @@ export const usePortfolioStore = defineStore('portfolio', {
     proposal: null,
     proposing: false,
     proposalError: null,
+    // 설계 4.4: 사용자가 카드를 빼거나 바꾸면 고른 카드 목록을 실어 다시 부른다. null이면 서버가 고른다
+    proposalCards: null,
+    // '빼고 다시 보기'로 원화 현금으로 바꿔 계산한 위험 종목 키. 편집 표는 바꾸지 않는다
+    excluded: [],
     // 조정안을 반영한 뒤 첫 저장까지 참. 그 저장의 스냅숏에 from_proposal을 남긴다(명세서 4.3)
     fromProposal: false,
   }),
@@ -114,6 +119,8 @@ export const usePortfolioStore = defineStore('portfolio', {
       this.proposal = null
       this.proposalError = null
       this.proposing = false
+      this.proposalCards = null
+      this.excluded = []
     },
     changed() {
       this.clearProposal()
@@ -202,14 +209,18 @@ export const usePortfolioStore = defineStore('portfolio', {
       // 응답을 기다리는 동안 행을 지울 수 있으므로 보낸 순서의 키를 미리 잡아 둔다
       const keys = this.rows.map((r) => r.key)
       const sent = this.rows.map((r) => ({ ...r }))
+      const fromProposal = this.fromProposal
       this.saving = true
       try {
         // 저장 응답이 평가 결과를 함께 주므로 대기 중인 재계산은 필요 없다
         schedule?.cancel()
         inflight?.abort()
         turn.next()
-        const body = await api(scoped('/portfolio', this.currentId), { method: 'PUT', body: { holdings, from_proposal: this.fromProposal } })
+        const body = await api(scoped('/portfolio', this.currentId), { method: 'PUT', body: { holdings, from_proposal: fromProposal } })
         this.applySaved(body, !sameHoldings(this.rows, sent))
+        // '반영했어요' 저장은 서버가 점검 기준일을 오늘로 바꾼다(설계 4.8). 점검 카드의 다음 점검일을 다시 받는다
+        // fetchMe는 실패하면 로그아웃으로 보므로 쓰지 않는다. 저장은 끝났으니 실패하면 옛 점검일을 둔다
+        if (fromProposal) api('/auth/me').then((u) => { useAuthStore().user = u }).catch(() => {})
         if (body.id !== this.currentId) {
           // 포트폴리오가 하나도 없을 때 저장하면 서버가 기본 포트폴리오를 만든다
           this.setCurrent(body.id)
@@ -233,27 +244,58 @@ export const usePortfolioStore = defineStore('portfolio', {
         this.saving = false
       }
     },
-    async propose() {
-      const { holdings } = evaluatePayload(this.rows)
-      if (!holdings.length) return
+    // next: 바꿔 볼 고른 카드(cards, null이면 서버가 고름)·뺀 위험 종목(excluded). 응답이 성공했을 때만 상태로 확정한다.
+    // 먼저 바꾸면 요청이 실패(분당 10회 제한의 429 등)해도 옛 조정안과 새 상태가 짝지어져, 반영할 때 뺀 종목 평가액이 사라진다
+    async propose(next = {}) {
+      const cards = 'cards' in next ? next.cards : this.proposalCards
+      const excluded = next.excluded ?? this.excluded
+      const { holdings: rows } = evaluatePayload(this.rows)
+      if (!rows.length) return
+      const holdings = withoutExcluded(rows, excluded, this.result?.assets ?? [])
+      const body = cards ? { holdings, cards } : { holdings }
       const token = proposalTurn.next()
       this.proposing = true
       this.proposalError = null
       try {
         // 되돌리기 기준(직전 '반영했어요' 저장)이 포트폴리오마다 달라 어느 것을 편집 중인지 함께 보낸다
-        const body = await api(scoped('/portfolio/proposal', this.currentId), { method: 'POST', body: { holdings } })
-        if (proposalTurn.isLatest(token)) this.proposal = body
+        const reply = await api(scoped('/portfolio/proposal', this.currentId), { method: 'POST', body })
+        if (proposalTurn.isLatest(token)) {
+          this.proposal = reply
+          this.proposalCards = cards
+          this.excluded = excluded
+        }
       } catch (e) {
         if (!proposalTurn.isLatest(token)) return
-        const rows = e instanceof ApiError ? e.fields?.holdings : null
-        this.proposalError = (Array.isArray(rows) && typeof rows[0] === 'string' ? rows[0] : e.detail) ?? '조정안을 만들지 못했습니다.'
+        const fields = e instanceof ApiError ? e.fields : null
+        // 바꿔 넣은 카드가 그사이 후보에서 빠지면 400 fields.cards[i].symbol이다(명세서 4.3). 서버가 다시 고르게 둔다
+        const cardError = Array.isArray(fields?.cards) ? fields.cards.find((x) => x?.symbol)?.symbol?.[0] : null
+        if (cardError) this.proposalCards = null
+        const listError = Array.isArray(fields?.holdings) && typeof fields.holdings[0] === 'string' ? fields.holdings[0] : null
+        this.proposalError = cardError ?? listError ?? e.detail ?? '조정안을 만들지 못했습니다.'
       } finally {
         if (proposalTurn.isLatest(token)) this.proposing = false
       }
     },
+    pickedCards() {
+      return this.proposalCards ?? (this.proposal?.cards ?? []).map(({ market, symbol }) => ({ market, symbol }))
+    },
+    removeCard(key) {
+      return this.propose({ cards: this.pickedCards().filter((c) => assetKey(c) !== key) })
+    },
+    swapCard(key, alt) {
+      return this.propose({ cards: this.pickedCards().map((c) => (assetKey(c) === key ? { market: alt.market, symbol: alt.symbol } : c)) })
+    },
+    exclude(key) {
+      return this.propose({ excluded: this.excluded.includes(key) ? this.excluded : [...this.excluded, key] })
+    },
+    unexclude(key) {
+      return this.propose({ excluded: this.excluded.filter((k) => k !== key) })
+    },
     applyProposal() {
       if (!this.proposal) return
-      this.rows = applyProposalRows(this.rows, this.proposal.assets)
+      // 뺀 위험 종목은 조정안 응답에 행이 없다(원화 현금으로 바꿔 계산했다). 거래한 것으로 보고 표에서도 지운다
+      const gone = new Set(this.excluded)
+      this.rows = applyProposalRows(this.rows.filter((r) => !gone.has(r.key)), this.proposal.assets)
       this.fromProposal = true
       // 재계산을 걸고 조정안을 지운다(반영한 표가 새 '현재'다)
       this.changed()

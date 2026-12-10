@@ -226,3 +226,76 @@ test('loadList: 기억해 둔 포트폴리오가 목록에 있으면 그것을, 
   assert.equal(store.currentId, 4)
   assert.equal(store.rows.length, 1)
 })
+
+const PROPOSAL = (extra = {}) => ({ cards: [], alternatives: [], assets: [], steps: [], remaining: [], risky: [], ...extra })
+
+test('카드를 빼면 남은 카드 목록으로 다시 부르고, 표를 고치면 고른 카드가 사라진다', async () => {
+  const bodies = []
+  const store = fresh(async (url, init) => {
+    if (url.includes('proposal')) bodies.push(JSON.parse(init.body))
+    return json(200, url.includes('proposal') ? PROPOSAL({ cards: [{ market: 'us', symbol: 'ED' }, { market: 'kr', symbol: '017670' }] }) : { assets: [], warnings: [] })
+  })
+  store.add(stock('005930', '10'))
+  await store.evaluateNow()
+  await store.propose()
+  assert.equal(bodies.at(-1).cards, undefined)
+  await store.removeCard('us:ED')
+  assert.deepEqual(bodies.at(-1).cards, [{ market: 'kr', symbol: '017670' }])
+  await store.swapCard('kr:017670', { market: 'us', symbol: 'AGG' })
+  assert.deepEqual(bodies.at(-1).cards, [{ market: 'us', symbol: 'AGG' }])
+  store.update('kr:005930', { quantity: '11' })
+  assert.equal(store.proposalCards, null)
+  assert.deepEqual(store.excluded, [])
+  assert.equal(store.proposal, null)
+})
+
+test('바꾼 카드가 후보에서 빠지면 fields.cards 문장을 띄우고 서버 선택으로 돌린다', async () => {
+  let reply = json(200, PROPOSAL({ cards: [{ market: 'us', symbol: 'ED' }] }))
+  const store = fresh(async () => reply)
+  store.add(stock('005930', '10'))
+  await store.evaluateNow()
+  await store.propose()
+  reply = json(400, { detail: 'x', fields: { cards: [{ symbol: ['지금 후보에 없는 종목입니다.'] }] } })
+  await store.swapCard('us:ED', { market: 'kr', symbol: '017670' })
+  assert.equal(store.proposalError, '지금 후보에 없는 종목입니다.')
+  assert.equal(store.proposalCards, null)
+})
+
+test('위험 종목을 빼면 그 행 없이 다시 부르고, 반영하면 표에서도 지운다', async () => {
+  const bodies = []
+  const store = fresh(async (url, init) => {
+    if (url.includes('proposal')) bodies.push(JSON.parse(init.body))
+    return json(200, url.includes('proposal')
+      ? PROPOSAL({ steps: ['allocation'], assets: [{ market: 'kr', symbol: 'B', quantity_before: 1, quantity_after: 1, diff_krw: 0 },
+        { cash_currency: 'KRW', currency: 'KRW', quantity_before: 700000, quantity_after: 700000, diff_krw: 0 }] })
+      : { assets: [], warnings: [] })
+  })
+  store.add(stock('A', '1'))
+  store.add(stock('B', '1'))
+  await store.evaluateNow()
+  store.result = { assets: [{ market: 'kr', symbol: 'A', value_krw: 700000 }], warnings: [] }
+  await store.propose()
+  await store.exclude('kr:A')
+  assert.deepEqual(bodies.at(-1).holdings, [{ market: 'kr', symbol: 'B', quantity: 1 }, { cash_currency: 'KRW', quantity: 700000 }])
+  store.applyProposal()
+  assert.deepEqual(store.rows.map((r) => r.key), ['kr:B', 'cash:KRW'])
+  assert.equal(store.fromProposal, true)
+})
+
+test('빼고 다시 보기 요청이 실패하면 뺀 상태를 확정하지 않는다(옛 조정안을 반영해 평가액이 사라지지 않게)', async () => {
+  let reply = json(200, PROPOSAL({ steps: ['allocation'], risky: [{ market: 'kr', symbol: 'A', name: 'A', reasons: ['suspended'] }] }))
+  const store = fresh(async () => reply)
+  store.add(stock('A', '1'))
+  await store.evaluateNow()
+  store.result = { assets: [{ market: 'kr', symbol: 'A', value_krw: 700000 }], warnings: [] }
+  await store.propose()
+  const before = store.proposal
+  reply = json(429, { detail: '요청이 너무 많습니다.' })
+  await store.exclude('kr:A')
+  assert.deepEqual(store.excluded, [])
+  assert.equal(store.proposal, before)
+  assert.equal(store.proposalError, '요청이 너무 많습니다.')
+  reply = json(429, { detail: 'x' })
+  await store.removeCard('us:ED')
+  assert.equal(store.proposalCards, null)
+})
