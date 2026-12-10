@@ -10,3 +10,8 @@ pandas>=2.2,<2.3
 scikit-learn>=1.6,<1.7
 # 종목 검색(market/search.py). 서버가 8.17이라 그보다 높은 부 버전 클라이언트를 쓰지 않는다
 elasticsearch>=8.17,<8.18
+# 알림 WebSocket(명세서 4.5). 채널 레이어는 Redis
+channels>=4.2,<4.3
+channels-redis>=4.2,<4.3
+# rule.stoploss 발행과 consume_alerts. 프로듀서(루트 requirements.txt)와 같은 범위
+confluent-kafka>=2.6,<3

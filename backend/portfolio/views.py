@@ -11,6 +11,7 @@ from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from alerts.stoploss import publish_changes, stop_prices
 from market.models import Instrument
 from portfolio.csv_import import MAX_BYTES, CsvFileError, parse
 from portfolio.models import Holding, Portfolio, PortfolioSnapshot, pick_portfolio
@@ -20,7 +21,7 @@ from risk.data import Unavailable
 from risk.views import evaluate_holdings
 
 
-def _row(h: Holding) -> dict:
+def holding_row(h: Holding) -> dict:
     if h.cash_currency:
         return {"cash_currency": h.cash_currency, "quantity": h.quantity}
     i = h.instrument
@@ -30,7 +31,7 @@ def _row(h: Holding) -> dict:
             "stop_price": h.stop_price}
 
 
-def _evaluation(rows: list[dict], user) -> dict | None:
+def evaluate_rows(rows: list[dict], user) -> dict | None:
     if not rows:
         return None
     holdings = [{k: r[k] for k in ("cash_currency", "quantity")} if "cash_currency" in r
@@ -43,10 +44,10 @@ def _evaluation(rows: list[dict], user) -> dict | None:
 
 
 def _response(user, portfolio: Portfolio | None) -> Response:
-    rows = [_row(h) for h in portfolio.holdings.select_related("instrument")] if portfolio else []
+    rows = [holding_row(h) for h in portfolio.holdings.select_related("instrument")] if portfolio else []
     return Response({"id": portfolio.id if portfolio else None, "name": portfolio.name if portfolio else None,
                      "updated_at": portfolio.updated_at if portfolio else None, "holdings": rows,
-                     "evaluation": _evaluation(rows, user)})
+                     "evaluation": evaluate_rows(rows, user)})
 
 
 @api_view(["GET", "PUT"])
@@ -77,6 +78,7 @@ def portfolio(request):
             raise NotFound("포트폴리오가 없습니다.")
         # id 없이 처음 저장하면 기본 포트폴리오를 만든다(예전 호출과 같다). 잠금 뒤에 다시 읽어 두 탭이 둘을 만들지 않게 한다
         p = chosen or Portfolio.objects.filter(user=request.user).first() or Portfolio.objects.create(user=request.user)
+        stops = stop_prices(user)
         p.holdings.all().delete()
         Holding.objects.bulk_create(
             Holding(portfolio=p, cash_currency=r["cash_currency"], quantity=r["quantity"]) if "cash_currency" in r
@@ -91,7 +93,7 @@ def portfolio(request):
             user.save(update_fields=["check_base_date"])
         # auto_now는 save()에서만 갱신된다. 보유 행만 바꾼 저장도 저장 시각을 남긴다
         p.save(update_fields=["updated_at"])
-    # 명세서 4.3의 rule.stoploss 발행은 Kafka가 생기는 5단계에 붙인다
+        publish_changes(user, stops)
     return _response(request.user, p)
 
 
@@ -141,7 +143,9 @@ def portfolio_detail(request, pk: int):
     p = pick_portfolio(request.user, str(pk))
     if request.method == "DELETE":
         # 보유·스냅숏도 함께 지운다(CASCADE). 성과 기록이 사라지므로 화면이 지우기 전에 확인을 받는다
+        stops = stop_prices(request.user)
         p.delete()
+        publish_changes(request.user, stops)
         return Response(status=status.HTTP_204_NO_CONTENT)
     s = PortfolioNameSerializer(data=request.data)
     s.is_valid(raise_exception=True)

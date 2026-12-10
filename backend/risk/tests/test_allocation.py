@@ -8,7 +8,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 
 from market.models import Instrument, PriceDaily, VolForecast
 from risk.allocation import (allocation_off, applied_allocation, asset_group, blended_f, current_allocation,
-                             market_shares, next_check_date, stock_shift, target_sigma)
+                             last_check_date, market_shares, next_check_date, stock_shift, target_sigma)
 from risk.data import us_calm_ratio
 from risk.profiles import CALM_LOOKBACK, CALM_WINDOW, PROFILES, TEMPLATES
 from risk.tests.test_evaluate import LOCMEM
@@ -175,3 +175,17 @@ class UsCalmRatioTests(TestCase):
         PriceDaily.objects.filter(instrument=self.spy).order_by("date").first().delete()
         assert us_calm_ratio() is None
 
+
+class LastCheckDateTests(SimpleTestCase):
+    def test_today_counts(self):
+        assert last_check_date(date(2026, 6, 8), 6, date(2026, 12, 8)) == date(2026, 12, 8)
+
+    def test_none_before_first_check(self):
+        assert last_check_date(date(2026, 6, 8), 6, date(2026, 12, 7)) is None
+
+    def test_latest_past_check(self):
+        assert last_check_date(date(2026, 1, 10), 2, date(2026, 12, 8)) == date(2026, 11, 10)
+
+    def test_month_end_does_not_drift(self):
+        assert last_check_date(date(2026, 8, 31), 6, date(2027, 3, 1)) == date(2027, 2, 28)
+        assert last_check_date(date(2026, 8, 31), 6, date(2027, 8, 31)) == date(2027, 8, 31)

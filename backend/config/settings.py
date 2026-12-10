@@ -50,12 +50,14 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "rest_framework",
+    "channels",
     "accounts",
     "market",
     "risk",
     "feed",
     "portfolio",
     "simulation",
+    "alerts",
 ]
 
 MIDDLEWARE = [
@@ -112,8 +114,15 @@ CACHES = {
 }
 # manage.py test가 서비스와 같은 Redis를 쓰면 테스트 DB의 기준일(2020년)이 서비스 캐시에 남아 evaluate가 500을 내고,
 # 테스트의 cache.clear()가 서비스 캐시를 비운다. 테스트는 프로세스 안 캐시만 쓴다
+# 명세서 4.5: 알림 WebSocket의 채널 레이어. 캐시와 같은 Redis를 쓴다
+CHANNEL_LAYERS = {"default": {"BACKEND": "channels_redis.core.RedisChannelLayer",
+                              "CONFIG": {"hosts": [env("REDIS_URL", "redis://127.0.0.1:6379/0")]}}}
 if sys.argv[1:2] == ["test"]:
     CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+    CHANNEL_LAYERS = {"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}}
+
+# compose 안에서는 kafka:9092를 넣는다. 호스트에서는 Compose가 연 127.0.0.1:9094(명세서 2.1)
+KAFKA_BOOTSTRAP = env("KAFKA_BOOTSTRAP", "127.0.0.1:9094")
 
 # compose 안에서는 http://elasticsearch:9200을 넣는다. 호스트에서 돌 때는 Compose가 연 127.0.0.1 포트로 붙는다
 ELASTICSEARCH_URL = env("ELASTICSEARCH_URL", "http://127.0.0.1:9200")
