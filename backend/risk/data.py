@@ -13,6 +13,7 @@ from django.db.models import Max, Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from market.asof import pinned_day
 from market.models import FxDaily, Instrument, PriceDaily, RiskScore, VolForecast
 from risk.calc import fx_adjusted_sigma, realized_vol, weekly_log_returns
 
@@ -28,6 +29,11 @@ class Unavailable(Exception):
 
 
 def latest_as_of() -> dict:
+    day = pinned_day()
+    if day is not None:
+        # 시뮬레이션이 과거 날짜로 고정한 동안이다. 캐시에 넣으면 고정이 끝난 뒤 서비스가 과거 날짜를 읽는다
+        rows = VolForecast.objects.filter(as_of__lte=day).values("instrument__market").annotate(as_of=Max("as_of"))
+        return {r["instrument__market"]: r["as_of"] for r in rows}
     # 예측 표 전체를 훑는 집계라 배치 주기(하루)보다 충분히 짧게만 캐시한다
     as_of = cache.get("risk:as_of")
     if as_of is None:

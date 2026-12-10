@@ -7,6 +7,7 @@ numpy·scipy(cluster_tree)로 한다. 두 시장이 같은 as_of(금요일)를 �
 {GOLD}/cluster/as_of={as_of}/market={kr,us}/ 에 나눠 덮어쓴다(load_service_db의 시장별 병합을 그대로 쓰려고).
 """
 import argparse
+from dataclasses import dataclass
 from datetime import date, timedelta
 
 import numpy as np
@@ -110,10 +111,8 @@ def main() -> None:
     # common은 import할 때 HDFS_URL을 읽으므로 main 안에서 가져온다(계산 함수 테스트가 환경변수에 묶이지 않게)
     from pyspark.sql.utils import AnalysisException
 
-    import fundamentals
-    from common import GOLD, RAW, SILVER, get_spark, latest_partition
-    from features import market_as_of
-    from silver import MARKETS, _ref
+    from common import GOLD, get_spark, latest_partition
+    from silver import MARKETS
 
     p = argparse.ArgumentParser()
     p.add_argument("--as-of", help="기준일 상한. 그 이하 마지막 금요일을 쓴다")
@@ -122,21 +121,84 @@ def main() -> None:
     args = p.parse_args()
 
     spark = get_spark("cluster")
+    as_of = target_as_of(spark, date.fromisoformat(args.as_of) if args.as_of else None)
+    # 설계 5.5: 더 늦은 as_of의 군집이 있으면 적재와 Django가 그쪽을 최신으로 읽어 이번 결과가 서비스에 나가지 않는다
+    later = latest_partition(spark, f"{GOLD}/cluster", require="market=kr")
+    if later and later > str(as_of) and not args.dry_run:
+        raise RuntimeError(f"gold/cluster에 더 늦은 as_of={later}가 있다(이번 as_of={as_of})")
+
+    # 같은 날을 다시 돌려도 그날 것이 아니라 그 앞 군집에서 번호를 물려받는다
+    prev_as_of = latest_partition(spark, f"{GOLD}/cluster", require="market=kr", before=str(as_of))
+    rows = []
+    if prev_as_of:
+        for m in MARKETS:
+            try:
+                rows += spark.read.parquet(f"{GOLD}/cluster/as_of={prev_as_of}/market={m}").collect()
+            except AnalysisException:
+                pass
+    run = cluster_at(spark, as_of, rows)
+    members, st = run.members, run.stats
+    summary = f"cluster as_of={as_of} prev_as_of={prev_as_of} {run.detail}"
+    if args.dry_run:
+        import os
+        os.makedirs(args.dry_run, exist_ok=True)
+        members.to_csv(f"{args.dry_run}/members.csv", index=False)
+        run.etf_scores.to_csv(f"{args.dry_run}/etf_scores.csv", index=False)
+        run.nodes.to_csv(f"{args.dry_run}/nodes.csv", index=False)
+        print(summary + f" dry_run={args.dry_run}")
+        spark.stop()
+        return
+
+    for m, part in members_by_market(members).items():
+        out = [(r.market, r.symbol, as_of, r.cluster_id, r.cluster_name, METHOD, r.role, r.parent_id, r.parent_name)
+               for r in part.itertuples()]
+        spark.createDataFrame(out, CLUSTER_SCHEMA).write.mode("overwrite").parquet(
+            f"{GOLD}/cluster/as_of={as_of}/market={m}")
+    nodes = [(as_of, *(_plain(v) for v in (r.node_id, r.kind, r.parent_id, r.name, r.hub, r.cohesion, r.lift)),
+              int(r.size_kr), int(r.size_us), _plain(r.top)) for r in run.nodes.itertuples()]
+    spark.createDataFrame(nodes, META_SCHEMA).write.mode("overwrite").parquet(f"{GOLD}/cluster_meta/as_of={as_of}")
+    spark.createDataFrame(
+        [(as_of, prev_as_of, METHOD, *[None if st[c] is None else (float(st[c]) if c.startswith("ari") else int(st[c]))
+                                       for c in STAT_COLS])], EVAL_SCHEMA
+    ).write.mode("overwrite").parquet(f"{GOLD}/cluster_eval/as_of={as_of}/market=all")
+
+    print(summary)
+    spark.stop()
+
+
+def target_as_of(spark, day: date | None) -> date:
+    """군집 기준일: 두 시장 마지막 일봉과 day 중 이른 날 이하의 가장 최근 금요일(명세서 3.5의 1번)."""
+    from common import SILVER
+    from features import market_as_of
+    from silver import MARKETS
+
+    last = [date.fromisoformat(market_as_of(spark.read.parquet(f"{SILVER}/price_daily/market={m}"))) for m in MARKETS]
+    if day is not None:
+        last.append(day)
+    return as_of_friday(min(last), min(last))
+
+
+@dataclass
+class ClusterRun:
+    members: pd.DataFrame     # ETF 행(role = "etf")까지 든 소속표
+    nodes: pd.DataFrame
+    stats: dict
+    etf_scores: pd.DataFrame
+    detail: str               # 로그용 요약(as_of·prev_as_of 뒤에 붙는다)
+
+
+def cluster_at(spark, as_of: date, prev_rows: list) -> ClusterRun:
+    """as_of(금요일)의 합동 군집. prev_rows는 번호를 물려받을 앞 군집 행(gold/cluster 행)이고, 비면 번호를 새로 매긴다.
+    주기별 시뮬레이션(model/rebalance_sim)이 과거 점검일마다 같은 계산을 부른다."""
+    import fundamentals
+    from common import RAW, SILVER
+    from silver import MARKETS, _ref
 
     def silver(table: str, market: str) -> DataFrame:
         return spark.read.parquet(f"{SILVER}/{table}/market={market}")
 
     prices = {m: silver("price_daily", m) for m in MARKETS}
     inst = {m: silver("instrument", m) for m in MARKETS}
-    last = [date.fromisoformat(market_as_of(prices[m])) for m in MARKETS]
-    if args.as_of:
-        last.append(date.fromisoformat(args.as_of))
-    as_of = as_of_friday(min(last), min(last))
-    # 설계 5.5: 더 늦은 as_of의 군집이 있으면 적재와 Django가 그쪽을 최신으로 읽어 이번 결과가 서비스에 나가지 않는다
-    later = latest_partition(spark, f"{GOLD}/cluster", require="market=kr")
-    if later and later > str(as_of) and not args.dry_run:
-        raise RuntimeError(f"gold/cluster에 더 늦은 as_of={later}가 있다(이번 as_of={as_of})")
-
     fx_row = (silver("macro_daily", "kr").where((F.col("series") == "usdkrw") & (F.col("date") <= F.lit(as_of))
                                                 & F.col("value").isNotNull())
               .orderBy(F.col("date").desc()).select("value").first())
@@ -180,16 +242,7 @@ def main() -> None:
                  sector=mt["sector"].astype(object).where(mt["sector"].notna(), None).to_numpy(),
                  code3=mt["code3"].to_numpy(dtype=object), cap_krw=mt["cap_krw"].to_numpy(dtype=float))
 
-    # 같은 날을 다시 돌려도 그날 것이 아니라 그 앞 군집에서 번호를 물려받는다
-    prev_as_of = latest_partition(spark, f"{GOLD}/cluster", require="market=kr", before=str(as_of))
-    rows = []
-    if prev_as_of:
-        for m in MARKETS:
-            try:
-                rows += spark.read.parquet(f"{GOLD}/cluster/as_of={prev_as_of}/market={m}").collect()
-            except AnalysisException:
-                pass
-    prev_child, prev_parent = prev_numbers(rows)
+    prev_child, prev_parent = prev_numbers(prev_rows)
     tree = build_tree(E, u, prev_child, prev_parent)
     # ETF는 트리를 다 만든 뒤 붙인다. 번호·이름·중심 종목·상위 군집·통계에 들어가지 않게 하려는 순서다
     best = etf_best_clusters(np.vstack(etf_resid), np.array([k[0] for k in etf_keys], dtype=object),
@@ -198,35 +251,11 @@ def main() -> None:
     members = pd.concat([tree.members, etf_rows], ignore_index=True)
     st = tree.stats
     # cluster_eval 파티션끼리 스키마가 달라지면 읽기가 깨지므로 ETF 수는 STAT_COLS가 아니라 로그에만 남긴다
-    summary = (f"cluster as_of={as_of} prev_as_of={prev_as_of} fx={fx['us']} adr_excluded={len(adr)} "
-               + " ".join(f"{c}={round(st[c], 4) if c.startswith('ari') and st[c] is not None else st[c]}" for c in STAT_COLS)
-               + f" etf_target={len(best)} etf_kr={int((etf_rows.market == 'kr').sum())}"
-               + f" etf_us={int((etf_rows.market == 'us').sum())}")
-    if args.dry_run:
-        import os
-        os.makedirs(args.dry_run, exist_ok=True)
-        members.to_csv(f"{args.dry_run}/members.csv", index=False)
-        best.to_csv(f"{args.dry_run}/etf_scores.csv", index=False)
-        tree.nodes.to_csv(f"{args.dry_run}/nodes.csv", index=False)
-        print(summary + f" dry_run={args.dry_run}")
-        spark.stop()
-        return
-
-    for m, part in members_by_market(members).items():
-        out = [(r.market, r.symbol, as_of, r.cluster_id, r.cluster_name, METHOD, r.role, r.parent_id, r.parent_name)
-               for r in part.itertuples()]
-        spark.createDataFrame(out, CLUSTER_SCHEMA).write.mode("overwrite").parquet(
-            f"{GOLD}/cluster/as_of={as_of}/market={m}")
-    nodes = [(as_of, *(_plain(v) for v in (r.node_id, r.kind, r.parent_id, r.name, r.hub, r.cohesion, r.lift)),
-              int(r.size_kr), int(r.size_us), _plain(r.top)) for r in tree.nodes.itertuples()]
-    spark.createDataFrame(nodes, META_SCHEMA).write.mode("overwrite").parquet(f"{GOLD}/cluster_meta/as_of={as_of}")
-    spark.createDataFrame(
-        [(as_of, prev_as_of, METHOD, *[None if st[c] is None else (float(st[c]) if c.startswith("ari") else int(st[c]))
-                                       for c in STAT_COLS])], EVAL_SCHEMA
-    ).write.mode("overwrite").parquet(f"{GOLD}/cluster_eval/as_of={as_of}/market=all")
-
-    print(summary)
-    spark.stop()
+    detail = (f"fx={fx['us']} adr_excluded={len(adr)} "
+              + " ".join(f"{c}={round(st[c], 4) if c.startswith('ari') and st[c] is not None else st[c]}" for c in STAT_COLS)
+              + f" etf_target={len(best)} etf_kr={int((etf_rows.market == 'kr').sum())}"
+              + f" etf_us={int((etf_rows.market == 'us').sum())}")
+    return ClusterRun(members, tree.nodes, st, best, detail)
 
 
 if __name__ == "__main__":

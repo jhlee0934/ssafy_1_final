@@ -261,7 +261,8 @@ git switch <브랜치 이름>
 ## 5. 디렉토리 구조
 
 ```
-backend/            Django (인증, 포트폴리오·리밸런싱 API, Channels 알림)        ← 빈 폴더
+backend/            Django (인증, 포트폴리오·리밸런싱 API, Channels 알림)
+  simulation/       2020년부터 조정안을 따랐다면: 주기별 시뮬레이션 실행 명령과 API
 frontend/           Vue (트리맵, 종목 대시보드, 추천, 실시간 알림)                ← 빈 폴더
 pipelines/
   collect/          출처별 수집 스크립트 (KIS, DART, ECOS, SEC, FRED ...)        ← 코드 있음
@@ -269,7 +270,8 @@ pipelines/
   dags/             Airflow DAG (collect 스크립트를 태스크로 감싼다)
   spark/            배치: 변동성 예측, 공분산, 위험 점수                          ← 빈 폴더
   flink/            실시간: 장중 변동성, 급변·손절선 감지 (alert_job.py)
-model/              변동성 모델 실험 (GARCH·HAR-RV 기준선 비교)                  ← 빈 폴더
+model/              모델 실험 (변동성, 희석성 공시, 군집, 추천 점수 백테스트)
+  rebalance_sim/    주기별 시뮬레이션의 점검일 입력 생성(Spark)과 결과 문서
 infra/              Docker Compose, Kafka·ES·Kibana·HDFS 설정                    ← 빈 폴더
 docs/               아키텍처, 제안서(proposal.md), 명세서(spec.md)
 data/               수집 데이터 (git 제외)

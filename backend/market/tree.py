@@ -5,6 +5,7 @@ from operator import or_
 from django.core.cache import cache
 from django.db.models import Q
 
+from market.asof import pinned_day
 from market.models import Cluster, ClusterMeta, Instrument
 
 METHOD = "cluster@2"
@@ -63,15 +64,21 @@ def cluster_as_of() -> dict:
     """시장 → 쓸 군집 as_of. 두 시장에 다 있는 가장 최근 cluster@2 날이고, 그런 날이 없으면 빈 dict다."""
     # 명세서 3.5의 6번: 두 시장이 g- 번호를 함께 쓰는데 적재는 시장마다 따로라, 한 시장만 성공한 날을 쓰면 다른 실행의
     # 같은 번호가 한 묶음이 된다. 트리·evaluate·큐레이션이 이 값 하나를 함께 캐시해 읽어야 기준일이 어긋나지 않는다
-    as_of = cache.get("cluster:as_of")
+    day = pinned_day()
+    # 시뮬레이션이 과거 날짜로 고정한 동안은 캐시를 읽지도 쓰지도 않는다(고정이 끝난 뒤 서비스가 과거 날짜를 읽는다)
+    as_of = None if day is not None else cache.get("cluster:as_of")
     if as_of is None:
         dates = {}
-        for m, d in Cluster.objects.filter(method=METHOD).values_list("instrument__market", "as_of").distinct():
+        rows = Cluster.objects.filter(method=METHOD)
+        if day is not None:
+            rows = rows.filter(as_of__lte=day)
+        for m, d in rows.values_list("instrument__market", "as_of").distinct():
             dates.setdefault(m, set()).add(d)
         common = dates.get("kr", set()) & dates.get("us", set())
         as_of = {"kr": max(common), "us": max(common)} if common else {}
-        # 군집 표 전체를 훑는 집계다. 군집은 월 1회라 10분 늦어도 된다
-        cache.set("cluster:as_of", as_of, 600)
+        if day is None:
+            # 군집 표 전체를 훑는 집계다. 군집은 월 1회라 10분 늦어도 된다
+            cache.set("cluster:as_of", as_of, 600)
     return as_of
 
 

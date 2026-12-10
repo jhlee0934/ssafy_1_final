@@ -1,6 +1,7 @@
 """시장 심리(공포·탐욕) 지수 응답(명세서 3.10, 4.3). 지수 API와 추천 갈래 비중이 같은 값을 읽는다."""
 from bisect import bisect_right
 
+from market.asof import pinned_day
 from market.models import MarketSentiment
 
 INDICATORS = ["momentum", "strength", "breadth", "volatility", "junk", "safe_haven"]
@@ -17,7 +18,11 @@ def zone(score_5d: float | None) -> str | None:
 def latest_sentiment() -> dict[str, MarketSentiment]:
     """시장 → 가장 최근 날짜의 행. 두 시장의 최신일은 흔히 하루씩 다르다."""
     # PostgreSQL DISTINCT ON: 시장마다 정렬 첫 행(가장 최근 날짜)만 한 쿼리로 읽는다
-    return {ms.market: ms for ms in MarketSentiment.objects.order_by("market", "-date").distinct("market")}
+    rows = MarketSentiment.objects.order_by("market", "-date")
+    if (day := pinned_day()) is not None:
+        # 시뮬레이션이 과거 날짜로 고정한 동안은 그날 이하 지수만 읽는다
+        rows = rows.filter(date__lte=day)
+    return {ms.market: ms for ms in rows.distinct("market")}
 
 
 def payload(ms: MarketSentiment) -> dict:

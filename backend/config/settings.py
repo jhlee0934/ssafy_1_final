@@ -54,6 +54,7 @@ INSTALLED_APPS = [
     "risk",
     "feed",
     "portfolio",
+    "simulation",
 ]
 
 MIDDLEWARE = [
