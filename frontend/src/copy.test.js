@@ -5,6 +5,9 @@ import {
   formatPct, formatQuantity, gradeName, gradeOf, groupName, monthlyLossText, proposalNote, proposalStepText, remainingText,
   warningText, checkupHeadline, nextCheckText, previewText, sentimentText, riskyText, cardRelation, trendDownText,
 } from './copy.js'
+import {
+  timeText, HOME_TAGLINE, HOME_FEATURES, HOME_PRINCIPLES, FEED_FALLBACK_NOTE, FEED_EMPTY, ALERTS_EMPTY, ALERTS_TAB_EMPTY, PORTFOLIO_GONE,
+} from './copy.js'
 import { GLOSSARY } from './glossary.js'
 
 test('gradeOf 경계', () => {
@@ -256,4 +259,27 @@ test('성과 화면 추가 문구: 판정어 없음, 벤치마크별 조사', as
   for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
   assert.equal(c.benchmarkOf('spy').only, 'SPY로만 들었다면')
   assert.equal(c.benchmarkOf(undefined).label, 'KODEX 200')
+})
+
+test('timeText: KST, 하루 안은 상대, 넘으면 날짜, 공시는 날짜만', () => {
+  const now = new Date('2026-12-10T06:00:00Z') // KST 15:00
+  assert.equal(timeText('2026-12-10T05:59:40Z', { now }), '방금')
+  assert.equal(timeText('2026-12-10T05:30:00Z', { now }), '30분 전')
+  assert.equal(timeText('2026-12-10T03:00:00Z', { now }), '3시간 전')
+  assert.equal(timeText('2026-12-09T05:00:00Z', { now }), '12월 9일')
+  // 공시: 접수일 KST 0시. 오늘 것은 '오늘', 상대 시각을 쓰지 않는다
+  assert.equal(timeText('2026-12-10T00:00:00+09:00', { now, dateOnly: true }), '오늘')
+  assert.equal(timeText('2026-12-09T00:00:00+09:00', { now, dateOnly: true }), '12월 9일')
+  // KST 날짜 경계: UTC로는 9일이지만 KST로는 10일
+  assert.equal(timeText('2026-12-09T15:30:00Z', { now, dateOnly: true }), '오늘')
+  assert.equal(timeText('2025-12-31T00:00:00+09:00', { now, dateOnly: true }), '2025년 12월 31일')
+})
+
+test('첫 화면·피드·알림 문장에 판정어가 없다', () => {
+  const all = [HOME_TAGLINE, ...HOME_FEATURES.flatMap((f) => [f.title, f.text]), ...HOME_PRINCIPLES.flatMap((p) => [p.title, p.text]),
+    FEED_FALLBACK_NOTE, FEED_EMPTY, ALERTS_EMPTY, ALERTS_TAB_EMPTY, PORTFOLIO_GONE].join(' ')
+  for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
+  assert.ok(!all.includes('위험도'))
+  assert.equal(HOME_FEATURES.length, 5)
+  assert.equal(HOME_PRINCIPLES.length, 3)
 })
