@@ -608,7 +608,7 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 | `Portfolio` | user(1:1), updated_at |
 | `Holding` | portfolio, instrument(현금이면 null), cash_currency(현금일 때 `KRW / USD`), quantity(현금이면 금액), avg_price, stop_price(null 가능). instrument와 cash_currency 중 정확히 하나, 한 포트폴리오에 같은 종목·같은 통화는 한 행 |
 | `PortfolioSnapshot` | portfolio, taken_at, items(JSON: 자산별 수량과 현금), from_proposal |
-| `Alert` | user, type(`surge / stoploss / disclosure`), alert_id, instrument, payload(JSON), created_at, read_at. (user, alert_id) 유일 |
+| `Alert` | user, type(`surge / stoploss / disclosure / checkup / urgent / sentiment`), alert_id, instrument, payload(JSON), created_at, read_at. (user, alert_id) 유일 |
 
 **시뮬레이션 표** (3.8 주기별 시뮬레이션. `run_simulation`이 쓰고 API는 읽기만 한다)
 
@@ -652,7 +652,7 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 | `GET /feed` | 개인화 뉴스·공시(4.4). 로그인 필요. 응답 `{results: [{type: news / disclosure, market, symbol, name, title, description, url, published_at, doc_id, score}], fallback, method: "feed@1"}`. 최대 30건. ES가 꺼지면 503 |
 | `GET /ranking/attention` | 관심도 랭킹(4.4). 로그인 없이 호출 가능. 응답 `{results: [{market, symbol, name, count_24h, ratio}], as_of, method: "attention@1"}`(`as_of`는 집계 창의 끝, KST ISO). ES가 꺼지면 503 |
 | `POST /events` | 활동 로그. 로그인 필요. 본문 `{event: open_news / open_disclosure, market, symbol, doc_id?}` → 201 `{}`, 없는 종목·모르는 event는 400 `fields`. 지금은 `feed_userevent` 표에 저장만 하고, 2.6(Kafka)이 생기면 서버가 `user_key`를 붙여 `user.event`로도 보낸다 |
-| `GET /alerts`, `PATCH /alerts/{id}` | 알림 내역, 읽음 처리 |
+| `GET /alerts`, `PATCH /alerts/{id}` | 알림 내역, 읽음 처리. `GET`은 로그인 사용자의 최근 알림 배열 `[{id, type, payload, created_at, read_at}]`(`created_at` 내림차순, 최대 50건). 한 건의 모양은 WebSocket 메시지와 같다(4.5) |
 
 `GET /market/sentiment` 응답(`indicators`는 늘 이 여섯 개, 이 순서. 국내 `junk`는 `null`):
 
@@ -891,6 +891,19 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 - `alert.event`의 `replay: true`(리플레이 시연, 2.6) 알림을 누구에게 보낼지는 아직 정하지 않았다(7단계 리플레이 시연에서 정한다). 정하기 전에는 위 표대로 보내므로, 시연한 종목을 보유한 실제 사용자에게도 녹화된 날의 가격으로 알림이 간다.
 - 공시 알림은 `batch_disclosure`에 행이 이미 있어도 보낸다. 미국 공시(`sec_publish`)는 적재된 행을 보내고, 국내 장 마감 뒤 공시는 `daily_kr`이 다음 날 `dart_poll`보다 먼저 적재한다. 넣은 행이 새것인지로 알림을 거르면 이 둘이 빠지므로 중복은 `alert_id`로만 거른다.
 - 알림 본문은 사실만 담는다: 종목, 현재가, 등락률, "평소 하루 변동의 N배", 손절선 가격, 공시 제목과 링크.
+- 서버는 문장을 만들지 않는다. WebSocket 메시지와 `GET /alerts`의 한 건은 `{id, type, payload, created_at, read_at}`이고(`id`는 사용자별 `Alert` 행의 pk다. 여러 사용자에게 같이 붙는 `alert_id`가 아니다. `PATCH /alerts/{id}`와 프론트의 중복 걸러내기가 이 값을 쓴다), 문장은 프론트 `copy.js`의 `alertText`가 만든다(5.5: 문장 틀은 한 곳). `type`별 `payload`:
+
+| type | payload |
+| --- | --- |
+| `surge` | `market, symbol, name, currency, price, day_return, multiple` |
+| `stoploss` | `market, symbol, name, currency, price, stop_price` |
+| `disclosure` | `market, symbol, name, title, url, form` |
+| `checkup` | `reasons`(`allocation / risky / concentration` 중 해당하는 것), `next_check` |
+| `urgent` | `reason`(`suspended`면 `market, symbol, name`, `allocation`이면 `group`(`stock / bond / cash`), `current`, `applied`) |
+| `sentiment` | `market, zone`(3.10 구간 키), `score, stock_from, stock_to, cash_krw`(이번 기준으로 채울 자리면 양수, 현금으로 둘 몫이면 음수, 없으면 0) |
+
+- `alert.event`(2.6)에는 `name`이 없다. `surge`·`stoploss`의 `name`은 `consume_alerts`가 `Instrument`에서 채워 저장한다(빠지면 `alertText`가 기본 문장만 보인다). 나머지 필드는 `alert.event`와 이름이 같다.
+
 - 실시간 시세 화면은 만들지 않는다. 장중 가격은 자기 보유 종목의 알림 안에서만 보인다(7장의 약관 확인).
 
 ### 4.6 LLM 진단 (확장)
@@ -924,7 +937,7 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 | `/feed` | 뉴스·공시 | 개인화 목록. 누르면 `POST /events` 후 원문 링크를 새 창으로 연다 |
 | `/alerts` | 알림 내역 | 종류별 목록, 읽음 처리 |
 
-공통: 상단 검색창(자동완성, 200ms 디바운스, 키보드로 선택), 알림 토스트와 읽지 않은 개수, 로그인이 필요한 경로의 라우터 가드.
+공통: 상단 검색창(자동완성, 200ms 디바운스, 키보드로 선택), 알림 토스트와 읽지 않은 개수, 로그인이 필요한 경로의 라우터 가드. 토스트는 새 알림마다 오른쪽 아래에 6초 동안 뜨고 누르면 `/alerts`로 간다. 읽지 않은 개수는 상단 '알림' 메뉴 옆에 쓴다. 알림 스토어는 로그인하면 `GET /alerts`를 받고 `ws/alerts/`에 붙으며(끊기면 1초부터 두 배씩 최대 30초 간격으로 다시 붙음), `GET /alerts`가 실패하면 소켓을 열지 않는다. 소켓이 붙을 때마다(처음 포함) `GET /alerts`를 다시 받아 가진 목록과 `id`로 합치므로 로그인 때 두 번 부른다. 다시 받기가 실패하면 가진 목록을 그대로 둔다.
 
 ### 5.3 주 화면 `/portfolio`
 
@@ -952,6 +965,8 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 
 ### 5.5 표현 규칙
 
+- 디자인 기준은 `src/styles.css`의 변수(색, 간격 `--space-1~4`, 글자 크기 `--fs-*`, 모서리, 그림자)와 공통 클래스(`.page`·`.page-head` 화면 뼈대, `.card` 덩어리, `.data-table` 표와 `.num` 숫자 열, `.chip` 꼬리표, `.sr-only`)다. 화면 카드는 이것을 쓰고 화면에만 있는 배치만 scoped CSS에 둔다.
+- 포트폴리오 전체의 위험은 '예상 변동성'(%)이라고 쓰고 '위험도'라고 쓰지 않는다. 종목 하나의 0~100점은 '종목 위험 점수'다.
 - 문장 틀은 `src/copy.js` 한 곳에 모은다. 판정어(좋다, 나쁘다, 안전하다, 싸다, 비싸다, 사라, 팔아라)를 쓰지 않는다. 등급 이름은 '매우 낮음~매우 높음'만 쓴다.
 - 판정어·권유어 목록은 `copy.js`의 `BANNED_WORDS` 하나이고, 화면 문장 테스트가 모두 이 목록으로 검사한다.
 - 추천 근거 문장은 항상 '사실 → 이론의 해석' 순서로 보여 주고, 이론 문장만 따로 내지 않는다. 해석은 "○○는 이런 모습을 △△로 보았습니다"처럼 남의 관점으로만 쓰고 "오를 것입니다" 같은 예측형은 쓰지 않는다(`rationale.test.js`가 검사한다).

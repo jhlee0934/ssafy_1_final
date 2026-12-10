@@ -11,6 +11,8 @@ export default defineConfig({
       // changeOrigin을 끈다: Host가 Vite 주소로 남아야 ALLOWED_HOSTS와 CSRF Origin 검사를 통과한다.
       // 문자열 줄임 형식은 changeOrigin을 켜므로 객체로 쓴다
       '/api': { target: process.env.VITE_API_TARGET || 'http://127.0.0.1:8001', changeOrigin: false },
+      // 명세서 4.5: 알림 WebSocket도 같은 출처로 붙여 세션 쿠키로 사용자를 안다
+      '/ws': { target: process.env.VITE_API_TARGET || 'http://127.0.0.1:8001', changeOrigin: false, ws: true },
     },
   },
 })

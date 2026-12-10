@@ -61,7 +61,7 @@ async function logout() {
     <h1>내 정보</h1>
     <p class="muted">{{ auth.user?.email }}</p>
 
-    <form class="form block" @submit.prevent="saveInfo">
+    <form class="card form block" @submit.prevent="saveInfo">
       <h2>기본 정보</h2>
       <label>닉네임
         <input v-model="info.data.nickname" type="text" maxlength="30" />
@@ -80,7 +80,7 @@ async function logout() {
       <p v-if="info.ok.value" class="form-ok" role="status">{{ info.ok.value }}</p>
     </form>
 
-    <form class="form block" @submit.prevent="savePassword">
+    <form class="card form block" @submit.prevent="savePassword">
       <h2>비밀번호 바꾸기</h2>
       <label>현재 비밀번호
         <input v-model="pw.data.current_password" type="password" autocomplete="current-password" required />
@@ -99,7 +99,7 @@ async function logout() {
       <p v-if="pw.ok.value" class="form-ok" role="status">{{ pw.ok.value }}</p>
     </form>
 
-    <form class="form block" @submit.prevent="removeAccount">
+    <form class="card form block" @submit.prevent="removeAccount">
       <h2>탈퇴</h2>
       <p class="muted">계정과 저장한 포트폴리오·관심 종목이 모두 지워지고 되돌릴 수 없습니다. 확인을 위해 현재 비밀번호를 입력해 주세요.</p>
       <label>현재 비밀번호
@@ -115,7 +115,6 @@ async function logout() {
 </template>
 
 <style scoped>
-.block { padding: 1.25rem; margin-bottom: 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.block { margin-bottom: 1rem; }
 h2 { font-size: 1.05rem; margin: 0; }
-select { padding: 0.55rem 0.75rem; border: 1px solid var(--border); border-radius: 6px; font: inherit; background: var(--surface); }
 </style>

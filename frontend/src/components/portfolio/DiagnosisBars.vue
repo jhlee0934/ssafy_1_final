@@ -49,25 +49,26 @@ const option = computed(() => ({
 </script>
 
 <template>
-  <section v-if="result.clusters.length" class="diagnosis" aria-labelledby="diagnosis-title">
+  <section v-if="result.clusters.length" class="card diagnosis" aria-labelledby="diagnosis-title">
     <h2 id="diagnosis-title">집중 진단</h2>
     <p class="muted">묶음마다 <Term k="risk_share">위험 기여</Term>가 비중보다 크면, 덩치보다 위험을 더 만드는 묶음입니다.</p>
     <VChart class="chart" :style="{ height }" :option="option" autoresize aria-hidden="true" />
     <!-- 막대는 canvas라 화면 낭독기가 읽지 못해 같은 수치를 표로 둔다 -->
-    <table class="sr-only">
-      <caption>묶음별 비중과 위험 기여</caption>
-      <thead><tr><th scope="col">묶음</th><th scope="col">비중</th><th scope="col">위험 기여</th></tr></thead>
-      <tbody>
-        <tr v-for="(n, i) in bars.names" :key="i"><th scope="row">{{ n }}</th><td>{{ formatPct(bars.weight[i]) }}</td><td>{{ formatPct(bars.risk[i]) }}</td></tr>
-      </tbody>
-    </table>
+    <!-- 표는 width: 1px를 무시하고 내용 폭으로 그려져 sr-only를 바로 붙이면 좁은 화면에서 페이지가 옆으로 는다 -->
+    <div class="sr-only">
+      <table>
+        <caption>묶음별 비중과 위험 기여</caption>
+        <thead><tr><th scope="col">묶음</th><th scope="col">비중</th><th scope="col">위험 기여</th></tr></thead>
+        <tbody>
+          <tr v-for="(n, i) in bars.names" :key="i"><th scope="row">{{ n }}</th><td>{{ formatPct(bars.weight[i]) }}</td><td>{{ formatPct(bars.risk[i]) }}</td></tr>
+        </tbody>
+      </table>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.diagnosis { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.25rem; }
 h2 { font-size: 1rem; margin: 0 0 0.25rem; }
 .muted { margin: 0 0 0.5rem; font-size: 0.85rem; }
 .chart { width: 100%; }
-.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 </style>

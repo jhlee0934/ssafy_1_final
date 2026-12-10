@@ -12,7 +12,7 @@ const items = computed(() => {
   const diff = (get, kind) => (s ? formatDiff(get(r) - get(s), kind) : { arrow: '', text: '' })
   return [
     { k: null, label: '평가액', value: formatKrw(r.total_krw), diff: diff((x) => x.total_krw, 'krw') },
-    { k: 'volatility', label: '포트폴리오 위험도', value: formatPct(r.sigma_p), diff: diff((x) => x.sigma_p, 'pct') },
+    { k: 'portfolio_sigma', label: '예상 변동성', value: formatPct(r.sigma_p), diff: diff((x) => x.sigma_p, 'pct') },
     { k: 'monthly_loss', label: '예상 월 손실', value: monthlyLossText(r.monthly_loss_krw), diff: diff((x) => x.monthly_loss_krw, 'krw') },
     { k: 'price_range', label: '가격 범위', value: `${formatKrw(r.price_range_krw[0])} ~ ${formatKrw(r.price_range_krw[1])}`, diff: { arrow: '', text: '' } },
     { k: 'effective_n', label: '실효 종목 수', value: r.effective_n.toFixed(1), diff: diff((x) => x.effective_n, 'num') },
@@ -23,7 +23,7 @@ const asOf = computed(() => Object.entries(props.result.as_of).map(([m, d]) => `
 </script>
 
 <template>
-  <section class="band" aria-label="요약">
+  <section class="card" aria-label="요약">
     <dl class="items">
       <div v-for="i in items" :key="i.label" class="item">
         <dt><Term v-if="i.k" :k="i.k">{{ i.label }}</Term><template v-else>{{ i.label }}</template></dt>
@@ -39,7 +39,6 @@ const asOf = computed(() => Object.entries(props.result.as_of).map(([m, d]) => `
 </template>
 
 <style scoped>
-.band { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.25rem; }
 .items { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 1rem 1.5rem; margin: 0; }
 .item { display: flex; flex-direction: column; gap: 0.2rem; }
 dt { font-size: 0.8rem; color: var(--text-muted); }

@@ -31,7 +31,7 @@ const notes = (a) => [a?.fallback && FALLBACK_NOTE, a?.risk_bucket === 'safe' &&
 
 <template>
   <div class="editor">
-    <section v-for="z in ZONES" :key="z.zone" class="zone" :aria-labelledby="`zone-${z.zone}`">
+    <section v-for="z in ZONES" :key="z.zone" class="card zone" :aria-labelledby="`zone-${z.zone}`">
       <header class="zone-head">
         <h2 :id="`zone-${z.zone}`">{{ z.title }} <span class="count">{{ byZone[z.zone].length }}</span></h2>
         <SearchBox v-if="z.zone !== 'cash'" class="zone-search" :zone="z.zone" :placeholder="z.placeholder"
@@ -42,15 +42,16 @@ const notes = (a) => [a?.fallback && FALLBACK_NOTE, a?.risk_bucket === 'safe' &&
         </div>
       </header>
 
-      <table v-if="byZone[z.zone].length" class="rows">
+      <div v-if="byZone[z.zone].length" class="table-scroll">
+      <table class="data-table rows">
         <thead>
           <tr v-if="z.zone !== 'cash'">
             <th scope="col">종목</th><th scope="col">수량</th><th scope="col">평균단가</th><th scope="col">손절선</th>
-            <th scope="col" class="num">평가액</th><th scope="col" class="num">비중</th><th scope="col"><span class="sr">삭제</span></th>
+            <th scope="col" class="num">평가액</th><th scope="col" class="num">비중</th><th scope="col"><span class="sr-only">삭제</span></th>
           </tr>
           <tr v-else>
             <th scope="col">통화</th><th scope="col">금액</th><th scope="col" colspan="2"></th>
-            <th scope="col" class="num">평가액</th><th scope="col" class="num">비중</th><th scope="col"><span class="sr">삭제</span></th>
+            <th scope="col" class="num">평가액</th><th scope="col" class="num">비중</th><th scope="col"><span class="sr-only">삭제</span></th>
           </tr>
         </thead>
         <tbody>
@@ -83,22 +84,20 @@ const notes = (a) => [a?.fallback && FALLBACK_NOTE, a?.risk_bucket === 'safe' &&
           </tr>
         </tbody>
       </table>
+      </div>
     </section>
   </div>
 </template>
 
 <style scoped>
 .editor { display: flex; flex-direction: column; gap: 1rem; }
-.zone { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 1rem; }
 .zone-head { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
 .zone-head h2 { font-size: 1rem; margin: 0; min-width: 4.5rem; }
 .count { color: var(--text-muted); font-weight: 400; font-size: 0.85rem; }
 .zone-search { flex: 1; min-width: 14rem; max-width: 24rem; }
 .cash-buttons { display: flex; gap: 0.5rem; }
-.rows { width: 100%; border-collapse: collapse; margin-top: 0.75rem; font-size: 0.9rem; }
-.rows th, .rows td { padding: 0.4rem 0.5rem; text-align: left; vertical-align: top; border-top: 1px solid var(--border); }
-.rows thead th { border-top: 0; font-weight: 500; color: var(--text-muted); font-size: 0.8rem; }
-.rows .num { text-align: right; white-space: nowrap; }
+.rows { margin-top: 0.75rem; }
+.rows th, .rows td { vertical-align: top; }
 .asset { font-weight: 400; display: flex; flex-direction: column; gap: 0.15rem; min-width: 10rem; }
 .asset-name { font-weight: 600; }
 .asset-code { font-size: 0.75rem; color: var(--text-muted); }
@@ -108,9 +107,7 @@ const notes = (a) => [a?.fallback && FALLBACK_NOTE, a?.risk_bucket === 'safe' &&
   font-variant-numeric: tabular-nums; text-align: right;
 }
 .rows input[aria-invalid='true'] { border-color: var(--grade-5); }
-.rows input:focus-visible, .remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .error { display: block; font-size: 0.75rem; color: var(--grade-5); margin-top: 0.2rem; }
 .remove { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: 0.3rem 0.5rem; border-radius: 6px; }
 .remove:hover { background: var(--background); color: var(--text); }
-.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 </style>

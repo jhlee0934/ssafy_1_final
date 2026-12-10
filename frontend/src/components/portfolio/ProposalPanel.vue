@@ -19,7 +19,7 @@ const compare = computed(() => {
   if (!p.value) return []
   const { before: b, after: a } = p.value
   return [
-    { k: 'volatility', label: '포트폴리오 위험도', before: formatPct(b.sigma_p), after: formatPct(a.sigma_p) },
+    { k: 'portfolio_sigma', label: '예상 변동성', before: formatPct(b.sigma_p), after: formatPct(a.sigma_p) },
     { k: 'monthly_loss', label: '예상 월 손실', before: monthlyLossText(b.monthly_loss_krw), after: monthlyLossText(a.monthly_loss_krw) },
     { k: 'risk_share', label: '가장 큰 위험 기여', before: formatPct(b.max_risk_share), after: formatPct(a.max_risk_share) },
   ]
@@ -30,7 +30,7 @@ const diffText = (krw) => (krw === 0 ? '변화 없음' : `${krw > 0 ? '+' : '−
 </script>
 
 <template>
-  <section class="proposal" aria-labelledby="proposal-title">
+  <section class="card proposal" aria-labelledby="proposal-title">
     <div class="head">
       <h2 id="proposal-title">조정안</h2>
       <button type="button" class="button secondary" :disabled="!hasWarnings || store.proposing || store.evaluating" @click="store.propose()">
@@ -58,7 +58,8 @@ const diffText = (krw) => (krw === 0 ? '변화 없음' : `${krw > 0 ? '+' : '−
       </dl>
 
       <template v-if="p.steps.length">
-        <table class="assets">
+        <div class="table-scroll">
+        <table class="data-table">
           <thead>
             <tr><th scope="col">자산</th><th scope="col" class="num">현재 → 제안 수량</th><th scope="col" class="num">비중</th><th scope="col" class="num">금액 차이</th></tr>
           </thead>
@@ -71,6 +72,7 @@ const diffText = (krw) => (krw === 0 ? '변화 없음' : `${krw > 0 ? '+' : '−
             </tr>
           </tbody>
         </table>
+        </div>
         <div class="apply">
           <button type="button" class="button" @click="store.applyProposal()">편집 표에 반영</button>
           <span class="muted">수량만 바뀌고, 저장은 따로 해야 남습니다.</span>
@@ -84,7 +86,7 @@ const diffText = (krw) => (krw === 0 ? '변화 없음' : `${krw > 0 ? '+' : '−
 </template>
 
 <style scoped>
-.proposal { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.25rem; display: flex; flex-direction: column; gap: 0.6rem; }
+.proposal { display: flex; flex-direction: column; gap: 0.6rem; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 h2 { font-size: 1rem; margin: 0; }
 p { margin: 0; }
@@ -94,11 +96,7 @@ p { margin: 0; }
 .compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.5rem 1rem; margin: 0; }
 .compare dt { font-size: 0.8rem; color: var(--text-muted); }
 .compare dd { margin: 0.15rem 0 0; font-variant-numeric: tabular-nums; }
-.assets { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-.assets th, .assets td { padding: 0.45rem 0.6rem; text-align: left; border-top: 1px solid var(--border); }
-.assets thead th { border-top: 0; font-weight: 500; color: var(--text-muted); font-size: 0.8rem; }
-.assets tbody th { font-weight: 600; }
-.assets .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.data-table tbody th { font-weight: 600; }
 .apply { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
 .meta { font-size: 0.75rem; color: var(--text-muted); }
 </style>
