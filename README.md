@@ -62,7 +62,7 @@ data/               수집 데이터와 산출물 (git 제외)
    | 웹 화면 (Vite 개발 서버) | http://localhost:5173 |
    | API 상태 | http://localhost:8001/api/health |
 
-   실시간 경로(Kafka·Flink, KIS 실시간 체결가 `kis-ws`, DART 신규 공시 `dart-poll`)는 `realtime` 프로필로 띄운다. 장이 닫힌 시간에는 녹화한 틱(`data/tick/kr/YYYYMMDD.jsonl.gz`)을 리플레이로 다시 보낸다(명세서 2.6).
+   실시간 경로(Kafka·Flink, KIS 실시간 체결가 `kis-ws`, DART 신규 공시 `dart-poll`)는 `realtime` 프로필로 띄운다. 장이 닫힌 시간에는 녹화한 틱(`data/tick/kr/YYYYMMDD.jsonl.gz`)을 리플레이로 다시 보낸다(명세서 2.6). `realtime`을 올리면 Flink 알림 잡(`pipelines/flink/alert_job.py`)이 자동으로 제출되고, Flink 화면은 http://127.0.0.1:8082 이다.
 
    ```bash
    docker compose -f infra/docker-compose.yml --env-file .env --profile realtime up -d --build

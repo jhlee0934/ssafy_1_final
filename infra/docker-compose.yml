@@ -355,12 +355,16 @@ services:
     profiles: [realtime]
     command: ["jobmanager"]
     environment:
+      # restart-strategy: 체크포인트 없이도 잡이 한 번 죽었다고 멈춰 있지 않게 한다(명세서 2.6). 블록 안의 # 줄은 주석이 아니라 설정 내용이 된다
       FLINK_PROPERTIES: &flink-properties |
         jobmanager.rpc.address: flink-jobmanager
         taskmanager.numberOfTaskSlots: 2
         parallelism.default: 1
         jobmanager.memory.process.size: 1024m
         taskmanager.memory.process.size: 1536m
+        restart-strategy.type: fixed-delay
+        restart-strategy.fixed-delay.attempts: 10
+        restart-strategy.fixed-delay.delay: 10 s
     ports:
       # 호스트 8081은 spark-master 화면이 쓴다
       - "127.0.0.1:8082:8081"
@@ -392,6 +396,22 @@ services:
       timeout: 5s
       retries: 12
       start_period: 20s
+
+  flink-alert-job:
+    image: jmc-flink:local
+    profiles: [realtime]
+    command: ["bash", "/opt/submit-alert-job.sh"]
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+    volumes:
+      - ./flink/submit-alert-job.sh:/opt/submit-alert-job.sh:ro
+      - ../pipelines:/opt/project/pipelines:ro
+    restart: "no"
+    depends_on:
+      flink-taskmanager:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
 
   kis-ws:
     <<: *stream
