@@ -137,6 +137,26 @@ class ProposalApiTests(TestCase):
         after = {k: v["quantity_after"] for k, v in self.rows(self.body(rows)).items()}
         assert (after["A"], after["B"], after["C"], after["D"]) == (250, 100, 100, 100), after
 
+    def test_snapshot_comes_from_chosen_portfolio(self):
+        # 스냅숏은 두 번째 포트폴리오에만 있다. 그 포트폴리오를 고를 때만 되돌리기 기준이 된다
+        user = get_user_model().objects.create_user(email="a@example.com", password="pw-123456789")
+        self.client.force_login(user)
+        rows = self.grown_rows()
+        for s in "ABCD":
+            set_close(Instrument.objects.get(market="kr", symbol=s), 1_000, SNAP_DAY)
+        Portfolio.objects.create(user=user, name="첫째")
+        second = Portfolio.objects.create(user=user, name="둘째")
+        snap = PortfolioSnapshot.objects.create(portfolio=second, from_proposal=True,
+                                                items=[stock(s, 100) for s in "ABCD"])
+        snap.taken_at = timezone.make_aware(datetime(2026, 5, 19, 12))
+        snap.save()
+        first_after = {k: v["quantity_after"] for k, v in self.rows(self.body(rows)).items()}
+        assert max(first_after["B"], first_after["C"], first_after["D"]) < 100, first_after
+        r = self.client.post(f"/api/portfolio/proposal?portfolio={second.id}",
+                             {"holdings": rows, "risk_profile": "neutral"}, content_type="application/json")
+        after = {k: v["quantity_after"] for k, v in self.rows(r.json()).items()}
+        assert (after["A"], after["B"], after["C"], after["D"]) == (250, 100, 100, 100), after
+
     def test_without_snapshot_trims_by_risk(self):
         # 같은 보유라도 스냅숏이 없으면 위험 기여 비례로 덜어 B·C·D도 준다
         after = {k: v["quantity_after"] for k, v in self.rows(self.body(self.grown_rows())).items()}

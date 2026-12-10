@@ -1,4 +1,5 @@
 from datetime import date
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -8,7 +9,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from market.models import Instrument, PriceDaily
-from portfolio.models import Holding, PortfolioSnapshot
+from portfolio.models import Holding, Portfolio, PortfolioSnapshot
 from risk.tests.fixtures import make_index_etfs, make_instrument
 from risk.tests.test_evaluate import LOCMEM
 
@@ -34,7 +35,8 @@ class PortfolioApiTests(TestCase):
 
     def test_get_empty(self):
         r = self.client.get(URL)
-        assert r.status_code == 200 and r.json() == {"updated_at": None, "holdings": [], "evaluation": None}
+        assert r.status_code == 200 and r.json() == {"id": None, "name": None, "updated_at": None, "holdings": [],
+                                                     "evaluation": None}
 
     def test_put_then_get_roundtrip(self):
         make_instrument("kr", "005930")
@@ -113,3 +115,70 @@ class PortfolioApiTests(TestCase):
         Instrument.objects.create(market="kr", symbol="005950", currency="KRW", name="(주)이수화학   ")
         r = self.put({"holdings": [{"market": "kr", "symbol": "005950", "quantity": 1}]})
         assert r.status_code == 200 and r.json()["holdings"][0]["name"] == "(주)이수화학"
+
+
+@override_settings(CACHES=LOCMEM)
+class MultiPortfolioTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = get_user_model().objects.create_user(email="a@example.com", password="pw-123456789")
+        self.client.force_login(self.user)
+        make_index_etfs(("kr",))
+
+    def create(self, name):
+        return self.client.post("/api/portfolios", {"name": name}, content_type="application/json")
+
+    def test_first_put_without_id_makes_default(self):
+        assert self.client.put(URL, {"holdings": [KRW]}, content_type="application/json").status_code == 200
+        assert self.client.get("/api/portfolios").json()[0]["name"] == "기본 포트폴리오"
+
+    def test_each_portfolio_keeps_its_own_holdings(self):
+        a, b = self.create("연금").json()["id"], self.create("여윳돈").json()["id"]
+        usd = {"cash_currency": "USD", "quantity": 100}
+        self.client.put(f"{URL}?portfolio={b}", {"holdings": [usd]}, content_type="application/json")
+        self.client.put(f"{URL}?portfolio={a}", {"holdings": [KRW]}, content_type="application/json")
+        assert self.client.get(f"{URL}?portfolio={b}").json()["holdings"] == [usd]
+        # id를 빼면 가장 먼저 만든 포트폴리오다
+        body = self.client.get(URL).json()
+        assert body["id"] == a and body["name"] == "연금" and body["holdings"] == [KRW]
+        assert PortfolioSnapshot.objects.filter(portfolio_id=b).count() == 1
+
+    def test_other_users_portfolio_is_404(self):
+        other = get_user_model().objects.create_user(email="b@example.com", password="pw-123456789")
+        theirs = Portfolio.objects.create(user=other)
+        assert self.client.get(f"{URL}?portfolio={theirs.id}").status_code == 404
+        assert self.client.put(f"{URL}?portfolio={theirs.id}", {"holdings": [KRW]},
+                               content_type="application/json").status_code == 404
+        assert self.client.patch(f"/api/portfolios/{theirs.id}", {"name": "x"},
+                                 content_type="application/json").status_code == 404
+        assert self.client.delete(f"/api/portfolios/{theirs.id}").status_code == 404
+        assert self.client.get(f"{URL}?portfolio=abc").status_code == 400
+
+    def test_put_to_portfolio_deleted_meanwhile_is_404(self):
+        # 다른 탭이 고른 포트폴리오를 지운 뒤 잠금을 얻은 경우: 지워진 칸에 보유를 넣지 않고 404로 끝낸다
+        a = Portfolio.objects.create(user=self.user, name="연금")
+        stale = Portfolio.objects.get(pk=a.pk)
+        a.delete()
+        with mock.patch("portfolio.views.pick_portfolio", return_value=stale):
+            r = self.client.put(f"{URL}?portfolio={stale.pk}", {"holdings": [KRW]}, content_type="application/json")
+        assert r.status_code == 404
+        assert not Holding.objects.filter(portfolio_id=stale.pk).exists()
+
+    def test_names_unique_per_user_without_count_limit(self):
+        assert self.create("  연금  ").json()["name"] == "연금"
+        r = self.create("연금")
+        assert r.status_code == 400 and "name" in r.json()["fields"]
+        assert self.create("   ").status_code == 400
+        for i in range(15):
+            assert self.create(f"p{i}").status_code == 201
+
+    def test_rename_and_delete(self):
+        a, b = self.create("연금").json()["id"], self.create("여윳돈").json()["id"]
+        r = self.client.patch(f"/api/portfolios/{b}", {"name": "연금"}, content_type="application/json")
+        assert r.status_code == 400
+        r = self.client.patch(f"/api/portfolios/{b}", {"name": "단타"}, content_type="application/json")
+        assert r.status_code == 200 and r.json()["name"] == "단타"
+        self.client.put(f"{URL}?portfolio={a}", {"holdings": [KRW]}, content_type="application/json")
+        assert self.client.delete(f"/api/portfolios/{a}").status_code == 204
+        assert [p["id"] for p in self.client.get("/api/portfolios").json()] == [b]
+        assert not Holding.objects.exists() and not PortfolioSnapshot.objects.exists()

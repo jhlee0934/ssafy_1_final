@@ -64,10 +64,21 @@ class HoldingWeightTests(TestCase):
         Holding.objects.create(portfolio=p, instrument=us, quantity=20)            # 2,000 USD = 2,000,000
         Holding.objects.create(portfolio=p, cash_currency="USD", quantity=2_000)   # 2,000,000
         Holding.objects.create(portfolio=p, cash_currency="KRW", quantity=2_000_000)
-        w = holding_weights(p)
+        w = holding_weights(p.holdings.all())
         assert set(w) == {"kr:005930", "us:AAPL"}
         self.assertAlmostEqual(w["kr:005930"], 0.4)
         self.assertAlmostEqual(w["us:AAPL"], 0.2)
+
+    def test_same_stock_in_two_portfolios_adds_up(self):
+        user = get_user_model().objects.create_user("a@example.com", "pw-1234")
+        kr = Instrument.objects.create(market="kr", symbol="005930", currency="KRW", name="삼성전자")
+        PriceDaily.objects.create(instrument=kr, date=date(2026, 12, 2), close=1_000.0, volume=1, value=1)
+        a, b = Portfolio.objects.create(user=user, name="a"), Portfolio.objects.create(user=user, name="b")
+        Holding.objects.create(portfolio=a, instrument=kr, quantity=10)           # 10,000
+        Holding.objects.create(portfolio=b, instrument=kr, quantity=10)           # 10,000
+        Holding.objects.create(portfolio=b, cash_currency="KRW", quantity=20_000)
+        w = holding_weights(Holding.objects.filter(portfolio__user=user))
+        self.assertAlmostEqual(w["kr:005930"], 0.5)
 
 
 def disclosure(i, symbol, days_ago):

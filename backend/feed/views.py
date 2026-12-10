@@ -11,7 +11,7 @@ from feed import es
 from feed.models import UserEvent
 from feed.scoring import cap_per_symbol, dedupe, holding_weights, key, symbol_weights
 from market.models import Instrument, Watchlist
-from portfolio.models import Portfolio
+from portfolio.models import Holding
 from market.queries import get_instrument
 
 ATTENTION_KEY = "feed:attention"
@@ -108,8 +108,8 @@ def clicks(user) -> dict[str, int]:
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def feed(request):
-    portfolio = Portfolio.objects.filter(user=request.user).first()
-    holding = holding_weights(portfolio) if portfolio else {}
+    # 피드는 포트폴리오를 고르지 않는다. 사용자의 모든 포트폴리오 보유를 합쳐 본다
+    holding = holding_weights(Holding.objects.filter(portfolio__user=request.user))
     watch = {key(m, s) for m, s in Watchlist.objects.filter(user=request.user)
              .values_list("instrument__market", "instrument__symbol")}
     weights = symbol_weights(holding, watch, clicks(request.user))

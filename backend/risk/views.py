@@ -11,6 +11,7 @@ from rest_framework.response import Response
 from accounts.views import IpThrottle
 from market.recommend import current_scores, trend_down
 from market.sentiment import zone
+from portfolio.models import pick_portfolio
 from risk.allocation import (allocation_off, applied_allocation, asset_group, blended_f, current_allocation,
                              market_shares, stock_shift, target_sigma)
 from risk.base import base_allocation
@@ -171,9 +172,12 @@ def proposal(request):
     s = ProposalSerializer(data=request.data)
     s.is_valid(raise_exception=True)
     key = s.validated_data.get("risk_profile") or getattr(request.user, "risk_profile", None) or "neutral"
+    # 되돌리기 기준은 지금 편집 중인 포트폴리오(?portfolio=)의 마지막 '반영했어요' 저장이다
+    portfolio = (pick_portfolio(request.user, request.query_params.get("portfolio"))
+                 if request.user.is_authenticated else None)
     try:
         return Response(propose_holdings(s.validated_data["holdings"], key, base_allocation(request.user, key),
-                                         previous_stock_weights(request.user), s.validated_data.get("cards")))
+                                         previous_stock_weights(portfolio), s.validated_data.get("cards")))
     except Unavailable:
         return Response({"detail": "배치 결과가 아직 없습니다."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
@@ -600,7 +604,8 @@ def allocation_preview(request):
     ratios = q.validated_data.get("ratios")
     base = {g: ratios[g] / 100 for g in GROUPS} if ratios else base_allocation(request.user, key)
     assets, values = [], np.zeros(0)
-    portfolio = getattr(request.user, "portfolio", None) if request.user.is_authenticated else None
+    portfolio = (pick_portfolio(request.user, request.query_params.get("portfolio"))
+                 if request.user.is_authenticated else None)
     if portfolio is not None:
         rows = [{"cash_currency": h.cash_currency, "quantity": h.quantity} if h.cash_currency
                 else {"market": h.instrument.market, "symbol": h.instrument.symbol, "quantity": h.quantity}

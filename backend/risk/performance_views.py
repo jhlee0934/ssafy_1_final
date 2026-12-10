@@ -7,7 +7,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from portfolio.models import Portfolio
+from portfolio.models import pick_portfolio
 from risk.calc import portfolio_risk
 from risk.data import Unavailable, load_assets
 from risk.performance import asset_key, benchmark_line, compare, drawdown_periods, stats, valuation
@@ -64,7 +64,7 @@ def _price_range(items: list[dict]):
 def performance(request):
     bench_key, start = _benchmark(request.query_params), _from(request.query_params)
     head = {"benchmark": bench_key, "from": start.isoformat() if start else None, "as_of": None, "method": METHOD}
-    portfolio = Portfolio.objects.filter(user=request.user).first()
+    portfolio = pick_portfolio(request.user, request.query_params.get("portfolio"))
     snaps = load_snapshots(portfolio) if portfolio else None
     if not snaps or not snaps.dates:
         return Response({**head, **EMPTY})

@@ -60,7 +60,7 @@ class SeedUsersTests(TestCase):
 
     def test_holdings_are_last_applied_and_snapshots_follow_applied_checks(self):
         self.seed()
-        p = get_user_model().objects.get(email="sim-neutral-10m-2mo@sim.test").portfolio
+        p = get_user_model().objects.get(email="sim-neutral-10m-2mo@sim.test").portfolios.get()
         assert sorted((h.instrument.symbol if h.instrument else h.cash_currency, h.quantity)
                       for h in p.holdings.select_related("instrument")) == [("000660", 3), ("KRW", 4_000_000)]
         snaps = load_snapshots(p)
@@ -80,4 +80,5 @@ class SeedUsersTests(TestCase):
         self.seed()
         self.seed()
         u = get_user_model().objects.get(email="sim-neutral-10m-2mo@sim.test")
-        assert u.portfolio.snapshots.count() == 2 and u.portfolio.holdings.count() == 2
+        p = u.portfolios.get()
+        assert p.snapshots.count() == 2 and p.holdings.count() == 2

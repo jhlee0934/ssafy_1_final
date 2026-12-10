@@ -2,11 +2,33 @@
 from django.conf import settings
 from django.db import models
 from django.db.models import Q
+from rest_framework.exceptions import NotFound, ValidationError
+
+DEFAULT_NAME = "기본 포트폴리오"
 
 
 class Portfolio(models.Model):
-    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="portfolio")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="portfolios")
+    name = models.CharField(max_length=30, default=DEFAULT_NAME)
     updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [models.UniqueConstraint(fields=["user", "name"], name="uq_portfolio_user_name")]
+
+
+def pick_portfolio(user, raw) -> Portfolio | None:
+    """?portfolio=<id>로 고른 사용자 포트폴리오. 빼면 가장 먼저 만든 것(없으면 None)이라 id 없는 예전 호출도 그대로 돈다."""
+    mine = Portfolio.objects.filter(user=user)
+    if raw in (None, ""):
+        return mine.first()
+    if not str(raw).isdigit():
+        raise ValidationError({"portfolio": ["포트폴리오 id는 숫자입니다."]})
+    # 남의 포트폴리오도 없는 것과 같이 404로 답해 id가 있는지조차 알리지 않는다
+    p = mine.filter(pk=int(raw)).first()
+    if p is None:
+        raise NotFound("포트폴리오가 없습니다.")
+    return p
 
 
 class Holding(models.Model):

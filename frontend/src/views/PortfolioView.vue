@@ -4,6 +4,7 @@ import { onBeforeRouteLeave } from 'vue-router'
 import Disclaimer from '../components/Disclaimer.vue'
 import DiagnosisBars from '../components/portfolio/DiagnosisBars.vue'
 import HoldingsEditor from '../components/portfolio/HoldingsEditor.vue'
+import PortfolioSwitcher from '../components/portfolio/PortfolioSwitcher.vue'
 import ProposalPanel from '../components/portfolio/ProposalPanel.vue'
 import RiskTreemap from '../components/portfolio/RiskTreemap.vue'
 import SummaryBand from '../components/portfolio/SummaryBand.vue'
@@ -64,6 +65,8 @@ function downloadTemplate() {
         </button>
       </div>
     </header>
+
+    <PortfolioSwitcher />
 
     <p v-if="store.error" class="form-error" role="alert">{{ store.error }}</p>
     <ul v-if="csvErrors.length" class="csv-errors" role="alert">

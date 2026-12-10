@@ -43,3 +43,8 @@ class PortfolioSaveSerializer(serializers.Serializer):
 
     def validate_holdings(self, rows):
         return check_duplicates(rows)
+
+
+class PortfolioNameSerializer(serializers.Serializer):
+    # CharField가 앞뒤 공백을 지운다. 공백만 있으면 빈 이름이라 막힌다
+    name = serializers.CharField(max_length=30)
