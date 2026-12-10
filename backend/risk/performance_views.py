@@ -21,6 +21,7 @@ DAILY_WINDOW = timedelta(days=400)
 LOOKBACK = timedelta(days=30)
 # 명세서 1: 계산 응답의 method. 시간가중수익률 계산 방식이 바뀌면 판을 올린다
 METHOD = "twr@1"
+NO_BENCHMARK = "벤치마크 시세가 아직 없습니다."
 EMPTY = {"series": [], "snapshots": [], "drawdowns": [], "summary": None, "price_range_krw": None}
 
 
@@ -83,12 +84,15 @@ def performance(request):
 
     # from보다 앞선 스냅숏은 달력 첫날로 모여 그날 보유가 되므로, 지수는 from에서 1.0으로 다시 출발한다
     v = valuation(align_history(snaps, prices.index), prices)
+    days = v.value.index
+    if not prices[bench].loc[days[0]] > 0:
+        # 가격표는 시세가 한 번도 없는 날을 0으로 채운다. 그대로 나누면 inf·NaN이 응답에 실려 500이 된다
+        return Response({"detail": NO_BENCHMARK}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
     line = benchmark_line(v, prices[bench])
     flags = {}
     for d, fp in zip(snaps.dates, snaps.from_proposal):
         day = applied_day(d, prices.index)
         flags[day] = flags.get(day, False) or fp
-    days = v.value.index
     bench_index = prices[bench].loc[days] / prices[bench].loc[days[0]]
     return Response({
         **head, "from": _iso(days[0]), "as_of": _iso(days[-1]),
@@ -127,9 +131,15 @@ def benchmark(request):
     market, symbol = BENCHMARKS[bench_key]
     try:
         p = _prepare(s.validated_data["holdings"])
-        bench_assets, bench_meta = load_assets([{"market": market, "symbol": symbol, "quantity": 1}])
+        try:
+            bench_assets, bench_meta = load_assets([{"market": market, "symbol": symbol, "quantity": 1}])
+        except ValidationError:
+            bench_assets = None
     except Unavailable:
         return Response({"detail": "배치 결과가 아직 없습니다."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+    if bench_assets is None:
+        # 벤치마크 ETF가 종목 표나 시세에 없는 것은 사용자의 입력 오류(400 holdings)가 아니라 데이터 미비다
+        return Response({"detail": NO_BENCHMARK}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
     keys = [asset_key(a) for a in p.assets]
     bench = f"{market}:{symbol}"
@@ -139,11 +149,12 @@ def benchmark(request):
                   daily[keys].set_axis(range(len(keys)), axis=1), daily[bench])
     methods = sorted({a["forecast_method"] for a in [*p.assets, *bench_assets] if a.get("forecast_method")})
     sigma_p = portfolio_risk(p.weights, p.sigmas, p.corr, p.total).sigma_p
+    bench_sigma = bench_assets[0]["sigma"]
     equity = float(sum(w for w, a in zip(p.weights, p.assets) if a["asset_class"] == "equity"))
     return Response({
         "benchmark": bench_key, "as_of": p.meta["as_of"], "method": "+".join([*methods, "lw@1", "bench@1"]),
         "common_start": _iso(got["common_start"]),
-        "sigma_ratio": round(sigma_p / bench_assets[0]["sigma"], 4),
+        "sigma_ratio": round(sigma_p / bench_sigma, 4) if bench_sigma > 0 else None,
         "beta": _round(got["beta"]), "correlation": _round(got["correlation"]),
         "max_drawdown": {k: round(v, 4) for k, v in got["max_drawdown"].items()},
         # 벤치마크 둘(SPY, KODEX 200)은 모두 주식 ETF다

@@ -114,6 +114,15 @@ def previous_trading_day(market: str, day: date) -> date:
     return max(d for d in _calendar(market) if d < day)
 
 
+def write_state(path: Path, text: str) -> None:
+    # 쓰는 도중에 컨테이너가 죽어 파일이 잘리면 dart_seen은 본 공시를 다시 보내고 sec 기준 id는 읽다가 실패한다.
+    # 같은 폴더의 임시 파일에 다 쓴 뒤 바꿔 넣는다
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+
+
 def heartbeat(name: str) -> None:
     # Compose healthcheck가 이 파일의 수정 시각을 본다(상시 프로듀서가 멈춰 있는지)
     (Path(tempfile.gettempdir()) / f"{name}.alive").touch()

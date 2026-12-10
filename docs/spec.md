@@ -202,7 +202,7 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 잡의 세부 규칙(`pipelines/flink/alert_logic.py`가 판정, `alert_job.py`가 Flink 연결):
 
 - `alert_id`는 `surge:{market}:{symbol}:{day}:{up|down}`, `stoploss:{market}:{symbol}:{day}:{user_key}`(리플레이면 끝에 `:replay`)이고 `day`는 시장 날짜(`kr` Asia/Seoul, `us` America/New_York)의 `YYYY-MM-DD`다.
-- 체크포인트를 켜지 않는다. 잡이 다시 뜨면 `ref.instrument`·`rule.stoploss`(compact)는 처음부터 읽어 σ와 손절선을 복구하고 `price.tick`은 최신부터 읽는다. '오늘 보낸 알림'이 사라져 같은 알림이 다시 나갈 수 있지만 `alert_id`가 같아 컨슈머가 한 번만 저장한다(4.5). 재시작 전략은 fixed-delay 10회·10초. 손절선 해제는 `stop_price: null`로 보낸다. 제어 토픽의 값 없는 레코드(tombstone)와 형식이 틀린 값은 건너뛴다(처음부터 다시 읽을 때 같은 레코드에서 잡이 거듭 죽지 않게).
+- 체크포인트를 켜지 않는다. 잡이 다시 뜨면 `ref.instrument`·`rule.stoploss`(compact)는 처음부터 읽어 σ와 손절선을 복구하고 `price.tick`은 최신부터 읽는다. '오늘 보낸 알림'이 사라져 같은 알림이 다시 나갈 수 있지만 `alert_id`가 같아 컨슈머가 한 번만 저장한다(4.5). 재시작 전략은 exponential-delay다(10초에서 시작해 최대 2분, 10분 동안 멀쩡하면 간격을 처음으로 되돌린다, 횟수 제한 없음). fixed-delay는 횟수가 잡 수명 동안 쌓여 며칠에 걸친 열 번째 실패에서 멈춘다. 손절선 해제는 `stop_price: null`로 보낸다. 제어 토픽의 값 없는 레코드(tombstone)와 형식이 틀린 값은 건너뛴다(처음부터 다시 읽을 때 같은 레코드에서 잡이 거듭 죽지 않게).
 - 리플레이 틱(`replay: true`)의 알림은 실제 틱과 따로 센다. '오늘 보낸 알림' 표시와 `alert_id` 끝에 `:replay`를 붙이고 값의 `replay`를 `true`로 낸다. 리플레이는 `ts`를 지금 시각으로 바꾸므로, 같이 세면 장 시작 전 시연이 그날 실제 알림을 막고 실제 알림이 그날 시연을 막는다. 시연 알림을 누구에게 보낼지는 알림 컨슈머(4.5)가 `replay`로 정한다. 같은 날 시연을 되풀이하면 두 번째부터는 나가지 않는다(7단계에서 정한다).
 - 제어 스트림은 10초 조용하면 유휴로 빠진다. 두 입력의 워터마크는 작은 쪽을 따르므로 이렇게 하지 않으면 5분 구간 타이머가 돌지 않는다.
 - 5분 구간은 틱이 다음 구간에 오거나 구간 끝 타이머가 돌 때 닫힌다. 이미 닫힌 구간보다 이른 틱은 `rv_intraday`에 넣지 않지만 알림 판정은 한다.
@@ -834,7 +834,7 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
  "equity_weight": {"portfolio": 0.5713, "benchmark": 1.0}}
 ```
 
-- `method`는 보유와 벤치마크의 예측 방법에 `lw@1+bench@1`을 붙인 것이다. 현금만 있거나 공통 구간이 2주 미만이면 `beta`·`correlation`은 `null`이다. 성과 응답의 `method`는 `twr@1`이다. `sigma_ratio`는 evaluate와 같은 `σ_p`를 벤치마크의 원화 예측 변동성으로 나눈 값이다. 벤치마크 둘은 모두 주식 ETF라 `equity_weight.benchmark`는 1.0이다.
+- `method`는 보유와 벤치마크의 예측 방법에 `lw@1+bench@1`을 붙인 것이다. 현금만 있거나 공통 구간이 2주 미만이면 `beta`·`correlation`은 `null`이다. 성과 응답의 `method`는 `twr@1`이다. `sigma_ratio`는 evaluate와 같은 `σ_p`를 벤치마크의 원화 예측 변동성으로 나눈 값이고, 그 변동성이 0이면 `null`이다. 벤치마크 ETF가 종목 표에 없거나 시세가 없으면 성과·비교 API 모두 503 `{"detail": "벤치마크 시세가 아직 없습니다."}`이다(성과는 시계열 첫날에 벤치마크 종가가 없을 때). 벤치마크 둘은 모두 주식 ETF라 `equity_weight.benchmark`는 1.0이다.
 
 `GET /simulations/{id}` 응답(3.8):
 

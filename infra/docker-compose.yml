@@ -167,6 +167,8 @@ services:
     volumes:
       - ../frontend:/app
       - frontend-node-modules:/app/node_modules
+      # rationale.test.js가 ../../pipelines/spark/recommend_score.py의 상황 키와 대조한다. 없으면 npm test가 ENOENT로 실패한다
+      - ../pipelines/spark:/pipelines/spark:ro
     # backend가 아직 healthy가 아니어도 띄운다. 화면은 backend가 꺼져 있으면 '서버 연결 안 됨'을 보여 준다
     depends_on:
       backend:
@@ -355,16 +357,18 @@ services:
     profiles: [realtime]
     command: ["jobmanager"]
     environment:
-      # restart-strategy: 체크포인트 없이도 잡이 한 번 죽었다고 멈춰 있지 않게 한다(명세서 2.6). 블록 안의 # 줄은 주석이 아니라 설정 내용이 된다
+      # restart-strategy: 체크포인트 없이도 잡이 한 번 죽었다고 멈춰 있지 않게 한다(명세서 2.6). fixed-delay는 횟수가 잡 수명 동안
+      # 쌓여 며칠에 걸친 10번째 실패에서 영영 멈추므로, 횟수 제한 없이 간격만 늘리는 exponential-delay를 쓴다. 블록 안의 # 줄은 주석이 아니라 설정 내용이 된다
       FLINK_PROPERTIES: &flink-properties |
         jobmanager.rpc.address: flink-jobmanager
         taskmanager.numberOfTaskSlots: 2
         parallelism.default: 1
         jobmanager.memory.process.size: 1024m
         taskmanager.memory.process.size: 1536m
-        restart-strategy.type: fixed-delay
-        restart-strategy.fixed-delay.attempts: 10
-        restart-strategy.fixed-delay.delay: 10 s
+        restart-strategy.type: exponential-delay
+        restart-strategy.exponential-delay.initial-backoff: 10 s
+        restart-strategy.exponential-delay.max-backoff: 2 min
+        restart-strategy.exponential-delay.reset-backoff-threshold: 10 min
     ports:
       # 호스트 8081은 spark-master 화면이 쓴다
       - "127.0.0.1:8082:8081"

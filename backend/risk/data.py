@@ -73,7 +73,11 @@ def _p75(market, as_of) -> float:
     value = cache.get(key)
     if value is None:
         sigmas = VolForecast.objects.filter(instrument__market=market, as_of=as_of).values_list("sigma_ann", flat=True)
-        value = float(np.percentile(list(sigmas), 75))
+        sigmas = list(sigmas)
+        if not sigmas:
+            # 기준일 캐시가 예측 표와 어긋난 때다(배치 재적재 직후 등). 빈 목록의 백분위는 IndexError라 500이 된다
+            raise Unavailable
+        value = float(np.percentile(sigmas, 75))
         cache.set(key, value, DAY)
     return value
 

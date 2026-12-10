@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
-from streamlib import KST, Sender, heartbeat, iso_utc, previous_trading_day, trading_window
+from streamlib import KST, Sender, heartbeat, iso_utc, previous_trading_day, trading_window, write_state
 
 import kr_dart  # noqa: E402  (streamlib가 pipelines/collect를 경로에 넣는다)
 from common import DATA, log  # noqa: E402
@@ -109,8 +109,7 @@ def poll_once(sender: Sender, today: date, fetch=fetch, seen_path: Path = SEEN) 
             return 0
         if new:
             log(f"새 공시 {len(new)}건 보냄")
-    seen_path.parent.mkdir(parents=True, exist_ok=True)
-    seen_path.write_text("\n".join(sorted(prune(seen | {m["source_id"] for m in new}, today))), encoding="utf-8")
+    write_state(seen_path, "\n".join(sorted(prune(seen | {m["source_id"] for m in new}, today))))
     return 0 if first_run else len(new)
 
 
