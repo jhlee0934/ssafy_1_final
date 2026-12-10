@@ -21,14 +21,17 @@ def cur():
             c.execute("CREATE TEMP TABLE batch_instrument (id serial PRIMARY KEY, market text, symbol text)")
             c.execute("CREATE TEMP TABLE batch_cluster (instrument_id int, as_of date, cluster_id varchar(60), "
                       "cluster_name varchar(100), method varchar(30), role varchar(10) NOT NULL DEFAULT 'core', "
-                      "parent_id varchar(60), parent_name varchar(100), UNIQUE (instrument_id, as_of))")
+                      "parent_id varchar(60), parent_name varchar(100), fit double precision, cap_krw double precision, "
+                      "UNIQUE (instrument_id, as_of))")
             c.execute("CREATE TEMP TABLE stg_cluster_kr (market text, symbol text, as_of date, cluster_id text, "
-                      "cluster_name text, method text, role text, parent_id text, parent_name text)")
+                      "cluster_name text, method text, role text, parent_id text, parent_name text, fit double precision, "
+                      "cap_krw double precision)")
             c.execute("CREATE TEMP TABLE batch_cluster_meta (id serial, as_of date, node_id varchar(60), kind varchar(10), "
                       "parent_id varchar(60), name varchar(100), hub varchar(30), cohesion double precision, "
-                      "lift double precision, size_kr int, size_us int, top text, UNIQUE (as_of, node_id))")
+                      "lift double precision, size_kr int, size_us int, top text, links text, near text, UNIQUE (as_of, node_id))")
             c.execute("CREATE TEMP TABLE stg_cluster_meta (as_of date, node_id text, kind text, parent_id text, name text, "
-                      "hub text, cohesion double precision, lift double precision, size_kr int, size_us int, top text)")
+                      "hub text, cohesion double precision, lift double precision, size_kr int, size_us int, top text, links text, "
+                      "near text)")
             c.execute("CREATE TEMP TABLE batch_cluster_candidate (cluster_id varchar(60), as_of date, instrument_id int, "
                       "rank smallint, UNIQUE (cluster_id, as_of, instrument_id))")
             c.execute("CREATE TEMP TABLE stg_cluster_candidate_kr (market text, symbol text, as_of date, cluster_id text, "
@@ -56,12 +59,12 @@ def test_cluster_rows_upsert_and_old_deleted(cur):
 
     cur.execute("INSERT INTO batch_cluster SELECT id, %s, 'g-3', '옛 이름', 'cluster@2' FROM batch_instrument "
                 "WHERE symbol = 'A'", [OLD])
-    cur.execute("INSERT INTO stg_cluster_kr VALUES ('kr', 'A', %s, 'g-7', '반도체 · A', 'cluster@2', 'core', 'gp-1', '반도체')",
-                [AS_OF])
+    cur.execute("INSERT INTO stg_cluster_kr VALUES ('kr', 'A', %s, 'g-7', '반도체 · A', 'cluster@2', 'core', 'gp-1', '반도체', "
+                "0.4, 3.5e14)", [AS_OF])
     assert _merge_as_of(cur, "batch_cluster", "stg_cluster_kr", CLUSTER_COLS, "kr", AS_OF) == (1, 1)
-    cur.execute("SELECT i.symbol, c.as_of::text, c.cluster_id FROM batch_cluster c "
+    cur.execute("SELECT i.symbol, c.as_of::text, c.cluster_id, c.fit, c.cap_krw FROM batch_cluster c "
                 "JOIN batch_instrument i ON i.id = c.instrument_id")
-    assert cur.fetchall() == [("A", AS_OF, "g-7")]
+    assert cur.fetchall() == [("A", AS_OF, "g-7", 0.4, 3.5e14)]
 
 
 def test_previous_month_kept_for_joint_as_of(cur):
@@ -121,12 +124,14 @@ def test_meta_replaced_same_as_of(cur):
 
     cur.execute("INSERT INTO batch_cluster_meta (as_of, node_id, kind, name, size_kr, size_us, top) VALUES "
                 "(%s, 'g-9', 'theme', '옛', 1, 0, ''), (%s, 'g-1', 'theme', '아주 옛', 1, 0, '')", [AS_OF, OLD])
-    cur.execute("INSERT INTO stg_cluster_meta VALUES (%s, 'gp-1', 'parent', NULL, '상위', 'kr:A', NULL, NULL, 2, 0, 'kr:A'),"
-                " (%s, 'g-3', 'industry', 'gp-1', '하위', 'kr:A', 0.3, 4.2, 2, 0, 'kr:A,kr:B')", [AS_OF, AS_OF])
+    cur.execute("INSERT INTO stg_cluster_meta VALUES (%s, 'gp-1', 'parent', NULL, '상위', 'kr:A', NULL, NULL, 2, 0, 'kr:A', NULL, "
+                "NULL),"
+                " (%s, 'g-3', 'industry', 'gp-1', '하위', 'kr:A', 0.3, 4.2, 2, 0, 'kr:A,kr:B', '0-1:0.512', 'g-5:0.210')",
+                [AS_OF, AS_OF])
     assert _merge_meta(cur, "stg_cluster_meta", AS_OF) == (2, 2)
     assert _merge_meta(cur, "stg_cluster_meta", AS_OF) == (2, 2)
-    cur.execute("SELECT node_id, parent_id FROM batch_cluster_meta ORDER BY 1")
-    assert cur.fetchall() == [("g-3", "gp-1"), ("gp-1", None)]
+    cur.execute("SELECT node_id, parent_id, links, near FROM batch_cluster_meta ORDER BY 1")
+    assert cur.fetchall() == [("g-3", "gp-1", "0-1:0.512", "g-5:0.210"), ("gp-1", None, None, None)]
 
 
 def test_orphan_candidates_counted(spark):

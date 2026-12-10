@@ -460,3 +460,50 @@ export const ALERTS_EMPTY = '아직 받은 알림이 없습니다.'
 export const ALERTS_LOAD_FAILED = '알림을 불러오지 못했습니다. 다시 시도하고 있습니다.'
 export const ALERTS_TAB_EMPTY = '이 종류의 알림이 없습니다.'
 export const PORTFOLIO_GONE = '이 포트폴리오는 지워졌습니다.'
+
+// 군집 탐색 화면(명세서 5.2 /clusters). 묶음은 '같이 움직이는 종목'으로 설명하고 분산 권유로 쓰지 않는다(5.3의 6번)
+export const CLUSTER_INTRO = '시장 지수의 영향을 걷어 낸 뒤에도 수익률이 함께 움직인 종목끼리 묶었습니다. 업종 이름이 달라도 같은 묶음일 수 있습니다.'
+// 제안서 '군집의 한계': 군집은 시장 요인을 뺀 구조라 시장 전체 하락은 막지 못한다
+export const CLUSTER_SCOPE_NOTE = '시장 전체가 함께 내리는 위험은 묶음을 나눠도 줄지 않습니다. 그 위험은 포트폴리오의 예상 변동성에 담깁니다.'
+export const CLUSTER_UNAVAILABLE = '군집 계산 결과가 아직 없습니다.'
+export const CLUSTER_LOGIN_HINT = '로그인하면 내 종목이 든 묶음을 표시합니다.'
+export const FALLBACK_BRANCH_NOTE = '군집에 들지 못한 종목은 업종으로 묶어 보여 줍니다.'
+// 핵심 소속(core)은 꼬리표를 달지 않는다
+export const ROLE_NAMES = { hub: '중심', weak: '약한 소속' }
+
+export function clusterScoreText(score, n) {
+  if (score === null || score === undefined) return '점수가 있는 소속 종목이 없음'
+  return `소속 종목 위험 점수 중앙값 ${displayScore(score)} · ${gradeName(score)} (점수 있는 ${n}종목)`
+}
+
+export function heldRiskText(riskShare) {
+  return `내 포트폴리오 위험의 ${formatPct(riskShare)}가 이 묶음에서 나옵니다`
+}
+
+export const CLUSTER_MAP_NOTE = '원 하나가 종목 묶음입니다. 원 넓이는 소속 종목 수, 색은 소속 종목 위험 점수 중앙값의 등급이고, '
+  + '서로 비슷하게 움직이는 묶음일수록 가까이 놓았습니다. 확대하면 묶음 안 종목(시가총액 상위)이 보입니다. 점 넓이는 시가총액, '
+  + '선은 시장 영향을 걷어 낸 뒤에도 특히 같이 움직인 종목끼리 이은 것입니다. 굵은 테두리는 내 종목이 든 묶음, 고리를 두른 점은 내 종목입니다. '
+  + '점 설명의 대표성은 그 종목이 같은 묶음 다른 종목과 평균적으로 얼마나 같이 움직였는지(상관, 1에 가까울수록 함께)입니다.'
+export const CLUSTER_ZOOM_HINT = '묶음을 누르면 확대됩니다. 끌어서 옮기고, Ctrl+휠이나 두 손가락으로 확대·축소합니다.'
+
+const gradeOrNone = (grade) => (grade ? GRADE_NAMES[grade - 1] : '점수 없음')
+
+export function bubbleTitle(c) {
+  const lines = [c.name, `${c.size}종목 · 소속 종목 위험 점수 ${gradeOrNone(c.grade)}`]
+  if (c.held) lines.push(`내 종목 ${c.held}개`)
+  return lines.join('\n')
+}
+
+export function clusterOption(c) {
+  return `${c.name} (${c.size}종목 · ${gradeOrNone(gradeOf(c.score))})`
+}
+
+export function memberTitle(m) {
+  return [m.name, m.cap ? `시가총액 ${largeKrw(m.cap)}` : null, m.fit == null ? null : `대표성 ${m.fit.toFixed(2)}`, ROLE_NAMES[m.role],
+    m.held ? '보유' : null].filter(Boolean).join(' · ')
+}
+
+// 트리의 members는 핵심 소속만(약한 소속 제외) 시가총액 순으로 최대 20개다(명세서 4.3)
+export function membersNote(shown, size) {
+  return size > shown ? `소속 ${size}종목 중 핵심 소속 ${shown}개를 시가총액 순으로 보여 줍니다` : null
+}

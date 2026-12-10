@@ -18,6 +18,7 @@ const routes = [
   { path: '/portfolio/performance', name: 'performance', component: () => import('../views/PerformanceView.vue'), meta: { title: '성과', requiresAuth: true } },
   { path: '/stocks', name: 'stocks', component: () => import('../views/StockListView.vue'), meta: { title: '전체 종목' } },
   { path: '/stocks/:market/:symbol', name: 'stock', component: () => import('../views/StockDashboardView.vue'), meta: { title: '종목 대시보드' } },
+  { path: '/clusters', name: 'clusters', component: () => import('../views/ClusterView.vue'), meta: { title: '종목 묶음' } },
   { path: '/feed', name: 'feed', component: () => import('../views/FeedView.vue'), meta: { title: '뉴스·공시', requiresAuth: true } },
   { path: '/alerts', name: 'alerts', component: () => import('../views/AlertsView.vue'), meta: { title: '알림 내역', requiresAuth: true } },
   { path: '/:pathMatch(.*)*', name: 'not-found', meta: { title: '없는 페이지' } },

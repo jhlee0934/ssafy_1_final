@@ -84,4 +84,13 @@ data/               수집 데이터와 산출물 (git 제외)
    cd backend && POSTGRES_HOST=127.0.0.1 ../.venv/Scripts/python manage.py migrate
    ```
 
+6. 군집 결과(`gold/cluster`·`cluster_meta`·`cluster_eval`·`cluster_candidate`)는 월 1회 `monthly_cluster`가 만든다. 다시 계산하지 않으려면 팀원에게 `data/cluster.zip`을 받아 `data/` 아래에 풀고, HDFS에 올린 뒤 적재만 한다. 폴더 이름(`data/cluster/{기준일}/`)이 기준일이다. batch 프로필과 postgres가 떠 있어야 한다. 아래 명령은 HDFS에 같은 기준일이 있으면 먼저 지워 다른 실행의 파일이 섞이지 않게 한다.
+
+   ```bash
+   D=2026-12-04
+   docker cp data/cluster/$D jmc-namenode-1:/tmp/gold
+   docker exec jmc-namenode-1 sh -c "for t in cluster cluster_meta cluster_eval cluster_candidate; do hdfs dfs -rm -r -f -skipTrash /lake/gold/\$t/as_of=$D; hdfs dfs -mkdir -p /lake/gold/\$t && hdfs dfs -put /tmp/gold/\$t/as_of=$D /lake/gold/\$t/; done; rm -r /tmp/gold"
+   docker exec jmc-airflow-scheduler-1 sh -c "spark-submit --master \$SPARK_MASTER_URL --jars \$JDBC_JAR /opt/project/pipelines/spark/load_service_db.py --table cluster --as-of $D"
+   ```
+
 수집 스크립트 실행법과 출력 표는 [pipelines/collect/README.md](pipelines/collect/README.md)에 있다.

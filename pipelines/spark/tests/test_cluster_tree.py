@@ -205,6 +205,59 @@ def test_attach_weak_threshold():
     assert weak.tolist() == [0] * 10 + [3, 0]
 
 
+def test_member_fit_core_and_weak():
+    # 대표성: 핵심 종목은 같은 군집 다른 핵심 종목과의 평균 상관, 약한 소속은 그 군집 핵심 종목과의 평균 상관
+    rng = np.random.default_rng(1)
+    f = rng.standard_normal(104)
+    rows = [a * f + np.sqrt(1 - a * a) * rng.standard_normal(104) for a in (.9, .6, .3)]
+    near = .5 * f + np.sqrt(1 - .25) * rng.standard_normal(104)
+    E = np.vstack(rows + [near, rng.standard_normal(104)])
+    core = np.array([3, 3, 3, 0, 0])
+    group = np.array([3, 3, 3, 3, 0])
+    fit = cluster_tree.member_fit(E, core, group)
+    Z = cluster_tree._unit_rows(E)
+    C = Z @ Z.T
+    assert fit[0] == pytest.approx((C[0, 1] + C[0, 2]) / 2)
+    assert fit[3] == pytest.approx(float(Z[3] @ Z[:3].mean(axis=0)))
+    assert np.isnan(fit[4])
+    # 공통 요인에 더 실린 종목이 그 군집을 더 잘 대표한다
+    assert fit[0] > fit[1] > fit[2]
+
+
+def test_member_links_keeps_strongest_partners_above_floor():
+    # 종목마다 잔차 상관이 가장 큰 상대 2개 중 0.3 이상만 잇고, 같은 쌍은 한 번만 쓴다. 번호는 idx 안의 순서다
+    rng = np.random.default_rng(3)
+    f, g = rng.standard_normal(104), rng.standard_normal(104)
+    rows = [.8 * f + .6 * rng.standard_normal(104) for _ in range(3)] + [.8 * g + .6 * rng.standard_normal(104) for _ in range(2)]
+    E = np.vstack(rows + [rng.standard_normal(104)])
+    links = cluster_tree.member_links(cluster_tree._unit_rows(E), np.array([5, 0, 1, 2, 3, 4]))
+    pairs = {tuple(map(int, x.split(":")[0].split("-"))) for x in links.split(",")}
+    assert pairs == {(1, 2), (1, 3), (2, 3), (4, 5)}
+    assert all(0.3 <= float(x.split(":")[1]) <= 1 for x in links.split(","))
+
+
+def test_member_links_none_when_nothing_correlated():
+    # 서로 무관한 종목끼리는 상관이 0.3 하한에 못 미쳐 잇지 않는다. 종목이 하나뿐이어도 없다
+    Z = cluster_tree._unit_rows(np.random.default_rng(4).standard_normal((6, 104)))
+    C = Z @ Z.T
+    assert (C[~np.eye(6, dtype=bool)] < 0.3).all()
+    assert cluster_tree.member_links(Z, np.arange(6)) is None
+    assert cluster_tree.member_links(Z, np.arange(1)) is None
+
+
+def test_cluster_near_ranks_other_clusters_by_mean_corr():
+    # 두 군집 평균 상관(상위 군집 거리와 같은 값)이 큰 순, 음수는 뺀다
+    rng = np.random.default_rng(5)
+    f = rng.standard_normal(104)
+    a = [.7 * f + .7 * rng.standard_normal(104) for _ in range(3)]
+    b = [.5 * f + .85 * rng.standard_normal(104) for _ in range(3)]
+    c = [-.7 * f + .7 * rng.standard_normal(104) for _ in range(3)]
+    core = np.array([1] * 3 + [2] * 3 + [3] * 3)
+    near = cluster_tree.cluster_near(cluster_tree._unit_rows(np.vstack(a + b + c)), core)
+    assert [k for k, _ in near[1]] == [2] and [k for k, _ in near[2]] == [1] and near[3] == []
+    assert near[1][0][1] > 0
+
+
 def test_pick_hub_prefers_big_then_corr():
     # 설계 5.3의 6번: 원화 시가총액 상위 5개 안에서만 평균 상관 최대를 고른다
     rng = np.random.default_rng(2)
@@ -259,6 +312,9 @@ def _two_blocks_and_noise(monkeypatch, seed=5):
     return E, u
 
 
+MEMBERS = cluster_tree.MEMBERS_TOP
+
+
 def test_build_tree_children_inside_one_parent(monkeypatch):
     E, u = _two_blocks_and_noise(monkeypatch)
     # 장난감 블록의 lift는 기본값(4) 아래라 업종형 판정이 기본값에 휘둘리지 않게 기준값을 정해 준다
@@ -272,6 +328,15 @@ def test_build_tree_children_inside_one_parent(monkeypatch):
     hub = kr[kr.role == "hub"].symbol.iloc[0]
     rest = [s for s in ("K000", "K001", "K002") if s != hub][:2]
     assert hub in {f"K{i:03d}" for i in range(5)}
+    # 소속표의 모든 행에 대표성이 있다(핵심·약한 소속 모두 군집 평균과의 상관)
+    assert m.fit.notna().all() and m.fit.between(-1, 1).all()
+    # 화면이 점 크기로 쓰는 원화 시가총액을 그대로 싣는다(국내 블록 K000이 25)
+    assert m.set_index("symbol").loc["K000", "cap_krw"] == 25.0
+    # 하위 노드는 소속 종목 연결(top 순서 번호)과 비슷한 다른 하위 군집을 싣는다
+    nodes = t.nodes.set_index("node_id")
+    kid = nodes.loc[kr.cluster_id.iloc[0]]
+    assert kid["links"] and all(int(i) < MEMBERS for pair in kid["links"].split(",") for i in pair.split(":")[0].split("-"))
+    assert kid["near"] is None or all(x.split(":")[0].startswith("g-") for x in kid["near"].split(","))
     assert kr.cluster_name.iloc[0] == "반도체 · " + ", ".join(f"종목{int(s[1:])}" for s in [hub, *rest])
     child = t.nodes[t.nodes.kind == "industry"].set_index("node_id")
     assert child.loc[kr.cluster_id.iloc[0], "top"].startswith("kr:K000,kr:K001")
@@ -339,7 +404,7 @@ def _etf_world(seed: int = 7):
     rows += [("us", s, "g-2", "에너지 · D", "hub" if s == "D" else "core", "gp-2", "에너지 · D") for s in "DEF"]
     rows += [("us", "W", "g-2", "에너지 · D", "weak", "gp-2", "에너지 · D")]
     members = pd.DataFrame(rows, columns=["market", "symbol", "cluster_id", "cluster_name", "role", "parent_id",
-                                          "parent_name"])
+                                          "parent_name"]).assign(fit=0.5, cap_krw=1.0)
     return rng, (f1, f2, f3), E, u, members
 
 
@@ -353,9 +418,10 @@ def test_assign_etfs_joins_most_correlated_cluster():
     best = _best(f1 + 0.3 * rng.standard_normal(104), E, u, members)
     assert best.cluster_id.tolist() == ["g-1"] and best.rho[0] > cluster_tree.MIN_ETF_CORR
     got = cluster_tree.assign_etfs(best, members)
+    # ETF의 대표성은 붙을 때 잰 핵심 소속과의 평균 상관(rho)이다
     assert got.to_dict("records") == [{"market": "us", "symbol": "SOXX", "cluster_id": "g-1",
                                        "cluster_name": "반도체 · A, B", "role": "etf", "parent_id": "gp-1",
-                                       "parent_name": "반도체 · A"}]
+                                       "parent_name": "반도체 · A", "fit": best.rho[0], "cap_krw": None}]
 
 
 def test_assign_etfs_below_threshold_left_out():

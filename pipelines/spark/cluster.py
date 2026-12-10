@@ -21,9 +21,9 @@ from cluster_tree import (  # noqa: F401 (MIN_COHESION·cluster_labels·cohesion
 )
 
 CLUSTER_SCHEMA = ("market string, symbol string, as_of date, cluster_id string, cluster_name string, method string, "
-                  "role string, parent_id string, parent_name string")
+                  "role string, parent_id string, parent_name string, fit double, cap_krw double")
 META_SCHEMA = ("as_of date, node_id string, kind string, parent_id string, name string, hub string, cohesion double, "
-               "lift double, size_kr int, size_us int, top string")
+               "lift double, size_kr int, size_us int, top string, links string, near string")
 STAT_COLS = ["n_target", "core_kr", "core_us", "weak_kr", "weak_us", "n_clusters", "n_parents", "n_split",
              "n_industry", "n_theme", "n_dissolved", "n_cross", "ari", "ari_parent", "n_common"]
 EVAL_SCHEMA = "as_of date, prev_as_of string, method string, " + ", ".join(
@@ -150,12 +150,13 @@ def main() -> None:
         return
 
     for m, part in members_by_market(members).items():
-        out = [(r.market, r.symbol, as_of, r.cluster_id, r.cluster_name, METHOD, r.role, r.parent_id, r.parent_name)
+        out = [(r.market, r.symbol, as_of, r.cluster_id, r.cluster_name, METHOD, r.role, r.parent_id, r.parent_name,
+                _plain(r.fit), _plain(r.cap_krw))
                for r in part.itertuples()]
         spark.createDataFrame(out, CLUSTER_SCHEMA).write.mode("overwrite").parquet(
             f"{GOLD}/cluster/as_of={as_of}/market={m}")
     nodes = [(as_of, *(_plain(v) for v in (r.node_id, r.kind, r.parent_id, r.name, r.hub, r.cohesion, r.lift)),
-              int(r.size_kr), int(r.size_us), _plain(r.top)) for r in run.nodes.itertuples()]
+              int(r.size_kr), int(r.size_us), *(_plain(v) for v in (r.top, r.links, r.near))) for r in run.nodes.itertuples()]
     spark.createDataFrame(nodes, META_SCHEMA).write.mode("overwrite").parquet(f"{GOLD}/cluster_meta/as_of={as_of}")
     spark.createDataFrame(
         [(as_of, prev_as_of, METHOD, *[None if st[c] is None else (float(st[c]) if c.startswith("ari") else int(st[c]))

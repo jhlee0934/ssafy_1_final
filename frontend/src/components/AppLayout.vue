@@ -17,6 +17,7 @@ const menu = [
   { to: '/portfolio', label: '포트폴리오' },
   { to: '/portfolio/performance', label: '성과' },
   { to: '/stocks', label: '종목' },
+  { to: '/clusters', label: '종목 묶음' },
   { to: '/feed', label: '뉴스·공시' },
   { to: '/alerts', label: '알림' },
 ]

@@ -353,8 +353,9 @@ def market_sentiment(spark: SparkSession, market: str, full: bool, as_of: str | 
     print(f"market_sentiment market={market} upserted={n}")
 
 
-CLUSTER_COLS = ["cluster_id", "cluster_name", "method", "role", "parent_id", "parent_name"]
-META_COLS = ["as_of", "node_id", "kind", "parent_id", "name", "hub", "cohesion", "lift", "size_kr", "size_us", "top"]
+CLUSTER_COLS = ["cluster_id", "cluster_name", "method", "role", "parent_id", "parent_name", "fit", "cap_krw"]
+META_COLS = ["as_of", "node_id", "kind", "parent_id", "name", "hub", "cohesion", "lift", "size_kr", "size_us", "top", "links",
+             "near"]
 
 
 def orphan_candidates(clusters: DataFrame, cands: DataFrame) -> int:
@@ -414,13 +415,21 @@ def cluster(spark: SparkSession, market: str, full: bool, as_of: str | None) -> 
     stg, stg_cand, stg_meta = (f"stg_cluster_{market}", f"stg_cluster_candidate_{market}",
                                f"stg_cluster_meta_{market}")
     clusters = spark.read.parquet(f"{GOLD}/cluster/as_of={as_of}/market={market}")
+    # fit·cap_krw·links·near(명세서 3.5·4.3) 전에 쓴 gold를 다시 적재해도 깨지지 않게 빈 값으로 넣는다
+    for c in ("fit", "cap_krw"):
+        if c not in clusters.columns:
+            clusters = clusters.withColumn(c, F.lit(None).cast("double"))
     cands = spark.read.parquet(f"{GOLD}/cluster_candidate/as_of={as_of}/market={market}")
     meta_path = f"{GOLD}/cluster_meta/as_of={as_of}"
     jpath = spark._jvm.org.apache.hadoop.fs.Path(f"{meta_path}/_SUCCESS")
     if not jpath.getFileSystem(spark._jsc.hadoopConfiguration()).exists(jpath):
         # 트리 노드가 없으면 /clusters/tree가 503이고 상위 군집 이름이 비어 화면이 군집을 '기타'로 보인다
         raise RuntimeError(f"gold/cluster_meta as_of={as_of} 이 없다. cluster.py를 다시 돌린다")
-    meta = spark.read.parquet(meta_path).select(*META_COLS)
+    meta = spark.read.parquet(meta_path)
+    for c in ("links", "near"):
+        if c not in meta.columns:
+            meta = meta.withColumn(c, F.lit(None).cast("string"))
+    meta = meta.select(*META_COLS)
     orphans = orphan_candidates(clusters, cands)
     if orphans:
         raise RuntimeError(f"gold/cluster_candidate as_of={as_of} market={market} 에 군집 핵심 소속이 아닌 후보 {orphans}개")
