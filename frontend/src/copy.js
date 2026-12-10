@@ -414,3 +414,49 @@ export const CHECK_STATUS = { error: '오류로 건너뜀', applied: '반영', n
 export function simIntro(profileName) {
   return `${profileName} 기준 비율로 시작해 점검일마다 조정안을 그대로 따랐다고 다시 계산한 결과입니다. 행을 고르면 아래 차트가 바뀝니다.`
 }
+
+// ── 첫 화면·피드·알림 내역(명세서 5.2, JMC-69). 시험은 copy.test.js ──
+
+const KST_MS = 9 * 3600 * 1000
+// 실행 환경의 시간대에 기대지 않도록 KST로 옮긴 시각을 UTC 필드로 읽는다
+const kstParts = (ms) => {
+  const d = new Date(ms + KST_MS)
+  return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate() }
+}
+
+// 피드 공시의 published_at은 접수일 KST 0시라(명세서 2장 filed_at) 상대 시각으로 쓰면 "14시간 전"처럼 사실과 달라진다.
+// 그래서 dateOnly면 날짜만 쓴다
+export function timeText(iso, { now = new Date(), dateOnly = false } = {}) {
+  const t = new Date(iso).getTime()
+  const at = kstParts(t)
+  const today = kstParts(now.getTime())
+  const sameDay = at.y === today.y && at.m === today.m && at.d === today.d
+  const date = `${at.y === today.y ? '' : `${at.y}년 `}${at.m}월 ${at.d}일`
+  if (dateOnly) return sameDay ? '오늘' : date
+  const min = Math.floor((now.getTime() - t) / 60000)
+  if (min < 1) return '방금'
+  if (min < 60) return `${min}분 전`
+  if (min < 24 * 60) return `${Math.floor(min / 60)}시간 전`
+  return date
+}
+
+export const HOME_TAGLINE = '주가를 맞히는 대신, 내 포트폴리오가 얼마나 흔들릴 수 있는지 보여 줍니다'
+export const HOME_FEATURES = [
+  { title: '위험을 보여 준다', text: '종목 위험 등급, 앞으로 20거래일 가격 범위, "95% 확률로 한 달 손실 X원 이내"' },
+  { title: '직접 조절한다', text: '종목을 넣고 빼면 예상 변동성과 예상 손실을 바로 다시 계산합니다' },
+  { title: '분산을 돕는다', text: '함께 움직이는 묶음에 위험이 몰리면 짚어 주고, 다른 묶음의 종목을 제안합니다' },
+  { title: '성과를 본다', text: '평가액 차트와 코스피 200·S&P 500 대비 변동성·최대 낙폭' },
+  { title: '놓치지 않게 알린다', text: '장중 급변, 손절선 도달, 보유 종목의 새 공시, 점검일' },
+]
+export const HOME_PRINCIPLES = [
+  { title: '판정 대신 사실', text: '사고팔 신호나 가격 판정을 내지 않고, 위험을 등급·비율·원화 금액으로 보여 줍니다' },
+  { title: '한 값 대신 범위', text: '"20일 뒤 X원" 대신 일어날 수 있는 가격 범위를 보여 줍니다' },
+  { title: '공식 데이터만', text: 'DART·SEC EDGAR·KIS 같은 공식 API와 공개 파일만 씁니다' },
+]
+export const FEED_FALLBACK_NOTE = '보유·관심 종목이 없어 관심도가 높은 종목의 소식을 보여 줍니다.'
+export const FEED_EMPTY = '아직 보여 줄 소식이 없습니다.'
+export const FEED_TYPE_LABEL = { news: '뉴스', disclosure: '공시' }
+export const ALERTS_EMPTY = '아직 받은 알림이 없습니다.'
+export const ALERTS_LOAD_FAILED = '알림을 불러오지 못했습니다. 다시 시도하고 있습니다.'
+export const ALERTS_TAB_EMPTY = '이 종류의 알림이 없습니다.'
+export const PORTFOLIO_GONE = '이 포트폴리오는 지워졌습니다.'

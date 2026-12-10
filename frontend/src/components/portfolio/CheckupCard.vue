@@ -1,5 +1,6 @@
 <script setup>
-import { computed, nextTick } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { checkupHeadline, nextCheckText, sentimentText } from '../../copy.js'
 import { largestGap } from '../../portfolio.js'
 import { useAlertsStore } from '../../stores/alerts.js'
@@ -11,12 +12,22 @@ const props = defineProps({ result: { type: Object, required: true } })
 const store = usePortfolioStore()
 const auth = useAuthStore()
 const alerts = useAlertsStore()
+const route = useRoute()
+const router = useRouter()
 
 const alloc = computed(() => props.result.allocation)
 const gap = computed(() => largestGap(alloc.value))
 const next = computed(() => (auth.user?.next_check_date ? `다음 점검 ${nextCheckText(auth.user.next_check_date)}` : ''))
-// 전환 알림이 난 동안 강조한다(설계 4.8). 알림 API(JMC-62) 전에는 목록이 비어 늘 꺼진다
-const switched = computed(() => alerts.items.some((a) => a.type === 'sentiment' && !a.read_at))
+// 전환 알림이 난 동안 강조한다(설계 4.8). 알림 내역에서 그 알림을 눌러 오면 이미 읽음이라 주소(?from=sentiment&p=id)로도 켠다.
+// 주소의 값은 처음 한 번만 담고 주소에서 지운다: 남겨 두면 새로고침해도 강조가 다시 켜진다.
+// 담은 값도 다른 포트폴리오를 고르면 버린다(p가 가리킨 포트폴리오에만 해당한다)
+const fromAlert = ref(route.query.from === 'sentiment' ? Number(route.query.p) : null)
+if (route.query.from !== undefined || route.query.p !== undefined) {
+  const { from: _from, p: _p, ...rest } = route.query
+  router.replace({ query: rest })
+}
+watch(() => store.currentId, (id) => { if (id !== fromAlert.value) fromAlert.value = null })
+const switched = computed(() => (fromAlert.value !== null && fromAlert.value === store.currentId) || alerts.items.some((a) => a.type === 'sentiment' && !a.read_at))
 const pct = (r) => Math.round(r * 100)
 const ratios = (x) => `주식 ${pct(x.stock)} · 채권 ${pct(x.bond)} · 현금 ${pct(x.cash)}`
 

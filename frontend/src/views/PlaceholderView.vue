@@ -1,7 +1,7 @@
 <script setup>
 import { useRoute } from 'vue-router'
 
-// 화면 카드(S3-2~S3-4 등)가 router/index.js에서 자기 라우트의 컴포넌트를 바꿔 끼운다
+// 명세서 5.2의 화면은 모두 제 컴포넌트로 바뀌었고, 지금은 없는 주소(not-found)만 이 자리를 쓴다
 const route = useRoute()
 </script>
 

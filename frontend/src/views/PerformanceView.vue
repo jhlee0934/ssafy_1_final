@@ -161,11 +161,6 @@ const lastValue = computed(() => perf.value?.series.at(-1)?.value_krw)
 
 <style scoped>
 .controls { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
-.seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
-.seg button { border: 0; background: var(--surface); padding: 0.35rem 0.75rem; font: inherit; font-size: var(--fs-sm); cursor: pointer; color: var(--text-muted); }
-.seg button + button { border-left: 1px solid var(--border); }
-.seg button[aria-pressed='true'] { background: var(--text); color: var(--surface); }
-.seg button:disabled { cursor: not-allowed; opacity: 0.5; }
 .busy { opacity: 0.6; transition: opacity 150ms; }
 .headline { margin: 0 0 var(--space-2); font-size: var(--fs-figure); font-weight: 700; font-variant-numeric: tabular-nums; }
 .headline .muted { font-size: var(--fs-sm); font-weight: 400; }

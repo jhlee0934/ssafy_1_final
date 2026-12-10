@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '../stores/auth.js'
+import HomeView from '../views/HomeView.vue'
 import LoginView from '../views/LoginView.vue'
 import MeView from '../views/MeView.vue'
 import PlaceholderView from '../views/PlaceholderView.vue'
@@ -8,7 +9,7 @@ import { resolveRoute } from './guard.js'
 
 // 명세서 5.2의 화면 목록. 화면 카드가 component를 실제 화면으로 바꾼다
 const routes = [
-  { path: '/', name: 'home', meta: { title: '첫 화면', guestOnly: true } },
+  { path: '/', name: 'home', component: HomeView, meta: { title: '첫 화면', guestOnly: true } },
   { path: '/signup', name: 'signup', component: SignupView, meta: { title: '가입', guestOnly: true } },
   { path: '/login', name: 'login', component: LoginView, meta: { title: '로그인', guestOnly: true } },
   { path: '/me', name: 'me', component: MeView, meta: { title: '내 정보', requiresAuth: true } },
@@ -17,8 +18,8 @@ const routes = [
   { path: '/portfolio/performance', name: 'performance', component: () => import('../views/PerformanceView.vue'), meta: { title: '성과', requiresAuth: true } },
   { path: '/stocks', name: 'stocks', component: () => import('../views/StockListView.vue'), meta: { title: '전체 종목' } },
   { path: '/stocks/:market/:symbol', name: 'stock', component: () => import('../views/StockDashboardView.vue'), meta: { title: '종목 대시보드' } },
-  { path: '/feed', name: 'feed', meta: { title: '뉴스·공시', requiresAuth: true } },
-  { path: '/alerts', name: 'alerts', meta: { title: '알림 내역', requiresAuth: true } },
+  { path: '/feed', name: 'feed', component: () => import('../views/FeedView.vue'), meta: { title: '뉴스·공시', requiresAuth: true } },
+  { path: '/alerts', name: 'alerts', component: () => import('../views/AlertsView.vue'), meta: { title: '알림 내역', requiresAuth: true } },
   { path: '/:pathMatch(.*)*', name: 'not-found', meta: { title: '없는 페이지' } },
 ].map((r) => ({ component: PlaceholderView, ...r }))
 

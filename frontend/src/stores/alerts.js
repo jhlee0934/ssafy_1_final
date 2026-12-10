@@ -14,7 +14,9 @@ const STABLE_MS = 5000
 let session = 0
 
 export const useAlertsStore = defineStore('alerts', {
-  state: () => ({ items: [], toasts: [], socket: null, retries: 0, running: false }),
+  // loaded: 처음 받기를 마쳤는지. 알림 내역이 받기 전·실패해 다시 받는 중에 '알림이 없다'고 말하지 않게 한다
+  // failed: 받기가 실패해 다시 받는 중인지. 서버가 오래 내려가 있을 때 '불러오는 중'만 끝없이 띄우지 않게 한다
+  state: () => ({ items: [], toasts: [], socket: null, retries: 0, running: false, loaded: false, failed: false }),
   getters: {
     unread: (s) => s.items.filter((a) => !a.read_at).length,
   },
@@ -29,8 +31,13 @@ export const useAlertsStore = defineStore('alerts', {
       if (got === true) return this.connect(mine)
       // 알림 API가 아직 없으면(JMC-62 전 404) 빈 목록으로 두고 소켓도 열지 않는다.
       // 없는 주소에 30초마다 다시 붙으며 콘솔을 채우지 않으려는 것이다
-      if (!got || got.status === 404) return
+      if (!got) return
+      if (got.status === 404) {
+        this.loaded = true
+        return
+      }
       // 그 밖의 실패(로그인 순간 서버 재시작 중 502·연결 실패)는 소켓 재연결처럼 늦춰 다시 받는다
+      this.failed = true
       setTimeout(() => { if (mine === session) this.begin(mine) }, this.backoff())
     },
     // 받기에 성공했으면 true, 실패했으면 그 오류, 로그인 회차가 바뀌었으면 false
@@ -49,6 +56,8 @@ export const useAlertsStore = defineStore('alerts', {
       const merged = new Map(this.items.map((a) => [a.id, a]))
       for (const a of items) merged.set(a.id, a)
       this.items = [...merged.values()].sort((x, y) => (x.created_at < y.created_at ? 1 : -1))
+      this.loaded = true
+      this.failed = false
       return true
     },
     connect(mine) {
@@ -86,6 +95,23 @@ export const useAlertsStore = defineStore('alerts', {
       this.items.unshift(alert)
       this.toasts.push({ id: alert.id, title: ALERT_TITLES[alert.type] ?? '알림', text: alertText(alert) })
       setTimeout(() => this.dismiss(alert.id), TOAST_MS)
+    },
+    // 실패해도(서버 재시작 502 등) 목록을 그대로 두고 던지지 않는다. 알림 내역은 읽음 결과를 기다리지 않고 이동한다
+    async markRead(id) {
+      if (this.items.find((a) => a.id === id)?.read_at) return
+      const mine = session
+      let row
+      try {
+        row = await api(`/alerts/${id}`, { method: 'PATCH' })
+      } catch {
+        return
+      }
+      if (mine !== session) return
+      this.items = this.items.map((a) => (a.id === id ? row : a))
+    },
+    // 일괄 읽음 API가 없어 건마다 보낸다(목록은 최대 50건, 명세서 4.3)
+    async markAllRead() {
+      await Promise.all(this.items.filter((a) => !a.read_at).map((a) => this.markRead(a.id)))
     },
     dismiss(id) {
       this.toasts = this.toasts.filter((t) => t.id !== id)
