@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from streamlib import DATA, Sender, env, iso_utc, log
+from streamlib import DATA, Sender, env, iso_utc, log, write_state
 
 MARKET = "us"
 TOPIC = "disclosure.new"
@@ -49,7 +49,7 @@ def publish_once(sender: Sender, rows_after, max_id, state_path: Path = STATE, n
     # 기준 id가 DB 끝보다 크면 DB를 새로 만든 것이다(pgdata를 지우거나 data/를 다른 PC에서 가져옴). 그대로 두면
     # 새 id가 예전 값을 넘을 때까지 태스크가 성공으로 끝나며 아무것도 보내지 않는다
     if last is None or last > top:
-        state_path.write_text(str(top), encoding="utf-8")
+        write_state(state_path, str(top))
         log(f"{'처음 실행' if last is None else f'기준 id {last}가 DB 끝 {top}보다 커 DB가 바뀐 것으로 본다'}: "
             f"기준 id {top}만 적고 보내지 않는다")
         return 0
@@ -66,7 +66,7 @@ def publish_once(sender: Sender, rows_after, max_id, state_path: Path = STATE, n
     left = sender.flush()
     if left:
         raise SystemExit(f"sec_publish: {left}건을 보내지 못했다. realtime 프로필(kafka)이 떠 있는지 본다")
-    state_path.write_text(str(rows[-1][0]), encoding="utf-8")
+    write_state(state_path, str(rows[-1][0]))
     log(f"새 미국 공시 {len(msgs)}건 보냄(새 행 {len(rows)}건 중 최근 {RECENT_DAYS}일, 구조화 채권 공시 제외)")
     return len(msgs)
 

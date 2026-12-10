@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 
-from market.models import FxDaily, PriceDaily
+from market.models import FxDaily, PriceDaily, VolForecast
 from portfolio.models import Portfolio, PortfolioSnapshot
 from risk.tests.fixtures import AS_OF, make_fx, make_instrument
 from risk.tests.test_evaluate import LOCMEM
@@ -106,6 +106,13 @@ class PerformanceApiTests(TestCase):
         series = self.client.get(URL).json()["series"]
         assert series and all(row["usdkrw"] is None for row in series)
 
+    def test_benchmark_without_prices_is_503(self):
+        self.snap(date(2026, 10, 20), [STOCK])
+        PriceDaily.objects.filter(instrument__symbol="069500").delete()
+        r = self.client.get(URL)
+        assert r.status_code == 503 and r.json() == {"detail": "벤치마크 시세가 아직 없습니다."}
+        assert self.client.get(URL, {"benchmark": "spy"}).status_code == 200
+
     def test_price_range_matches_evaluate(self):
         # 가격 범위는 evaluate 전체를 돌리지 않고 3.3 계산만 하지만 값은 evaluate와 같아야 한다
         self.snap(date(2026, 10, 20), [STOCK, KRW])
@@ -153,6 +160,18 @@ class BenchmarkApiTests(TestCase):
         make_instrument("kr", "069500", seed=2, is_etf=True)
         body = self.post({"holdings": [KRW]}).json()
         assert body["beta"] is None and body["correlation"] is None and body["sigma_ratio"] == 0
+
+    def test_missing_benchmark_is_503_not_holdings_400(self):
+        make_instrument("kr", "005930", seed=1)
+        r = self.post({"holdings": [{"market": "kr", "symbol": "005930", "quantity": 1}]})
+        assert r.status_code == 503 and r.json() == {"detail": "벤치마크 시세가 아직 없습니다."}
+
+    def test_zero_benchmark_sigma_gives_null_ratio(self):
+        make_instrument("kr", "005930", seed=1)
+        make_instrument("kr", "069500", seed=2, is_etf=True)
+        VolForecast.objects.filter(instrument__symbol="069500").update(sigma_ann=0.0)
+        r = self.post({"holdings": [{"market": "kr", "symbol": "005930", "quantity": 1}]})
+        assert r.status_code == 200 and r.json()["sigma_ratio"] is None
 
     def test_api_503(self):
         make_instrument("kr", "069500", seed=2, is_etf=True)

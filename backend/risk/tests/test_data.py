@@ -25,6 +25,14 @@ class LoadAssetsTests(TestCase):
     def setUp(self):
         cache.clear()
 
+    def test_stale_as_of_without_forecasts_is_unavailable(self):
+        # 기준일 캐시가 예측 표와 어긋난 때(테스트가 서비스 캐시를 더럽혔던 사고)에도 IndexError 대신 Unavailable이다
+        make_instrument("kr", "005930")
+        cache.set("risk:as_of", {"kr": date(2020, 5, 4)}, 60)
+        PriceDaily.objects.create(instrument_id=PriceDaily.objects.first().instrument_id, date=date(2020, 5, 4), close=1.0)
+        with self.assertRaises(Unavailable):
+            load_assets([stock("kr", "005930")])
+
     def test_two_markets_keep_their_own_as_of(self):
         # 경계 사례 1: 국내 기준일이 미국보다 하루 앞선다
         make_instrument("kr", "005930")
