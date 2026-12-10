@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import Disclaimer from '../components/Disclaimer.vue'
+import CheckupCard from '../components/portfolio/CheckupCard.vue'
 import DiagnosisBars from '../components/portfolio/DiagnosisBars.vue'
 import HoldingsEditor from '../components/portfolio/HoldingsEditor.vue'
 import PortfolioSwitcher from '../components/portfolio/PortfolioSwitcher.vue'
@@ -77,6 +78,7 @@ function downloadTemplate() {
     <template v-else>
       <p v-if="!store.rows.length" class="empty">검색으로 종목을 더하거나 CSV를 올려 주세요.</p>
       <template v-if="store.result">
+        <CheckupCard :result="store.result" />
         <SummaryBand :result="store.result" :saved="store.savedResult" />
         <WarningList :result="store.result" :profile-name="profileName" />
         <RiskTreemap :result="store.result" />

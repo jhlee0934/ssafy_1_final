@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  BANNED_WORDS, DISCLAIMER, EMPTY_REASON, PROPOSAL_TO_CURATION_NOTE, US_BRANCHES_NOTE, FALLBACK_NOTE, GRADE_NAMES, GROUP_NAMES, PROFILES, SAFE_HIGH_VOL_NOTE, assetLabel, formatDiff, formatKrw,
+  BANNED_WORDS, DISCLAIMER, KEEP_CASH_NOTE, NOTHING_TO_DO, PROPOSAL_TO_CURATION_NOTE, US_BRANCHES_NOTE, FALLBACK_NOTE, GRADE_NAMES, GROUP_NAMES, PROFILES, SAFE_HIGH_VOL_NOTE, assetLabel, formatDiff, formatKrw,
   formatPct, formatQuantity, gradeName, gradeOf, groupName, monthlyLossText, proposalNote, proposalStepText, remainingText,
-  warningText,
+  warningText, checkupHeadline, nextCheckText, previewText, sentimentText, riskyText, cardRelation, trendDownText,
 } from './copy.js'
 import { GLOSSARY } from './glossary.js'
 
@@ -142,14 +142,6 @@ test('remainingText: 세 종류, 묶음 이름은 evaluate clusters에서, 없�
   assert.match(remainingText({ type: 'cluster_over_limit', cluster_id: 'asset-bond' }, PROP, PROP_RESULT, '안정형'), /'채권' 묶음/)
 })
 
-test('큐레이션 빈 사유 문구(명세서 4.3)에 판정어가 없다', () => {
-  assert.deepEqual(Object.keys(EMPTY_REASON).sort(), ['none_found'])
-  for (const t of Object.values(EMPTY_REASON)) {
-    for (const w of BANNED_WORDS) assert.ok(!t.includes(w), w)
-    assert.doesNotMatch(t, /좋|나쁘|싸다|비싸|사세요|파세요/)
-  }
-})
-
 test('조정안 문장에 판정어·권유어가 없다', () => {
   const texts = [proposalStepText('allocation'), proposalStepText('concentration'), proposalNote({ steps: [], unresolved: true }), proposalNote(PROP),
     ...['no_krw_cash', 'no_growable'].map((reason) => proposalNote({ steps: [], unresolved: true, unplaced: [{ reason }] }))]
@@ -197,4 +189,39 @@ test('알림 payload에 필드가 빠지면 기본 문장', async () => {
   assert.equal(alertText({ type: 'urgent', payload: { reason: 'allocation', group: 'stock', current: null, applied: 0.6 } }), '새 알림이 있습니다')
   // 자유 문장에 'null'이 들어 있어도 기본 문장으로 바꾸지 않는다
   assert.equal(alertText({ type: 'disclosure', payload: { name: 'ACME', title: 'Notice of annulled offering' } }), 'ACME · Notice of annulled offering')
+})
+
+test('점검 카드 문장', () => {
+  assert.equal(checkupHeadline(null), '기준 안에 있습니다')
+  assert.equal(checkupHeadline({ group: 'stock', diff: 0.13 }), '주식이 기준보다 13.0%p 많습니다')
+  assert.equal(checkupHeadline({ group: 'cash', diff: -0.08 }), '현금이 기준보다 8.0%p 적습니다')
+  assert.equal(nextCheckText('2027-02-03'), '2월 3일')
+  assert.equal(sentimentText({ score: 78.4, zone: 'greed' }), '시장 심리 탐욕(78)')
+  assert.equal(sentimentText({ score: 50, zone: null }), '시장 심리 지수 없음')
+  assert.equal(sentimentText(null), '시장 심리 지수 없음')
+})
+
+test('위험 종목·카드 관계·하락 전환 문장은 판정어 없이', () => {
+  const texts = [
+    riskyText({ name: 'X', reasons: ['rec_risk_over_cap', 'suspended'] }),
+    cardRelation({ branch: 'new', cluster_name: '유틸리티 · ED' }), cardRelation({ branch: 'held', cluster_name: '통신' }),
+    trendDownText({ name: '삼성전자', trend_down: { ema: false } }), KEEP_CASH_NOTE, NOTHING_TO_DO, PROPOSAL_TO_CURATION_NOTE]
+  for (const t of texts) for (const w of BANNED_WORDS) assert.ok(!t.includes(w), `${t} / ${w}`)
+  assert.match(riskyText({ name: 'X', reasons: ['rec_risk_over_cap'] }), /하락·재무 점수가 높아/)
+  assert.match(riskyText({ name: 'X', reasons: ['suspended'] }), /수량은 그대로 두었습니다$/)
+  // 덜었거나 늘렸으면 '그대로'라고 쓰지 않는다(MR !78 리뷰)
+  const grown = riskyText({ name: 'X', reasons: ['suspended'] }, 'grow')
+  const taken = riskyText({ name: 'X', reasons: ['suspended'] }, 'take')
+  assert.match(grown, /조정안이 이 종목을 늘렸습니다$/)
+  assert.match(taken, /조정안이 이 종목을 줄였습니다$/)
+  for (const t of [grown, taken]) for (const w of BANNED_WORDS) assert.ok(!t.includes(w), `${t} / ${w}`)
+  assert.match(trendDownText({ name: '삼성전자', trend_down: { ema: false } }), /^삼성전자: 최근 10거래일 안에 최근 60일 평균/)
+})
+
+test('내 정보 미리 보기 문장', () => {
+  const t = previewText({ applied: { stock: 0.69, bond: 0.15, cash: 0.16 }, target_sigma: 0.224, sentiment: { score: 78.2, zone: 'greed' } })
+  assert.equal(t, '지금 시장 심리(탐욕 78)를 반영하면 주식 69% / 채권 15% / 현금 16%, 예상 변동성 목표 22.4%')
+  assert.equal(previewText({ applied: { stock: 0.55, bond: 0.3, cash: 0.15 }, target_sigma: 0.2, sentiment: { score: 50, zone: null } }),
+    '시장 심리 지수가 없어 기준 비율 그대로 주식 55% / 채권 30% / 현금 15%, 예상 변동성 목표 20.0%')
+  for (const w of BANNED_WORDS) assert.ok(!t.includes(w), w)
 })

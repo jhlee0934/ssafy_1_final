@@ -2,7 +2,7 @@ import test, { mock } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   CSV_TEMPLATE, HIGH, LOW, NEUTRAL, applyProposalRows, assetKey, clusterBars, debounce, evaluatePayload, latest, parseAmount, ratioColor,
-  cellColors, contrast, sameHoldings, savePayload, toHolding, toRow, zoneOf,
+  cellColors, contrast, largestGap, receipt, sameHoldings, savePayload, toHolding, toRow, withoutExcluded, zoneOf,
 } from './portfolio.js'
 
 const SAMSUNG = { market: 'kr', symbol: '005930', name: '삼성전자', currency: 'KRW', is_etf: false, asset_class: 'equity' }
@@ -159,4 +159,62 @@ test('applyProposalRows: 소수 수량과 기존 달러 현금', () => {
     { cash_currency: 'USD', quantity_before: 1000, quantity_after: 615.97 },
   ])
   assert.deepEqual(out.map((r) => r.quantity), ['1.539941', '615.97'])
+})
+
+test('receipt: 덜기와 채우기 합이 같고 카드·늘리기·현금으로 두기를 나눈다', () => {
+  const p = { cards: [{ market: 'us', symbol: 'ED' }], assets: [
+    { market: 'kr', symbol: '005930', name: '삼성전자', quantity_before: 40, quantity_after: 34, diff_krw: -2340000 },
+    { market: 'kr', symbol: '114260', name: 'KODEX 국고채3년', quantity_before: 0, quantity_after: 10, diff_krw: 1340000 },
+    { market: 'us', symbol: 'ED', name: 'Consolidated Edison', quantity_before: 0, quantity_after: 3, diff_krw: 440000 },
+    { cash_currency: 'KRW', quantity_before: 0, quantity_after: 560000, diff_krw: 560000 }] }
+  const r = receipt(p)
+  assert.deepEqual(r.take.map((x) => x.key), ['kr:005930'])
+  assert.deepEqual(r.cards.map((x) => x.key), ['us:ED'])
+  assert.deepEqual(r.grow.map((x) => x.key), ['kr:114260'])
+  assert.equal(r.keepCash, 560000)
+  assert.equal(r.takeTotal, 2340000)
+  assert.equal(r.fillTotal, 2340000)
+})
+
+test('receipt: 채울 때 쓴 원화 현금은 덜기의 원화 현금에서 행', () => {
+  const r = receipt({ cards: [], assets: [{ cash_currency: 'KRW', quantity_before: 1e6, quantity_after: 0, diff_krw: -1e6 },
+    { market: 'kr', symbol: '114260', name: 'x', quantity_before: 0, quantity_after: 7, diff_krw: 1e6 }] })
+  assert.equal(r.take[0].label, '원화 현금에서')
+  assert.equal(r.keepCash, 0)
+  assert.equal(r.takeTotal, r.fillTotal)
+})
+
+test('largestGap: 정확히 5%p는 기준 안, 넘으면 가장 큰 차이', () => {
+  const applied = { stock: 0.6, bond: 0.3, cash: 0.1 }
+  assert.equal(largestGap({ applied, current: { stock: 0.65, bond: 0.25, cash: 0.1 } }), null)
+  assert.deepEqual(largestGap({ applied, current: { stock: 0.73, bond: 0.2, cash: 0.07 } }), { group: 'stock', diff: 0.73 - 0.6 })
+})
+
+test('withoutExcluded: 뺀 종목 평가액을 원화 현금에 더하고, 행이 없으면 만든다', () => {
+  const h = [{ market: 'kr', symbol: 'A', quantity: 3 }, { market: 'kr', symbol: 'B', quantity: 1 }]
+  const assets = [{ market: 'kr', symbol: 'A', value_krw: 300000 }]
+  assert.deepEqual(withoutExcluded(h, ['kr:A'], assets), [{ market: 'kr', symbol: 'B', quantity: 1 }, { cash_currency: 'KRW', quantity: 300000 }])
+  assert.equal(withoutExcluded([...h, { cash_currency: 'KRW', quantity: 5 }], ['kr:A'], assets).at(-1).quantity, 300005)
+  assert.equal(withoutExcluded(h, [], assets), h)
+})
+
+test('receipt: 뺀 위험 종목은 덜기에 0주 행으로 들어가고 그 돈은 원화 현금 차이에 더해 두 합계가 같다', () => {
+  // 서버는 뺀 종목을 원화 현금 70만 원으로 바꾼 표로 계산했다. 그 현금 중 50만 원을 채권에 썼다
+  const p = { cards: [], assets: [
+    { cash_currency: 'KRW', quantity_before: 700000, quantity_after: 200000, diff_krw: -500000 },
+    { market: 'kr', symbol: '114260', name: '채권', quantity_before: 0, quantity_after: 8, diff_krw: 500000 }] }
+  const r = receipt(p, [{ key: 'kr:A', label: 'A', before: 100, krw: 700000 }])
+  assert.deepEqual(r.take.map((x) => [x.key, x.after, x.krw]), [['kr:A', 0, 700000]])
+  assert.equal(r.keepCash, 200000)
+  assert.equal(r.takeTotal, 700000)
+  assert.equal(r.fillTotal, 700000)
+})
+
+test('receipt: 서버 행별 반올림으로 차이 합이 0이 아니어도 두 합계가 같다', () => {
+  const r = receipt({ cards: [], assets: [
+    { market: 'kr', symbol: 'A', name: 'A', quantity_before: 3, quantity_after: 2, diff_krw: -1001 },
+    { market: 'kr', symbol: 'B', name: 'B', quantity_before: 0, quantity_after: 1, diff_krw: 500 },
+    { cash_currency: 'KRW', quantity_before: 0, quantity_after: 502, diff_krw: 502 }] })
+  assert.equal(r.keepCash, 501)
+  assert.equal(r.takeTotal, r.fillTotal)
 })

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { BANNED_WORDS, OVER_TARGET_NOTE, RATIONALE_NOTE } from './copy.js'
+import { BANNED_WORDS, RATIONALE_NOTE } from './copy.js'
 import { FACTS, SITUATION_KEYS, THEORIES, factText, theoryFor } from './rationale.js'
 
 test('상황 키가 배치(recommend_score.py SITUATIONS)와 같다', () => {
@@ -68,11 +68,8 @@ test('이론 문장은 남의 관점으로만 쓰고 예측하지 않는다', ()
 })
 
 test('추천 목록 안내 문장에도 판정어가 없다', () => {
-  for (const t of [RATIONALE_NOTE, OVER_TARGET_NOTE]) {
-    assert.ok(t)
-    for (const w of BANNED_WORDS) assert.ok(!t.includes(w), w)
-  }
-  assert.match(OVER_TARGET_NOTE, /조정안/)
+  assert.ok(RATIONALE_NOTE)
+  for (const w of BANNED_WORDS) assert.ok(!RATIONALE_NOTE.includes(w), w)
 })
 
 test('주가가 평균선을 넘는 사실에 평균선끼리 엇갈리는 이론을 붙이지 않는다', () => {

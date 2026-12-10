@@ -68,7 +68,7 @@ const option = computed(() => ({
 </template>
 
 <style scoped>
-h2 { font-size: 1rem; margin: 0 0 0.25rem; }
-.muted { margin: 0 0 0.5rem; font-size: 0.85rem; }
+h2 { font-size: var(--fs-card); margin: 0 0 var(--space-1); }
+.muted { margin: 0 0 var(--space-2); font-size: var(--fs-sm); }
 .chart { width: 100%; }
 </style>

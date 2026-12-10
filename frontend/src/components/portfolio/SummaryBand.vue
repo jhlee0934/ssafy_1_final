@@ -39,12 +39,12 @@ const asOf = computed(() => Object.entries(props.result.as_of).map(([m, d]) => `
 </template>
 
 <style scoped>
-.items { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 1rem 1.5rem; margin: 0; }
+.items { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: var(--space-3) var(--space-4); margin: 0; }
 .item { display: flex; flex-direction: column; gap: 0.2rem; }
-dt { font-size: 0.8rem; color: var(--text-muted); }
+dt { font-size: var(--fs-xs); color: var(--text-muted); }
 dd { margin: 0; }
-.value { font-size: 1.1rem; font-weight: 700; text-wrap: balance; }
-.diff { font-size: 0.8rem; color: var(--text-muted); }
-.meta { margin: 0.75rem 0 0; font-size: 0.75rem; color: var(--text-muted); }
+.value { font-size: var(--fs-figure); font-weight: 700; text-wrap: balance; }
+.diff { font-size: var(--fs-xs); color: var(--text-muted); }
+.meta { margin: 0.75rem 0 0; font-size: var(--fs-xs); color: var(--text-muted); }
 .meta span { text-decoration: underline dotted; cursor: help; }
 </style>
