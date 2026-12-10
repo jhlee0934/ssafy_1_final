@@ -5,6 +5,7 @@ from django.core.cache import cache
 from django.db.models import Max
 from django.http import Http404
 
+from market.asof import pinned_day
 from market.models import Fundamentals, Instrument, PriceDaily, RecommendScore, RiskScore
 
 
@@ -13,6 +14,11 @@ class Unavailable(Exception):
 
 
 def _latest_as_of(model, key: str, market: str | None = None) -> dict:
+    day = pinned_day()
+    if day is not None:
+        # 시뮬레이션이 과거 날짜로 고정한 동안이다. 캐시에 넣으면 고정이 끝난 뒤 서비스가 과거 날짜를 읽는다
+        rows = model.objects.filter(as_of__lte=day).values("instrument__market").annotate(as_of=Max("as_of"))
+        return {r["instrument__market"]: r["as_of"] for r in rows}
     as_of = cache.get(key)
     # 캐시가 찬 뒤 처음 적재된 시장은 캐시에 없다. 그 시장을 찾을 때만 다시 집계해 만료(10분)까지 503이 나지 않게 한다.
     # 다시 집계해도 없던 시장은 1분 동안 기억해, 적재 전에 그 시장 화면을 열 때마다 표 전체를 훑지 않는다

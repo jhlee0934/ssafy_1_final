@@ -7,6 +7,7 @@ from market import views as market_views
 from portfolio import views as portfolio_views
 from risk import performance_views
 from risk import views as risk_views
+from simulation import views as simulation_views
 
 urlpatterns = [
     path("admin/", admin.site.urls),
@@ -33,6 +34,8 @@ urlpatterns = [
     path("api/feed", feed_views.feed),
     path("api/clusters/tree", market_views.clusters_tree),
     path("api/market/sentiment", market_views.market_sentiment),
+    path("api/simulations", simulation_views.simulation_list),
+    path("api/simulations/<int:pk>", simulation_views.simulation_detail),
     # 앱별 API는 이 줄 위에 include로 더한다. 맨 끝에 둬야 다른 경로를 가리지 않는다
     re_path(r"^api/", api.not_found),
 ]

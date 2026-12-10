@@ -150,6 +150,8 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 | `publish_ref.py` | `vol_forecast` → Kafka `ref.instrument` | 종목별 `sigma_ann`을 실시간 경로에 넘긴다 |
 | `index_es.py` | silver → Elasticsearch | 2.7. 두 시장 문서를 드라이버로 모아 파이썬 클라이언트로 새 색인 `instrument-<UTC 시각>`에 넣고, 건수가 맞으면 별칭 `instrument`를 옮긴 뒤 이전 색인을 지운다. 0건이거나 건수가 다르거나 이전 색인보다 10% 넘게 줄었으면(급감은 새 색인을 만들기 전에 본다) 별칭을 그대로 두고 실패한다 |
 
+`model/rebalance_sim/inputs.py`는 서비스 배치가 아니다. 주기별 시뮬레이션(3.8)의 점검일마다 위 잡과 같은 함수(`train.training_rows`·`fit_har`, `predict.predict`, `risk_score.score`, `recommend_score.build`, `cluster.cluster_at`, `cluster_candidates.candidates`)로 그날 이하 자료만 써서 입력을 만들고 `data/sim/inputs/{점검일}/`에 CSV로 쓴다. gold·모델 파일은 건드리지 않는다.
+
 `fundamentals.py`의 정의:
 
 - **시가총액**: 기준점 `(날짜, 시가총액)`에서 수정종가 비율로 잇는다. `d`의 값 = 기준점 시가총액 × `close(d) ÷ close(기준점)`이고, 기준점은 `d` 이전 가장 가까운 것, 없으면 이후 가장 가까운 것. `d` 이전 마지막 종가가 365일보다 오래되면(장기 거래정지) 비운다(4.3 상세의 종가 규칙과 같다). 기준점은 `share_count`의 `market_cap`(`fsc`·스냅샷, 그날의 실제 값. 같은 날 둘이면 `fsc`, 0 이하는 없는 것으로 본다)이고, 미국 `dei`는 분할을 보정한 주식수 × 수정종가 × 단위 비율(실제 시가총액이 있는 가장 최근 관측의 `market_cap ÷ (주식수 × 수정종가)`. 마지막 관측 뒤 분할로 일봉이 다시 수정돼도 단위가 맞는다). KIS 일봉이 수정주가라 비율은 분할을 지나도 맞다. 다만 일부 역분할은 수정주가에 빠져 있어(JMC-54), 기준점과 `d` 사이에 하루 종가가 3배 넘게 오르내린 날(`|ln(close_t ÷ close_t−1)| ≥ ln 3`)이 있으면 그 기준점은 쓰지 않는다. 앞 기준점이 막히면 뒤 기준점을 쓰고, 둘 다 막히면 비운다. 한계: 마지막 스냅샷 뒤의 `dei`와 그사이 분할이 겹치면 단위가 어긋나고, 2배·3배 안팎(±5%)의 증자는 분할로 본다.
@@ -492,6 +494,17 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 
 상장 이력이 짧은 자산이 있으면 모든 자산이 있는 공통 구간만 쓰고, 그 구간의 시작일을 응답에 넣는다. 원화 현금은 주간 수익률을 0으로 둔다. 최대 낙폭은 공통 구간 안의 마지막 252거래일 일별 원화 수익률에 현재 비중을 곱해 낸다.
 
+**주기별 시뮬레이션**(JMC-76, 계획 `docs/superpowers/plans/2026-12-09-rebalance-simulation.md`): 2020-01-02부터 서비스 조정안(3.6)을 따랐다면 어땠는지 보여 준다.
+
+- 대상: 세 성향 × 시드 300만·1,000만·5,000만 원 × 점검 주기 2·6·12개월 = 27개. 비교용 두 변형은 결과 문서에만 쓴다(API는 관리 행만 낸다).
+  - '조정 안 함'(`hold`, 9개): 첫 점검만 반영하고 그대로 든다.
+  - '지수'(`index`, 27개): 첫 점검에 성향 템플릿의 주식 몫을 KODEX 200·SPY에 반씩 사고, 그 뒤로는 관리와 같이 조정안을 따르되 카드를 고르지 않는다(`cards=[]`). 모자란 주식 몫은 조정안 규칙대로 가진 지수 ETF를 같은 비율로 늘려 채운다. 같은 틀에서 종목 고르기의 몫을 떼어 보려는 비교다.
+- 시작일에 시드 전액이 원화 현금이고, 기준 비율은 성향 템플릿이다. 점검일은 시작일 + 2k개월(주말이면 다음 월요일)이고 6·12개월 주기는 그중 3·6번째마다 점검한다. 점검일마다 조정안을 부르고, `nothing_to_do`가 아니면 제안 수량(기본 카드 묶음 포함)을 그대로 반영한다. 조정안이 `Unavailable`·`ValidationError`이면 그 점검을 오류로 남기고 보유를 그대로 둔다. 점검일 사이 급한 알림은 반영하지 않는다.
+- 미래 정보를 막으려고 점검일 D의 배치 결과를 D 이하 자료로 다시 만든다(2.5 아래 `inputs.py`). HAR은 D까지의 자료로 다시 적합하고, 재무는 분기 끝 + 90일부터 쓴다. 군집 번호는 점검일마다 새로 매긴다.
+- Django 명령 `run_simulation`이 점검일마다 그날 입력을 배치 표에 넣고, '최신 as_of' 읽기를 D 이하로 고정(`market.asof.pinned`)한 채 조정안을 부른 뒤 입력을 롤백한다. 실행 동안은 프로세스 안 캐시를 써서 서비스 캐시에 과거 값이 남지 않는다.
+- 평가액·지수·요약은 위 성과 계산과 같은 함수로 낸다(입출금 없음). 결과와 한계(생존 편향, 배당 미반영 등)는 `model/rebalance_sim/RESULT.md`.
+- 로컬 확인용으로 `manage.py seed_simulation_users`가 저장된 실행마다 시험 계정(`sim-{성향}-{시드 백만 원}m-{주기}mo@sim.test`, 지수 변형은 `…-{주기}mo-idx@`, 조정 안 함은 `…-hold@`, 비밀번호는 `.env`의 `SIM_TEST_PASSWORD`)을 만든다. `DJANGO_DEBUG=1`일 때만 돈다. 마지막 반영 뒤 보유를 포트폴리오에, 첫 점검과 반영한 점검마다의 보유를 점검일 날짜의 스냅숏(`from_proposal`)으로 넣어 포트폴리오 화면과 성과 API(위)가 시뮬레이션과 같은 값을 낸다. 다시 돌리면 `@sim.test` 계정을 지우고 새로 만든다.
+
 ### 3.9 추천 점수
 
 위험 점수(3.2)와 별도로, 큐레이션이 고를 순서를 정하는 점수다. 설계와 근거 이론은 `docs/superpowers/specs/2026-12-04-recommendation-score-design.md` 6.2에 있다. 매수·매도 신호가 아니다. 화면은 점수 대신 상황 키에 맞는 사실 문장을 보여 준다.
@@ -597,6 +610,12 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 | `PortfolioSnapshot` | portfolio, taken_at, items(JSON: 자산별 수량과 현금), from_proposal |
 | `Alert` | user, type(`surge / stoploss / disclosure`), alert_id, instrument, payload(JSON), created_at, read_at. (user, alert_id) 유일 |
 
+**시뮬레이션 표** (3.8 주기별 시뮬레이션. `run_simulation`이 쓰고 API는 읽기만 한다)
+
+| 표 | 주요 열 | 키 |
+| --- | --- | --- |
+| `simulation` | risk_profile, seed_krw, check_months(조정 안 함은 0), variant(`managed / hold / index`), start, end, method(`sim@1`), checks(JSON: 점검일마다 날짜·기준일·반영 여부·오류·단계·자산군 비율(`base / applied / before / after`)·심리 지수·시장 몫·목표 변동성·예상 변동성 전후·거래(`diff_krw ≠ 0`인 행)·카드·남은 경고 종류·못 채운 금액·점검 뒤 보유), series(JSON: 날마다 `date, value_krw, index, stock, bond, cash`), summary(JSON: `return, volatility, max_drawdown, final_krw, checks, applied, errors`), created_at | (risk_profile, seed_krw, check_months, variant) |
+
 - 탈퇴하면 사용자와 딸린 행을 모두 지우고, 그 사용자의 손절선 해제 메시지를 `rule.stoploss`로 보낸다.
 - LLM 키를 넣을 열은 만들지 않는다.
 
@@ -628,6 +647,8 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 | `POST /portfolio/curation` | 보유 목록을 받아 3.5의 큐레이션을 준다 |
 | `GET /portfolio/performance?benchmark=&from=` | 3.8의 시계열과 요약값(아래). 로그인 필요 |
 | `POST /portfolio/benchmark` | 보유 목록과 벤치마크를 받아 3.8의 비교표를 준다(아래). 로그인 필요 |
+| `GET /simulations?risk_profile=` | 3.8 주기별 시뮬레이션 목록. 로그인 없이 호출, 페이지 없이 전부(최대 27행). 관리(`managed`) 행만, 성향(stable, neutral, aggressive) → 시드 → 주기 순. `risk_profile`은 선택이고 모르는 값은 400 `fields`. 응답 `{results: [{id, risk_profile, seed_krw, check_months, start, end, summary}], method: "sim@1"}` |
+| `GET /simulations/{id}?benchmark=` | 시뮬레이션 하나의 시계열·점검 기록·심리 지수(아래). 로그인 없이 호출. 없는 id와 조정 안 함 행은 404, `benchmark`는 성과 API와 같다 |
 | `GET /feed` | 개인화 뉴스·공시(4.4). 로그인 필요. 응답 `{results: [{type: news / disclosure, market, symbol, name, title, description, url, published_at, doc_id, score}], fallback, method: "feed@1"}`. 최대 30건. ES가 꺼지면 503 |
 | `GET /ranking/attention` | 관심도 랭킹(4.4). 로그인 없이 호출 가능. 응답 `{results: [{market, symbol, name, count_24h, ratio}], as_of, method: "attention@1"}`(`as_of`는 집계 창의 끝, KST ISO). ES가 꺼지면 503 |
 | `POST /events` | 활동 로그. 로그인 필요. 본문 `{event: open_news / open_disclosure, market, symbol, doc_id?}` → 201 `{}`, 없는 종목·모르는 event는 400 `fields`. 지금은 `feed_userevent` 표에 저장만 하고, 2.6(Kafka)이 생기면 서버가 `user_key`를 붙여 `user.event`로도 보낸다 |
@@ -811,6 +832,36 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 ```
 
 - `method`는 보유와 벤치마크의 예측 방법에 `lw@1+bench@1`을 붙인 것이다. 현금만 있거나 공통 구간이 2주 미만이면 `beta`·`correlation`은 `null`이다. 성과 응답의 `method`는 `twr@1`이다. `sigma_ratio`는 evaluate와 같은 `σ_p`를 벤치마크의 원화 예측 변동성으로 나눈 값이다. 벤치마크 둘은 모두 주식 ETF라 `equity_weight.benchmark`는 1.0이다.
+
+`GET /simulations/{id}` 응답(3.8):
+
+```json
+{"id": 21, "risk_profile": "neutral", "seed_krw": 10000000, "check_months": 2, "start": "2020-01-02",
+ "end": "2026-12-08", "benchmark": "kodex200", "method": "sim@1",
+ "series": [{"date": "2020-01-02", "value_krw": 10000000, "index": 1.0, "stock": 0.4996, "bond": 0.3002,
+             "cash": 0.2003, "benchmark_krw": 10000000}],
+ "checks": [{"date": "2020-01-02", "as_of": {"kr": "2020-01-02", "us": "2020-01-02"}, "applied": true, "error": null,
+             "steps": ["allocation", "concentration"], "nothing_to_do": false,
+             "allocation": {"base": {"stock": 0.55, "bond": 0.3, "cash": 0.15}, "applied": {"stock": 0.503, "bond": 0.3, "cash": 0.197},
+                            "before": {"stock": 0.0, "bond": 0.0, "cash": 1.0}, "after": {"stock": 0.4996, "bond": 0.3002, "cash": 0.2003}},
+             "sentiment": {"zone": "greed", "score": 73.48, "markets": {"kr": 73.78, "us": 73.18}}, "market_share": {"kr": 0.5, "us": 0.5},
+             "target_sigma": 0.1124, "sigma": {"before": 0.0, "after": 0.0832},
+             "trades": [{"market": "us", "symbol": "CG", "name": "The Carlyle Group Inc. - Common Stock", "cash_currency": null,
+                         "quantity_before": 0, "quantity_after": 58, "diff_krw": 1719336}],
+             "cards": [{"market": "us", "symbol": "CG", "name": "The Carlyle Group Inc. - Common Stock"}],
+             "remaining": ["asset_over_limit", "asset_over_limit"],
+             "unplaced": [{"group": "stock", "amount_krw": 5732, "reason": "no_growable"}]}],
+ "sentiment": [{"date": "2020-01-02", "kr": 73.78, "us": 73.18}],
+ "drawdowns": [{"start": "2022-04-21", "end": "2024-07-09", "depth": -0.2362}],
+ "summary": {"portfolio": {"return": 0.546, "volatility": 0.1566, "max_drawdown": -0.2362, "final_krw": 15460300,
+                           "checks": 42, "applied": 21, "errors": 0},
+             "benchmark": {"return": 2.2438, "volatility": 0.3047, "max_drawdown": -0.5053}}}
+```
+
+- `series`는 저장한 시계열에 `benchmark_krw`(첫날 평가액을 벤치마크로만 들고 있었을 때. 벤치마크가 쉰 날은 직전 종가)를 더한 것이다. `stock / bond / cash`는 그날 평가액 중 자산군(3.7) 비율이다.
+- `checks`는 저장한 점검 기록에서 점검 뒤 보유(`holdings`)를 뺀 것이다. 거래는 매수·매도 신호가 아니라 조정안을 그대로 따랐을 때의 수량·금액 변화다.
+- `sentiment`는 기간 안 3.10 `score_5d`를 날짜로 합친 것이고 그날 없는 시장은 `null`이다. 화면이 평가액과 같은 시간축에 그린다.
+- `drawdowns`는 저장 `index`로, `summary.benchmark`는 벤치마크 원화 가격 비율로 낸다(성과 API와 같다).
 
 ### 4.4 추천
 
