@@ -101,8 +101,8 @@ const fmtDate = (iso) => iso.slice(0, 10)
 <template>
   <p v-if="error" class="form-error" role="alert">{{ error }}</p>
   <p v-else-if="!detail" class="muted">불러오는 중…</p>
-  <article v-else class="dashboard">
-    <header class="head">
+  <article v-else class="page">
+    <header class="page-head">
       <div>
         <h1>{{ inst.name }}</h1>
         <p class="muted">
@@ -147,7 +147,7 @@ const fmtDate = (iso) => iso.slice(0, 10)
           <li v-for="(d, n) in disclosures" :key="n">
             <span class="date">{{ fmtDate(d.filed_at) }}</span>
             <a :href="d.url" target="_blank" rel="noopener noreferrer">{{ d.title }}</a>
-            <span v-if="d.event_type === 'dilution'" class="tag">희석성</span>
+            <span v-if="d.event_type === 'dilution'" class="chip danger">희석성</span>
           </li>
         </ul>
       </section>
@@ -156,10 +156,6 @@ const fmtDate = (iso) => iso.slice(0, 10)
 </template>
 
 <style scoped>
-.dashboard { display: flex; flex-direction: column; gap: 1rem; }
-.head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
-.head h1 { font-size: 1.4rem; margin: 0 0 0.2rem; }
-.head p { margin: 0; }
 .actions { display: flex; gap: 0.5rem; }
 .button[aria-pressed='true'] { background: var(--background); }
 .grid { display: grid; grid-template-columns: minmax(16rem, 1fr) 2fr; gap: 1rem; align-items: start; }
@@ -172,5 +168,4 @@ const fmtDate = (iso) => iso.slice(0, 10)
 .disc li:first-child { border-top: 0; }
 .date { color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .disc a { color: var(--text); }
-.tag { padding: 0.05rem 0.35rem; border-radius: 4px; font-size: 0.7rem; background: #fdecea; color: var(--grade-5); white-space: nowrap; }
 </style>

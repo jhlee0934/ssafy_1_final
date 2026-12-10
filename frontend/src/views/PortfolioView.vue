@@ -48,11 +48,11 @@ function downloadTemplate() {
 </script>
 
 <template>
-  <section class="portfolio">
-    <header class="top">
+  <section class="page">
+    <header class="page-head">
       <div>
         <h1>포트폴리오</h1>
-        <p class="muted">종목을 넣고 빼면 위험도가 바로 다시 계산됩니다. 저장해야 다음에도 남습니다.</p>
+        <p class="muted">종목을 넣고 빼면 예상 변동성이 바로 다시 계산됩니다. 저장해야 다음에도 남습니다.</p>
       </div>
       <div class="actions">
         <span v-if="store.dirty" class="unsaved" role="status">저장하지 않은 변경</span>
@@ -87,11 +87,8 @@ function downloadTemplate() {
 </template>
 
 <style scoped>
-.portfolio { display: flex; flex-direction: column; gap: 1rem; }
-.top { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; flex-wrap: wrap; }
-.top p { margin: 0; }
 .actions { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .unsaved { font-size: 0.85rem; color: var(--grade-4); font-weight: 600; }
-.csv-errors { margin: 0; padding: 0.6rem 0.75rem 0.6rem 2rem; border-radius: 6px; background: #fdecea; color: var(--grade-5); font-size: 0.85rem; }
-.empty { margin: 0; padding: 1rem; border: 1px dashed var(--border); border-radius: 10px; color: var(--text-muted); text-align: center; }
+.csv-errors { margin: 0; padding: 0.6rem 0.75rem 0.6rem 2rem; border-radius: 6px; background: var(--danger-bg); color: var(--grade-5); font-size: 0.85rem; }
+.empty { margin: 0; padding: 1rem; border: 1px dashed var(--border); border-radius: var(--radius); color: var(--text-muted); text-align: center; }
 </style>

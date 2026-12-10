@@ -72,8 +72,8 @@ function onClick({ data }) {
 </script>
 
 <template>
-  <section class="treemap" aria-labelledby="risk-view-title">
-    <header class="head">
+  <section class="card" aria-labelledby="risk-view-title">
+    <header class="card-head">
       <h2 id="risk-view-title">비중과 위험 기여</h2>
       <div class="toggle" role="group" aria-label="보기">
         <button type="button" :aria-pressed="view === 'treemap'" @click="view = 'treemap'">트리맵</button>
@@ -88,7 +88,8 @@ function onClick({ data }) {
       </p>
     </template>
     <template v-else>
-      <table class="risk-table">
+      <div class="table-scroll">
+      <table class="data-table risk-table">
         <thead>
           <tr>
             <th scope="col">종목</th>
@@ -108,6 +109,7 @@ function onClick({ data }) {
           </tr>
         </tbody>
       </table>
+      </div>
       <p class="legend">
         색은 비중 × 위험 기여가 종목 평균보다 클수록 붉고(2배 이상 가장 붉음), 작을수록 푸릅니다(절반 이하 가장 푸름). 평균과 같으면 회색입니다.
       </p>
@@ -116,18 +118,13 @@ function onClick({ data }) {
 </template>
 
 <style scoped>
-.treemap { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.25rem; }
-.head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; }
-h2 { font-size: 1rem; margin: 0; }
 .toggle { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .toggle button { border: 0; background: transparent; padding: 0.3rem 0.75rem; font: inherit; font-size: 0.85rem; cursor: pointer; color: var(--text-muted); }
 .toggle button[aria-pressed='true'] { background: var(--background); color: var(--text); font-weight: 600; }
-.toggle button:focus-visible, .risk-table button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.toggle button:focus-visible, .risk-table button:focus-visible { outline-offset: -2px; }
 .chart { height: 360px; width: 100%; }
-.risk-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-.risk-table th, .risk-table td { padding: 0.45rem 0.6rem; text-align: left; border-top: 2px solid var(--surface); }
-.risk-table thead th { border-top: 0; font-weight: 500; color: var(--text-muted); font-size: 0.8rem; }
-.risk-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* 행마다 색을 칠하므로 줄 대신 바탕색 틈으로 행을 나눈다 */
+.risk-table th, .risk-table td { border-top: 2px solid var(--surface); }
 .risk-table thead button { border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; padding: 0; }
 .risk-table thead th[aria-sort='ascending'] button::after { content: ' ▲'; }
 .risk-table thead th[aria-sort='descending'] button::after { content: ' ▼'; }

@@ -51,7 +51,7 @@ const WARNINGS = [
 
 test('경고 문장(명세서 5.3)', () => {
   assert.deepEqual(WARNINGS, [
-    '포트폴리오 위험도 15.2%가 중립형 기준 14.0%를 넘습니다',
+    '예상 변동성 15.2%가 중립형 기준 14.0%를 넘습니다',
     "'삼성전자' 한 자산이 전체 위험의 42.0%를 만듭니다(기준 30.0%)",
     "'달러 현금' 한 자산이 전체 위험의 35.0%를 만듭니다(기준 30.0%)",
     "'반도체' 묶음이 전체 위험의 58.0%를 만듭니다(기준 50.0%)",
@@ -136,7 +136,7 @@ test('allocation_off: 경고와 남은 항목 문장', () => {
 })
 
 test('remainingText: 세 종류, 묶음 이름은 evaluate clusters에서, 없으면 groupName', () => {
-  assert.equal(remainingText({ type: 'sigma_over_target' }, PROP, PROP_RESULT, '안정형'), '조정 뒤 위험도 9.1%가 안정형 기준 8.0%를 넘습니다')
+  assert.equal(remainingText({ type: 'sigma_over_target' }, PROP, PROP_RESULT, '안정형'), '조정 뒤 예상 변동성 9.1%가 안정형 기준 8.0%를 넘습니다')
   assert.equal(remainingText({ type: 'asset_over_limit', market: 'kr', symbol: '005930' }, PROP, PROP_RESULT, '안정형'), "'삼성전자' 한 자산의 위험 기여가 기준 20.0%를 넘습니다")
   assert.equal(remainingText({ type: 'cluster_over_limit', cluster_id: 'kr-7' }, PROP, PROP_RESULT, '안정형'), "'반도체' 묶음의 위험 기여가 기준 40.0%를 넘습니다")
   assert.match(remainingText({ type: 'cluster_over_limit', cluster_id: 'asset-bond' }, PROP, PROP_RESULT, '안정형'), /'채권' 묶음/)
@@ -161,4 +161,40 @@ test('remainingText: 시장만 다른 같은 이름 묶음은 시장을 붙인�
     { cluster_id: 'kr-sector-반도체·전자', name: '반도체·전자' }, { cluster_id: 'us-sector-반도체·전자', name: '반도체·전자' },
   ] }
   assert.match(remainingText({ type: 'cluster_over_limit', cluster_id: 'us-sector-반도체·전자' }, PROP, result, '안정형'), /'반도체·전자 \(미국\)' 묶음/)
+})
+
+test('알림 문장 6종(명세서 4.5)과 판정어 없음', async () => {
+  const { alertText } = await import('./copy.js')
+  const cases = [
+    [{ type: 'surge', payload: { name: '삼성전자', price: 72300, currency: 'KRW', day_return: -0.042, multiple: 3.14 } },
+      '삼성전자 72,300원(-4.2%) · 평소 하루 변동의 3.1배'],
+    [{ type: 'stoploss', payload: { name: 'AAPL', price: 181.5, currency: 'USD', stop_price: 185 } },
+      'AAPL $181.50 · 손절선 $185.00 아래로 내려왔습니다'],
+    [{ type: 'disclosure', payload: { name: '삼성전자', title: '주요사항보고서' } }, '삼성전자 · 주요사항보고서'],
+    [{ type: 'checkup', payload: { reasons: ['allocation', 'risky'] } }, '오늘 점검에서 조정할 것이 있습니다: 자산 비율이 허용 폭을 벗어남, 위험 종목'],
+    [{ type: 'urgent', payload: { reason: 'suspended', name: '에코프로' } }, '에코프로 거래가 정지되었습니다'],
+    [{ type: 'urgent', payload: { reason: 'allocation', group: 'stock', current: 0.72, applied: 0.6 } }, '주식 비율 72.0%가 이번 기준 60.0%에서 10%p 넘게 벗어났습니다'],
+    [{ type: 'sentiment', payload: { zone: 'extreme_fear', score: 22.4, stock_from: 0.75, stock_to: 0.81, cash_krw: 2300000 } },
+      '시장 심리가 극단적 공포 구간(22)에 들어섰습니다. 이번 기준 주식 비율이 75.0% → 81.0%가 되어, 현금 2,300,000원을 채울 자리가 생겼습니다.'],
+    [{ type: 'sentiment', payload: { zone: 'greed', score: 70, stock_from: 0.6, stock_to: 0.55, cash_krw: -500000 } },
+      '시장 심리가 탐욕 구간(70)에 들어섰습니다. 이번 기준 주식 비율이 60.0% → 55.0%가 되어, 500,000원을 현금으로 둘 몫이 생겼습니다.'],
+    [{ type: 'sentiment', payload: { zone: 'fear', score: 35, stock_from: 0.6, stock_to: 0.6, cash_krw: 0 } }, '시장 심리가 공포 구간(35)에 들어섰습니다.'],
+  ]
+  for (const [alert, want] of cases) {
+    const got = alertText(alert)
+    assert.equal(got, want)
+    for (const w of BANNED_WORDS) assert.ok(!got.includes(w), `${w}: ${got}`)
+    assert.doesNotMatch(got, /기회|지금 사|지금 팔/)
+  }
+})
+
+test('알림 payload에 필드가 빠지면 기본 문장', async () => {
+  const { alertText } = await import('./copy.js')
+  assert.equal(alertText({ type: 'surge', payload: { name: '삼성전자', price: 72300, currency: 'KRW', day_return: -0.04 } }), '새 알림이 있습니다')
+  assert.equal(alertText({ type: 'disclosure', payload: { name: '삼성전자' } }), '새 알림이 있습니다')
+  assert.equal(alertText({ type: 'checkup' }), '새 알림이 있습니다')
+  // 숫자가 null이면 '0.0%'처럼 그럴듯한 값을 쓰지 않는다
+  assert.equal(alertText({ type: 'urgent', payload: { reason: 'allocation', group: 'stock', current: null, applied: 0.6 } }), '새 알림이 있습니다')
+  // 자유 문장에 'null'이 들어 있어도 기본 문장으로 바꾸지 않는다
+  assert.equal(alertText({ type: 'disclosure', payload: { name: 'ACME', title: 'Notice of annulled offering' } }), 'ACME · Notice of annulled offering')
 })

@@ -6,7 +6,7 @@ defineProps({ result: { type: Object, required: true }, profileName: { type: Str
 </script>
 
 <template>
-  <section v-if="result.warnings.length" class="warnings" aria-label="경고">
+  <section v-if="result.warnings.length" class="card warn warnings" aria-label="경고">
     <ul>
       <li v-for="(w, n) in result.warnings" :key="n">{{ warningText(w, result, profileName) }}</li>
     </ul>
@@ -14,6 +14,6 @@ defineProps({ result: { type: Object, required: true }, profileName: { type: Str
 </template>
 
 <style scoped>
-.warnings { background: #fff7ed; border: 1px solid #fed7aa; border-radius: 10px; padding: 0.75rem 1.25rem; }
+.warnings { padding: 0.75rem 1.25rem; }
 ul { margin: 0; padding-left: 1.1rem; display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.9rem; }
 </style>

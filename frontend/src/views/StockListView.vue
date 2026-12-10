@@ -74,7 +74,7 @@ watch(() => route.query, load, { immediate: true })
 </script>
 
 <template>
-  <section class="stocks" aria-labelledby="stocks-title">
+  <section class="page" aria-labelledby="stocks-title">
     <header class="head">
       <h1 id="stocks-title">전체 종목</h1>
       <p v-if="data" class="muted">{{ data.count.toLocaleString('ko-KR') }}개 · 기준일 {{ asOfText }}</p>
@@ -100,7 +100,7 @@ watch(() => route.query, load, { immediate: true })
       </label>
       <label>정렬
         <select :value="filters.sort" @change="setFilter('sort', $event.target.value === 'score' ? '' : $event.target.value)">
-          <option value="score">위험 점수</option>
+          <option value="score">종목 위험 점수</option>
           <option value="value">거래대금</option>
         </select>
       </label>
@@ -123,10 +123,11 @@ watch(() => route.query, load, { immediate: true })
         <template v-if="hasUs"><br>{{ US_PRICE_BRANCH_NOTE }}</template>
       </p>
       <p v-if="!data.results.length" class="muted">조건에 맞는 종목이 없습니다.</p>
-      <table v-else class="list" :aria-busy="loading">
+      <div v-else class="table-scroll">
+      <table class="data-table list" :aria-busy="loading">
         <thead>
           <tr>
-            <th scope="col">종목</th><th scope="col">업종</th><th scope="col" class="num">위험 점수</th>
+            <th scope="col">종목</th><th scope="col">업종</th><th scope="col" class="num">종목 위험 점수</th>
             <th scope="col">네 갈래</th><th scope="col">표시</th>
           </tr>
         </thead>
@@ -146,11 +147,12 @@ watch(() => route.query, load, { immediate: true })
             </td>
             <td><BranchBars :score="r" compact /></td>
             <td>
-              <span v-for="f in r.flags" :key="f" class="flag" :title="FLAG_TEXT[f]">{{ FLAG_SHORT[f] ?? f }}</span>
+              <span v-for="f in r.flags" :key="f" class="chip flag" :title="FLAG_TEXT[f]">{{ FLAG_SHORT[f] ?? f }}</span>
             </td>
           </tr>
         </tbody>
       </table>
+      </div>
 
       <nav v-if="pages > 1" class="pager" aria-label="쪽 이동">
         <button type="button" class="button secondary small" :disabled="!data.previous" @click="goPage(page - 1)">이전</button>
@@ -163,26 +165,21 @@ watch(() => route.query, load, { immediate: true })
 </template>
 
 <style scoped>
-.stocks { display: flex; flex-direction: column; gap: 1rem; }
 .head { display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
-.head h1 { font-size: 1.4rem; margin: 0; }
+.head h1 { margin: 0; }
 .head p { margin: 0; }
 .filters { display: flex; gap: 0.75rem; flex-wrap: wrap; }
 .filters label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--text-muted); }
-.filters select { padding: 0.35rem 0.5rem; border: 1px solid var(--border); border-radius: 6px; font: inherit; color: var(--text); background: var(--surface); }
-.filters select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .legend { margin: 0; font-size: 0.8rem; color: var(--text-muted); line-height: 1.6; }
-.list { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; font-size: 0.9rem; }
+.list { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
 .list[aria-busy='true'] { opacity: 0.6; }
-.list th, .list td { padding: 0.5rem 0.75rem; text-align: left; vertical-align: middle; border-top: 1px solid var(--border); }
-.list thead th { border-top: 0; font-weight: 500; color: var(--text-muted); font-size: 0.8rem; }
+.list th, .list td { padding: 0.5rem 0.75rem; vertical-align: middle; }
 .list tbody th { font-weight: 400; }
-.num { text-align: right !important; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .name { display: block; font-weight: 600; color: var(--text); }
 .code { font-size: 0.75rem; color: var(--text-muted); }
 .grade { display: block; font-size: 0.75rem; color: var(--text-muted); }
 .dot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; margin-right: 0.25rem; }
-.flag { display: inline-block; margin: 0 0.25rem 0.25rem 0; padding: 0.1rem 0.4rem; border-radius: 4px; background: var(--background); font-size: 0.7rem; color: var(--text-muted); cursor: help; }
+.flag { margin: 0 0.25rem 0.25rem 0; cursor: help; }
 .pager { display: flex; align-items: center; justify-content: center; gap: 1rem; font-size: 0.9rem; }
 .form-error { display: flex; align-items: center; gap: 0.75rem; }
 </style>

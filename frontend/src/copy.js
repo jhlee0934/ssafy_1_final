@@ -37,9 +37,9 @@ export function formatPct(ratio) {
 
 // 추천 카드 목록(명세서 5.3 8번). 근거 문장은 '사실 → 이론의 해석' 순서로만 나오고, 목록 아래에 이 한 줄을 둔다(지환 12/05)
 export const RATIONALE_NOTE = '이론의 해석이며 앞으로의 수익을 뜻하지 않습니다.'
-// 큐레이션 응답 over_target일 때 목록 위에 띄운다. 조정안은 현금으로 옮기라고 하고 카드는 위험도를 낮추는 종목만 내서,
+// 큐레이션 응답 over_target일 때 목록 위에 띄운다. 조정안은 현금으로 옮기라고 하고 카드는 예상 변동성을 낮추는 종목만 내서,
 // 두 화면의 말이 엇갈리지 않게 조정안을 함께 가리킨다(지환 12/05)
-export const OVER_TARGET_NOTE = '지금 포트폴리오가 투자성향 기준을 넘어 위험도를 낮추는 종목만 골랐습니다. 조정안도 함께 확인해 보세요.'
+export const OVER_TARGET_NOTE = '지금 포트폴리오가 투자성향 기준을 넘어 예상 변동성을 낮추는 종목만 골랐습니다. 조정안도 함께 확인해 보세요.'
 
 export const DISCLAIMER = '투자 권유가 아닌 참고용 정보이며, 과거 데이터 기준 예측은 실제와 다를 수 있습니다.'
 export const FALLBACK_NOTE = '데이터가 부족해 시장 평균으로 계산'
@@ -94,7 +94,7 @@ const sameAsset = (w) => (a) => (w.cash_currency ? a.cash_currency === w.cash_cu
 export function warningText(w, result, profileName) {
   const p = result.profile
   if (w.type === 'sigma_over_target') {
-    return `포트폴리오 위험도 ${formatPct(result.sigma_p)}가 ${profileName} 기준 ${formatPct(p.target_sigma)}를 넘습니다`
+    return `예상 변동성 ${formatPct(result.sigma_p)}가 ${profileName} 기준 ${formatPct(p.target_sigma)}를 넘습니다`
   }
   if (w.type === 'allocation_off') {
     return `${GROUP_NAME[w.group]} 비율 ${formatPct(w.current)}가 이번 기준 ${formatPct(w.applied)}에서 5%p 넘게 벗어났습니다`
@@ -145,7 +145,7 @@ export function proposalNote(proposal) {
 export function remainingText(w, proposal, result, profileName) {
   const p = result.profile
   if (w.type === 'sigma_over_target') {
-    return `조정 뒤 위험도 ${formatPct(proposal.after.sigma_p)}가 ${profileName} 기준 ${formatPct(p.target_sigma)}를 넘습니다`
+    return `조정 뒤 예상 변동성 ${formatPct(proposal.after.sigma_p)}가 ${profileName} 기준 ${formatPct(p.target_sigma)}를 넘습니다`
   }
   if (w.type === 'allocation_off') {
     return `조정 뒤 ${GROUP_NAME[w.group]} 비율 ${formatPct(w.current)}가 이번 기준 ${formatPct(w.applied)}에서 5%p 넘게 벗어납니다`
@@ -209,4 +209,68 @@ export const PER_NOT_COMPUTED_NOTE = '적자이거나 재무 자료가 없으면
 
 export function opIncomeText(yoy) {
   return `영업이익 전년 같은 분기 대비 ${yoy < 0 ? '−' : '+'}${(Math.abs(yoy) * 100).toFixed(1)}%`
+}
+
+// 실시간·점검 알림(명세서 4.5). 서버는 type과 payload만 보내고 문장은 여기서 만든다(5.5: 문장 틀은 copy.js 한 곳).
+// 본문은 사실과 금액만 담고 시점 판단 문구(사세요·지금이 기회)를 쓰지 않는다(설계 2026-12-08-profile-template 4.8)
+export const SENTIMENT_ZONES = { extreme_fear: '극단적 공포', fear: '공포', neutral: '중립', greed: '탐욕', extreme_greed: '극단적 탐욕' }
+export const ALERT_TITLES = {
+  surge: '가격 급변', stoploss: '손절선', disclosure: '새 공시', checkup: '점검일', urgent: '확인이 필요한 변화', sentiment: '시장 심리 전환',
+}
+const CHECKUP_REASONS = { allocation: '자산 비율이 허용 폭을 벗어남', risky: '위험 종목', concentration: '묶음 집중 한도 초과' }
+const signedPct = (r) => `${r > 0 ? '+' : ''}${(r * 100).toFixed(1)}%`
+
+const ALERT_FALLBACK = '새 알림이 있습니다'
+
+// 서버 payload에 필드가 빠져도(명세서 4.5와 다른 메시지) 화면이 깨지거나 'undefined'·그럴듯한 0을 쓰지 않고 기본 문장을 보인다.
+// 완성된 문장을 검사하지 않고 필드를 먼저 본다: 공시 제목 같은 자유 문장에 'null'이 들어갈 수 있고, formatPct(null)은 '0.0%'가 된다
+export function alertText(alert) {
+  try {
+    return alertBody(alert)
+  } catch {
+    return ALERT_FALLBACK
+  }
+}
+
+// 글자 필드는 비어 있지 않은지, '#'을 붙인 숫자 필드는 유한한 숫자인지 본다. 하나라도 어긋나면 던져 기본 문장으로 간다
+function need(p, keys) {
+  for (const k of keys) {
+    const v = p?.[k.replace('#', '')]
+    if (k.startsWith('#') ? !Number.isFinite(v) : v == null || v === '') throw new Error(`alert payload: ${k}`)
+  }
+}
+
+function alertBody({ type, payload: p }) {
+  switch (type) {
+    case 'surge':
+      need(p, ['name', 'currency', '#price', '#day_return', '#multiple'])
+      return `${p.name} ${formatPrice(p.price, p.currency)}(${signedPct(p.day_return)}) · 평소 하루 변동의 ${p.multiple.toFixed(1)}배`
+    case 'stoploss':
+      need(p, ['name', 'currency', '#price', '#stop_price'])
+      return `${p.name} ${formatPrice(p.price, p.currency)} · 손절선 ${formatPrice(p.stop_price, p.currency)} 아래로 내려왔습니다`
+    case 'disclosure':
+      need(p, ['name', 'title'])
+      return `${p.name} · ${p.title}`
+    case 'checkup':
+      if (!p?.reasons?.length) throw new Error('alert payload: reasons')
+      return `오늘 점검에서 조정할 것이 있습니다: ${p.reasons.map((r) => CHECKUP_REASONS[r] ?? r).join(', ')}`
+    case 'urgent':
+      need(p, p?.reason === 'suspended' ? ['name'] : ['group', '#current', '#applied'])
+      return p.reason === 'suspended'
+        ? `${p.name} 거래가 정지되었습니다`
+        : `${GROUP_NAME[p.group]} 비율 ${formatPct(p.current)}가 이번 기준 ${formatPct(p.applied)}에서 10%p 넘게 벗어났습니다`
+    case 'sentiment': {
+      need(p, ['zone', '#score'])
+      const head = `시장 심리가 ${SENTIMENT_ZONES[p.zone] ?? p.zone} 구간(${Math.round(p.score)})에 들어섰습니다.`
+      // 보유 금액으로 바뀌는 몫이 없으면(현금만 보유 등) 구간 진입만 알린다
+      if (!p.cash_krw) return head
+      need(p, ['#cash_krw', '#stock_from', '#stock_to'])
+      const ratio = ` 이번 기준 주식 비율이 ${formatPct(p.stock_from)} → ${formatPct(p.stock_to)}가 되어,`
+      // 기준이 오르면 현금을 채울 자리가, 내리면 현금으로 둘 몫이 생긴다(설계 4.8)
+      const tail = p.cash_krw > 0 ? ` 현금 ${formatKrw(p.cash_krw)}을 채울 자리가 생겼습니다.` : ` ${formatKrw(-p.cash_krw)}을 현금으로 둘 몫이 생겼습니다.`
+      return head + ratio + tail
+    }
+    default:
+      return ALERT_FALLBACK
+  }
 }
