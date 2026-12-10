@@ -80,7 +80,7 @@ export function assetLabel(asset) {
   return asset.name || asset.symbol
 }
 
-const GROUP_NAME = { stock: '주식', bond: '채권', cash: '현금' }
+export const GROUP_NAME = { stock: '주식', bond: '채권', cash: '현금' }
 
 const sameAsset = (w) => (a) => (w.cash_currency ? a.cash_currency === w.cash_currency : a.market === w.market && a.symbol === w.symbol)
 
@@ -359,4 +359,58 @@ export function previewText({ applied, target_sigma, sentiment }) {
   const tail = `${ratios}, 예상 변동성 목표 ${formatPct(target_sigma)}`
   if (!sentiment?.zone || !Number.isFinite(sentiment.score)) return `시장 심리 지수가 없어 기준 비율 그대로 ${tail}`
   return `지금 시장 심리(${SENTIMENT_ZONES[sentiment.zone]} ${Math.round(sentiment.score)})를 반영하면 ${tail}`
+}
+
+// 성과 화면(명세서 5.2). 벤치마크 둘은 서버 값(kodex200·spy)과 같다
+// only: 시뮬레이션 비교 선 이름. 조사가 이름마다 달라(200으로·SPY로) 문장째 둔다
+export const BENCHMARKS = [
+  { value: 'kodex200', label: 'KODEX 200', only: 'KODEX 200으로만 들었다면' },
+  { value: 'spy', label: 'SPY', only: 'SPY로만 들었다면' },
+]
+export const benchmarkOf = (value) => BENCHMARKS.find((b) => b.value === value) ?? BENCHMARKS[0]
+export const PERIODS = [
+  { months: null, label: '전체' },
+  { months: 12, label: '1년' },
+  { months: 6, label: '6개월' },
+]
+export const NO_SNAPSHOT = '저장한 보유 이력이 아직 없습니다. 주 화면에서 포트폴리오를 저장하면 다음 종가부터 평가액이 쌓입니다.'
+export const NOT_AVAILABLE = '산출하지 않음'
+// 명세서 3.8·model/rebalance_sim/RESULT.md의 한계. 결과 옆에 늘 함께 둔다
+export const SIM_LIMIT_NOTE = '현재 상장 종목만으로 다시 계산한 결과라 그사이 상장폐지된 종목이 빠져 있고, 배당은 넣지 않았습니다. 앞으로의 수익을 뜻하지 않습니다.'
+export const SIM_TRADES_NOTE = '조정안을 그대로 따랐을 때의 수량 변화입니다.'
+
+export function periodText(months) {
+  return months === 12 ? '1년' : `${months}개월`
+}
+
+// 비율이 null이면(수익률 2개 미만 등) 산출하지 않음
+export function pctOrNa(v) {
+  return v === null || v === undefined ? NOT_AVAILABLE : formatPct(v)
+}
+
+export function ratioText(a) {
+  return `주식 ${Math.round(a.stock * 100)}% / 채권 ${Math.round(a.bond * 100)}% / 현금 ${Math.round(a.cash * 100)}%`
+}
+
+// 점검 기록의 그날 심리 지수 { zone, score }
+export function sentimentZoneText(s) {
+  return `시장 심리 ${SENTIMENT_ZONES[s.zone] ?? s.zone}(${Math.round(s.score)})`
+}
+
+// 시뮬레이션 점검 기록의 수량 변화. 신호로 읽히지 않게 동사 없이 전 → 후만 쓴다
+export function tradeText(t) {
+  if (t.cash_currency === 'KRW') return `원화 현금 ${formatKrw(t.quantity_before)} → ${formatKrw(t.quantity_after)}`
+  if (t.cash_currency) return `달러 현금 $${formatQuantity(t.quantity_before)} → $${formatQuantity(t.quantity_after)}`
+  return `${t.name?.trim() || t.symbol} ${formatQuantity(t.quantity_before)}주 → ${formatQuantity(t.quantity_after)}주`
+}
+
+export const PERF_INTRO = '저장한 보유 이력으로 매일의 평가액을 다시 계산합니다. 입출금은 빼고 수익률을 셉니다.'
+export const PERF_CHART_NOTE = '회색 음영은 고점보다 5% 넘게 내려간 구간입니다.'
+export const SIM_CHART_NOTE = '점선 세로줄은 조정안을 반영한 점검일, 회색 음영은 고점보다 5% 넘게 내려간 구간입니다.'
+export const NO_SAVED_HOLDINGS = '저장한 보유 자산이 없습니다.'
+export const NO_SIMULATION = '이 성향의 시뮬레이션 결과가 아직 없습니다.'
+export const CHECK_STATUS = { error: '오류로 건너뜀', applied: '반영', none: '조정할 것 없음' }
+
+export function simIntro(profileName) {
+  return `${profileName} 기준 비율로 시작해 점검일마다 조정안을 그대로 따랐다고 다시 계산한 결과입니다. 행을 고르면 아래 차트가 바뀝니다.`
 }

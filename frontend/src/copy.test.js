@@ -225,3 +225,35 @@ test('내 정보 미리 보기 문장', () => {
     '시장 심리 지수가 없어 기준 비율 그대로 주식 55% / 채권 30% / 현금 15%, 예상 변동성 목표 20.0%')
   for (const w of BANNED_WORDS) assert.ok(!t.includes(w), w)
 })
+
+test('성과 화면 문구에 판정어가 없다', async () => {
+  const c = await import('./copy.js')
+  const all = [c.NO_SNAPSHOT, c.NOT_AVAILABLE, c.SIM_LIMIT_NOTE, c.SIM_TRADES_NOTE, ...c.BENCHMARKS.map((b) => b.label), ...c.PERIODS.map((p) => p.label)].join(' ')
+  for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
+  assert.equal(c.pctOrNa(null), c.NOT_AVAILABLE)
+  assert.equal(c.pctOrNa(0.152), '15.2%')
+  assert.equal(c.ratioText({ stock: 0.4996, bond: 0.3002, cash: 0.2003 }), '주식 50% / 채권 30% / 현금 20%')
+  assert.equal(c.periodText(12), '1년')
+})
+
+test('sentimentZoneText', async () => {
+  const { sentimentZoneText } = await import('./copy.js')
+  assert.equal(sentimentZoneText({ zone: 'greed', score: 73.48 }), '시장 심리 탐욕(73)')
+})
+
+test('tradeText: 현금과 종목 수량 변화', async () => {
+  const { tradeText, BANNED_WORDS: B } = await import('./copy.js')
+  assert.equal(tradeText({ cash_currency: 'KRW', quantity_before: 2700976, quantity_after: 3177271 }), '원화 현금 2,700,976원 → 3,177,271원')
+  const s = tradeText({ cash_currency: null, name: ' 케이씨텍 ', symbol: '281820', quantity_before: 47, quantity_after: 12 })
+  assert.equal(s, '케이씨텍 47주 → 12주')
+  for (const w of B) assert.ok(!s.includes(w), w)
+})
+
+test('성과 화면 추가 문구: 판정어 없음, 벤치마크별 조사', async () => {
+  const c = await import('./copy.js')
+  const all = [c.PERF_INTRO, c.PERF_CHART_NOTE, c.SIM_CHART_NOTE, c.NO_SAVED_HOLDINGS, c.NO_SIMULATION, c.simIntro('중립형'),
+    ...Object.values(c.CHECK_STATUS), ...c.BENCHMARKS.map((b) => b.only)].join(' ')
+  for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
+  assert.equal(c.benchmarkOf('spy').only, 'SPY로만 들었다면')
+  assert.equal(c.benchmarkOf(undefined).label, 'KODEX 200')
+})

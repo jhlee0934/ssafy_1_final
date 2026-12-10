@@ -58,6 +58,7 @@ function downloadTemplate() {
       </div>
       <div class="actions">
         <span v-if="store.dirty" class="unsaved" role="status">저장하지 않은 변경</span>
+        <RouterLink class="button secondary" to="/portfolio/performance">성과 보기</RouterLink>
         <button type="button" class="button secondary" @click="csvInput.click()">CSV 올리기</button>
         <input ref="csvInput" type="file" accept=".csv,text/csv" hidden @change="onCsv" />
         <button type="button" class="button secondary" @click="downloadTemplate">템플릿 받기</button>
