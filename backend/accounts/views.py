@@ -1,4 +1,5 @@
 from django.contrib.auth import get_user_model, login, logout, update_session_auth_hash
+from django.db import transaction
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
@@ -8,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
 
 from accounts.serializers import MeUpdateSerializer, SignupSerializer, UserSerializer
+from alerts.stoploss import publish, stop_prices
 
 User = get_user_model()
 
@@ -93,9 +95,11 @@ def me(request):
         return Response(UserSerializer(user).data)
 
     # 탈퇴: 세션만 탈취된 경우 계정을 지우지 못하게 현재 비밀번호를 다시 받는다.
-    # rule.stoploss 해제 발행은 5단계(명세서 4.2)
     if not user.check_password(_text(request, "current_password")):
         raise ValidationError({"current_password": ["현재 비밀번호가 맞지 않습니다."]})
+    # 명세서 4.2: 지우면 손절선을 읽을 수 없으므로 먼저 잡아 두고, 지운 뒤 전부 해제로 보낸다
+    stops, user_key = stop_prices(user), user.user_key
     user.delete()
+    transaction.on_commit(lambda: publish(user_key, stops, {}))
     logout(request)
     return Response(status=status.HTTP_204_NO_CONTENT)

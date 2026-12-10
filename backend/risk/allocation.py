@@ -88,3 +88,12 @@ def next_check_date(base: date, months: int, today: date) -> date:
     while (d := base + relativedelta(months=k * months)) < today:
         k += 1
     return d
+
+
+def last_check_date(base: date, months: int, today: date) -> date | None:
+    """기준일 + k × 주기(k ≥ 1) 중 오늘 이하인 가장 늦은 날. 아직 첫 점검일 전이면 None."""
+    last, k = None, 1
+    # next_check_date와 같이 기준일에서 매번 새로 더한다(월말이 굳지 않게)
+    while (d := base + relativedelta(months=k * months)) <= today:
+        last, k = d, k + 1
+    return last

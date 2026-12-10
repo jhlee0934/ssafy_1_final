@@ -56,7 +56,7 @@
 | --- | --- | --- |
 | `service` | postgres, redis, backend(Django ASGI), frontend(Vite 개발 서버 또는 nginx 정적 파일), elasticsearch, kibana | redis는 Channels 레이어와 Django 캐시 |
 | `batch` | airflow(webserver, scheduler), namenode, datanode, spark(master, worker 1) | postgres는 `batch`에도 속해 함께 뜬다. 색인 적재에는 `service`의 elasticsearch가 떠 있어야 한다 |
-| `realtime` | kafka(KRaft, 브로커 1), kafka-init(토픽 생성 후 종료), flink-jobmanager, flink-taskmanager, flink-alert-job(알림 잡이 없으면 제출하고 끝난다), 프로듀서 kis-ws·dart-poll | postgres도 함께 뜬다(kis-ws가 보유·관심 종목을 읽는다). Kafka는 컨테이너끼리 `kafka:9092`, 호스트에서 `127.0.0.1:9094`(`localhost`는 IPv6로 먼저 붙으려다 실패한다). Flink 화면은 호스트 8082(8081은 spark-master). Flink 이미지는 `infra/flink/Dockerfile`(PyFlink와 Kafka 커넥터를 더한다). 프로듀서는 Airflow 이미지를 그대로 쓴다 |
+| `realtime` | kafka(KRaft, 브로커 1), kafka-init(토픽 생성 후 종료), flink-jobmanager, flink-taskmanager, flink-alert-job(알림 잡이 없으면 제출하고 끝난다), 프로듀서 kis-ws·dart-poll, alerts-consumer(`manage.py consume_alerts`, 백엔드 이미지, 4.5) | postgres와 redis도 함께 뜬다(kis-ws가 보유·관심 종목을 읽고, alerts-consumer가 알림을 저장하고 채널 레이어로 보낸다). Kafka는 컨테이너끼리 `kafka:9092`, 호스트에서 `127.0.0.1:9094`(`localhost`는 IPv6로 먼저 붙으려다 실패한다). Flink 화면은 호스트 8082(8081은 spark-master). Flink 이미지는 `infra/flink/Dockerfile`(PyFlink와 Kafka 커넥터를 더한다). 프로듀서는 Airflow 이미지를 그대로 쓴다 |
 
 - backend는 뜰 때 `migrate`를 적용하고 daphne로 호스트 8001번(컨테이너 8000, 호스트 8000은 Windows가 예약하는 경우가 있다)을, frontend는 Vite 개발 서버로 5173번을 연다. 둘 다 코드 폴더를 붙여 고치면 바로 반영된다(frontend는 Windows 바인드 마운트라 폴링).
 - Elasticsearch 이미지는 nori 플러그인을 설치한 것을 `infra/elasticsearch/Dockerfile`로 만든다. Kibana는 같은 버전. 개발용 단일 노드이고 보안(인증·TLS)을 꺼서 9200번을 `127.0.0.1`에만 연다. 색인 매핑은 `infra/elasticsearch/*.json`이고(2.7), airflow와 backend에 읽기 전용으로 붙인다. 접속 주소는 환경변수 `ELASTICSEARCH_URL`(컨테이너 안 `http://elasticsearch:9200`)이다.
@@ -617,7 +617,7 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 | `simulation` | risk_profile, seed_krw, check_months(조정 안 함은 0), variant(`managed / hold / index`), start, end, method(`sim@1`), checks(JSON: 점검일마다 날짜·기준일·반영 여부·오류·단계·자산군 비율(`base / applied / before / after`)·심리 지수·시장 몫·목표 변동성·예상 변동성 전후·거래(`diff_krw ≠ 0`인 행)·카드·남은 경고 종류·못 채운 금액·점검 뒤 보유), series(JSON: 날마다 `date, value_krw, index, stock, bond, cash`), summary(JSON: `return, volatility, max_drawdown, final_krw, checks, applied, errors`), created_at | (risk_profile, seed_krw, check_months, variant) |
 
 - 탈퇴하면 사용자와 딸린 행을 모두 지우고, 그 사용자의 손절선 해제 메시지를 `rule.stoploss`로 보낸다.
-- 손절선은 포트폴리오가 여럿이어도 `rule.stoploss` 키(`market:symbol:user_key`)를 바꾸지 않는다. 같은 종목이 여러 포트폴리오에 있으면 그 사용자의 모든 포트폴리오 손절선 중 **가장 높은 값 하나**를 보내고, 남은 손절선이 없으면 해제(`stop_price: null`)를 보낸다. 보유 저장(`PUT /portfolio`)과 포트폴리오 지우기(`DELETE /portfolios/{id}`) 뒤 바뀐 종목마다 이 값을 다시 계산해 보낸다(5단계에 붙인다).
+- 손절선은 포트폴리오가 여럿이어도 `rule.stoploss` 키(`market:symbol:user_key`)를 바꾸지 않는다. 같은 종목이 여러 포트폴리오에 있으면 그 사용자의 모든 포트폴리오 손절선 중 **가장 높은 값 하나**를 보내고, 남은 손절선이 없으면 해제(`stop_price: null`)를 보낸다. 보유 저장(`PUT /portfolio`)과 포트폴리오 지우기(`DELETE /portfolios/{id}`) 뒤 값이 달라진 종목만 다시 계산해 보낸다(커밋 뒤에). Kafka가 꺼져 있으면 기록만 하고 저장은 그대로 된다. `python manage.py sync_stoploss`는 지금 DB의 손절선을 전부 다시 보낸다(Kafka를 새로 만들었거나 꺼진 동안 저장이 있었을 때). 꺼진 동안 해제된 손절선은 다시 보내도 지워지지 않으므로 알림 컨슈머가 막는다(4.5).
 - LLM 키를 넣을 열은 만들지 않는다.
 
 ### 4.3 REST API
@@ -641,7 +641,7 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 | `GET /market/sentiment` | 시장마다 가장 최근 날짜의 3.10 시장 심리 지수(아래). 로그인 없이 호출. 한 시장만 있으면 다른 시장은 `null`, 둘 다 없으면 503 |
 | `GET / POST /portfolios`, `PATCH / DELETE /portfolios/{id}` | 포트폴리오 목록(만든 순서 `[{id, name, updated_at}]`)·만들기(본문 `{name}`, 201)·이름 바꾸기·지우기(204, 보유와 스냅숏도 함께 지운다). 로그인 필요. 이름은 앞뒤 공백을 지우고 1~30자, 같은 이름은 400 `fields.name`. 남의 포트폴리오 id는 404 |
 | `GET /portfolio` | 저장된 보유 자산과 평가 결과. 로그인 필요 |
-| `PUT /portfolio` | 보유 자산 전체를 바꿔 저장하고 스냅숏을 남긴다(빈 목록이면 전부 지운다). 손절선이 바뀌면 `rule.stoploss` 발행(5단계에 붙인다, 아래 손절선 규칙). `from_proposal` 표시 가능 |
+| `PUT /portfolio` | 보유 자산 전체를 바꿔 저장하고 스냅숏을 남긴다(빈 목록이면 전부 지운다). 손절선이 바뀌면 `rule.stoploss` 발행(4.2 손절선 규칙). `from_proposal` 표시 가능 |
 | `POST /portfolio/import-csv` | multipart `file`을 읽어 행 목록과 행별 오류만 돌려준다. 저장하지 않고 파일도 남기지 않는다 |
 | `POST /portfolio/evaluate` | 저장하지 않은 보유 목록을 받아 3.4의 결과를 준다(주 화면의 실시간 재계산) |
 | `POST /portfolio/proposal` | 보유 목록(과 고른 카드)을 받아 3.6의 조정안을 준다 |
@@ -654,7 +654,7 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 | `GET /feed` | 개인화 뉴스·공시(4.4). 로그인 필요. 응답 `{results: [{type: news / disclosure, market, symbol, name, title, description, url, published_at, doc_id, score}], fallback, method: "feed@1"}`. 최대 30건. ES가 꺼지면 503 |
 | `GET /ranking/attention` | 관심도 랭킹(4.4). 로그인 없이 호출 가능. 응답 `{results: [{market, symbol, name, count_24h, ratio}], as_of, method: "attention@1"}`(`as_of`는 집계 창의 끝, KST ISO). ES가 꺼지면 503 |
 | `POST /events` | 활동 로그. 로그인 필요. 본문 `{event: open_news / open_disclosure, market, symbol, doc_id?}` → 201 `{}`, 없는 종목·모르는 event는 400 `fields`. 지금은 `feed_userevent` 표에 저장만 하고, 2.6(Kafka)이 생기면 서버가 `user_key`를 붙여 `user.event`로도 보낸다 |
-| `GET /alerts`, `PATCH /alerts/{id}` | 알림 내역, 읽음 처리. `GET`은 로그인 사용자의 최근 알림 배열 `[{id, type, payload, created_at, read_at}]`(`created_at` 내림차순, 최대 50건). 한 건의 모양은 WebSocket 메시지와 같다(4.5) |
+| `GET /alerts`, `PATCH /alerts/{id}` | 알림 내역, 읽음 처리. `GET`은 로그인 사용자의 최근 알림 배열 `[{id, type, payload, created_at, read_at}]`(`created_at` 내림차순, 최대 50건). 한 건의 모양은 WebSocket 메시지와 같다(4.5). `PATCH`는 본문 없이 `read_at`을 지금으로 채우고 그 한 건을 돌려준다(이미 읽은 건은 처음 읽은 시각 그대로, 남의 알림은 404) |
 
 `GET /market/sentiment` 응답(`indicators`는 늘 이 여섯 개, 이 순서. 국내 `junk`는 `null`):
 
@@ -866,6 +866,27 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 - `sentiment`는 기간 안 3.10 `score_5d`를 날짜로 합친 것이고 그날 없는 시장은 `null`이다. 화면이 평가액과 같은 시간축에 그린다.
 - `drawdowns`는 저장 `index`로, `summary.benchmark`는 벤치마크 원화 가격 비율로 낸다(성과 API와 같다).
 
+`GET /alerts` 응답(4.5). 한 건의 모양을 보이려고 두 계정의 알림을 한 배열에 모았다: 첫 건은 2026-12-09 녹화 리플레이(확인용으로 손절선을 높게 넣은 값), 둘째 건은 `daily_alerts`가 만든 것이다. 실제 응답은 `created_at` 내림차순이다. `PATCH /alerts/{id}`는 그 한 건에 `read_at`(`"2026-12-10T02:01:57.209998Z"` 꼴)이 채워져 온다:
+
+```json
+[
+  {
+    "id": 1,
+    "type": "stoploss",
+    "payload": {"market": "kr", "symbol": "005930", "name": "삼성전자(주)", "currency": "KRW", "price": 182300.0, "stop_price": 999999999.0},
+    "created_at": "2026-12-10T02:01:38.839201Z",
+    "read_at": null
+  },
+  {
+    "id": 26,
+    "type": "urgent",
+    "payload": {"reason": "allocation", "group": "bond", "current": 0.11918801550818385, "applied": 0.3, "portfolio_id": 113, "portfolio_name": "공격 1,000만 조정 안 함"},
+    "created_at": "2026-12-10T02:02:16.817864Z",
+    "read_at": null
+  }
+]
+```
+
 ### 4.4 추천
 
 **개인화 뉴스·공시** (`GET /feed`): `news`와 `disclosure` 색인에 `function_score` 질의를 한 번씩 보낸다.
@@ -890,6 +911,8 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 | `alert.event` `stoploss` | `user_key`의 사용자 | 같음 |
 | `disclosure.new` | 그 종목을 보유했거나 관심 등록한 사용자 | `batch_disclosure`에도 넣고(이미 있으면 무시) 알림 전송. `alert_id`는 `disclosure:{market}:{source_id}` |
 
+- '보유'는 그 사용자의 어느 포트폴리오에든 있으면 보유다. `stoploss`는 `user_key`의 사용자가 없거나 그 사용자에게 이 종목의 손절선이 더는 없으면 버린다(Kafka가 꺼진 동안 지운 손절선의 해제가 Flink에 못 갔을 때의 방어, 4.2).
+- 컨슈머 그룹은 `django-alerts`다. 메시지마다 처리한 뒤 커밋하고, 처음 뜰 때는 최신부터 읽는다(일주일 치 지난 공시를 한꺼번에 알리지 않게). 파티션을 처음 배정받으면 그 자리를 바로 커밋해, 첫 메시지가 컨슈머가 내려가 있는 사이에 와도 다시 떠서 읽는다. 형식이 틀린 메시지, 서비스 DB에 없는 종목, DB가 값을 받아들이지 않는 메시지(열 길이 초과, DB로 보낼 수 없는 글자 등 다시 읽어도 똑같이 실패하는 것)는 기록하고 건너뛴다. 기록에는 종류·시장·종목·공시 번호만 남기고 `user_key`가 든 값과 `alert_id`는 남기지 않는다. DB 장애 같은 그 밖의 오류가 나면 커밋하지 않고 끝나고, Compose가 다시 띄워 그 메시지부터 읽는다. 한 메시지의 알림은 한 트랜잭션으로 저장한다.
 - 한 사용자에게 같은 `alert_id`는 한 번만 저장한다(급변·공시 알림은 같은 `alert_id`가 여러 사용자에게 간다). 미국 공시는 한 CIK의 티커(BRK.A·BRK.B)가 접수번호를 같이 쓰므로 둘 다 가진 사용자는 한 번만 받는다. 접속해 있지 않던 사용자는 다음 접속 때 `GET /alerts`로 받는다.
 - `alert.event`의 `replay: true`(리플레이 시연, 2.6) 알림을 누구에게 보낼지는 아직 정하지 않았다(7단계 리플레이 시연에서 정한다). 정하기 전에는 위 표대로 보내므로, 시연한 종목을 보유한 실제 사용자에게도 녹화된 날의 가격으로 알림이 간다.
 - 공시 알림은 `batch_disclosure`에 행이 이미 있어도 보낸다. 미국 공시(`sec_publish`)는 적재된 행을 보내고, 국내 장 마감 뒤 공시는 `daily_kr`이 다음 날 `dart_poll`보다 먼저 적재한다. 넣은 행이 새것인지로 알림을 거르면 이 둘이 빠지므로 중복은 `alert_id`로만 거른다.
@@ -901,9 +924,27 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 | `surge` | `market, symbol, name, currency, price, day_return, multiple` |
 | `stoploss` | `market, symbol, name, currency, price, stop_price` |
 | `disclosure` | `market, symbol, name, title, url, form` |
-| `checkup` | `reasons`(`allocation / risky / concentration` 중 해당하는 것), `next_check` |
-| `urgent` | `reason`(`suspended`면 `market, symbol, name`, `allocation`이면 `group`(`stock / bond / cash`), `current`, `applied`) |
-| `sentiment` | `market, zone`(3.10 구간 키), `score, stock_from, stock_to, cash_krw`(이번 기준으로 채울 자리면 양수, 현금으로 둘 몫이면 음수, 없으면 0) |
+| `checkup` | `reasons`(`allocation / risky / concentration` 중 해당하는 것), `next_check`, `portfolio_id`, `portfolio_name` |
+| `urgent` | `reason`(`suspended`면 `market, symbol, name`, `allocation`이면 `group`(`stock / bond / cash`), `current`, `applied`), `portfolio_id`, `portfolio_name` |
+| `sentiment` | `market, zone`(3.10 구간 키), `score, stock_from, stock_to, cash_krw`(이번 기준으로 채울 자리면 양수, 현금으로 둘 몫이면 음수, 없으면 0), `portfolio_id`, `portfolio_name` |
+
+**일별 알림** (`python manage.py daily_alerts`, 설계 `docs/superpowers/specs/2026-12-10-alerts-api-design.md` 7절)
+
+일별 배치가 서비스 DB를 채운 뒤, 주말·휴일에도 날마다 돌린다(평가는 가장 최근 기준일 값으로 된다. Airflow에 거는 일은 7단계 DAG 일정 정리에서 한다). Flink를 거치지 않고 포트폴리오마다 주 화면과 같은 계산(`evaluate_holdings`, `risky_holdings`)으로 판정해, 알림의 숫자가 `GET /portfolio`의 `evaluation`과 같다. 계정에 포트폴리오가 여러 개면 따로 점검하고 payload에 `portfolio_id`·`portfolio_name`을 싣는다. 보유가 없거나 평가할 수 없는 포트폴리오는 건너뛴다. 같은 날 다시 돌려도 `alert_id`가 같아 새로 가지 않는다.
+
+- 지난 점검일 `D` = 점검 기준일 + k × 주기(k ≥ 1) 중 오늘 이하인 가장 늦은 날(첫 주기에는 없음). 오늘이 `D`면 점검일이다. 점검 주기 시작 `P` = `D`, 없으면 점검 기준일.
+
+| type | 조건 | `alert_id` |
+| --- | --- | --- |
+| `checkup` | 오늘이 점검일이고 `reasons`가 비지 않음. `allocation`은 `allocation_off` 경고, `concentration`은 자산·군집 한도 경고, `risky`는 위험 종목(3.6의 3번)이 있을 때다. `σ_p > 목표`만으로는 보내지 않는다. `next_check`는 `D` 다음 점검일 | `checkup:{portfolio_id}:{D}` |
+| `urgent` 비율 | 오늘이 점검일이 아니고 자산군 비율이 적용 비율에서 10%p 넘게 벗어남(정확히 10%p는 안) | `urgent:allocation:{portfolio_id}:{group}:{P}` |
+| `urgent` 거래정지 | 보유 종목이 위험 종목(3.6의 3번)의 `suspended`에 걸림. 정지 시작일은 그 종목의 최신 `batch_risk_score`부터 `suspended`가 이어진 구간의 첫 기준일이고, 찾지 못하면 보내지 않는다 | `urgent:suspended:{portfolio_id}:{market}:{symbol}:{정지 시작일}` |
+| `sentiment` | 그 시장의 심리 전환이 최신 행의 날짜에 일어났고 포트폴리오에 그 시장의 주식·채권이 있음 | `sentiment:{portfolio_id}:{market}:{zone}:{날짜}` |
+
+- `checkup`은 점검일 당일에만 판정한다. 그날 명령이 안 돌면 그 주기의 `checkup`은 나가지 않고, 그 사이 큰 이탈과 거래정지는 `urgent`가 알린다. 점검일 당일의 비율 이탈은 `checkup`이 알리므로 `urgent` 비율은 보내지 않는다.
+- 비율 `urgent`는 같은 주기 안에서 한 번이고 `P`가 바뀌면(다음 점검일이 지남, 점검 주기 변경, 조정안 반영) 여전히 벗어나 있을 때 다시 간다. 거래정지는 정지 한 번에 한 번이고 풀렸다가 다시 걸리면 다시 알린다. `suspended`는 그날 체결이 없던 종목에도 켜지므로(3.2) 거래가 드문 종목에는 '거래정지' 문장이 사실과 다를 수 있다(문장은 6단계에서 고친다).
+- **심리 전환**(시장별, `score_5d`가 있는 최근 60행의 3.10 구간): 쪽은 공포 쪽(`extreme_fear`·`fear`), 탐욕 쪽(`greed`·`extreme_greed`)이고 중립은 쪽이 없다. 최신 행의 구간이 극단 구간이고 바로 앞 행과 다르면 전환이다(극단 진입). 또는 최신 5행이 모두 같은 쪽이고 6번째 앞 행은 그 쪽이 아니며 그 앞에서 가장 가까운 '쪽 있는' 행이 반대쪽이면 전환이다(쪽 전환 5거래일째. 중립을 건너 같은 쪽으로 돌아온 것은 전환이 아니다). 추천 기준일보다 10일 넘게 늦은 시장(3.6 적용 비율이 빼는 시장)은 보지 않는다. 최신 행만 보므로 명령을 거른 날의 전환은 알리지 않는다.
+- `sentiment`의 `zone`·`score`는 전환이 일어난 그 시장의 값이고, `stock_from`은 기준 주식 비율, `stock_to`는 주 화면의 적용 주식 비율(두 시장을 보유 몫으로 섞은 값), `cash_krw` = round((`stock_to` − `stock_from`) × 총액)이다. 비율이 움직인 방향이 구간의 쪽과 반대면(다른 시장이 반대쪽인 섞인 포트폴리오) `stock_to`를 `stock_from`과 같게, `cash_krw`를 0으로 보내 프론트가 구간 문장만 쓰게 한다.
 
 - `alert.event`(2.6)에는 `name`이 없다. `surge`·`stoploss`의 `name`은 `consume_alerts`가 `Instrument`에서 채워 저장한다(빠지면 `alertText`가 기본 문장만 보인다). 나머지 필드는 `alert.event`와 이름이 같다.
 
