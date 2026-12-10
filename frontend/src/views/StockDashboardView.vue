@@ -10,7 +10,7 @@ import PriceChart from '../components/stocks/PriceChart.vue'
 import PriceLevelCard from '../components/stocks/PriceLevelCard.vue'
 import RiskScoreCard from '../components/stocks/RiskScoreCard.vue'
 import Term from '../components/Term.vue'
-import { NOT_COMPUTED, SUSPENDED_PRICE_NOTE, formatKrw, formatPrice, priceRangeText, suspendedText, trendText } from '../copy.js'
+import { NOT_COMPUTED, SUSPENDED_PRICE_NOTE, formatKrw, formatPrice, kstDate, priceRangeText, suspendedText, trendText } from '../copy.js'
 import { latest } from '../portfolio.js'
 import { lastCloseDate, shortName } from '../stocks.js'
 import { useAuthStore } from '../stores/auth.js'
@@ -112,8 +112,6 @@ function tryInPortfolio() {
   portfolio.queueAdd(inst.value)
   router.push('/portfolio')
 }
-
-const fmtDate = (iso) => iso.slice(0, 10)
 </script>
 
 <template>
@@ -174,7 +172,7 @@ const fmtDate = (iso) => iso.slice(0, 10)
         <p v-else-if="!disclosures?.length" class="muted">최근 공시가 없습니다.</p>
         <ul v-else class="disc">
           <li v-for="(d, n) in disclosures" :key="n">
-            <span class="date">{{ fmtDate(d.filed_at) }}</span>
+            <span class="date">{{ kstDate(d.filed_at) }}</span>
             <a :href="d.url" target="_blank" rel="noopener noreferrer" @click="logOpen(!!auth.user, { event: 'open_disclosure', market: inst.market, symbol: inst.symbol })">{{ d.title }}</a>
             <span v-if="d.event_type === 'dilution'" class="chip danger">희석성</span>
           </li>

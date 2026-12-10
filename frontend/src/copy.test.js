@@ -6,7 +6,7 @@ import {
   warningText, checkupHeadline, nextCheckText, previewText, sentimentText, riskyText, cardRelation, trendDownText,
 } from './copy.js'
 import {
-  timeText, HOME_TAGLINE, HOME_FEATURES, HOME_PRINCIPLES, FEED_FALLBACK_NOTE, FEED_EMPTY, ALERTS_EMPTY, ALERTS_TAB_EMPTY, PORTFOLIO_GONE,
+  timeText, kstDate, HOME_TAGLINE, HOME_FEATURES, HOME_PRINCIPLES, FEED_FALLBACK_NOTE, FEED_EMPTY, ALERTS_EMPTY, ALERTS_TAB_EMPTY, PORTFOLIO_GONE,
 } from './copy.js'
 import { GLOSSARY } from './glossary.js'
 
@@ -231,7 +231,7 @@ test('내 정보 미리 보기 문장', () => {
 
 test('성과 화면 문구에 판정어가 없다', async () => {
   const c = await import('./copy.js')
-  const all = [c.NO_SNAPSHOT, c.NOT_AVAILABLE, c.SIM_LIMIT_NOTE, c.SIM_TRADES_NOTE, ...c.BENCHMARKS.map((b) => b.label), ...c.PERIODS.map((p) => p.label)].join(' ')
+  const all = [c.NO_SNAPSHOT, c.SHORT_HISTORY, c.NOT_AVAILABLE, c.SIM_LIMIT_NOTE, c.SIM_TRADES_NOTE, ...c.BENCHMARKS.map((b) => b.label), ...c.PERIODS.map((p) => p.label)].join(' ')
   for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
   assert.equal(c.pctOrNa(null), c.NOT_AVAILABLE)
   assert.equal(c.pctOrNa(0.152), '15.2%')
@@ -303,4 +303,11 @@ test('군집 화면 문장', async () => {
   const all = [c.CLUSTER_INTRO, c.CLUSTER_SCOPE_NOTE, c.CLUSTER_UNAVAILABLE, c.CLUSTER_LOGIN_HINT, c.FALLBACK_BRANCH_NOTE,
     c.CLUSTER_MAP_NOTE, c.CLUSTER_ZOOM_HINT, c.clusterScoreText(50, 1), c.heldRiskText(0.1), c.membersNote(1, 2), ...Object.values(c.ROLE_NAMES)].join(' ')
   for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
+})
+
+test('kstDate: UTC 시각을 KST 날짜로 바꾼다', () => {
+  // 공시 접수일 KST 0시는 UTC로 전날 15시다
+  assert.equal(kstDate('2026-11-15T15:00:00Z'), '2026-11-16')
+  assert.equal(kstDate('2026-12-07T23:30:00+00:00'), '2026-12-08')
+  assert.equal(kstDate('2026-12-08T05:00:00Z'), '2026-12-08')
 })

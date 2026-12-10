@@ -374,6 +374,7 @@ export const PERIODS = [
   { months: 6, label: '6개월' },
 ]
 export const NO_SNAPSHOT = '저장한 보유 이력이 아직 없습니다. 주 화면에서 포트폴리오를 저장하면 다음 종가부터 평가액이 쌓입니다.'
+export const SHORT_HISTORY = '평가액이 하루치뿐이라 추이 차트와 기간 지표는 이틀째 종가부터 보여 드립니다.'
 export const NOT_AVAILABLE = '산출하지 않음'
 // 명세서 3.8·model/rebalance_sim/RESULT.md의 한계. 결과 옆에 늘 함께 둔다
 export const SIM_LIMIT_NOTE = '현재 상장 종목만으로 다시 계산한 결과라 그사이 상장폐지된 종목이 빠져 있고, 배당은 넣지 않았습니다. 앞으로의 수익을 뜻하지 않습니다.'
@@ -422,6 +423,12 @@ const KST_MS = 9 * 3600 * 1000
 const kstParts = (ms) => {
   const d = new Date(ms + KST_MS)
   return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate() }
+}
+
+// API 시각은 UTC라 앞 10자리를 자르면 KST 0~9시 값(공시 접수일 등)이 하루 이르게 보인다
+export function kstDate(iso) {
+  const p = kstParts(new Date(iso).getTime())
+  return `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`
 }
 
 // 피드 공시의 published_at은 접수일 KST 0시라(명세서 2장 filed_at) 상대 시각으로 쓰면 "14시간 전"처럼 사실과 달라진다.

@@ -6,7 +6,7 @@ import BenchmarkTable from '../components/performance/BenchmarkTable.vue'
 import MetricsTable from '../components/performance/MetricsTable.vue'
 import SimulationSection from '../components/performance/SimulationSection.vue'
 import ValueChart from '../components/performance/ValueChart.vue'
-import { BENCHMARKS, NO_SAVED_HOLDINGS, NO_SNAPSHOT, PERF_CHART_NOTE, PERF_INTRO, PERIODS, PROFILES, benchmarkOf, formatKrw } from '../copy.js'
+import { BENCHMARKS, NO_SAVED_HOLDINGS, NO_SNAPSHOT, PERF_CHART_NOTE, PERF_INTRO, PERIODS, PROFILES, SHORT_HISTORY, benchmarkOf, formatKrw } from '../copy.js'
 import { evaluatePayload, latest } from '../portfolio.js'
 import { periodFrom } from '../performance.js'
 import { useAuthStore } from '../stores/auth.js'
@@ -136,10 +136,14 @@ const lastValue = computed(() => perf.value?.series.at(-1)?.value_krw)
           {{ formatKrw(lastValue) }}
           <span v-if="perf.price_range_krw" class="muted">· 20거래일 가격 범위 {{ formatKrw(perf.price_range_krw[0]) }} ~ {{ formatKrw(perf.price_range_krw[1]) }}</span>
         </p>
-        <ValueChart :series="perf.series" :drawdowns="perf.drawdowns" :benchmark-label="`${perfBench}(같은 입출금)`" :price-range="perf.price_range_krw"
-          :label="`평가액과 ${perfBench} 비교 차트, ${perf.from}부터 ${perf.as_of}까지`" />
-        <p class="as-of">{{ perf.from }} ~ {{ perf.as_of }} · {{ PERF_CHART_NOTE }}</p>
-        <MetricsTable v-if="perf.summary" :summary="perf.summary" :benchmark-label="perfBench" caption="포트폴리오와 벤치마크의 수익률·변동성·낙폭" />
+        <!-- 점 하나로는 선이 그려지지 않고 기간 지표도 모두 0이라, 이틀째부터 차트와 표를 보인다 -->
+        <p v-if="perf.series.length < 2" class="muted">{{ SHORT_HISTORY }}</p>
+        <template v-else>
+          <ValueChart :series="perf.series" :drawdowns="perf.drawdowns" :benchmark-label="`${perfBench}(같은 입출금)`" :price-range="perf.price_range_krw"
+            :label="`평가액과 ${perfBench} 비교 차트, ${perf.from}부터 ${perf.as_of}까지`" />
+          <p class="as-of">{{ perf.from }} ~ {{ perf.as_of }} · {{ PERF_CHART_NOTE }}</p>
+        </template>
+        <MetricsTable v-if="perf.summary && perf.series.length >= 2" :summary="perf.summary" :benchmark-label="perfBench" caption="포트폴리오와 벤치마크의 수익률·변동성·낙폭" />
       </template>
       <p v-else class="muted" aria-busy="true">계산 중</p>
     </section>

@@ -99,12 +99,12 @@ const label = (s) => shortName(s.name, s.market) || s.symbol
         <div class="table-scroll">
           <table class="data-table">
             <thead>
-              <tr><th scope="col">시장</th><th scope="col">업종</th><th scope="col" class="num">종목 수</th><th scope="col">대표 종목</th></tr>
+              <tr><th scope="col" class="keep">시장</th><th scope="col" class="keep">업종</th><th scope="col" class="num">종목 수</th><th scope="col">대표 종목</th></tr>
             </thead>
             <tbody>
               <tr v-for="f in tree.fallback" :key="f.id">
-                <td>{{ MARKET_NAMES[f.market] }}</td>
-                <th scope="row">{{ f.sector }}</th>
+                <td class="keep">{{ MARKET_NAMES[f.market] }}</td>
+                <th scope="row" class="keep">{{ f.sector }}</th>
                 <td class="num">{{ f.size }}</td>
                 <td class="tops">
                   <template v-for="(s, i) in f.top" :key="`${s.market}:${s.symbol}`">{{ i ? ', ' : '' }}<RouterLink :to="to(s)">{{ label(s) }}</RouterLink></template>
@@ -132,6 +132,8 @@ const label = (s) => shortName(s.name, s.market) || s.symbol
 .body { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-3); align-items: start; }
 .note { margin: 0 0 var(--space-2); }
 .tops { font-size: var(--fs-sm); }
+/* 대표 종목 칸이 길어 남는 폭을 다 가져가면 시장·업종이 한 글자씩 줄바꿈된다 */
+.keep { white-space: nowrap; }
 @media (hover: hover) {
   .held-chip:hover { border-color: var(--accent); }
 }
