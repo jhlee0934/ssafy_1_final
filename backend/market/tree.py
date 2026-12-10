@@ -1,12 +1,15 @@
 """군집 트리(설계 합동 군집 5.5·5.6). batch_cluster_meta의 노드를 상위 → 하위 → 종목으로 엮는다."""
+from datetime import date
 from functools import reduce
 from operator import or_
+from statistics import median
 
 from django.core.cache import cache
 from django.db.models import Q
 
 from market.asof import pinned_day
-from market.models import Cluster, ClusterMeta, Instrument
+from market.models import Cluster, ClusterMeta, Instrument, RiskScore
+from market.queries import Unavailable, score_as_of
 
 METHOD = "cluster@2"
 
@@ -23,6 +26,40 @@ def _by_size(items: list[dict]) -> list[dict]:
     return sorted(items, key=lambda x: (-x["size"], x["id"]))
 
 
+def _links(text: str | None) -> list[dict]:
+    """"0-3:0.512,…" → [{"a": 0, "b": 3, "corr": 0.512}]. a·b는 members(top) 번호다(명세서 4.3)."""
+    out = []
+    for part in text.split(",") if text else []:
+        pair, corr = part.split(":")
+        a, b = pair.split("-")
+        out.append({"a": int(a), "b": int(b), "corr": float(corr)})
+    return out
+
+
+def _near(text: str | None) -> list[dict]:
+    return [{"id": i, "corr": float(c)} for i, c in (p.rsplit(":", 1) for p in text.split(","))] if text else []
+
+
+def _scores(as_of: date) -> dict[str, tuple[float | None, int]]:
+    """하위 군집 → (소속 종목 위험 점수 중앙값, 점수 있는 종목 수). 화면이 묶음 원을 등급 색으로 칠한다."""
+    try:
+        days = score_as_of()
+    except Unavailable:
+        return {}
+    # ETF는 뺀다: 트리의 size가 핵심·약한 소속만 세는 것과 맞춘다(명세서 4.3)
+    members = Cluster.objects.filter(as_of=as_of, role__in=("hub", "core", "weak"))
+    # 트리 캐시가 10분이라 일간 점수 갱신도 10분 안에 반영된다
+    at_day = reduce(or_, (Q(instrument__market=m, as_of=d) for m, d in days.items()))
+    totals = dict(RiskScore.objects.filter(at_day, total__isnull=False,
+                                           instrument_id__in=members.values("instrument_id"))
+                  .values_list("instrument_id", "total"))
+    by_cluster: dict[str, list[float]] = {}
+    for cid, iid in members.values_list("cluster_id", "instrument_id"):
+        if iid in totals:
+            by_cluster.setdefault(cid, []).append(totals[iid])
+    return {cid: (median(v), len(v)) for cid, v in by_cluster.items()}
+
+
 def _build(as_of) -> dict:
     nodes = list(ClusterMeta.objects.filter(as_of=as_of))
     keys = {k for n in nodes for k in [*_keys(n.top), *_keys(n.hub)]}
@@ -33,9 +70,11 @@ def _build(as_of) -> dict:
     if by_market:
         q = reduce(or_, (Q(market=m, symbol__in=s) for m, s in by_market.items()))
         insts = {(i["market"], i["symbol"]): i for i in Instrument.objects.filter(q).values("id", "market", "symbol", "name")}
-    # 역할은 종목 행에만 있다. 트리 노드와 같은 배치라 같은 as_of를 읽는다
-    roles = dict(Cluster.objects.filter(as_of=as_of, instrument_id__in=[i["id"] for i in insts.values()])
-                 .values_list("instrument_id", "role"))
+    # 역할·대표성은 종목 행에만 있다. 트리 노드와 같은 배치라 같은 as_of를 읽는다
+    rows = {iid: {"role": role, "fit": fit, "cap": cap} for iid, role, fit, cap in
+            Cluster.objects.filter(as_of=as_of, instrument_id__in=[i["id"] for i in insts.values()])
+            .values_list("instrument_id", "role", "fit", "cap_krw")}
+    missing = {"role": None, "fit": None, "cap": None}
 
     def stock(key):
         i = insts.get(key)
@@ -44,13 +83,17 @@ def _build(as_of) -> dict:
     def hub(n):
         return stock(_keys(n.hub)[0]) if n.hub else None
 
+    scores = _scores(as_of)
     children = {}
     for n in nodes:
         if n.kind in ("industry", "theme"):
-            members = [{**stock(k), "role": roles.get(insts[k]["id"]) if k in insts else None} for k in _keys(n.top)]
+            score, score_n = scores.get(n.node_id, (None, 0))
+            members = [{**stock(k), **(rows.get(insts[k]["id"], missing) if k in insts else missing)}
+                       for k in _keys(n.top)]
             children.setdefault(n.parent_id, []).append({
                 "id": n.node_id, "name": n.name, "hub": hub(n), "size": _size(n), "cohesion": n.cohesion,
-                "kind": n.kind, "markets": {"kr": n.size_kr, "us": n.size_us}, "members": members})
+                "kind": n.kind, "markets": {"kr": n.size_kr, "us": n.size_us}, "members": members,
+                "score": score, "score_n": score_n, "links": _links(n.links), "near": _near(n.near)})
     parents = [{"id": n.node_id, "name": n.name, "hub": hub(n), "size": _size(n),
                 "children": _by_size(children.get(n.node_id, []))}
                for n in nodes if n.kind == "parent"]

@@ -4,7 +4,7 @@ from datetime import date
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 
-from market.models import Cluster, ClusterMeta, Instrument
+from market.models import Cluster, ClusterMeta, Instrument, RiskScore
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 AS_OF = date(2026, 12, 4)
@@ -14,9 +14,9 @@ def inst(market, symbol, name):
     return Instrument.objects.create(market=market, symbol=symbol, name=name, currency="KRW" if market == "kr" else "USD")
 
 
-def node(node_id, kind, *, parent=None, name="이름", hub=None, size=(1, 0), top="", cohesion=None):
+def node(node_id, kind, *, parent=None, name="이름", hub=None, size=(1, 0), top="", cohesion=None, links=None, near=None):
     ClusterMeta.objects.create(as_of=AS_OF, node_id=node_id, kind=kind, parent_id=parent, name=name, hub=hub,
-                               cohesion=cohesion, size_kr=size[0], size_us=size[1], top=top)
+                               cohesion=cohesion, size_kr=size[0], size_us=size[1], top=top, links=links, near=near)
 
 
 @override_settings(CACHES=LOCMEM)
@@ -28,11 +28,20 @@ class ClusterTreeTests(TestCase):
         s = inst("kr", "005930", "삼성전자")
         m = inst("us", "MU", "Micron")
         inst("kr", "035420", "NAVER")
-        Cluster.objects.create(instrument=s, as_of=AS_OF, cluster_id="g-3", method="cluster@2", role="hub", parent_id="gp-1")
+        Cluster.objects.create(instrument=s, as_of=AS_OF, cluster_id="g-3", method="cluster@2", role="hub", parent_id="gp-1",
+                               fit=0.42, cap_krw=4.2e14)
         Cluster.objects.create(instrument=m, as_of=AS_OF, cluster_id="g-3", method="cluster@2", role="core", parent_id="gp-1")
+        h = inst("kr", "000660", "SK하이닉스")
+        e = inst("us", "SOXX", "iShares Semiconductor ETF")
+        Cluster.objects.create(instrument=h, as_of=AS_OF, cluster_id="g-3", method="cluster@2", role="weak", parent_id="gp-1")
+        Cluster.objects.create(instrument=e, as_of=AS_OF, cluster_id="g-3", method="cluster@2", role="etf", parent_id="gp-1")
+        # 점수는 시장마다 최신 as_of가 다르다(국내 12-04, 미국 12-03). MU의 옛 점수는 읽지 않는다
+        for i, day, total in [(s, AS_OF, 30), (h, AS_OF, 70), (m, date(2026, 12, 3), 50), (e, date(2026, 12, 3), 10),
+                              (m, date(2026, 12, 1), 90)]:
+            RiskScore.objects.create(instrument=i, as_of=day, total=total, method="pct4+dil@2")
         node("gp-1", "parent", name="반도체 · 삼성전자", hub="kr:005930", size=(13, 30), top="kr:005930,kr:035420")
         node("g-3", "industry", parent="gp-1", name="반도체 · 삼성전자", hub="kr:005930", size=(12, 28),
-             top="us:MU,kr:005930", cohesion=0.31)
+             top="us:MU,kr:005930", cohesion=0.31, links="0-1:0.512", near="g-5:0.210")
         node("g-5", "theme", parent="gp-1", name="인터넷 · NAVER", hub="kr:035420", size=(1, 2), top="kr:035420")
         node("kr-sector-금융", "sector", name="금융", size=(30, 0), top="kr:035420")
 
@@ -54,8 +63,17 @@ class ClusterTreeTests(TestCase):
 
     def test_tree_members_follow_top_order(self):
         c = self.tree()["parents"][0]["children"][0]
-        assert c["members"] == [{"market": "us", "symbol": "MU", "name": "Micron", "role": "core"},
-                                {"market": "kr", "symbol": "005930", "name": "삼성전자", "role": "hub"}]
+        # 대표성(fit)·원화 시가총액(cap)은 그대로 싣고, 이 열 전에 적재한 행은 null이다
+        assert c["members"] == [{"market": "us", "symbol": "MU", "name": "Micron", "role": "core", "fit": None, "cap": None},
+                                {"market": "kr", "symbol": "005930", "name": "삼성전자", "role": "hub", "fit": 0.42,
+                                 "cap": 4.2e14}]
+
+    def test_tree_child_links_and_near(self):
+        # 명세서 4.3: links의 a·b는 members 번호, near는 비슷한 다른 하위 군집. 없으면 빈 목록
+        g3, g5 = self.tree()["parents"][0]["children"]
+        assert g3["links"] == [{"a": 0, "b": 1, "corr": 0.512}]
+        assert g3["near"] == [{"id": "g-5", "corr": 0.21}]
+        assert (g5["links"], g5["near"]) == ([], [])
 
     def test_tree_uses_as_of_common_to_both_markets(self):
         # 국내 적재만 성공한 날: 새 as_of 트리 노드는 생겼지만 미국 군집 행은 옛 as_of뿐이다. evaluate와 같은 날을 읽어야 한다
@@ -74,3 +92,12 @@ class ClusterTreeTests(TestCase):
     def test_tree_is_public(self):
         # 로그인하지 않은 클라이언트로 부른다(setUp에서 로그인하지 않는다)
         assert self.client.get(self.URL).status_code == 200
+
+    def test_tree_child_score_is_median_of_members(self):
+        c = self.tree()["parents"][0]["children"][0]
+        # 중심·핵심·약한 소속만(ETF 제외), 시장별 최신 as_of만: 30, 50, 70
+        assert (c["id"], c["score"], c["score_n"]) == ("g-3", 50, 3)
+
+    def test_tree_score_null_without_scores(self):
+        c = self.tree()["parents"][0]["children"][1]
+        assert (c["id"], c["score"], c["score_n"]) == ("g-5", None, 0)

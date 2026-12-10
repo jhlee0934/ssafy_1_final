@@ -283,3 +283,24 @@ test('첫 화면·피드·알림 문장에 판정어가 없다', () => {
   assert.equal(HOME_FEATURES.length, 5)
   assert.equal(HOME_PRINCIPLES.length, 3)
 })
+
+test('군집 화면 문장', async () => {
+  const c = await import('./copy.js')
+  assert.equal(c.clusterScoreText(41.9, 38), '소속 종목 위험 점수 중앙값 41 · 보통 (점수 있는 38종목)')
+  assert.equal(c.clusterScoreText(null, 0), '점수가 있는 소속 종목이 없음')
+  assert.equal(c.heldRiskText(0.58), '내 포트폴리오 위험의 58.0%가 이 묶음에서 나옵니다')
+  // members는 핵심 소속만이라(약한 소속 제외) '시가총액 상위 n개'로 쓰면 빠진 까닭이 틀린다
+  assert.equal(c.membersNote(12, 25), '소속 25종목 중 핵심 소속 12개를 시가총액 순으로 보여 줍니다')
+  assert.equal(c.membersNote(3, 3), null)
+  // 색만으로 전하지 않는다(명세서 5.5): 원 설명·고르기 상자에 등급 이름을 글자로 둔다
+  assert.equal(c.bubbleTitle({ name: '반도체 · 삼성전자', size: 40, grade: 3, held: 2 }),
+    '반도체 · 삼성전자\n40종목 · 소속 종목 위험 점수 보통\n내 종목 2개')
+  assert.equal(c.bubbleTitle({ name: '은행', size: 30, grade: null, held: 0 }), '은행\n30종목 · 소속 종목 위험 점수 점수 없음')
+  assert.equal(c.clusterOption({ name: '은행', size: 30, score: 81 }), '은행 (30종목 · 매우 높음)')
+  assert.equal(c.clusterOption({ name: '은행', size: 30, score: null }), '은행 (30종목 · 점수 없음)')
+  assert.equal(c.memberTitle({ name: '삼성전자', role: 'hub', held: true, cap: 4.12e14, fit: 0.414 }), '삼성전자 · 시가총액 412조 원 · 대표성 0.41 · 중심 · 보유')
+  assert.equal(c.memberTitle({ name: 'Micron', role: 'core', held: false, cap: null }), 'Micron')
+  const all = [c.CLUSTER_INTRO, c.CLUSTER_SCOPE_NOTE, c.CLUSTER_UNAVAILABLE, c.CLUSTER_LOGIN_HINT, c.FALLBACK_BRANCH_NOTE,
+    c.CLUSTER_MAP_NOTE, c.CLUSTER_ZOOM_HINT, c.clusterScoreText(50, 1), c.heldRiskText(0.1), c.membersNote(1, 2), ...Object.values(c.ROLE_NAMES)].join(' ')
+  for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
+})

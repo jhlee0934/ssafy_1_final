@@ -30,6 +30,12 @@ K_TOP = 20
 PARENT_LINKAGE = "ward"
 MEMBERS_TOP = 20
 SECTOR_TOP = 5
+# 군집 지도(명세서 5.2 /clusters)가 확대했을 때 종목끼리 잇는 선: 종목마다 잔차 상관이 가장 큰 상대 LINK_PER개 중 LINK_MIN 이상.
+# 0.3은 핵심 종목 평균 대표성(군집 평균과의 상관, 2026-12-04 0.32)쯤이라 군집 안에서도 유난히 같이 움직이는 쌍만 남는다
+LINK_PER = 2
+LINK_MIN = 0.3
+# 지도가 비슷한 군집끼리 가까이 놓으려고 군집마다 평균 상관이 큰 다른 군집 NEAR_TOP개를 남긴다
+NEAR_TOP = 5
 # batch_cluster.cluster_name·parent_name이 varchar(100)이다
 NAME_MAX = 100
 # 명세서 3.5의 4번: 평균 연결은 무관한 종목(유의하지 않아 상관 0, 거리가 모두 같다)을 사슬처럼 이어 붙여
@@ -210,8 +216,8 @@ class Universe:
 
 @dataclass
 class Tree:
-    members: pd.DataFrame   # market, symbol, cluster_id, cluster_name, role, parent_id, parent_name
-    nodes: pd.DataFrame     # node_id, kind, parent_id, name, hub, cohesion, lift, size_kr, size_us, top
+    members: pd.DataFrame   # market, symbol, cluster_id, cluster_name, role, parent_id, parent_name, fit, cap_krw
+    nodes: pd.DataFrame     # node_id, kind, parent_id, name, hub, cohesion, lift, size_kr, size_us, top, links, near
     stats: dict
 
 
@@ -316,6 +322,47 @@ def attach_weak(E: np.ndarray, core: np.ndarray, min_weak: float) -> np.ndarray:
     return out
 
 
+def member_fit(E: np.ndarray, core: np.ndarray, group: np.ndarray) -> np.ndarray:
+    """종목마다 붙은 군집을 얼마나 대표하는지(fit). 군집에 없는 종목은 NaN.
+
+    핵심 종목은 같은 군집 다른 핵심 종목과의 평균 상관(중심 종목을 고르는 값), 약한 소속은 그 군집 핵심 종목과의
+    평균 상관(붙을 때 잰 값)이다. 화면은 군집 지도 종목 점의 설명(툴팁)에 적는다(명세서 3.5·5.2).
+    """
+    Z = _unit_rows(E)
+    out = np.full(len(group), np.nan)
+    for k in np.unique(core[core > 0]):
+        idx = np.flatnonzero(core == k)
+        total = Z[idx].sum(axis=0)
+        # 분산 0인 줄은 단위 줄이 0이라 자기 몫(Z·Z)이 1이 아니다
+        out[idx] = (Z[idx] @ total - (Z[idx] ** 2).sum(axis=1)) / max(len(idx) - 1, 1)
+        weak = np.flatnonzero((core == 0) & (group == k))
+        out[weak] = Z[weak] @ (total / len(idx))
+    return out
+
+
+def member_links(Z: np.ndarray, idx: np.ndarray, per: int = LINK_PER, min_corr: float = LINK_MIN) -> str | None:
+    """idx 종목끼리 같이 움직이는 쌍 "i-j:상관"(i < j는 idx 안의 순서)을 쉼표로 잇는다. 없으면 None. Z는 _unit_rows."""
+    C = Z[idx] @ Z[idx].T
+    np.fill_diagonal(C, -np.inf)
+    pairs = {}
+    for i in range(len(idx)):
+        for j in np.argsort(-C[i], kind="stable")[:per]:
+            if C[i, j] >= min_corr:
+                pairs[(min(i, int(j)), max(i, int(j)))] = float(C[i, j])
+    return ",".join(f"{a}-{b}:{c:.3f}" for (a, b), c in sorted(pairs.items())) or None
+
+
+def cluster_near(Z: np.ndarray, core: np.ndarray, top: int = NEAR_TOP) -> dict[int, list[tuple[int, float]]]:
+    """군집 → 핵심 종목 평균 상관이 큰 다른 군집 (라벨, 상관) 최대 top개. 상관이 0 이하인 군집은 비슷하지 않으므로 뺀다."""
+    kept, M = _cluster_means(Z, core)
+    S = M @ M.T
+    out = {}
+    for a, k in enumerate(kept):
+        order = [b for b in np.argsort(-S[a], kind="stable") if b != a and S[a, b] > 0][:top]
+        out[int(k)] = [(int(kept[b]), float(S[a, b])) for b in order]
+    return out
+
+
 def etf_best_clusters(E_etf: np.ndarray, etf_market: np.ndarray, etf_symbol: np.ndarray, E: np.ndarray, u: Universe,
                       members: pd.DataFrame) -> pd.DataFrame:
     """ETF마다 핵심 소속과의 평균 상관이 가장 큰 하위 군집(market, symbol, cluster_id, rho). 문턱 아래도 남긴다."""
@@ -337,8 +384,9 @@ def etf_best_clusters(E_etf: np.ndarray, etf_market: np.ndarray, etf_symbol: np.
 def assign_etfs(best: pd.DataFrame, members: pd.DataFrame, min_corr: float = MIN_ETF_CORR) -> pd.DataFrame:
     """etf_best_clusters 중 rho ≥ min_corr인 ETF를 그 하위 군집의 role "etf" 행으로(members와 같은 열)."""
     names = members.drop_duplicates("cluster_id").set_index("cluster_id")[["cluster_name", "parent_id", "parent_name"]]
-    hit = best[best["rho"] >= min_corr]
-    rows = hit[["market", "symbol", "cluster_id"]].join(names, on="cluster_id").assign(role="etf")
+    hit = best[best["rho"] >= min_corr].rename(columns={"rho": "fit"})
+    # ETF는 시가총액(순자산)을 받지 않아 비운다
+    rows = hit[["market", "symbol", "cluster_id", "fit"]].join(names, on="cluster_id").assign(role="etf", cap_krw=None)
     return rows[list(members.columns)].reset_index(drop=True)
 
 
@@ -451,12 +499,15 @@ def finish_tree(E: np.ndarray, u: Universe, labels: np.ndarray, n_split: int, p:
 
     cid = {k: f"g-{child_no[k]}" for k in passed}
     pid = {t: f"gp-{parent_no[t]}" for t in parent_name}
+    fit = member_fit(E, core, group)
     rows = []
     for i in np.flatnonzero(group):
         k = int(group[i])
         role = "weak" if core[i] == 0 else "hub" if i == hub[k] else "core"
-        rows.append((u.market[i], u.symbol[i], cid[k], child_name[k], role, pid[parent[k]], parent_name[parent[k]]))
-    members = pd.DataFrame(rows, columns=["market", "symbol", "cluster_id", "cluster_name", "role", "parent_id", "parent_name"])
+        rows.append((u.market[i], u.symbol[i], cid[k], child_name[k], role, pid[parent[k]], parent_name[parent[k]],
+                     float(fit[i]), float(u.cap_krw[i])))
+    members = pd.DataFrame(rows, columns=["market", "symbol", "cluster_id", "cluster_name", "role", "parent_id",
+                                          "parent_name", "fit", "cap_krw"])
 
     def sizes(mask):
         return int((mask & (u.market == "kr")).sum()), int((mask & (u.market == "us")).sum())
@@ -464,23 +515,27 @@ def finish_tree(E: np.ndarray, u: Universe, labels: np.ndarray, n_split: int, p:
     def top(idx, n):
         return ",".join(key[i] for i in by_cap(idx)[:n])
 
+    Z = _unit_rows(E)
+    near = cluster_near(Z, core)
     nodes = []
     for t in parent_name:
         kids = [k for k in passed if parent[k] == t]
         nodes.append((pid[t], "parent", None, parent_name[t], key[parent_hub[t]], None, None,
-                      *sizes(np.isin(group, kids)), top([hub[k] for k in kids], len(kids))))
+                      *sizes(np.isin(group, kids)), top([hub[k] for k in kids], len(kids)), None, None))
     for k in passed:
+        shown = np.array(by_cap(np.flatnonzero(core == k))[:MEMBERS_TOP])
         nodes.append((cid[k], kind[k], pid[parent[k]], child_name[k], key[hub[k]], float(coh[k]),
                       None if np.isnan(lift[k]) else float(lift[k]), *sizes(group == k),
-                      top(np.flatnonzero(core == k), MEMBERS_TOP)))
+                      ",".join(key[i] for i in shown), member_links(Z, shown),
+                      ",".join(f"{cid[o]}:{c:.3f}" for o, c in near[k]) or None))
     # 설계 5.6: 군집에 못 든 종목은 Django 대체 묶음과 같은 ID("{market}-sector-{업종}")의 업종 기준 가지로 따로 둔다
     rest = (group == 0) & np.array([s is not None for s in u.sector])
     for m, sec in sorted({(u.market[i], u.sector[i]) for i in np.flatnonzero(rest)}):
         mask = rest & (u.market == m) & (u.sector == sec)
         nodes.append((f"{m}-sector-{sec}", "sector", None, sec, None, None, None, *sizes(mask),
-                      top(np.flatnonzero(mask), SECTOR_TOP)))
+                      top(np.flatnonzero(mask), SECTOR_TOP), None, None))
     nodes = pd.DataFrame(nodes, columns=["node_id", "kind", "parent_id", "name", "hub", "cohesion", "lift",
-                                         "size_kr", "size_us", "top"])
+                                         "size_kr", "size_us", "top", "links", "near"])
 
     kr, us = u.market == "kr", u.market == "us"
     stats = {

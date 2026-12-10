@@ -149,6 +149,10 @@ class Cluster(models.Model):
     role = models.CharField(max_length=10, db_default="core")
     parent_id = models.CharField(max_length=60, null=True)  # "gp-3". 업종 묶음은 비어 있다
     parent_name = models.CharField(max_length=100, null=True)
+    # 명세서 3.5: 묶음을 얼마나 대표하는지(그 묶음 핵심 종목과의 평균 상관). 이 열 전에 적재한 행은 비어 있다
+    fit = models.FloatField(null=True)
+    # 군집 지도가 확대했을 때 점 크기로 쓴다(명세서 5.2). DB에 시가총액이 따로 없어 군집 배치가 계산한 값을 같이 싣는다
+    cap_krw = models.FloatField(null=True)
 
     class Meta:
         db_table = "batch_cluster"
@@ -169,6 +173,9 @@ class ClusterMeta(models.Model):
     size_us = models.IntegerField()
     # DB에 시가총액이 없어 배치가 원화 시가총액 순으로 "kr:005930,us:MU"처럼 미리 줄 세운다
     top = models.TextField()
+    # 하위 군집만: top 종목끼리 같이 움직이는 쌍 "0-3:0.512,…"(번호는 top 순서), 비슷한 다른 하위 군집 "g-5:0.210,…"(명세서 3.5)
+    links = models.TextField(null=True)
+    near = models.TextField(null=True)
 
     class Meta:
         db_table = "batch_cluster_meta"
