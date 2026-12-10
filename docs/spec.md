@@ -56,7 +56,7 @@
 | --- | --- | --- |
 | `service` | postgres, redis, backend(Django ASGI), frontend(Vite 개발 서버 또는 nginx 정적 파일), elasticsearch, kibana | redis는 Channels 레이어와 Django 캐시 |
 | `batch` | airflow(webserver, scheduler), namenode, datanode, spark(master, worker 1) | postgres는 `batch`에도 속해 함께 뜬다. 색인 적재에는 `service`의 elasticsearch가 떠 있어야 한다 |
-| `realtime` | kafka(KRaft, 브로커 1), kafka-init(토픽 생성 후 종료), flink-jobmanager, flink-taskmanager, 프로듀서 kis-ws·dart-poll | postgres도 함께 뜬다(kis-ws가 보유·관심 종목을 읽는다). Kafka는 컨테이너끼리 `kafka:9092`, 호스트에서 `127.0.0.1:9094`(`localhost`는 IPv6로 먼저 붙으려다 실패한다). Flink 화면은 호스트 8082(8081은 spark-master). Flink 이미지는 `infra/flink/Dockerfile`(PyFlink와 Kafka 커넥터를 더한다). 프로듀서는 Airflow 이미지를 그대로 쓴다 |
+| `realtime` | kafka(KRaft, 브로커 1), kafka-init(토픽 생성 후 종료), flink-jobmanager, flink-taskmanager, flink-alert-job(알림 잡이 없으면 제출하고 끝난다), 프로듀서 kis-ws·dart-poll | postgres도 함께 뜬다(kis-ws가 보유·관심 종목을 읽는다). Kafka는 컨테이너끼리 `kafka:9092`, 호스트에서 `127.0.0.1:9094`(`localhost`는 IPv6로 먼저 붙으려다 실패한다). Flink 화면은 호스트 8082(8081은 spark-master). Flink 이미지는 `infra/flink/Dockerfile`(PyFlink와 Kafka 커넥터를 더한다). 프로듀서는 Airflow 이미지를 그대로 쓴다 |
 
 - backend는 뜰 때 `migrate`를 적용하고 daphne로 호스트 8001번(컨테이너 8000, 호스트 8000은 Windows가 예약하는 경우가 있다)을, frontend는 Vite 개발 서버로 5173번을 연다. 둘 다 코드 폴더를 붙여 고치면 바로 반영된다(frontend는 Windows 바인드 마운트라 폴링).
 - Elasticsearch 이미지는 nori 플러그인을 설치한 것을 `infra/elasticsearch/Dockerfile`로 만든다. Kibana는 같은 버전. 개발용 단일 노드이고 보안(인증·TLS)을 꺼서 9200번을 `127.0.0.1`에만 연다. 색인 매핑은 `infra/elasticsearch/*.json`이고(2.7), airflow와 backend에 읽기 전용으로 붙인다. 접속 주소는 환경변수 `ELASTICSEARCH_URL`(컨테이너 안 `http://elasticsearch:9200`)이다.
@@ -172,7 +172,7 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 | `disclosure.new` | `dart_poll.py`, `sec_publish.py`(`daily_us`) | `market, symbol, source_id, form, title, event_type, filed_at, url` | 보존 7일 |
 | `ref.instrument` | `publish_ref.py` | `market, symbol, sigma_ann, as_of` | compact |
 | `rule.stoploss` | Django | `market, symbol, user_key, stop_price`(해제는 `null`) | compact, 키에 `:{user_key}`를 덧붙인다 |
-| `alert.event` | Flink | `alert_id, type(surge/stoploss), market, currency, symbol, user_key, ts, price, day_return, sigma_daily, multiple, rv_intraday, stop_price` | 보존 7일 |
+| `alert.event` | Flink | `alert_id, type(surge/stoploss), market, currency, symbol, user_key, ts, price, day_return, sigma_daily, multiple, rv_intraday, stop_price, replay` | 보존 7일 |
 | `price.stat` | Flink | `market, symbol, ts, price, day_return, rv_intraday` (5분마다) | 보존 1일 |
 | `user.event` | Django | `user_key, event, market, symbol, doc_id, ts` | 보존 7일 |
 
@@ -196,6 +196,17 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 5. 5분 텀블링 윈도가 닫힐 때 `r₅ = ln(끝가격 / 첫가격)`을 누적해 `rv_intraday = √Σ r₅²`를 갱신하고 `price.stat`으로 보낸다.
 6. 시장 날짜가 바뀌면 '오늘 보낸 알림'과 당일 누적을 지운다.
 7. `sigma_daily`가 아직 없는 종목은 급변을 판단하지 않는다.
+
+잡의 세부 규칙(`pipelines/flink/alert_logic.py`가 판정, `alert_job.py`가 Flink 연결):
+
+- `alert_id`는 `surge:{market}:{symbol}:{day}:{up|down}`, `stoploss:{market}:{symbol}:{day}:{user_key}`(리플레이면 끝에 `:replay`)이고 `day`는 시장 날짜(`kr` Asia/Seoul, `us` America/New_York)의 `YYYY-MM-DD`다.
+- 체크포인트를 켜지 않는다. 잡이 다시 뜨면 `ref.instrument`·`rule.stoploss`(compact)는 처음부터 읽어 σ와 손절선을 복구하고 `price.tick`은 최신부터 읽는다. '오늘 보낸 알림'이 사라져 같은 알림이 다시 나갈 수 있지만 `alert_id`가 같아 컨슈머가 한 번만 저장한다(4.5). 재시작 전략은 fixed-delay 10회·10초. 손절선 해제는 `stop_price: null`로 보낸다. 제어 토픽의 값 없는 레코드(tombstone)와 형식이 틀린 값은 건너뛴다(처음부터 다시 읽을 때 같은 레코드에서 잡이 거듭 죽지 않게).
+- 리플레이 틱(`replay: true`)의 알림은 실제 틱과 따로 센다. '오늘 보낸 알림' 표시와 `alert_id` 끝에 `:replay`를 붙이고 값의 `replay`를 `true`로 낸다. 리플레이는 `ts`를 지금 시각으로 바꾸므로, 같이 세면 장 시작 전 시연이 그날 실제 알림을 막고 실제 알림이 그날 시연을 막는다. 시연 알림을 누구에게 보낼지는 알림 컨슈머(4.5)가 `replay`로 정한다. 같은 날 시연을 되풀이하면 두 번째부터는 나가지 않는다(7단계에서 정한다).
+- 제어 스트림은 10초 조용하면 유휴로 빠진다. 두 입력의 워터마크는 작은 쪽을 따르므로 이렇게 하지 않으면 5분 구간 타이머가 돌지 않는다.
+- 5분 구간은 틱이 다음 구간에 오거나 구간 끝 타이머가 돌 때 닫힌다. 이미 닫힌 구간보다 이른 틱은 `rv_intraday`에 넣지 않지만 알림 판정은 한다.
+- `alert.event`는 표의 필드를 항상 모두 담고, 해당 없거나 모르면 `null`이다(급변의 `user_key`·`stop_price`, σ가 없을 때 `sigma_daily`·`multiple`, `prev_close`가 없을 때 `day_return`·`multiple`). 손절선은 σ가 없어도 판단한다.
+- `realtime` 프로필을 올리면 `flink-alert-job`이 잡(`alert_job`)을 제출한다. 이미 돌고 있으면 두 번 올리지 않는다.
+- `alert.event` 값 예시(2026-12-09 녹화 리플레이, 확인용으로 σ를 작게·손절선을 높게 넣은 값): `{"market": "kr", "currency": "KRW", "symbol": "005930", "ts": "2026-12-09T09:11:27Z", "price": 182300.0, "day_return": -0.025133689839572204, "sigma_daily": 0.000629940788348712, "multiple": 39.89849570696337, "rv_intraday": 0.0, "replay": true, "alert_id": "stoploss:kr:005930:2026-12-09:review-check:replay", "type": "stoploss", "user_key": "review-check", "stop_price": 999999999.0}`
 
 신규 공시 알림은 Flink를 거치지 않고 Django 컨슈머가 `disclosure.new`를 직접 읽는다(4.5).
 
@@ -826,6 +837,7 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 | `disclosure.new` | 그 종목을 보유했거나 관심 등록한 사용자 | `batch_disclosure`에도 넣고(이미 있으면 무시) 알림 전송. `alert_id`는 `disclosure:{market}:{source_id}` |
 
 - 한 사용자에게 같은 `alert_id`는 한 번만 저장한다(급변·공시 알림은 같은 `alert_id`가 여러 사용자에게 간다). 미국 공시는 한 CIK의 티커(BRK.A·BRK.B)가 접수번호를 같이 쓰므로 둘 다 가진 사용자는 한 번만 받는다. 접속해 있지 않던 사용자는 다음 접속 때 `GET /alerts`로 받는다.
+- `alert.event`의 `replay: true`(리플레이 시연, 2.6) 알림을 누구에게 보낼지는 아직 정하지 않았다(7단계 리플레이 시연에서 정한다). 정하기 전에는 위 표대로 보내므로, 시연한 종목을 보유한 실제 사용자에게도 녹화된 날의 가격으로 알림이 간다.
 - 공시 알림은 `batch_disclosure`에 행이 이미 있어도 보낸다. 미국 공시(`sec_publish`)는 적재된 행을 보내고, 국내 장 마감 뒤 공시는 `daily_kr`이 다음 날 `dart_poll`보다 먼저 적재한다. 넣은 행이 새것인지로 알림을 거르면 이 둘이 빠지므로 중복은 `alert_id`로만 거른다.
 - 알림 본문은 사실만 담는다: 종목, 현재가, 등락률, "평소 하루 변동의 N배", 손절선 가격, 공시 제목과 링크.
 - 실시간 시세 화면은 만들지 않는다. 장중 가격은 자기 보유 종목의 알림 안에서만 보인다(7장의 약관 확인).

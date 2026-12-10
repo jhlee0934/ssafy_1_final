@@ -268,7 +268,7 @@ pipelines/
   stream/           Kafka 프로듀서 (KIS 실시간, DART 공시 폴링, 틱 리플레이)
   dags/             Airflow DAG (collect 스크립트를 태스크로 감싼다)
   spark/            배치: 변동성 예측, 공분산, 위험 점수                          ← 빈 폴더
-  flink/            실시간: 장중 변동성, 급변·손절선 감지                         ← 빈 폴더
+  flink/            실시간: 장중 변동성, 급변·손절선 감지 (alert_job.py)
 model/              변동성 모델 실험 (GARCH·HAR-RV 기준선 비교)                  ← 빈 폴더
 infra/              Docker Compose, Kafka·ES·Kibana·HDFS 설정                    ← 빈 폴더
 docs/               아키텍처, 제안서(proposal.md), 명세서(spec.md)
