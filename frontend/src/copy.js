@@ -274,3 +274,47 @@ function alertBody({ type, payload: p }) {
       return ALERT_FALLBACK
   }
 }
+
+// ── 종목 화면(명세서 5.4, JMC-67). 시험은 stock-copy.test.js ──
+
+// 3.2 suspended는 거래정지 말고 그날 체결이 없던 저유동 종목도 든다
+export function suspendedText(lastTrade) {
+  return `거래정지 또는 거래 없음 · ${lastTrade ? `마지막 체결 ${lastTrade}` : '체결 기록 없음'}`
+}
+// KIS는 거래정지 중에 수정주가를 고치지 않아, 정지 중 감자·병합이 재개 뒤에야 과거 가격에 반영된다
+export const SUSPENDED_PRICE_NOTE = '감자·병합은 거래 재개 뒤 과거 가격에 반영되어, 그 전까지 차트가 끊겨 보일 수 있습니다.'
+export const SUSPENDED_BRANCH = '거래정지로 측정 불가'
+
+// 정지 종목도 그날까지 자료로 점수를 낸다(3.2). 체결이 없어 빌 수 있는 것은 가격에서 나오는 세 갈래뿐이고,
+// 재무 갈래가 비거나 일봉 자체가 모자라(insufficient) 빈 것은 정지 탓이 아니다
+const PRICE_BRANCHES = new Set(['s_vol', 's_drawdown', 's_liquidity'])
+export function branchValueText(key, value, { suspended = false, insufficient = false, compact = false } = {}) {
+  if (value !== null && value !== undefined) return String(displayScore(value))
+  if (suspended && !insufficient && PRICE_BRANCHES.has(key)) return compact ? '정지' : SUSPENDED_BRANCH
+  return '없음'
+}
+
+// 목록 거래대금 열은 조 단위까지 커서 원 단위 정수로는 열을 넓힌다. 열 안에서만 억·조로 줄인다(정확한 값은 대시보드)
+export function largeKrw(n) {
+  const one = (v) => (v >= 100 ? Math.round(v).toLocaleString('ko-KR') : String(Math.round(v * 10) / 10))
+  if (n >= 1e12) return `${one(n / 1e12)}조 원`
+  if (n >= 1e8) return `${one(n / 1e8)}억 원`
+  if (n >= 1e4) return `${Math.round(n / 1e4).toLocaleString('ko-KR')}만 원`
+  return formatKrw(n)
+}
+
+// 명세서 4.3 sector_stats: peers는 업종 종목 수이고 중앙값은 값이 있는 _n개로 냈다. 둘을 섞어 쓰지 않는다
+export function sectorMedianText(kind, median, n, peers) {
+  if (median == null) return `업종 중앙값 ${NOT_COMPUTED} (값이 있는 종목이 5개보다 적음)`
+  const pct = `${(Math.abs(median) * 100).toFixed(1)}%`
+  const value = kind === 'op' ? `${median < 0 ? '−' : '+'}${pct}` : pct
+  return `업종 중앙값 ${value} (값이 있는 ${n}종목, 업종 ${peers}종목)`
+}
+
+export const sectorCompareNote = (sector) => `같은 시장 '${sector}' 업종과 비교합니다.`
+export const NO_SECTOR_NOTE = 'ETF이거나 업종이 없어 업종 비교를 하지 않습니다.'
+
+// 명세서 4.4 관심도: 최근 24시간 기사 수 ÷ 직전 7일 하루 평균
+export function attentionText({ ratio, count_24h }) {
+  return `24시간 기사 ${count_24h}건 · 평소의 ${ratio.toFixed(1)}배`
+}

@@ -3,13 +3,16 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import Disclaimer from '../components/Disclaimer.vue'
+import BusinessCard from '../components/stocks/BusinessCard.vue'
+import NewsCard from '../components/stocks/NewsCard.vue'
+import { logOpen } from '../events.js'
 import PriceChart from '../components/stocks/PriceChart.vue'
 import PriceLevelCard from '../components/stocks/PriceLevelCard.vue'
 import RiskScoreCard from '../components/stocks/RiskScoreCard.vue'
 import Term from '../components/Term.vue'
-import { NOT_COMPUTED, formatKrw, formatPrice, priceRangeText, trendText } from '../copy.js'
+import { NOT_COMPUTED, SUSPENDED_PRICE_NOTE, formatKrw, formatPrice, priceRangeText, suspendedText, trendText } from '../copy.js'
 import { latest } from '../portfolio.js'
-import { lastCloseDate } from '../stocks.js'
+import { lastCloseDate, shortName } from '../stocks.js'
 import { useAuthStore } from '../stores/auth.js'
 import { usePortfolioStore } from '../stores/portfolio.js'
 
@@ -30,6 +33,8 @@ const watchError = ref(null)
 const inst = computed(() => detail.value?.instrument)
 const usdkrw = computed(() => detail.value?.fx?.usdkrw ?? null)
 const fund = computed(() => detail.value?.fundamentals)
+const title = computed(() => shortName(inst.value?.name, inst.value?.market))
+const suspended = computed(() => !!detail.value?.score?.flags?.includes('suspended'))
 const priceText = computed(() => {
   const p = detail.value?.forecast.price
   if (p === null || p === undefined) return null
@@ -117,11 +122,13 @@ const fmtDate = (iso) => iso.slice(0, 10)
   <article v-else class="page">
     <header class="page-head">
       <div>
-        <h1>{{ inst.name }}</h1>
+        <h1>{{ title }}</h1>
+        <p v-if="title !== inst.name" class="muted full-name">{{ inst.name }}</p>
         <p class="muted">
           {{ inst.market === 'kr' ? '국내' : '미국' }} · {{ inst.symbol }} · {{ inst.is_etf ? 'ETF' : (inst.sector ?? '업종 없음') }}
           <template v-if="inst.leveraged"> · <Term k="leverage" /></template>
         </p>
+        <p v-if="suspended" class="suspended">{{ suspendedText(detail.forecast.last_trade) }}</p>
       </div>
       <div class="actions">
         <button type="button" class="button secondary" :aria-pressed="watched" :disabled="watchBusy" @click="toggleWatch">
@@ -143,11 +150,13 @@ const fmtDate = (iso) => iso.slice(0, 10)
 
       <section class="card wide" aria-labelledby="price-title">
         <h2 id="price-title">주가와 <Term k="ma200" /></h2>
-        <p v-if="priceText" class="price">{{ priceText }} <span v-if="priceDate" class="muted">({{ priceDate }} 종가)</span></p>
+        <p v-if="priceText" class="price">{{ priceText }} <span v-if="priceDate" class="muted">({{ priceDate }} {{ suspended ? '기준가' : '종가' }})</span></p>
         <p v-if="prices === 'error'" class="muted">차트 자료를 불러오지 못했습니다.</p>
         <PriceChart v-else-if="prices?.length" :prices="prices" :currency="inst.currency" />
         <p v-else-if="prices" class="muted">최근 1년 일봉이 없습니다.</p>
-        <p v-if="fund?.ma200_gap != null && fund?.ma200_days != null" class="line">{{ trendText(fund.ma200_gap, fund.ma200_days) }}</p>
+        <p v-if="suspended" class="line muted">{{ SUSPENDED_PRICE_NOTE }}</p>
+        <!-- 정지 중에는 기준가가 그대로라 추세 문장이 '몇 개월째'를 늘려 가며 움직임이 있는 것처럼 읽힌다 -->
+        <p v-else-if="fund?.ma200_gap != null && fund?.ma200_days != null" class="line">{{ trendText(fund.ma200_gap, fund.ma200_days) }}</p>
         <p class="line">
           <Term k="price_range" />:
           {{ detail.forecast.price_range ? priceRangeText(detail.forecast.price_range, inst.currency, usdkrw) : NOT_COMPUTED }}
@@ -157,19 +166,22 @@ const fmtDate = (iso) => iso.slice(0, 10)
       </section>
 
       <PriceLevelCard :fundamentals="fund" :sector="inst.sector" />
+      <BusinessCard :fundamentals="fund" :forecast="detail.forecast" :sector-stats="detail.sector_stats" />
 
-      <section class="card wide" aria-labelledby="disc-title">
+      <section class="card" aria-labelledby="disc-title">
         <h2 id="disc-title">최근 공시</h2>
         <p v-if="disclosures === 'error'" class="muted">공시를 불러오지 못했습니다.</p>
         <p v-else-if="!disclosures?.length" class="muted">최근 공시가 없습니다.</p>
         <ul v-else class="disc">
           <li v-for="(d, n) in disclosures" :key="n">
             <span class="date">{{ fmtDate(d.filed_at) }}</span>
-            <a :href="d.url" target="_blank" rel="noopener noreferrer">{{ d.title }}</a>
+            <a :href="d.url" target="_blank" rel="noopener noreferrer" @click="logOpen(!!auth.user, { event: 'open_disclosure', market: inst.market, symbol: inst.symbol })">{{ d.title }}</a>
             <span v-if="d.event_type === 'dilution'" class="chip danger">희석성</span>
           </li>
         </ul>
       </section>
+
+      <NewsCard :market="inst.market" :symbol="inst.symbol" />
     </div>
   </article>
 </template>
@@ -178,13 +190,18 @@ const fmtDate = (iso) => iso.slice(0, 10)
 .actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .pick-label { font-size: var(--fs-sm); font-weight: 600; }
 .button[aria-pressed='true'] { background: var(--background); }
-.grid { display: grid; grid-template-columns: minmax(16rem, 1fr) 2fr; gap: 1rem; align-items: start; }
-.wide { min-width: 0; }
-@media (max-width: 48rem) { .grid { grid-template-columns: 1fr; } }
-.price { margin: 0 0 0.5rem; font-size: 1.1rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-.line { margin: 0.5rem 0 0; font-size: 0.9rem; }
-.disc { list-style: none; margin: 0; padding: 0; font-size: 0.85rem; }
-.disc li { display: flex; gap: 0.6rem; align-items: baseline; padding: 0.35rem 0; border-top: 1px solid var(--border); }
+/* 명세서 5.4 배치: [위험 점수 | 주가] → [가격 수준 | 업황·실적] → [공시 | 뉴스]. 6칸 격자에서 카드마다 칸 수를 준다 */
+.grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-3); align-items: start; }
+.grid > * { grid-column: span 3; min-width: 0; }
+.grid > :first-child { grid-column: span 2; }
+.grid > .wide { grid-column: span 4; }
+@media (max-width: 48rem) { .grid > *, .grid > :first-child, .grid > .wide { grid-column: 1 / -1; } }
+.full-name { font-size: var(--fs-xs); }
+.suspended { margin: var(--space-1) 0 0; font-size: var(--fs-sm); font-weight: 600; color: var(--grade-4); }
+.price { margin: 0 0 var(--space-2); font-size: var(--fs-figure); font-weight: 600; font-variant-numeric: tabular-nums; }
+.line { margin: var(--space-2) 0 0; font-size: var(--fs-md); }
+.disc { list-style: none; margin: 0; padding: 0; font-size: var(--fs-sm); }
+.disc li { display: flex; gap: var(--space-2); align-items: baseline; padding: var(--space-1) 0; border-top: 1px solid var(--border); }
 .disc li:first-child { border-top: 0; }
 .date { color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .disc a { color: var(--text); }

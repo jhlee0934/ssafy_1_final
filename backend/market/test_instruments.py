@@ -11,7 +11,7 @@ from risk.calc import price_range
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 ROW_KEYS = {"market", "symbol", "name", "currency", "sector", "is_etf", "total", "grade", "s_vol", "s_drawdown",
-            "s_liquidity", "s_financial", "s_event", "flags", "recommend"}
+            "s_liquidity", "s_financial", "s_event", "flags", "recommend", "value_krw"}
 
 
 @override_settings(CACHES=LOCMEM)
@@ -63,6 +63,17 @@ class InstrumentListTests(TestCase):
         make_stock("us", "ZZZ", value=None)
         assert [r["symbol"] for r in self.results(sort="value")] == ["AAPL", "005930", "ZZZ"]
         assert [r["symbol"] for r in self.results(sort="value", order="asc")] == ["005930", "AAPL", "ZZZ"]
+
+    def test_rows_carry_value_krw(self):
+        FxDaily.objects.create(date=AS_OF, usdkrw=1400.0)
+        make_stock("kr", "005930", value=2e9)
+        make_stock("us", "AAPL", value=2e6)
+        got = {r["symbol"]: r["value_krw"] for r in self.results()}
+        assert got == {"005930": 2000000000, "AAPL": 2800000000}
+
+    def test_value_krw_null_for_us_without_fx(self):
+        make_stock("us", "AAPL", value=2e6)
+        assert self.results()[0]["value_krw"] is None
 
     def test_sort_value_ignores_fx_after_us_as_of(self):
         # 상세 화면처럼 미국 점수 기준일 이하 환율로 바꾼다. 뒤에 쌓인 1원짜리 환율이면 AAPL이 뒤로 갔을 것이다
@@ -184,6 +195,19 @@ class InstrumentDetailTests(TestCase):
         f = self.get("kr", "005930").json()["forecast"]
         assert f["sigma_ann"] is None and f["method"] is None and f["price_range"] is None
         assert f["price"] == 100.0
+
+    def test_last_trade_skips_zero_volume(self):
+        inst = make_stock("kr", "005930", closes=[100.0, 101.0, 102.0], suspended=True)
+        days = list(inst.pricedaily_set.order_by("date").values_list("date", flat=True))
+        inst.pricedaily_set.filter(date__in=days[1:]).update(volume=0)
+        assert self.get("kr", "005930").json()["forecast"]["last_trade"] == days[0].isoformat()
+
+    def test_last_trade_null_without_trades(self):
+        inst = make_stock("kr", "005930", closes=[100.0, 101.0])
+        first = inst.pricedaily_set.order_by("date").first()
+        inst.pricedaily_set.exclude(pk=first.pk).update(volume=0)
+        inst.pricedaily_set.filter(pk=first.pk).update(volume=None)
+        assert self.get("kr", "005930").json()["forecast"]["last_trade"] is None
 
     def test_no_recent_price(self):
         inst = make_stock("kr", "005930", score=False)

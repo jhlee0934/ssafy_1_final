@@ -16,8 +16,8 @@ from market import recommend, search, sentiment
 from market.tree import cluster_tree
 from market.models import (Disclosure, Fundamentals, FxDaily, Instrument, PriceDaily, RiskScore, VolForecast,
                            Watchlist)
-from market.queries import (Unavailable, fundamentals_as_of, get_instrument, latest_close, score_as_of,
-                            sector_stats)
+from market.queries import (Unavailable, fundamentals_as_of, get_instrument, last_trade_date, latest_close,
+                            score_as_of, sector_stats)
 from risk.calc import price_range
 
 MARKETS = ["kr", "us"]
@@ -142,14 +142,16 @@ def instrument_list(request):
         qs = qs.filter(instrument__sector=p["sector"])
     if "grade" in p:
         qs = qs.filter(grade=p["grade"])
+    day_value = Subquery(PriceDaily.objects.filter(instrument=OuterRef("instrument"), date=OuterRef("as_of"))
+                         .values("value")[:1], output_field=FloatField())
+    # 상세 화면과 같은 _fx로 미국 점수 기준일 이하 환율을 쓴다. 기준일 뒤 환율이 쌓여도 두 화면의 원화 값이 같다
+    fx = (_fx(as_of["us"]) or {}).get("usdkrw") if "us" in as_of else None
+    # 두 시장을 한 줄로 세우므로 미국 거래대금은 원화로 바꾼다. 환율이 아직 없으면 미국 행은 값 없음으로 뒤에 선다.
+    # 화면의 거래대금 열(5.2)이 정렬 키와 같은 값을 보이도록 정렬과 상관없이 붙인다
+    qs = qs.annotate(value_krw=Case(When(instrument__market="us", then=day_value * fx if fx else None),
+                                    default=day_value, output_field=FloatField()))
     if p["sort"] == "value":
-        day_value = Subquery(PriceDaily.objects.filter(instrument=OuterRef("instrument"), date=OuterRef("as_of"))
-                             .values("value")[:1], output_field=FloatField())
-        # 상세 화면과 같은 _fx로 미국 점수 기준일 이하 환율을 쓴다. 기준일 뒤 환율이 쌓여도 두 화면의 원화 값이 같다
-        fx = (_fx(as_of["us"]) or {}).get("usdkrw") if "us" in as_of else None
-        # 두 시장을 한 줄로 세우므로 미국 거래대금은 원화로 바꾼다. 환율이 아직 없으면 미국 행은 값 없음으로 뒤에 선다
-        key = Case(When(instrument__market="us", then=day_value * fx if fx else None), default=day_value,
-                   output_field=FloatField())
+        key = F("value_krw")
     elif p["sort"] == "attention":
         key = _attention_key()
     else:
@@ -165,6 +167,7 @@ def instrument_list(request):
     rows = [{"market": rs.instrument.market, "symbol": rs.instrument.symbol, "name": rs.instrument.name,
              "currency": rs.instrument.currency, "sector": rs.instrument.sector, "is_etf": rs.instrument.is_etf,
              **_score(rs),
+             "value_krw": round(rs.value_krw) if rs.value_krw is not None else None,
              "recommend": recommend.payload(recs[rs.instrument_id], weights.get(rs.instrument.market))
              if rs.instrument_id in recs else None}
             for rs in page]
@@ -206,6 +209,7 @@ def instrument_detail(request, market, symbol):
     rs = RiskScore.objects.filter(instrument=inst, as_of=as_of).first()
     vf = VolForecast.objects.filter(instrument=inst, as_of=as_of).first()
     price = latest_close(inst, as_of)
+    last_trade = last_trade_date(inst, as_of)
     fund_as_of = fundamentals_as_of(inst.market).get(inst.market)
     fund = Fundamentals.objects.filter(instrument=inst, as_of=fund_as_of).first() if fund_as_of else None
     instrument = {c: getattr(inst, c) for c in INSTRUMENT_COLS}
@@ -222,6 +226,7 @@ def instrument_detail(request, market, symbol):
             # 예측이 없어도(신규 상장·정지) 현재가는 대시보드 카드에 쓴다
             "price_range": list(price_range(price, vf.sigma_ann)) if vf and price is not None else None,
             "price": price,
+            "last_trade": last_trade.isoformat() if last_trade else None,
             "range_method": RANGE_METHOD,
         },
         "fundamentals": {**{c: getattr(fund, c) for c in FUNDAMENTAL_COLS}, "as_of": fund.as_of.isoformat()}

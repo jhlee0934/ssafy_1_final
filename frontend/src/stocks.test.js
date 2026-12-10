@@ -1,6 +1,49 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BRANCHES, CYCLICAL_SECTORS, SECTORS, listParams, penaltyPoints, trendMonths } from './stocks.js'
+import { branchValueText } from './copy.js'
+import { BRANCHES, CYCLICAL_SECTORS, SECTORS, listParams, newsError, nextSort, penaltyPoints, shortName, trendMonths } from './stocks.js'
+
+test('newsError: 검색 서버가 꺼진 503과 나머지 실패', () => {
+  assert.equal(newsError(503), '뉴스 검색 서버에 연결할 수 없습니다.')
+  assert.equal(newsError(500), '뉴스를 불러오지 못했습니다.')
+  assert.equal(newsError(0), '뉴스를 불러오지 못했습니다.')
+})
+
+test('nextSort: 같은 머리는 순서만 뒤집고 다른 머리는 높은 순부터, 기본값은 주소에서 뺀다', () => {
+  assert.deepEqual(nextSort({ sort: 'score', order: 'desc' }, 'score'), { sort: undefined, order: 'asc' })
+  assert.deepEqual(nextSort({ sort: 'score', order: 'asc' }, 'score'), { sort: undefined, order: undefined })
+  assert.deepEqual(nextSort({ sort: 'score', order: 'asc' }, 'value'), { sort: 'value', order: undefined })
+  assert.deepEqual(nextSort({ sort: 'value', order: 'desc' }, 'value'), { sort: 'value', order: 'asc' })
+})
+
+test('shortName: 미국 종목명의 증권 종류 꼬리말을 뗀다', () => {
+  assert.equal(shortName('Apple Inc. - Common Stock', 'us'), 'Apple Inc.')
+  assert.equal(shortName('Alphabet Inc. - Class A Common Stock', 'us'), 'Alphabet Inc. (A)')
+  assert.equal(shortName('Berkshire Hathaway Inc. New Common Stock', 'us'), 'Berkshire Hathaway Inc.')
+  assert.equal(shortName('ASML Holding N.V. - New York Registry Shares', 'us'), 'ASML Holding N.V.')
+  assert.equal(shortName('Taiwan Semiconductor Manufacturing Company Ltd.', 'us'), 'Taiwan Semiconductor Manufacturing Company Ltd.')
+})
+
+test('shortName: Series A/C도 Class처럼 남겨 같은 회사 두 종목을 가른다', () => {
+  assert.equal(shortName('Liberty Media Corporation - Series A Liberty Formula One Common Stock', 'us'), 'Liberty Media Corporation (A)')
+  assert.equal(shortName('Liberty Media Corporation - Series C Liberty Formula One Common Stock', 'us'), 'Liberty Media Corporation (C)')
+})
+
+test('branchValueText: 정지 문구는 가격 세 갈래에만, 자료 부족이면 쓰지 않는다', () => {
+  const sus = { suspended: true, insufficient: false }
+  assert.equal(branchValueText('s_vol', null, sus), '거래정지로 측정 불가')
+  assert.equal(branchValueText('s_vol', null, { ...sus, compact: true }), '정지')
+  assert.equal(branchValueText('s_financial', null, sus), '없음')
+  assert.equal(branchValueText('s_vol', null, { suspended: true, insufficient: true }), '없음')
+  assert.equal(branchValueText('s_vol', null, {}), '없음')
+  assert.equal(branchValueText('s_vol', 41.7, sus), '41')
+})
+
+test('shortName: 줄일 수 없는 이름은 그대로 둔다', () => {
+  assert.equal(shortName('Common Stock', 'us'), 'Common Stock')
+  assert.equal(shortName('삼성전자 - 우선주', 'kr'), '삼성전자 - 우선주')
+  assert.equal(shortName(null, 'us'), null)
+})
 
 test('listParams: 목록 쿼리만 남기고 빈 값은 뺀다', () => {
   assert.equal(listParams({ market: 'us', sector: '', page: '2', x: '1' }).toString(), 'market=us&page=2')

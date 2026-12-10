@@ -15,6 +15,50 @@ export const BRANCHES = [
   { key: 's_financial', label: '재무' },
 ]
 
+// 미국 종목명은 Nasdaq 목록 그대로 'Apple Inc. - Common Stock'처럼 증권 종류가 붙어 있다(절반 가까이 40자 초과).
+// 화면에서만 회사명으로 줄이고, 같은 회사의 여러 종류(GOOG·GOOGL)는 '(A)'처럼 남겨 가른다
+const SHARE_KIND = /\b(Stock|Shares?|ADS|Units?|Warrants?|Rights?|Fund|Interests?)\b/i
+const SHARE_TAIL = /\s+(?:New\s+)?(?:Class ([A-Z])\s+)?(?:Common Stock|Ordinary Shares?|Common Shares?|American Deposit[ao]ry Shares?)$/i
+
+export function shortName(name, market) {
+  if (!name || market !== 'us') return name
+  let base = name
+  let cls = null
+  const dash = name.lastIndexOf(' - ')
+  if (dash > 0 && SHARE_KIND.test(name.slice(dash + 3))) {
+    base = name.slice(0, dash)
+    // Liberty Media(FWONA·FWONK)처럼 Class 대신 Series로 가르는 회사도 있다
+    cls = name.slice(dash + 3).match(/\b(?:Class|Series) ([A-Z])\b/)?.[1] ?? null
+  } else {
+    const m = name.match(SHARE_TAIL)
+    if (m) {
+      base = name.slice(0, m.index)
+      cls = m[1] ?? null
+    }
+  }
+  base = base.trim()
+  if (!base) return name
+  return cls ? `${base} (${cls})` : base
+}
+
+// 명세서 5.2: 목록은 표 머리를 눌러 정렬한다. 키는 GET /instruments의 sort 값
+export const SORT_COLUMNS = [
+  { key: 'score', label: '종목 위험 점수' },
+  { key: 'value', label: '거래대금' },
+  { key: 'attention', label: '관심도' },
+]
+
+// 기본값(score·desc)은 undefined로 돌려 주소에서 뺀다. 다른 머리로 옮기면 높은 순부터 본다
+export function nextSort(current, key) {
+  const order = current.sort === key && current.order === 'desc' ? 'asc' : 'desc'
+  return { sort: key === 'score' ? undefined : key, order: order === 'desc' ? undefined : order }
+}
+
+// 명세서 4.3: /news는 뉴스 검색 서버가 꺼지면 503이다. 뉴스 카드만 이 문장을 쓰고 다른 카드는 그대로 둔다
+export function newsError(status) {
+  return status === 503 ? '뉴스 검색 서버에 연결할 수 없습니다.' : '뉴스를 불러오지 못했습니다.'
+}
+
 const LIST_KEYS = ['market', 'sector', 'grade', 'sort', 'order', 'page']
 
 export function listParams(query) {
