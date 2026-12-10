@@ -2,18 +2,19 @@ from functools import reduce
 from operator import or_
 
 from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
+from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from market.models import Instrument
 from portfolio.csv_import import MAX_BYTES, CsvFileError, parse
-from portfolio.models import Holding, Portfolio, PortfolioSnapshot
-from portfolio.serializers import PortfolioSaveSerializer
+from portfolio.models import Holding, Portfolio, PortfolioSnapshot, pick_portfolio
+from portfolio.serializers import PortfolioNameSerializer, PortfolioSaveSerializer
 from risk.base import base_allocation
 from risk.data import Unavailable
 from risk.views import evaluate_holdings
@@ -43,15 +44,17 @@ def _evaluation(rows: list[dict], user) -> dict | None:
 
 def _response(user, portfolio: Portfolio | None) -> Response:
     rows = [_row(h) for h in portfolio.holdings.select_related("instrument")] if portfolio else []
-    return Response({"updated_at": portfolio.updated_at if portfolio else None, "holdings": rows,
+    return Response({"id": portfolio.id if portfolio else None, "name": portfolio.name if portfolio else None,
+                     "updated_at": portfolio.updated_at if portfolio else None, "holdings": rows,
                      "evaluation": _evaluation(rows, user)})
 
 
 @api_view(["GET", "PUT"])
 @permission_classes([IsAuthenticated])
 def portfolio(request):
+    chosen = pick_portfolio(request.user, request.query_params.get("portfolio"))
     if request.method == "GET":
-        return _response(request.user, Portfolio.objects.filter(user=request.user).first())
+        return _response(request.user, chosen)
 
     s = PortfolioSaveSerializer(data=request.data)
     s.is_valid(raise_exception=True)
@@ -69,7 +72,11 @@ def portfolio(request):
     with transaction.atomic():
         # 두 탭이 동시에 저장하면 get_or_create와 지우고 다시 넣기가 엇갈려 유일 제약 500이 난다. 사용자 행을 잠가 차례로 저장한다
         user = get_user_model().objects.select_for_update().filter(pk=request.user.pk).first()
-        p, _ = Portfolio.objects.get_or_create(user=request.user)
+        # 고른 포트폴리오는 잠금 전에 읽었다. 그 사이 다른 탭이 지웠으면 지워진 칸에 보유를 넣어 커밋 때 FK 500이 나므로 404로 끝낸다
+        if chosen is not None and not Portfolio.objects.filter(pk=chosen.pk).exists():
+            raise NotFound("포트폴리오가 없습니다.")
+        # id 없이 처음 저장하면 기본 포트폴리오를 만든다(예전 호출과 같다). 잠금 뒤에 다시 읽어 두 탭이 둘을 만들지 않게 한다
+        p = chosen or Portfolio.objects.filter(user=request.user).first() or Portfolio.objects.create(user=request.user)
         p.holdings.all().delete()
         Holding.objects.bulk_create(
             Holding(portfolio=p, cash_currency=r["cash_currency"], quantity=r["quantity"]) if "cash_currency" in r
@@ -100,3 +107,43 @@ def import_csv(request):
     except CsvFileError as e:
         raise ValidationError({"file": [str(e)]}) from e
     return Response({"rows": rows, "errors": errors})
+
+
+def _summary(p: Portfolio) -> dict:
+    return {"id": p.id, "name": p.name, "updated_at": p.updated_at}
+
+
+def _save_name(p: Portfolio, name: str) -> None:
+    p.name = name
+    try:
+        with transaction.atomic():
+            p.save()
+    except IntegrityError as e:
+        # 같은 이름 검사를 먼저 하지 않는다. 두 요청이 동시에 통과할 수 있어 유일 제약에 맡긴다
+        raise ValidationError({"name": ["같은 이름의 포트폴리오가 있습니다."]}) from e
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def portfolios(request):
+    if request.method == "GET":
+        return Response([_summary(p) for p in Portfolio.objects.filter(user=request.user)])
+    s = PortfolioNameSerializer(data=request.data)
+    s.is_valid(raise_exception=True)
+    p = Portfolio(user=request.user)
+    _save_name(p, s.validated_data["name"])
+    return Response(_summary(p), status=status.HTTP_201_CREATED)
+
+
+@api_view(["PATCH", "DELETE"])
+@permission_classes([IsAuthenticated])
+def portfolio_detail(request, pk: int):
+    p = pick_portfolio(request.user, str(pk))
+    if request.method == "DELETE":
+        # 보유·스냅숏도 함께 지운다(CASCADE). 성과 기록이 사라지므로 화면이 지우기 전에 확인을 받는다
+        p.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    s = PortfolioNameSerializer(data=request.data)
+    s.is_valid(raise_exception=True)
+    _save_name(p, s.validated_data["name"])
+    return Response(_summary(p))

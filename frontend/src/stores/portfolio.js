@@ -16,8 +16,21 @@ const proposalTurn = latest()
 let inflight = null
 let schedule = null
 
+// 고른 포트폴리오를 새로고침 뒤에도 잇는다. 다른 계정이 남긴 id면 서버가 404를 줘 첫 포트폴리오로 돌아간다
+const CURRENT_KEY = 'portfolio.current'
+const storage = () => (typeof localStorage === 'undefined' ? null : localStorage)
+const rememberedId = () => {
+  const id = Number(storage()?.getItem(CURRENT_KEY))
+  return Number.isInteger(id) && id > 0 ? id : null
+}
+// 명세서 4.3: id를 빼면 서버가 가장 먼저 만든 포트폴리오를 쓴다
+export const scoped = (path, id) => (id == null ? path : `${path}?portfolio=${id}`)
+
 export const usePortfolioStore = defineStore('portfolio', {
   state: () => ({
+    // 명세서 4.2: 계정마다 이름 붙인 포트폴리오 여러 개. currentId가 편집·평가·조정안의 대상이다
+    portfolios: [],
+    currentId: null,
     rows: [],
     saved: [],
     result: null,
@@ -40,6 +53,7 @@ export const usePortfolioStore = defineStore('portfolio', {
   getters: {
     dirty: (s) => !sameHoldings(s.rows, s.saved),
     canSave: (s) => savePayload(s.rows) !== null,
+    current: (s) => s.portfolios.find((p) => p.id === s.currentId) ?? null,
   },
   actions: {
     // keepRows: 저장을 기다리는 동안 표를 고쳤으면 그 입력을 응답으로 덮지 않고 "저장하지 않은 변경"으로 남긴다
@@ -61,10 +75,33 @@ export const usePortfolioStore = defineStore('portfolio', {
       // 저장해 둔 종목을 지금 평가할 수 없으면(evaluation: null) evaluate가 그 까닭을 행에 띄운다
       if (!body.evaluation && this.rows.length) this.evaluateNow()
     },
-    async load() {
+    setCurrent(id) {
+      this.currentId = id
+      if (id == null) storage()?.removeItem(CURRENT_KEY)
+      else storage()?.setItem(CURRENT_KEY, String(id))
+    },
+    // 종목 화면의 '넣을 포트폴리오' 상자용. 주 화면을 열기 전이라 표는 건드리지 않는다
+    async loadList() {
+      this.portfolios = await api('/portfolios')
+      if (!this.portfolios.some((p) => p.id === this.currentId)) {
+        const id = rememberedId()
+        this.currentId = this.portfolios.some((p) => p.id === id) ? id : this.portfolios[0]?.id ?? null
+      }
+    },
+    async load(id = this.currentId ?? rememberedId()) {
       this.loading = true
       try {
-        this.applySaved(await api('/portfolio'))
+        let body
+        try {
+          body = await api(scoped('/portfolio', id))
+        } catch (e) {
+          // 다른 탭에서 지웠거나 다른 계정이 남긴 id다. 첫 포트폴리오로 돌아간다
+          if (e.status !== 404 || id == null) throw e
+          body = await api('/portfolio')
+        }
+        this.portfolios = await api('/portfolios')
+        this.setCurrent(body.id)
+        this.applySaved(body)
         for (const item of this.pending.splice(0)) this.add(item)
       } catch (e) {
         this.error = e.detail ?? '보유 자산을 불러오지 못했습니다.'
@@ -171,8 +208,15 @@ export const usePortfolioStore = defineStore('portfolio', {
         schedule?.cancel()
         inflight?.abort()
         turn.next()
-        const body = await api('/portfolio', { method: 'PUT', body: { holdings, from_proposal: this.fromProposal } })
+        const body = await api(scoped('/portfolio', this.currentId), { method: 'PUT', body: { holdings, from_proposal: this.fromProposal } })
         this.applySaved(body, !sameHoldings(this.rows, sent))
+        if (body.id !== this.currentId) {
+          // 포트폴리오가 하나도 없을 때 저장하면 서버가 기본 포트폴리오를 만든다
+          this.setCurrent(body.id)
+          this.portfolios = await api('/portfolios')
+        } else if (this.current) {
+          this.current.updated_at = body.updated_at
+        }
       } catch (e) {
         const rows = e instanceof ApiError ? e.fields?.holdings : null
         if (Array.isArray(rows)) {
@@ -196,7 +240,8 @@ export const usePortfolioStore = defineStore('portfolio', {
       this.proposing = true
       this.proposalError = null
       try {
-        const body = await api('/portfolio/proposal', { method: 'POST', body: { holdings } })
+        // 되돌리기 기준(직전 '반영했어요' 저장)이 포트폴리오마다 달라 어느 것을 편집 중인지 함께 보낸다
+        const body = await api(scoped('/portfolio/proposal', this.currentId), { method: 'POST', body: { holdings } })
         if (proposalTurn.isLatest(token)) this.proposal = body
       } catch (e) {
         if (!proposalTurn.isLatest(token)) return
@@ -212,6 +257,20 @@ export const usePortfolioStore = defineStore('portfolio', {
       this.fromProposal = true
       // 재계산을 걸고 조정안을 지운다(반영한 표가 새 '현재'다)
       this.changed()
+    },
+    // 아래 셋은 실패하면 ApiError를 그대로 던진다. 화면이 이름 칸 옆에 fields.name을 띄운다
+    async createPortfolio(name) {
+      const p = await api('/portfolios', { method: 'POST', body: { name } })
+      await this.load(p.id)
+    },
+    async renamePortfolio(name) {
+      const p = await api(`/portfolios/${this.currentId}`, { method: 'PATCH', body: { name } })
+      this.portfolios = this.portfolios.map((x) => (x.id === p.id ? p : x))
+    },
+    async deletePortfolio() {
+      await api(`/portfolios/${this.currentId}`, { method: 'DELETE' })
+      this.setCurrent(null)
+      await this.load(null)
     },
     // CSV는 편집 표를 바꿔 끼운다(저장은 사용자가 따로). 행별 오류를 돌려준다
     async importCsv(file) {

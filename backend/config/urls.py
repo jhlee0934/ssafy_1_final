@@ -16,6 +16,8 @@ urlpatterns = [
     path("api/auth/", include("accounts.urls")),
     path("api/portfolio", portfolio_views.portfolio),
     path("api/portfolio/import-csv", portfolio_views.import_csv),
+    path("api/portfolios", portfolio_views.portfolios),
+    path("api/portfolios/<int:pk>", portfolio_views.portfolio_detail),
     path("api/portfolio/evaluate", risk_views.evaluate),
     path("api/portfolio/proposal", risk_views.proposal),
     path("api/portfolio/curation", risk_views.curation),

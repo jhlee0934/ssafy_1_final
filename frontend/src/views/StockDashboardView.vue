@@ -89,8 +89,21 @@ async function toggleWatch() {
   }
 }
 
+// 넣을 포트폴리오. 고르지 않으면 주 화면에서 보던 포트폴리오다
+const target = ref(null)
+watch(() => auth.user?.email, async (email) => {
+  if (!email) return
+  try {
+    await portfolio.loadList()
+    target.value = portfolio.currentId
+  } catch {
+    // 목록을 못 받으면 상자 없이 예전처럼 보던 포트폴리오에 넣는다
+  }
+}, { immediate: true })
+
 function tryInPortfolio() {
-  // 주 화면이 열리며 저장본을 불러온 뒤 더한다. 비로그인이면 라우터 가드가 로그인으로 보냈다가 돌아온다
+  // 주 화면이 열리며 고른 포트폴리오의 저장본을 불러온 뒤 더한다. 비로그인이면 라우터 가드가 로그인으로 보냈다가 돌아온다
+  if (target.value != null) portfolio.setCurrent(target.value)
   portfolio.queueAdd(inst.value)
   router.push('/portfolio')
 }
@@ -114,6 +127,12 @@ const fmtDate = (iso) => iso.slice(0, 10)
         <button type="button" class="button secondary" :aria-pressed="watched" :disabled="watchBusy" @click="toggleWatch">
           {{ watched ? '관심 종목에서 빼기' : '관심 종목에 담기' }}
         </button>
+        <template v-if="portfolio.portfolios.length > 1">
+          <label for="add-target" class="pick-label">넣을 포트폴리오</label>
+          <select id="add-target" v-model.number="target">
+            <option v-for="p in portfolio.portfolios" :key="p.id" :value="p.id">{{ p.name }}</option>
+          </select>
+        </template>
         <button type="button" class="button" @click="tryInPortfolio">포트폴리오에 넣어 보기</button>
       </div>
       <p v-if="watchError" class="form-error" role="alert">{{ watchError }}</p>
@@ -156,7 +175,8 @@ const fmtDate = (iso) => iso.slice(0, 10)
 </template>
 
 <style scoped>
-.actions { display: flex; gap: 0.5rem; }
+.actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.pick-label { font-size: var(--fs-sm); font-weight: 600; }
 .button[aria-pressed='true'] { background: var(--background); }
 .grid { display: grid; grid-template-columns: minmax(16rem, 1fr) 2fr; gap: 1rem; align-items: start; }
 .wide { min-width: 0; }

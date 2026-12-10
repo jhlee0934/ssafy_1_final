@@ -65,7 +65,8 @@ test('새로 만든 스토어의 디바운스 재계산은 그 스토어의 행�
 })
 
 test('넣어 보기로 담은 종목은 주 화면을 열어 불러온 뒤에도 남는다', async () => {
-  const store = fresh(async () => json(200, { holdings: [stock('005930', '1')], evaluation: { assets: [], warnings: [] }, updated_at: 'x' }))
+  const store = fresh(async (url) => (url.endsWith('/portfolios') ? json(200, [])
+    : json(200, { holdings: [stock('005930', '1')], evaluation: { assets: [], warnings: [] }, updated_at: 'x' })))
   store.queueAdd(stock('000660', ''))
   store.queueAdd(stock('005930', ''))
   await store.load()
@@ -82,7 +83,8 @@ test('조정안: 요청 본문은 evaluate와 같고, 반영하면 수량만 바
       { market: 'kr', symbol: '005930', quantity_before: 10, quantity_after: 6 },
       { cash_currency: 'KRW', quantity_before: 0, quantity_after: 400000 },
     ] })
-    if (init.method === 'PUT') return json(200, { holdings: [], evaluation: null, updated_at: null })
+    if (init.method === 'PUT') return json(200, { id: 1, name: '기본 포트폴리오', holdings: [], evaluation: null, updated_at: null })
+    if (url.endsWith('/portfolios')) return json(200, [{ id: 1, name: '기본 포트폴리오' }])
     return json(200, { assets: [], warnings: [] })
   })
   store.add(stock('005930', '10'))
@@ -94,7 +96,7 @@ test('조정안: 요청 본문은 evaluate와 같고, 반영하면 수량만 바
   assert.equal(store.proposal, null)
   assert.equal(store.fromProposal, true)
   await store.save()
-  assert.equal(sent.at(-1)[1].from_proposal, true)
+  assert.equal(sent.find(([, body]) => body && 'from_proposal' in body)[1].from_proposal, true)
   assert.equal(store.fromProposal, false)
 })
 
@@ -123,6 +125,7 @@ test('조정안 오류(503)는 proposalError에 두고 evaluate 결과는 건드
 test('load로 표가 저장본으로 바뀌면 이전 조정안을 지운다', async () => {
   const store = fresh(async (url, init) => {
     if (url.endsWith('/proposal')) return json(200, { steps: ['rebalance'], unresolved: false, remaining: [], assets: [] })
+    if (url.endsWith('/portfolios')) return json(200, [])
     if (url.endsWith('/api/portfolio') && (init.method ?? 'GET') === 'GET') return json(200, { holdings: [stock('005930', 10)], evaluation: { assets: [], warnings: [] }, updated_at: null })
     return json(200, { assets: [], warnings: [] })
   })
@@ -147,4 +150,79 @@ test('수량이 0인 행은 지워야 저장된다는 오류를 띄운다', asyn
   await store.evaluateNow()
   assert.deepEqual(store.rowErrors['kr:005930'].quantity, ['수량이 0인 행은 지워야 저장할 수 있습니다.'])
   assert.deepEqual(store.rowErrors['kr:000660'].quantity, ['수량을 넣어 주세요.'])
+})
+
+const saved = (id, holdings = []) => ({ id, name: `p${id}`, holdings, evaluation: null, updated_at: 't' })
+
+test('포트폴리오를 고르면 그 id로 불러오고 저장·조정안도 같은 id로 보낸다', async () => {
+  const urls = []
+  const store = fresh(async (url, init) => {
+    urls.push(`${init?.method ?? 'GET'} ${url}`)
+    if (url.endsWith('/portfolios')) return json(200, [{ id: 1, name: '연금' }, { id: 2, name: '여윳돈' }])
+    if (url.includes('/proposal')) return json(200, { steps: [], unresolved: false, remaining: [], assets: [] })
+    if (url.startsWith('/api/portfolio?') || url === '/api/portfolio') return json(200, saved(url.endsWith('=2') ? 2 : 1))
+    return json(200, { assets: [], warnings: [] })
+  })
+  await store.load(2)
+  assert.equal(store.currentId, 2)
+  assert.equal(store.current.name, '여윳돈')
+  store.add(stock('005930', '1'))
+  await store.propose()
+  await store.save()
+  assert.ok(urls.includes('POST /api/portfolio/proposal?portfolio=2'))
+  assert.ok(urls.includes('PUT /api/portfolio?portfolio=2'))
+})
+
+test('기억해 둔 포트폴리오가 지워졌으면(404) 첫 포트폴리오를 불러온다', async () => {
+  const store = fresh(async (url) => {
+    if (url.endsWith('/portfolios')) return json(200, [{ id: 1, name: '기본 포트폴리오' }])
+    if (url.endsWith('?portfolio=9')) return json(404, { detail: '포트폴리오가 없습니다.' })
+    return json(200, saved(1))
+  })
+  await store.load(9)
+  assert.equal(store.currentId, 1)
+  assert.equal(store.error, null)
+})
+
+test('포트폴리오가 없을 때 저장하면 서버가 만든 기본 포트폴리오를 고른다', async () => {
+  let made = false
+  const store = fresh(async (url, init) => {
+    if (url.endsWith('/portfolios')) return json(200, made ? [{ id: 5, name: '기본 포트폴리오' }] : [])
+    if (init?.method === 'PUT') { made = true; return json(200, saved(5, [stock('005930', 1)])) }
+    if (url === '/api/portfolio') return json(200, { id: null, name: null, holdings: [], evaluation: null, updated_at: null })
+    return json(200, { assets: [], warnings: [] })
+  })
+  await store.load()
+  assert.equal(store.currentId, null)
+  store.add(stock('005930', '1'))
+  await store.save()
+  assert.equal(store.currentId, 5)
+  assert.deepEqual(store.portfolios.map((p) => p.id), [5])
+})
+
+test('지우면 첫 포트폴리오로 돌아간다', async () => {
+  const urls = []
+  let list = [{ id: 1, name: 'a' }, { id: 2, name: 'b' }]
+  const store = fresh(async (url, init) => {
+    urls.push(`${init?.method ?? 'GET'} ${url}`)
+    if (init?.method === 'DELETE') { list = list.filter((p) => p.id !== 2); return { ok: true, status: 204, text: async () => '' } }
+    if (url.endsWith('/portfolios')) return json(200, list)
+    return json(200, saved(url.endsWith('=2') ? 2 : 1))
+  })
+  await store.load(2)
+  await store.deletePortfolio()
+  assert.ok(urls.includes('DELETE /api/portfolios/2'))
+  assert.equal(urls.at(-2), 'GET /api/portfolio')
+  assert.equal(store.currentId, 1)
+})
+
+test('loadList: 기억해 둔 포트폴리오가 목록에 있으면 그것을, 없으면 첫 포트폴리오를 고른다(표는 그대로)', async () => {
+  const store = fresh(async () => json(200, [{ id: 3, name: 'a' }, { id: 4, name: 'b' }]))
+  store.add(stock('005930', '1'))
+  await store.loadList()
+  assert.equal(store.currentId, 3)
+  store.currentId = 4
+  await store.loadList()
+  assert.equal(store.currentId, 4)
+  assert.equal(store.rows.length, 1)
 })

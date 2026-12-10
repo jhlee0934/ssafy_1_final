@@ -13,12 +13,13 @@ def key(market: str, symbol: str) -> str:
     return f"{market}:{symbol}"
 
 
-def holding_weights(portfolio) -> dict[str, float]:
-    """보유 종목의 원화 평가액 ÷ (보유 + 현금) 합계. 현금은 분모에만 들어간다(계획서 Decisions)."""
+def holding_weights(holdings) -> dict[str, float]:
+    """보유 종목의 원화 평가액 ÷ (보유 + 현금) 합계. 현금은 분모에만 들어간다(계획서 Decisions).
+    포트폴리오가 여럿이면 모두 합친 보유를 받는다. 같은 종목은 평가액을 더한다."""
     fx = FxDaily.objects.order_by("-date").values_list("usdkrw", flat=True).first()
     today = date.today()
     values, total = {}, 0.0
-    for h in portfolio.holdings.select_related("instrument"):
+    for h in holdings.select_related("instrument"):
         if h.instrument is None:
             rate = 1.0 if h.cash_currency == "KRW" else fx
             total += h.quantity * rate if rate else 0.0
@@ -29,7 +30,8 @@ def holding_weights(portfolio) -> dict[str, float]:
         if price is None or not rate:
             continue
         v = price * h.quantity * rate
-        values[key(h.instrument.market, h.instrument.symbol)] = v
+        k = key(h.instrument.market, h.instrument.symbol)
+        values[k] = values.get(k, 0.0) + v
         total += v
     return {k: v / total for k, v in values.items()} if total > 0 else {}
 

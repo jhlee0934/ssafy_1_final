@@ -203,11 +203,10 @@ def index_sigmas(shares: dict[str, float]) -> tuple[dict[str, float], float]:
     return {a["market"]: a["sigma"] for a in assets}, rho
 
 
-def previous_stock_weights(user) -> dict[tuple[str, str], float] | None:
+def previous_stock_weights(portfolio) -> dict[tuple[str, str], float] | None:
     """마지막 from_proposal 스냅숏의 주식 자산군 안 비중(설계 4.4 1번). 그 스냅숏 날짜 이하 마지막 종가·환율로 평가한다.
     비로그인·스냅숏 없음·평가할 주식이 없으면 None이라 조정안은 위험 기여 순으로 던다."""
     from risk.allocation import asset_group
-    portfolio = getattr(user, "portfolio", None) if user.is_authenticated else None
     snap = portfolio and portfolio.snapshots.filter(from_proposal=True).order_by("-taken_at").first()
     if not snap:
         return None

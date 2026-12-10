@@ -603,9 +603,9 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 
 | 표 | 주요 열 |
 | --- | --- |
-| `User` (AbstractUser 확장) | email(로그인 ID), nickname, risk_profile(`stable / neutral / aggressive`), user_key(가명 ID, 가입 때 `HMAC-SHA256(SECRET_KEY, 소문자 email)` 앞 32자. API 응답에 내보내지 않는다). email은 소문자로 저장한다. 자산 비율(3.6): stock_pct, bond_pct, cash_pct(0~100 정수, 셋 다 비거나 합 100. 비면 성향 템플릿), check_months(점검 주기 `2 / 6 / 12`, 기본 6), check_base_date(점검 기준일, 기본 가입일. 조정안을 반영해 저장하면 그날로 바뀐다) |
+| `User` (AbstractUser 확장) | email(로그인 ID), nickname, risk_profile(`stable / neutral / aggressive`), user_key(가명 ID, 가입 때 `HMAC-SHA256(SECRET_KEY, 소문자 email)` 앞 32자. API 응답에 내보내지 않는다). email은 소문자로 저장한다. 자산 비율(3.6): stock_pct, bond_pct, cash_pct(0~100 정수, 셋 다 비거나 합 100. 비면 성향 템플릿), check_months(점검 주기 `2 / 6 / 12`, 기본 6), check_base_date(점검 기준일, 기본 가입일. 조정안을 반영해 저장하면 그날로 바뀐다. 기준일은 계정에 하나라 어느 포트폴리오에서 반영하든 계정 전체의 점검 주기가 다시 시작된다) |
 | `Watchlist` | user, instrument, created_at. (user, instrument) 유일 |
-| `Portfolio` | user(1:1), updated_at |
+| `Portfolio` | user(1:N), name(30자, 기본 `기본 포트폴리오`), updated_at. (user, name) 유일, 개수 제한은 없다. 투자성향·자산 비율·점검 주기는 포트폴리오가 아니라 `User`에 하나다 |
 | `Holding` | portfolio, instrument(현금이면 null), cash_currency(현금일 때 `KRW / USD`), quantity(현금이면 금액), avg_price, stop_price(null 가능). instrument와 cash_currency 중 정확히 하나, 한 포트폴리오에 같은 종목·같은 통화는 한 행 |
 | `PortfolioSnapshot` | portfolio, taken_at, items(JSON: 자산별 수량과 현금), from_proposal |
 | `Alert` | user, type(`surge / stoploss / disclosure / checkup / urgent / sentiment`), alert_id, instrument, payload(JSON), created_at, read_at. (user, alert_id) 유일 |
@@ -617,6 +617,7 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 | `simulation` | risk_profile, seed_krw, check_months(조정 안 함은 0), variant(`managed / hold / index`), start, end, method(`sim@1`), checks(JSON: 점검일마다 날짜·기준일·반영 여부·오류·단계·자산군 비율(`base / applied / before / after`)·심리 지수·시장 몫·목표 변동성·예상 변동성 전후·거래(`diff_krw ≠ 0`인 행)·카드·남은 경고 종류·못 채운 금액·점검 뒤 보유), series(JSON: 날마다 `date, value_krw, index, stock, bond, cash`), summary(JSON: `return, volatility, max_drawdown, final_krw, checks, applied, errors`), created_at | (risk_profile, seed_krw, check_months, variant) |
 
 - 탈퇴하면 사용자와 딸린 행을 모두 지우고, 그 사용자의 손절선 해제 메시지를 `rule.stoploss`로 보낸다.
+- 손절선은 포트폴리오가 여럿이어도 `rule.stoploss` 키(`market:symbol:user_key`)를 바꾸지 않는다. 같은 종목이 여러 포트폴리오에 있으면 그 사용자의 모든 포트폴리오 손절선 중 **가장 높은 값 하나**를 보내고, 남은 손절선이 없으면 해제(`stop_price: null`)를 보낸다. 보유 저장(`PUT /portfolio`)과 포트폴리오 지우기(`DELETE /portfolios/{id}`) 뒤 바뀐 종목마다 이 값을 다시 계산해 보낸다(5단계에 붙인다).
 - LLM 키를 넣을 열은 만들지 않는다.
 
 ### 4.3 REST API
@@ -638,8 +639,9 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 | `GET / POST / DELETE /watchlist` | 관심 종목. 로그인 필요(비로그인 403). `POST`·`DELETE`는 본문 `{market, symbol}`이고 바뀐 뒤 전체 목록 `[{market, symbol, name}]`(넣은 순서)을 준다. 새로 넣으면 201, 이미 있으면 200, 없는 종목 `DELETE`도 200. 없는 종목은 400 `fields.symbol`(`DELETE`는 상장폐지 종목도 찾는다). 동시에 같은 종목을 넣어도 한 행. 한 사람 100개까지 |
 | `GET /clusters/tree` | 두 시장 군집이 다 있는 최신 `as_of`(1장 기준일)의 군집 트리(아래). 로그인 없이 호출, 10분 캐시(키에 `as_of`). 트리 노드가 없으면 503 |
 | `GET /market/sentiment` | 시장마다 가장 최근 날짜의 3.10 시장 심리 지수(아래). 로그인 없이 호출. 한 시장만 있으면 다른 시장은 `null`, 둘 다 없으면 503 |
+| `GET / POST /portfolios`, `PATCH / DELETE /portfolios/{id}` | 포트폴리오 목록(만든 순서 `[{id, name, updated_at}]`)·만들기(본문 `{name}`, 201)·이름 바꾸기·지우기(204, 보유와 스냅숏도 함께 지운다). 로그인 필요. 이름은 앞뒤 공백을 지우고 1~30자, 같은 이름은 400 `fields.name`. 남의 포트폴리오 id는 404 |
 | `GET /portfolio` | 저장된 보유 자산과 평가 결과. 로그인 필요 |
-| `PUT /portfolio` | 보유 자산 전체를 바꿔 저장하고 스냅숏을 남긴다(빈 목록이면 전부 지운다). 손절선이 바뀌면 `rule.stoploss` 발행(5단계에 붙인다). `from_proposal` 표시 가능 |
+| `PUT /portfolio` | 보유 자산 전체를 바꿔 저장하고 스냅숏을 남긴다(빈 목록이면 전부 지운다). 손절선이 바뀌면 `rule.stoploss` 발행(5단계에 붙인다, 아래 손절선 규칙). `from_proposal` 표시 가능 |
 | `POST /portfolio/import-csv` | multipart `file`을 읽어 행 목록과 행별 오류만 돌려준다. 저장하지 않고 파일도 남기지 않는다 |
 | `POST /portfolio/evaluate` | 저장하지 않은 보유 목록을 받아 3.4의 결과를 준다(주 화면의 실시간 재계산) |
 | `POST /portfolio/proposal` | 보유 목록(과 고른 카드)을 받아 3.6의 조정안을 준다 |
@@ -798,7 +800,8 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 - `score`·`grade`는 균등 위험 점수(3.2, 표시용)이고 `recommend`는 종목 상세와 같은 모양이다.
 - `price`는 최신 종가(현지 통화). `amount_krw`는 `quantity` × 원화 환산 종가, 그중 `cash_used_krw`는 원화 현금에서 쓰는 몫, `new_money_krw`는 새로 넣는 돈이다(원 단위 정수). `weight`와 `sigma_after`는 그 수량을 넣은 뒤의 후보 비중과 `σ_p`다. '넣어 보기'는 원화 현금 행에서 `cash_used_krw`만큼 줄이고 이 수량으로 행을 더한다.
 
-- `GET`·`PUT /portfolio` 응답: `{"updated_at", "holdings": [...], "evaluation"}`. 종목 행은 `market, symbol, name, currency, is_etf, asset_class, quantity, avg_price, stop_price`, 현금 행은 `cash_currency, quantity`. `evaluation`은 `POST /portfolio/evaluate` 응답과 같고, 저장한 것이 없거나 배치 결과가 없거나 저장한 종목을 평가할 수 없으면(시세 없음) `null`이다. 저장한 적이 없으면 `updated_at`도 `null`.
+- 포트폴리오 고르기: `GET`·`PUT /portfolio`, `GET /portfolio/performance`, `POST /portfolio/proposal`(직전 `from_proposal` 스냅숏), `GET /portfolio/allocation-preview`(시장 몫)는 `?portfolio={id}`로 대상을 고른다. 빼면 가장 먼저 만든 포트폴리오다. 숫자가 아니면 400 `fields.portfolio`, 없거나 남의 것이면 404. 하나도 없을 때 id 없이 `PUT`하면 `기본 포트폴리오`를 만든다. `GET /feed`는 고르지 않고 모든 포트폴리오의 보유를 합친다(같은 종목은 평가액을 더한다).
+- `GET`·`PUT /portfolio` 응답: `{"id", "name", "updated_at", "holdings": [...], "evaluation"}`. 종목 행은 `market, symbol, name, currency, is_etf, asset_class, quantity, avg_price, stop_price`, 현금 행은 `cash_currency, quantity`. `evaluation`은 `POST /portfolio/evaluate` 응답과 같고, 저장한 것이 없거나 배치 결과가 없거나 저장한 종목을 평가할 수 없으면(시세 없음) `null`이다. 포트폴리오가 없으면 `id`·`name`·`updated_at`이 `null`.
 - `PUT /portfolio` 요청: `{"holdings": [...], "from_proposal": false}`. 행 검사는 evaluate와 같고(빈 목록은 허용, 100행까지), 종목 행에 `avg_price`·`stop_price`(선택, null 가능, 0 이상 10¹⁵ 이하)를 더한다. 현금 행에는 둘을 넣을 수 없다. 없는 종목은 그 행의 `symbol` 오류. 스냅숏의 `items`는 검증한 `holdings` 그대로다.
 - CSV 1차 형식은 자체 템플릿이다: `market,symbol,quantity,avg_price` (현금은 `market`에 `cash`, `symbol`에 통화, `avg_price` 열은 선택). 표준 `csv` 모듈로 읽고 필요한 열만 쓴다(열 이름은 대소문자·앞뒤 공백 무시). 인코딩은 UTF-8(BOM 허용)을 먼저, 안 되면 CP949. 응답은 `{"rows": [{"line", ...GET의 종목·현금 행(stop_price 없음)}], "errors": [{"line", "message"}]}`이고 `line`은 파일 줄 번호(헤더가 1)다. 1MB 초과, 데이터 100줄 초과, 필수 열 없음, 해석할 수 없는 파일은 400 `fields.file`. 증권사별 형식은 확장이다.
 - 계산 결과를 주는 응답에는 항상 `as_of`와 `method`를 넣는다.
@@ -868,7 +871,7 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 **개인화 뉴스·공시** (`GET /feed`): `news`와 `disclosure` 색인에 `function_score` 질의를 한 번씩 보낸다.
 
 - 대상: 보유 ∪ 관심 ∪ 최근 30일에 누른 종목.
-- 종목 가중치: 보유 비중(0~1) + 관심 종목이면 0.1 + 최근 30일에 그 종목 문서를 누른 횟수 × 0.05(최대 0.25). 보유 비중은 최근 종가(1년 안)와 최근 `usdkrw`로 낸 원화 평가액 ÷ (보유 + 현금) 합계이고, 시세나 환율이 없는 종목은 뺀다. 누른 횟수는 지금 `feed_userevent`에서 세고(10분 캐시), `user-event` 색인(2.6)이 생기면 그것으로 바꾼다.
+- 종목 가중치: 보유 비중(0~1, 모든 포트폴리오 합산) + 관심 종목이면 0.1 + 최근 30일에 그 종목 문서를 누른 횟수 × 0.05(최대 0.25). 보유 비중은 최근 종가(1년 안)와 최근 `usdkrw`로 낸 원화 평가액 ÷ (보유 + 현금) 합계이고, 시세나 환율이 없는 종목은 뺀다. 누른 횟수는 지금 `feed_userevent`에서 세고(10분 캐시), `user-event` 색인(2.6)이 생기면 그것으로 바꾼다.
 - 최신성: 발행 시각에 가우스 감쇠(뉴스 척도 3일, 공시 7일).
 - 최종 점수 = 종목 가중치 × 최신성. 같은 종목·종류 안에서 같은 제목은 하나만 보여 준다(공시 제목은 양식 이름이라 종목끼리 겹친다).
 - 종목·종류(뉴스·공시)마다 상위 5건까지(ES `collapse`), 합쳐서 30건. 같은 날 기사끼리는 감쇠 차이가 작아, 자르지 않으면 비중이 가장 큰 종목이 피드를 다 채운다.
@@ -941,6 +944,7 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 
 ### 5.3 주 화면 `/portfolio`
 
+0. **포트폴리오 고르기**: 머리 아래에 포트폴리오 선택 상자와 새로 만들기·이름 바꾸기·지우기. 고른 id는 `localStorage`(`portfolio.current`)에 두어 새로고침 뒤에도 잇고, 404면 첫 포트폴리오로 돌아간다. 편집·평가·저장·조정안은 고른 포트폴리오에 걸린다. 저장하지 않은 변경이 있으면 옮기기·새로 만들기 전에 확인을 받고, 지우기는 저장 기록도 사라진다는 확인을 받는다.
 1. **편집 표**: 주식·채권·ETF·현금 4구역. 구역마다 검색으로 종목을 더하고(채권 구역은 채권 ETF만 나온다), 수량·평균단가·손절선을 고치고, 행을 지운다. CSV 올리기 버튼과 템플릿 내려받기. 올린 CSV의 행은 편집 표를 바꿔 끼우고(좋은 행이 없으면 그대로 둔다) 저장은 사용자가 따로 한다.
 2. **실시간 재계산**: 표가 바뀌면 200ms 디바운스로 `POST /portfolio/evaluate`를 부르고, 응답이 오면 아래 영역을 모두 다시 그린다. 수량을 읽을 수 없는 행(빈칸, 0 이하)은 보내지 않고 그 행에 "수량을 넣어 주세요"를 띄운다. 저장 전까지는 "저장하지 않은 변경" 표시를 둔다. 늦게 도착한 이전 응답은 버린다.
 3. **요약 띠**: 평가액, 예상 변동성(%), 예상 월 손실("95% 확률로 한 달 손실 X원 이내"), 가격 범위, 실효 종목 수, 분산 효과. 직전 저장 상태와의 차이를 화살표와 숫자로 함께 보여 준다.
@@ -952,7 +956,7 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 
 ### 5.4 종목 대시보드
 
-카드: 위험 점수(총점·등급·네 갈래 막대, 희석성 공시 페널티가 있으면 "최근 1년 희석성 공시 +x점"처럼 네 갈래 평균과 총점의 차이를 밝힘, 플래그) / 주가와 200일선 차트, 추세 문장("200일선보다 12% 아래, 7개월째"), 가격 범위("90% 확률 범위 61,200~74,800원") / 가격 수준(PER·PBR이 업종 안에서, 최근 5년 안에서 어디인지 위치 막대. 적자면 "산출하지 않음", 경기순환 업종 안내) / 업황·실적(영업이익 증가율, 업종 지표: 같은 업종 중앙값의 영업이익 증가율·예측 변동성과 나란히) / 공시 / 뉴스. 관심 종목 버튼과 '포트폴리오에 넣어 보기' 버튼.
+카드: 위험 점수(총점·등급·네 갈래 막대, 희석성 공시 페널티가 있으면 "최근 1년 희석성 공시 +x점"처럼 네 갈래 평균과 총점의 차이를 밝힘, 플래그) / 주가와 200일선 차트, 추세 문장("200일선보다 12% 아래, 7개월째"), 가격 범위("90% 확률 범위 61,200~74,800원") / 가격 수준(PER·PBR이 업종 안에서, 최근 5년 안에서 어디인지 위치 막대. 적자면 "산출하지 않음", 경기순환 업종 안내) / 업황·실적(영업이익 증가율, 업종 지표: 같은 업종 중앙값의 영업이익 증가율·예측 변동성과 나란히) / 공시 / 뉴스. 관심 종목 버튼과 '포트폴리오에 넣어 보기' 버튼. 포트폴리오가 둘 이상이면 버튼 옆 '넣을 포트폴리오' 상자로 고르고(기본은 주 화면에서 보던 것), 누르면 그 포트폴리오를 주 화면에 열어 행을 더한다(저장은 사용자가 따로).
 
 - 추세 기간: `ma200_days`가 21 미만이면 "n거래일째", 아니면 21거래일을 한 달로 보아 "n개월째"(내림).
 - 페널티 문장은 총점 − (값이 있는 갈래 평균)이 0.05점을 넘을 때만 쓴다.
