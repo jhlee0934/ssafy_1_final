@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import { api } from '../../api.js'
 import { logOpen } from '../../events.js'
 import { latest } from '../../portfolio.js'
+import { kstDate } from '../../copy.js'
 import { newsError } from '../../stocks.js'
 import { useAuthStore } from '../../stores/auth.js'
 
@@ -39,7 +40,7 @@ const open = (n) => logOpen(!!auth.user, { event: 'open_news', market: props.mar
     <p v-else-if="!items.length" class="muted">최근 뉴스가 없습니다.</p>
     <ul v-else class="news">
       <li v-for="n in items" :key="n.doc_id">
-        <span class="date">{{ n.published_at.slice(0, 10) }}</span>
+        <span class="date">{{ kstDate(n.published_at) }}</span>
         <div class="body">
           <a :href="n.url" target="_blank" rel="noopener noreferrer" @click="open(n)">{{ n.title }}</a>
           <p v-if="n.description" class="desc">{{ n.description }}</p>

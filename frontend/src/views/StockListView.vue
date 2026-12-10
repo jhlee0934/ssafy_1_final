@@ -117,6 +117,13 @@ watch(() => route.query, load, { immediate: true })
           <option v-for="(g, i) in GRADE_NAMES" :key="g" :value="String(i + 1)">{{ g }}</option>
         </select>
       </label>
+      <!-- 머리글 정렬만으로는 정렬할 수 있다는 것이 잘 보이지 않아 같은 상태를 쓰는 버튼을 위에도 둔다 -->
+      <div class="sort-pick">
+        <span id="sort-label">정렬</span>
+        <div class="seg" role="group" aria-labelledby="sort-label">
+          <button v-for="c in SORT_COLUMNS" :key="c.key" type="button" :aria-pressed="filters.sort === c.key" @click="sortBy(c.key)">{{ c.label }}<span aria-hidden="true">{{ arrow(c.key) }}</span><span v-if="filters.sort === c.key" class="sr-only">{{ filters.order === 'asc' ? ' 낮은 순' : ' 높은 순' }}</span></button>
+        </div>
+      </div>
     </form>
 
     <div v-if="error" class="form-error" role="alert">
@@ -184,7 +191,7 @@ watch(() => route.query, load, { immediate: true })
 .head h1 { margin: 0; }
 .head p { margin: 0; }
 .filters { display: flex; gap: var(--space-2); flex-wrap: wrap; }
-.filters label { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--fs-xs); color: var(--text-muted); }
+.filters label, .sort-pick { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--fs-xs); color: var(--text-muted); }
 .legend { margin: 0; font-size: var(--fs-xs); color: var(--text-muted); line-height: 1.6; }
 .list { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
 .list[aria-busy='true'] { opacity: 0.6; }
