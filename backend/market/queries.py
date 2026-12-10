@@ -1,12 +1,17 @@
 """market 뷰가 함께 쓰는 배치 표 읽기."""
+from collections import defaultdict
 from datetime import date, timedelta
+from statistics import median
 
 from django.core.cache import cache
-from django.db.models import Max
+from django.db.models import Count, Max
 from django.http import Http404
 
 from market.asof import pinned_day
-from market.models import Fundamentals, Instrument, PriceDaily, RecommendScore, RiskScore
+from market.models import Fundamentals, Instrument, PriceDaily, RecommendScore, RiskScore, VolForecast
+
+# PER·PBR 업종 위치(pipelines/spark/fundamentals.py MIN_PEERS)와 같은 기준: 값이 있는 동종 종목이 이보다 적으면 비교하지 않는다
+MIN_PEERS = 5
 
 
 class Unavailable(Exception):
@@ -49,6 +54,42 @@ def fundamentals_as_of(market: str | None = None) -> dict:
 def recommend_as_of(market: str | None = None) -> dict:
     """시장 → 최신 추천 점수 as_of. 추천이 아직 없어도 다른 응답은 나가야 하므로 비면 빈 dict다."""
     return _latest_as_of(RecommendScore, "market:recommend_as_of", market)
+
+
+def _medians(rows) -> dict:
+    """업종 → (중앙값, 값 개수). 화면이 표본 크기를 밝힐 수 있게 중앙값을 안 내는 업종도 개수는 준다."""
+    by_sector = defaultdict(list)
+    for sector, v in rows:
+        by_sector[sector].append(v)
+    return {s: (median(vs) if len(vs) >= MIN_PEERS else None, len(vs)) for s, vs in by_sector.items()}
+
+
+def sector_stats(market: str, score_as_of: date, fund_as_of: date | None) -> dict:
+    """업종 → {peers, op_income_yoy_median·_n, sigma_ann_median·_n}(명세서 5.4 업황·실적 카드의 업종 지표).
+
+    대상은 그 as_of에 점수가 있는 현재 상장 주식(ETF 제외)으로, 종목 목록(GET /instruments)과 같다.
+    시장 전체를 한 번에 모아 as_of별로 캐시하므로 배치가 새로 들어오면 키가 바뀐다.
+    """
+    key = f"market:sector_stats:{market}:{score_as_of}:{fund_as_of}"
+    got = cache.get(key)
+    if got is not None:
+        return got
+    stocks = Instrument.objects.filter(market=market, active=True, is_etf=False, sector__isnull=False,
+                                       riskscore__as_of=score_as_of)
+    peers = dict(stocks.values("sector").annotate(n=Count("id")).values_list("sector", "n"))
+    yoy = _medians(Fundamentals.objects.filter(instrument__in=stocks, as_of=fund_as_of, op_income_yoy__isnull=False)
+                   .values_list("instrument__sector", "op_income_yoy")) if fund_as_of else {}
+    sigma = _medians(VolForecast.objects.filter(instrument__in=stocks, as_of=score_as_of)
+                     .values_list("instrument__sector", "sigma_ann"))
+    got = {}
+    for s, n in peers.items():
+        y, y_n = yoy.get(s, (None, 0))
+        g, g_n = sigma.get(s, (None, 0))
+        got[s] = {"peers": n, "op_income_yoy_median": y, "op_income_yoy_n": y_n,
+                  "sigma_ann_median": g, "sigma_ann_n": g_n}
+    # as_of가 바뀌면 키가 바뀐다. 같은 as_of로 다시 적재하거나 업종을 고친 경우는 최대 하루(배치 주기) 옛 값이 나간다
+    cache.set(key, got, 86400)
+    return got
 
 
 def get_instrument(market: str, symbol: str) -> Instrument:

@@ -154,7 +154,8 @@ class InstrumentDetailTests(TestCase):
         r = self.get("kr", "005930")
         assert r.status_code == 200, r.content
         body = r.json()
-        assert set(body) == {"instrument", "score", "forecast", "fundamentals", "fx", "as_of", "method", "recommend"}
+        assert set(body) == {"instrument", "score", "forecast", "fundamentals", "fx", "as_of", "method", "recommend",
+                             "sector_stats"}
         assert body["recommend"] is None
         assert body["as_of"] == "2026-12-01" and body["method"] == "pct4+dil@2"
         assert body["instrument"]["symbol"] == "005930" and body["instrument"]["currency"] == "KRW"
@@ -200,6 +201,58 @@ class InstrumentDetailTests(TestCase):
         assert fund["per"] == 12.5 and fund["ma200_days"] == 30 and fund["as_of"] == "2026-12-01"
         assert fund["pbr"] is None
         assert self.get("kr", "000660").json()["fundamentals"] is None
+
+    def _sector(self, n, *, sector="반도체", market="kr", yoy=None, sigma=None):
+        """같은 업종 종목 n개. yoy·sigma는 i번째 종목 값을 주는 함수다.
+
+        yoy가 None이면 재무 행은 만들고 값만 비운다(전년 영업이익 ≤ 0이면 배치가 그렇게 넣는다). sigma가 None이면 예측 행이 없다.
+        """
+        insts = []
+        for i in range(n):
+            inst = make_stock(market, f"{sector[:1]}{i:05d}", sector=sector)
+            if yoy:
+                Fundamentals.objects.create(instrument=inst, as_of=AS_OF, op_income_yoy=yoy(i))
+            if sigma and sigma(i) is not None:
+                VolForecast.objects.create(instrument=inst, as_of=AS_OF, sigma_ann=sigma(i), method="har@1")
+            insts.append(inst)
+        return insts
+
+    def test_sector_stats_medians(self):
+        # 값이 빈 행(적자 전환 등)은 중앙값에서 빠지고, 다른 업종·ETF·상장폐지 종목은 섞이지 않는다
+        insts = self._sector(6, yoy=lambda i: [0.1, 0.2, 0.3, 0.4, 0.5, None][i], sigma=lambda i: 0.2 + 0.1 * i)
+        self._sector(5, sector="금융", yoy=lambda i: 9.0, sigma=lambda i: 9.0)
+        etf = make_stock("kr", "091160", is_etf=True)
+        VolForecast.objects.create(instrument=etf, as_of=AS_OF, sigma_ann=9.0, method="har@1")
+        gone = make_stock("kr", "999999", active=False)
+        VolForecast.objects.create(instrument=gone, as_of=AS_OF, sigma_ann=9.0, method="har@1")
+        # 점수가 없는 종목(거래일 부족 등)은 목록에 없으므로 같은 업종 수에도 넣지 않는다
+        unscored = make_stock("kr", "888888", score=False)
+        VolForecast.objects.create(instrument=unscored, as_of=AS_OF, sigma_ann=9.0, method="har@1")
+        stats = self.get("kr", insts[0].symbol).json()["sector_stats"]
+        assert stats["sector"] == "반도체" and stats["peers"] == 6 and stats["as_of"] == "2026-12-01"
+        self.assertAlmostEqual(stats["op_income_yoy_median"], 0.3)
+        self.assertAlmostEqual(stats["sigma_ann_median"], 0.45)
+        # 중앙값에 실제로 들어간 값 개수: 영업이익 증가율은 빈 행 하나가 빠진다
+        assert stats["op_income_yoy_n"] == 5 and stats["sigma_ann_n"] == 6
+
+    def test_sector_stats_too_few_values_are_null(self):
+        # 명세서 3.2·fundamentals.py와 같은 기준: 값이 있는 동종 종목이 5개 미만이면 비교하지 않는다
+        insts = self._sector(5, yoy=lambda i: 0.1 if i < 4 else None, sigma=lambda i: 0.3)
+        stats = self.get("kr", insts[0].symbol).json()["sector_stats"]
+        assert stats["op_income_yoy_median"] is None and stats["op_income_yoy_n"] == 4
+        self.assertAlmostEqual(stats["sigma_ann_median"], 0.3)
+
+    def test_sector_stats_null_for_etf_and_no_sector(self):
+        make_stock("kr", "091160", is_etf=True)
+        make_stock("us", "ZZZZ", sector=None)
+        assert self.get("kr", "091160").json()["sector_stats"] is None
+        assert self.get("us", "ZZZZ").json()["sector_stats"] is None
+
+    def test_sector_stats_cached_per_as_of(self):
+        insts = self._sector(5, sigma=lambda i: 0.3)
+        self.get("kr", insts[0].symbol)
+        with self.assertNumQueries(0):
+            queries.sector_stats("kr", AS_OF, None)
 
     def test_unknown_inactive_bad_market_are_404(self):
         make_stock("kr", "000660", active=False)

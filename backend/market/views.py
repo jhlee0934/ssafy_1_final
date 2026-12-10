@@ -16,7 +16,8 @@ from market import recommend, search, sentiment
 from market.tree import cluster_tree
 from market.models import (Disclosure, Fundamentals, FxDaily, Instrument, PriceDaily, RiskScore, VolForecast,
                            Watchlist)
-from market.queries import Unavailable, fundamentals_as_of, get_instrument, latest_close, score_as_of
+from market.queries import (Unavailable, fundamentals_as_of, get_instrument, latest_close, score_as_of,
+                            sector_stats)
 from risk.calc import price_range
 
 MARKETS = ["kr", "us"]
@@ -209,6 +210,8 @@ def instrument_detail(request, market, symbol):
     fund = Fundamentals.objects.filter(instrument=inst, as_of=fund_as_of).first() if fund_as_of else None
     instrument = {c: getattr(inst, c) for c in INSTRUMENT_COLS}
     rec = recommend.latest([inst.id]).get(inst.id)
+    stats = (sector_stats(inst.market, as_of, fund_as_of).get(inst.sector)
+             if inst.sector and not inst.is_etf else None)
     return Response({
         "instrument": instrument,
         "score": _score(rs) if rs else None,
@@ -228,6 +231,7 @@ def instrument_detail(request, market, symbol):
         "method": rs.method if rs else None,
         # ETF·상장 60거래일 미만은 추천 점수 대상이 아니라 null이다(명세서 3.9)
         "recommend": recommend.payload(rec, recommend.current_weights().get(inst.market)) if rec else None,
+        "sector_stats": {"sector": inst.sector, **stats, "as_of": as_of.isoformat()} if stats else None,
     })
 
 
