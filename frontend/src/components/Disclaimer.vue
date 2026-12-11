@@ -7,5 +7,5 @@ import { DISCLAIMER } from '../copy.js'
 </template>
 
 <style scoped>
-.disclaimer { font-size: 0.75rem; color: var(--text-muted); margin: 1rem 0 0; }
+.disclaimer { font-size: var(--fs-sm); color: var(--text-muted); margin: 0; }
 </style>

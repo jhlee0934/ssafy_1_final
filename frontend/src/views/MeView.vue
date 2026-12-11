@@ -112,11 +112,13 @@ async function logout() {
 </script>
 
 <template>
-  <section class="form-page">
-    <h1>내 정보</h1>
-    <p class="muted">{{ auth.user?.email }}</p>
+  <section class="page me">
+    <header>
+      <h1>내 정보</h1>
+      <p class="caption">{{ auth.user?.email }}</p>
+    </header>
 
-    <form class="card form block" @submit.prevent="saveInfo">
+    <form class="form block" @submit.prevent="saveInfo">
       <h2>기본 정보</h2>
       <label>닉네임
         <input v-model="info.data.nickname" type="text" maxlength="30" />
@@ -136,7 +138,7 @@ async function logout() {
       <p v-if="info.ok.value" class="form-ok" role="status">{{ info.ok.value }}</p>
     </form>
 
-    <form class="card form block" @submit.prevent="savePlan">
+    <form class="form block" @submit.prevent="savePlan">
       <h2>자산 비율과 점검</h2>
       <p class="muted">투자성향 기준 비율을 바꿀 수 있습니다. 시장 심리 지수에 따라 이번 기준이 이 비율에서 조금 움직입니다.</p>
       <div class="ratios">
@@ -168,7 +170,7 @@ async function logout() {
       <p v-if="plan.ok.value" class="form-ok" role="status">{{ plan.ok.value }}</p>
     </form>
 
-    <form class="card form block" @submit.prevent="savePassword">
+    <form class="form block" @submit.prevent="savePassword">
       <h2>비밀번호 바꾸기</h2>
       <label>현재 비밀번호
         <input v-model="pw.data.current_password" type="password" autocomplete="current-password" required />
@@ -187,7 +189,7 @@ async function logout() {
       <p v-if="pw.ok.value" class="form-ok" role="status">{{ pw.ok.value }}</p>
     </form>
 
-    <form class="card form block" @submit.prevent="removeAccount">
+    <form class="form block" @submit.prevent="removeAccount">
       <h2>탈퇴</h2>
       <p class="muted">계정과 저장한 포트폴리오·관심 종목이 모두 지워지고 되돌릴 수 없습니다. 확인을 위해 현재 비밀번호를 입력해 주세요.</p>
       <label>현재 비밀번호
@@ -198,16 +200,21 @@ async function logout() {
       <button class="button danger" type="submit" :disabled="del.busy.value">탈퇴하기</button>
     </form>
 
-    <button class="button secondary" type="button" @click="logout">로그아웃</button>
+    <button class="button secondary logout" type="button" @click="logout">로그아웃</button>
   </section>
 </template>
 
 <style scoped>
-.block { margin-bottom: 1rem; }
-h2 { font-size: 1.05rem; margin: 0; }
+/* 폼만 있는 화면이라 읽기 좋은 폭으로 묶되 왼쪽에 둔다. 칸은 카드 대신 위쪽 선으로 나눈다 */
+.me { max-width: 32rem; }
+.me header p, .me h1 { margin: 0; }
+.block { border-top: 1px solid var(--border); padding-top: var(--space-4); }
+h2 { margin: 0; }
 .ratios { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-2); }
 .total { margin: 0; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
-.total.off { color: var(--grade-5); }
+.total.off { color: var(--danger); }
 .preview { margin: 0; font-size: var(--fs-sm); }
 .row { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+/* 넓은 폼에서 저장 버튼이 칸 폭만큼 늘어나지 않게 한다 */
+.me .form > .button, .logout { align-self: flex-start; }
 </style>

@@ -115,20 +115,10 @@ export function debounce(fn, ms) {
   return wrapped
 }
 
-// 명세서 5.3: 1.0이 중립색, 높을수록 붉게, 0.5~2.0에서 고정
-export const NEUTRAL = '#e5e7eb'
-export const HIGH = '#dc2626'
-export const LOW = '#bfdbfe'
-
-function mix(from, to, t) {
+// 글자 대비를 맞출 때 배경을 조금씩 어둡게 섞는다
+export function mix(from, to, t) {
   const c = (hex, i) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16)
   return `#${[0, 1, 2].map((i) => Math.round(c(from, i) + (c(to, i) - c(from, i)) * t).toString(16).padStart(2, '0')).join('')}`
-}
-
-export function ratioColor(ratio) {
-  const r = Math.min(2, Math.max(0.5, ratio))
-  if (r >= 1) return r === 1 ? NEUTRAL : r === 2 ? HIGH : mix(NEUTRAL, HIGH, r - 1)
-  return r === 0.5 ? LOW : mix(NEUTRAL, LOW, (1 - r) / 0.5)
 }
 
 const DARK_TEXT = '#1f2328'
@@ -147,11 +137,12 @@ export function contrast(a, b) {
   return (hi + 0.05) / (lo + 0.05)
 }
 
-// 칸 배경과 글자색. WCAG AA(4.5:1)를 넘는 쪽 글자를 고르고, 중간 밝기라 둘 다 모자라면 배경을 조금씩 어둡게 해 흰 글자를 쓴다
-export function cellColors(bg) {
+// 칸 배경과 글자색. WCAG AA(4.5:1)를 넘는 쪽 글자를 고르고, 중간 밝기라 둘 다 모자라면 배경을 조금씩 어둡게 해 흰 글자를 쓴다.
+// lift는 칸 위에 얹는 흰 윤기의 가장 짙은 불투명도(트리맵): 흰 글자는 윤기가 가장 밝은 자리에서도 4.5:1을 넘게 고른다
+export function cellColors(bg, lift = 0) {
   if (contrast(DARK_TEXT, bg) >= 4.5) return { bg, fg: DARK_TEXT }
   let c = bg
-  while (contrast(LIGHT_TEXT, c) < 4.5) c = mix(c, '#000000', 0.05)
+  while (contrast(LIGHT_TEXT, mix(c, '#ffffff', lift)) < 4.5) c = mix(c, '#000000', 0.05)
   return { bg: c, fg: LIGHT_TEXT }
 }
 
@@ -161,7 +152,7 @@ export const CSV_TEMPLATE = 'market,symbol,quantity,avg_price\nkr,005930,10,7000
 // 명세서 5.3의 6번 집중 진단 막대. 쏠림이 큰 묶음부터 보이게 위험 기여 내림차순
 export function clusterBars(result, clusterLimit) {
   const sorted = [...result.clusters].sort((a, b) => b.risk_share - a.risk_share)
-  return { names: sorted.map((c) => groupLabel(c, sorted)), weight: sorted.map((c) => c.weight), risk: sorted.map((c) => c.risk_share), limit: clusterLimit }
+  return { ids: sorted.map((c) => c.cluster_id), names: sorted.map((c) => groupLabel(c, sorted)), weight: sorted.map((c) => c.weight), risk: sorted.map((c) => c.risk_share), limit: clusterLimit }
 }
 
 // 명세서 5.3의 7번 '편집 표에 반영': 수량만 바꾼다(단가·손절선은 그대로).
@@ -208,16 +199,8 @@ export function receipt(proposal, excluded = []) {
   return { take, cards, grow, keepCash, takeTotal: sum(take), fillTotal: sum(cards) + sum(grow) + keepCash }
 }
 
-// 명세서 3.6: 허용 폭 5%p, 정확히 5%p는 안. evaluate와 같은 1e-9 허용 오차
-const BAND = 0.05
-export function largestGap({ applied, current }) {
-  let best = null
-  for (const group of ['stock', 'bond', 'cash']) {
-    const diff = current[group] - applied[group]
-    if (Math.abs(diff) > BAND + 1e-9 && (!best || Math.abs(diff) > Math.abs(best.diff))) best = { group, diff }
-  }
-  return best
-}
+// 명세서 3.6: 자산군 비율 허용 폭 5%p(정확히 5%p는 안). 비율 점검이 넘은 자산군을 표시한다
+export const ALLOCATION_BAND = 0.05
 
 // 설계 4.4의 3 '빼고 다시 보기': 뺀 종목을 원화 현금으로 바꾼 보유 목록. 평가액은 지금 표로 계산한 evaluate 결과에서 읽는다
 export function withoutExcluded(holdings, excludedKeys, assets) {
@@ -228,5 +211,124 @@ export function withoutExcluded(holdings, excludedKeys, assets) {
   const cash = out.find((h) => h.cash_currency === 'KRW')
   if (cash) cash.quantity += freed
   else out.push({ cash_currency: 'KRW', quantity: freed })
+  return out
+}
+
+// 보유 종목 트리맵 칸 배치(squarified, Bruls 외 2000). 값이 큰 것부터 짧은 변을 따라 한 줄씩 채우되,
+// 칸을 하나 더 넣어 가장 길쭉한 칸의 비율이 나빠지면 줄을 닫는다. 값이 0 이하인 항목은 그리지 않는다(위험 기여는 음수일 수 있다)
+export function squarify(items, width, height) {
+  const list = items.filter((i) => i.value > 0).sort((a, b) => b.value - a.value)
+  const total = list.reduce((t, i) => t + i.value, 0)
+  const out = []
+  if (!total || width <= 0 || height <= 0) return out
+  let rest = list.map((i) => ({ key: i.key, area: (i.value / total) * width * height }))
+  let [x, y, w, h] = [0, 0, width, height]
+  const worst = (row, side) => {
+    const sum = row.reduce((t, r) => t + r.area, 0)
+    const areas = row.map((r) => r.area)
+    return Math.max((side * side * Math.max(...areas)) / (sum * sum), (sum * sum) / (side * side * Math.min(...areas)))
+  }
+  while (rest.length) {
+    const side = Math.min(w, h)
+    let n = 1
+    while (n < rest.length && worst(rest.slice(0, n + 1), side) <= worst(rest.slice(0, n), side)) n++
+    const row = rest.slice(0, n)
+    const sum = row.reduce((t, r) => t + r.area, 0)
+    if (w >= h) {
+      const cw = sum / h
+      let cy = y
+      for (const r of row) { out.push({ key: r.key, x, y: cy, w: cw, h: r.area / cw }); cy += r.area / cw }
+      x += cw; w -= cw
+    } else {
+      const rh = sum / w
+      let cx = x
+      for (const r of row) { out.push({ key: r.key, x: cx, y, w: r.area / rh, h: rh }); cx += r.area / rh }
+      y += rh; h -= rh
+    }
+    rest = rest.slice(n)
+  }
+  return out
+}
+
+// 군집으로 묶은 트리맵(사용자 요청 2026-12-11). 먼저 묶음 합계로 큰 칸을 나누고, 칸마다 위에 이름 띠(head)를 두고
+// pad만큼 안쪽에 그 묶음의 종목을 다시 squarify한다. 띠를 둘 만큼 높지 않은 묶음은 띠 없이 채운다
+export function nestedSquarify(groups, width, height, { pad = 3, head = 20 } = {}) {
+  const sums = groups.map((g) => ({ key: g.id, value: g.items.reduce((t, i) => t + Math.max(0, i.value), 0) }))
+  const byId = new Map(groups.map((g) => [g.id, g]))
+  const frames = []
+  const cells = []
+  for (const f of squarify(sums, width, height)) {
+    const withHead = f.h >= head + 28 && f.w >= 64
+    // 안쪽 여백을 두면 칸이 남지 않을 만큼 작은 묶음은 여백 없이 채운다(종목이 말없이 사라지지 않게)
+    const room = f.w - 2 * pad >= 6 && f.h - (withHead ? head : pad) - pad >= 6
+    const [left, top] = room ? [pad, withHead ? head : pad] : [0, 0]
+    const inner = squarify(byId.get(f.key).items, room ? f.w - 2 * pad : f.w, room ? f.h - top - pad : f.h)
+    frames.push({ ...f, head: withHead && room })
+    for (const c of inner) cells.push({ ...c, x: f.x + left + c.x, y: f.y + top + c.y, group: f.key })
+  }
+  return { frames, cells }
+}
+
+// 트리맵 끌어서 편집(2차 개편). 원화 금액을 이 자산의 수량으로 바꾼다: 주식·ETF는 정수 주(최소 1주),
+// 원화 현금은 원, 달러 현금은 센트까지. 1주의 원화 값은 지금 평가 결과(value_krw ÷ quantity)에서 읽는다
+export function quantityFor(asset, krw) {
+  const unit = asset.value_krw / asset.quantity
+  const q = krw / unit
+  if (asset.cash_currency === 'USD') return Math.max(0.01, Math.round(q * 100) / 100)
+  if (asset.cash_currency) return Math.max(1, Math.round(q))
+  // 명세서 4.3: 소수로 가진 주식(미국 소수점 주식 등)은 소수로 거래하는 종목이라 소수 6자리로 맞춘다
+  if (!Number.isInteger(Number(asset.quantity))) return Math.max(1e-6, Math.round(q * 1e6) / 1e6)
+  return Math.max(1, Math.round(q))
+}
+
+// 다른 칸 위에 놓기: 두 자산의 평가액을 맞바꾸는 수량
+export function swapPatch(a, b) {
+  return { [assetKey(a)]: quantityFor(a, b.value_krw), [assetKey(b)]: quantityFor(b, a.value_krw) }
+}
+
+// 칸 모서리 끌기: 넓이 비율만큼 평가액을 늘리거나 줄인 수량. 다른 자산은 그대로라 전체 평가액도 바뀐다
+export function scalePatch(a, ratio) {
+  return { [assetKey(a)]: quantityFor(a, a.value_krw * ratio) }
+}
+
+// 칸 가장자리 끌기: 끈 변(edges의 l·r·t·b)만 dx·dy만큼 움직인 새 칸과, 원래 넓이 대비 비율(한 번에 0.1~4배).
+// 변이 반대편을 넘어가지 않게 칸은 최소 8px로 둔다
+export function resizeBox(c, edges, dx, dy) {
+  const MIN = 8
+  const x = edges.l ? Math.min(c.x + dx, c.x + c.w - MIN) : c.x
+  const y = edges.t ? Math.min(c.y + dy, c.y + c.h - MIN) : c.y
+  const w = edges.r ? Math.max(MIN, c.w + dx) : edges.l ? c.x + c.w - x : c.w
+  const h = edges.b ? Math.max(MIN, c.h + dy) : edges.t ? c.y + c.h - y : c.h
+  return { x, y, w, h, ratio: Math.min(4, Math.max(0.1, (w * h) / (c.w * c.h))) }
+}
+
+// 끌기 중 미리 보기: 한 자산의 평가액을 ratio배 했을 때의 비중
+export function scaledWeight(a, total, ratio) {
+  const v = a.value_krw * ratio
+  return v / (total - a.value_krw + v)
+}
+
+// 저장본과 지금 표에서 수량이 다른(더했거나 뺀 것 포함) 행의 키
+export function editedKeys(saved, rows) {
+  const q = (list) => new Map(list.map((r) => [r.key, parseAmount(r.quantity)]))
+  const [a, b] = [q(saved), q(rows)]
+  return [...new Set([...a.keys(), ...b.keys()])].filter((k) => a.get(k) !== b.get(k))
+}
+
+// 트리맵 아래 '바뀐 값': 저장본 평가와 지금 평가의 지표, 고친 자산의 수량·비중·위험 기여
+const CHANGE_METRICS = [['total_krw', 'krw'], ['monthly_loss_krw', 'krw'], ['sigma_p', 'pct'], ['diversification', 'pct'], ['effective_n', 'num']]
+export function changeRows(before, after, keys, saved, rows) {
+  const out = CHANGE_METRICS.map(([k, kind]) => ({ key: k, metric: k, kind, before: before[k], after: after[k] }))
+  const find = (r, key) => r.assets.find((a) => assetKey(a) === key)
+  const qty = (list, key) => parseAmount(list.find((r) => r.key === key)?.quantity) ?? 0
+  for (const key of keys) {
+    const [a, b] = [find(before, key), find(after, key)]
+    const base = b ?? a ?? rows.find((r) => r.key === key) ?? saved.find((r) => r.key === key)
+    const name = assetLabel(base)
+    const unit = base.cash_currency === 'KRW' ? 'krw' : base.cash_currency ? 'usd' : 'qty'
+    out.push({ key: `${key}:q`, name, metric: 'quantity', kind: unit, before: qty(saved, key), after: qty(rows, key) })
+    out.push({ key: `${key}:w`, name, metric: 'weight', kind: 'pct', before: a?.weight ?? 0, after: b?.weight ?? 0 })
+    out.push({ key: `${key}:r`, name, metric: 'risk_share', kind: 'pct', before: a?.risk_share ?? 0, after: b?.risk_share ?? 0 })
+  }
   return out
 }

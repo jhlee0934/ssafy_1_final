@@ -65,16 +65,16 @@ async function remove() {
       <option v-if="!store.portfolios.length" value="">기본 포트폴리오 (저장 전)</option>
       <option v-for="p in store.portfolios" :key="p.id" :value="p.id">{{ p.name }}</option>
     </select>
-    <button type="button" class="button secondary" @click="open('create')">새로 만들기</button>
-    <button type="button" class="button secondary" :disabled="!store.current" @click="open('rename')">이름 바꾸기</button>
-    <button type="button" class="button secondary" :disabled="!store.current" @click="remove">지우기</button>
+    <button type="button" class="button secondary small" @click="open('create')">새로 만들기</button>
+    <button type="button" class="button secondary small" :disabled="!store.current" @click="open('rename')">이름 바꾸기</button>
+    <button type="button" class="button secondary small" :disabled="!store.current" @click="remove">지우기</button>
 
     <form v-if="mode" class="name-form" @submit.prevent="submit">
       <label for="portfolio-name">{{ mode === 'create' ? '새 포트폴리오 이름' : '바꿀 이름' }}</label>
       <input id="portfolio-name" class="input" ref="nameInput" v-model="name" maxlength="30" required
              :aria-invalid="nameError ? 'true' : undefined" aria-describedby="portfolio-name-error" />
-      <button type="submit" class="button" :disabled="busy || !name.trim()">확인</button>
-      <button type="button" class="button secondary" @click="mode = null">취소</button>
+      <button type="submit" class="button small" :disabled="busy || !name.trim()">확인</button>
+      <button type="button" class="button secondary small" @click="mode = null">취소</button>
       <p v-if="nameError" id="portfolio-name-error" class="form-error" role="alert">{{ nameError }}</p>
     </form>
   </div>

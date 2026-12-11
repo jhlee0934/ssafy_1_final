@@ -1,8 +1,9 @@
 <script setup>
 import { ref } from 'vue'
-import { cardRelation, displayScore, formatKrw, formatQuantity, gradeName } from '../../copy.js'
+import { cardRelation, displayScore, formatKrw, formatQuantity, gradeOf } from '../../copy.js'
 import { assetKey } from '../../portfolio.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
+import GradeLabel from '../GradeLabel.vue'
 import RecommendReasons from '../RecommendReasons.vue'
 
 // 설계 4.4: 채우기 칸의 카드 한 장. 빼기·바꾸기는 고른 카드 목록으로 조정안을 다시 부른다
@@ -28,7 +29,7 @@ function swap(alt) {
     </div>
     <p class="scores">
       <span v-if="card.recommend" class="chip">추천 점수 {{ Math.round(card.recommend.total) }}</span>
-      <span v-if="card.score != null" class="chip">종목 위험 점수 {{ displayScore(card.score) }} ({{ gradeName(card.score) }})</span>
+      <span v-if="card.score != null" class="chip">종목 위험 점수 {{ displayScore(card.score) }} · <GradeLabel :grade="gradeOf(card.score)" /></span>
     </p>
     <!-- 카드 5장의 근거를 다 펼치면 채우기 칸만 길어져 영수증 두 칸을 나란히 읽기 어렵다. 처음엔 접어 둔다 -->
     <details v-if="card.recommend?.situations?.length" class="why">
@@ -52,18 +53,18 @@ function swap(alt) {
 </template>
 
 <style scoped>
-.pcard { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.pcard { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--border); }
 .top { display: flex; justify-content: space-between; gap: var(--space-3); align-items: flex-start; }
-h4 { margin: 0; font-size: var(--fs-md); }
+h4 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
 p { margin: 0; }
-.rel { font-size: var(--fs-xs); color: var(--text-muted); }
+.rel { font-size: var(--fs-sm); color: var(--text-muted); }
 .amount { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
 .scores { display: flex; gap: var(--space-1); flex-wrap: wrap; }
 .acts { display: flex; gap: var(--space-2); }
 .why summary { cursor: pointer; font-size: var(--fs-sm); color: var(--accent); }
 .why[open] summary { margin-bottom: var(--space-1); }
 .alts { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-1); }
-.alt { width: 100%; display: flex; justify-content: space-between; gap: var(--space-2); padding: var(--space-1) var(--space-2); background: var(--background); border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; font: inherit; text-align: left; }
+.alt { width: 100%; display: flex; justify-content: space-between; gap: var(--space-2); padding: var(--space-1) var(--space-2); background: var(--background); border: 1px solid var(--border); cursor: pointer; font: inherit; text-align: left; transition: border-color 150ms; }
 .alt:hover, .alt:focus-visible { border-color: var(--accent); }
-.muted { font-size: var(--fs-xs); color: var(--text-muted); }
+.muted { font-size: var(--fs-sm); color: var(--text-muted); }
 </style>

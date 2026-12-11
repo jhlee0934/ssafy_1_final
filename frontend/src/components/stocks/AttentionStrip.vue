@@ -12,10 +12,10 @@ const when = (iso) => iso.slice(0, 16).replace('T', ' ')
 </script>
 
 <template>
-  <section class="card strip" aria-labelledby="attention-title">
-    <div class="card-head">
+  <section class="section strip" aria-labelledby="attention-title">
+    <div class="section-head">
       <h2 id="attention-title">관심도 랭킹</h2>
-      <span class="as-of">{{ when(ranking.as_of) }} 기준 · 뉴스 기사 수</span>
+      <span class="caption">{{ when(ranking.as_of) }} 기준 · 뉴스 기사 수</span>
     </div>
     <ol>
       <li v-for="(r, n) in ranking.results" :key="`${r.market}:${r.symbol}`">
@@ -28,10 +28,10 @@ const when = (iso) => iso.slice(0, 16).replace('T', ' ')
 </template>
 
 <style scoped>
-.strip .as-of { margin: 0; }
-ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: var(--space-2) var(--space-3); }
-li { display: grid; grid-template-columns: 1.5rem 1fr; column-gap: var(--space-1); font-size: var(--fs-sm); }
+ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 0 var(--space-4); border-top: 1px solid var(--border); }
+li { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr); column-gap: var(--space-1); font-size: var(--fs-sm); padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
 .rank { grid-row: span 2; font-weight: 600; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .name { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.detail { font-size: var(--fs-xs); color: var(--text-muted); }
+.name:hover { color: var(--accent); }
+.detail { font-size: var(--fs-sm); color: var(--text-muted); }
 </style>

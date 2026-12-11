@@ -1,5 +1,5 @@
 import { factText } from './rationale.js'
-import { trendMonths } from './stocks.js'
+import { shortName, trendMonths } from './stocks.js'
 
 // 화면 문장 틀은 이 파일 한 곳에 모은다(명세서 5.5). 판정어를 쓰지 않는다: copy.test.js가 검사한다
 
@@ -77,14 +77,15 @@ export function groupLabel(cluster, clusters) {
 
 export function assetLabel(asset) {
   if (asset.cash_currency) return asset.cash_currency === 'KRW' ? '원화 현금' : '달러 현금'
-  return asset.name || asset.symbol
+  // 미국 종목은 증권 종류 꼬리말을 뗀 짧은 이름(명세서 5.5)
+  return shortName(asset.name, asset.market) || asset.symbol
 }
 
 export const GROUP_NAME = { stock: '주식', bond: '채권', cash: '현금' }
 
 const sameAsset = (w) => (a) => (w.cash_currency ? a.cash_currency === w.cash_currency : a.market === w.market && a.symbol === w.symbol)
 
-// evaluate의 warnings를 문장으로(명세서 5.3). 이름 뒤 조사가 받침에 따라 달라지지 않게 '한 자산이', '묶음이'로 받는다
+// evaluate의 warnings를 문장으로(명세서 5.3). 이름 뒤 조사가 받침에 따라 달라지지 않게 '자산의', '묶음의'로 받는다
 export function warningText(w, result, profileName) {
   const p = result.profile
   if (w.type === 'sigma_over_target') {
@@ -95,10 +96,10 @@ export function warningText(w, result, profileName) {
   }
   if (w.type === 'asset_over_limit') {
     const a = result.assets.find(sameAsset(w))
-    return `'${assetLabel(a)}' 한 자산이 전체 위험의 ${formatPct(a.risk_share)}를 만듭니다(기준 ${formatPct(p.asset_limit)})`
+    return `'${assetLabel(a)}' 자산의 위험 기여 ${formatPct(a.risk_share)}가 한도 ${formatPct(p.asset_limit)}를 넘습니다`
   }
   const c = result.clusters.find((x) => x.cluster_id === w.cluster_id)
-  return `'${groupLabel(c, result.clusters)}' 묶음이 전체 위험의 ${formatPct(c.risk_share)}를 만듭니다(기준 ${formatPct(p.cluster_limit)})`
+  return `'${groupLabel(c, result.clusters)}' 묶음의 위험 기여 ${formatPct(c.risk_share)}가 한도 ${formatPct(p.cluster_limit)}를 넘습니다`
 }
 
 // 명세서 3.7: 안전 분류인데 예측 변동성이 10%를 넘으면 붙인다(판정어 '안전'을 쓰지 않는다)
@@ -161,9 +162,87 @@ export function formatDiff(delta, kind) {
   const text = kind === 'krw' ? (Math.round(abs) === 0 ? '' : formatKrw(abs))
     : kind === 'pct' ? ((abs * 100).toFixed(1) === '0.0' ? '' : `${(abs * 100).toFixed(1)}%p`)
       : (abs.toFixed(2) === '0.00' ? '' : abs.toFixed(2))
-  if (text === '') return { arrow: '', text: '' }
-  return { arrow: delta > 0 ? '▲' : '▼', text }
+  if (text === '') return { sign: '', text: '' }
+  // 등락은 색이 아니라 부호로 가른다(등급 색과 겹치지 않게). 빼기는 하이픈이 아니라 U+2212
+  return { sign: delta > 0 ? '+' : '−', text }
 }
+
+// 주인공 숫자·요약·문장의 큰 금액. 표는 자릿수를 맞추려고 formatKrw(쉼표 원 단위)를 그대로 쓴다
+export function formatKrwKo(n) {
+  const minus = n < 0 ? '−' : ''
+  const abs = Math.abs(n)
+  if (abs < 1e8) return `${minus}${formatKrw(abs)}`
+  const man = Math.round(abs / 1e4)
+  const parts = [[Math.floor(man / 1e8), '조'], [Math.floor(man / 1e4) % 1e4, '억'], [man % 1e4, '만']]
+    .filter(([v]) => v > 0).map(([v, u]) => `${v.toLocaleString('ko-KR')}${u}`)
+  return `${minus}${parts.join(' ')} 원`
+}
+
+// 단위는 숫자보다 작게 흐리게 쓴다(명세서 5.5). 긴 단위(%p)를 먼저 본다
+const UNITS = ['%p', '%', '원', '주', '배', '점', '개']
+export function splitUnit(text) {
+  const unit = UNITS.find((u) => text.endsWith(u) && text.length > u.length && /[\d만억조]\s?$/.test(text.slice(0, -u.length)))
+  return unit ? { num: text.slice(0, -unit.length).trimEnd(), unit } : { num: text, unit: '' }
+}
+
+export const LOADING = '불러오는 중'
+
+// 주 화면 주인공 숫자(명세서 5.3의 3번). 예상 월 손실(95% VaR)
+export const HERO_LOSS_LABEL = '월간 예상 최대 손실'
+export const HERO_LOSS_NOTE = '신뢰수준 95% · 한 달 손실이 이 금액을 넘을 확률 5%'
+export function sigmaTargetText(sigma, target) {
+  return sigma > target ? '목표보다 큼' : '목표 안'
+}
+export const PORTFOLIO_EMPTY = '보유 종목 편집에서 종목을 더하거나 CSV를 올리면 예상 변동성이 계산됩니다.'
+// 트리맵 끌어서 편집(2차 개편). 끌기 안내와 바뀐 값 칸
+export const DRAG_HINTS = {
+  swap: '놓으면 두 종목의 비중을 서로 바꿉니다',
+  remove: '놓으면 포트폴리오에서 뺍니다',
+}
+export const TREEMAP_DRAG_NOTE = '칸 안쪽을 끌어 다른 칸 위에 놓으면 비중을 바꾸고, 트리맵 밖 멀리 놓으면 뺍니다. 칸 가장자리를 끌면 비중을 늘리거나 줄입니다.'
+export const TREEMAP_GROUPING = { label: '묶어 보기', flat: '종목', cluster: '군집', note: '바깥 칸은 군집이고, 띠의 숫자는 그 군집의 합입니다.' }
+export const CHANGE_LABELS = {
+  total_krw: '평가액', monthly_loss_krw: '월간 예상 최대 손실', sigma_p: '예상 변동성(연)', diversification: '분산 효과', effective_n: '실효 종목 수',
+  quantity: '수량', weight: '비중', risk_share: '위험 기여',
+}
+export const CHANGE_NOTE = '저장 전 값입니다. 빨강은 늘어난 값, 파랑은 줄어든 값입니다.'
+export function resizeHint(name, from, to) {
+  return `${name} ${formatPct(from)} → ${formatPct(to)}`
+}
+// 트리맵에서 넓이가 0 이하라 그리지 않은 자산 수(넓이 기준별)
+export const TREEMAP_HIDDEN = {
+  weight: (n) => `비중이 0인 ${n}개는 그리지 않았습니다.`,
+  risk_share: (n) => `위험 기여가 0 이하인 ${n}개는 그리지 않았습니다.`,
+}
+// 머리 띠의 화면 밝기 단추. 누르면 바뀔 모드를 동사로 적는다
+export const THEME_TOGGLE = { light: '어둡게', dark: '밝게' }
+export const HOLDINGS_ERROR_NOTE = '보유 종목 편집에 확인할 칸이 있습니다.'
+// 보유 종목 트리맵 아래 한 줄. 넓이 기준(비중·위험 기여)마다 다르다
+export const HOLDINGS_MAP_NOTE = {
+  weight: '넓이는 비중, 색은 종목 위험 등급입니다. 칸을 누르면 종목 화면으로 갑니다.',
+  risk_share: '넓이는 위험 기여, 색은 종목 위험 등급입니다. 칸을 누르면 종목 화면으로 갑니다.',
+}
+
+// 한 달 뒤 평가액 범위처럼 두 금액을 나란히 쓸 때 만 원 단위로 줄인다(정확한 값은 막대 설명에)
+export function manRangeText(lo, hi) {
+  if (hi < 1e5) return `${formatKrw(lo)} ~ ${formatKrw(hi)}`
+  const man = (v) => Math.round(v / 1e4).toLocaleString('ko-KR')
+  return `${man(lo)}만 ~ ${man(hi)}만 원`
+}
+
+// 비율 점검 막대 아래 한 줄: 이번 기준이 어디서 왔는지
+export function allocBasisText({ base, applied, sentiment }) {
+  const r = (x) => ['stock', 'bond', 'cash'].map((g) => Math.round(x[g] * 100)).join(' · ')
+  const same = ['stock', 'bond', 'cash'].every((g) => Math.abs(base[g] - applied[g]) < 5e-4)
+  if (same || !sentiment?.zone) return `검은 세로선은 기준 경계입니다. 기준은 기본 비율 ${r(base)}입니다.`
+  return `검은 세로선은 기준 경계입니다. 기준은 기본 비율 ${r(base)}에 ${sentimentText(sentiment)}를 반영한 값입니다.`
+}
+
+export function nextCheckLine(iso, months) {
+  return `다음 점검 ${nextCheckText(iso)}${months ? ` · ${months}개월마다` : ''}`
+}
+// 금융 화면에 쓰지 않는 홍보 문구(사용자 요청 2026-12-11)
+export const MARKETING_WORDS = ['혁신', '스마트', '똑똑한', '손쉽게', '한눈에', '지금 바로', '놓치지 마세요', 'AI가 분석한']
 
 // 명세서 5.5: 원화는 정수, 미국 종목 가격은 달러(소수 둘째)
 export function formatPrice(value, currency) {
@@ -212,7 +291,6 @@ export const ALERT_TITLES = {
   surge: '가격 급변', stoploss: '손절선', disclosure: '새 공시', checkup: '점검일', urgent: '확인이 필요한 변화', sentiment: '시장 심리 전환',
 }
 const CHECKUP_REASONS = { allocation: '자산 비율이 허용 폭을 벗어남', risky: '위험 종목', concentration: '묶음 집중 한도 초과' }
-const signedPct = (r) => `${r > 0 ? '+' : ''}${(r * 100).toFixed(1)}%`
 
 const ALERT_FALLBACK = '새 알림이 있습니다'
 
@@ -269,7 +347,7 @@ function alertBody({ type, payload: p }) {
   }
 }
 
-// ── 종목 화면(명세서 5.4, JMC-67). 시험은 stock-copy.test.js ──
+// 종목 화면(명세서 5.4, JMC-67). 시험은 stock-copy.test.js
 
 // 3.2 suspended는 거래정지 말고 그날 체결이 없던 저유동 종목도 든다
 export function suspendedText(lastTrade) {
@@ -317,12 +395,6 @@ export function attentionText({ ratio, count_24h }) {
 export const NOTHING_TO_DO = '지금은 조정할 것이 없습니다'
 export const KEEP_CASH_NOTE = '시장 심리가 공포 구간으로 내려가면 이 현금을 채울 후보를 알려 드립니다.'
 
-// gap은 portfolio.js largestGap의 결과. 세 자산군 이름이 모두 받침으로 끝나 '이'로 받는다
-export function checkupHeadline(gap) {
-  if (!gap) return '기준 안에 있습니다'
-  return `${GROUP_NAME[gap.group]}이 기준보다 ${(Math.abs(gap.diff) * 100).toFixed(1)}%p ${gap.diff > 0 ? '많습니다' : '적습니다'}`
-}
-
 export function nextCheckText(iso) {
   const [, m, d] = iso.split('-').map(Number)
   return `${m}월 ${d}일`
@@ -345,7 +417,7 @@ export function riskyText(r, change = null) {
 }
 
 export function cardRelation(card) {
-  return card.branch === 'held' ? `보유한 가지의 다른 묶음 '${card.cluster_name}'` : `보유하지 않은 가지의 '${card.cluster_name}' 묶음`
+  return card.branch === 'held' ? `보유 종목과 같은 상위 묶음의 '${card.cluster_name}'` : `보유 종목이 없는 상위 묶음의 '${card.cluster_name}'`
 }
 
 // 설계 6.6: evaluate assets[].trend_down은 추천 상황 키 ma_breakdown이다. 사실 문장만 쓰고 해석은 붙이지 않는다
@@ -362,10 +434,10 @@ export function previewText({ applied, target_sigma, sentiment }) {
 }
 
 // 성과 화면(명세서 5.2). 벤치마크 둘은 서버 값(kodex200·spy)과 같다
-// only: 시뮬레이션 비교 선 이름. 조사가 이름마다 달라(200으로·SPY로) 문장째 둔다
+// only: 시뮬레이션 비교 선 이름
 export const BENCHMARKS = [
-  { value: 'kodex200', label: 'KODEX 200', only: 'KODEX 200으로만 들었다면' },
-  { value: 'spy', label: 'SPY', only: 'SPY로만 들었다면' },
+  { value: 'kodex200', label: 'KODEX 200', only: 'KODEX 200만 보유' },
+  { value: 'spy', label: 'SPY', only: 'SPY만 보유' },
 ]
 export const benchmarkOf = (value) => BENCHMARKS.find((b) => b.value === value) ?? BENCHMARKS[0]
 export const PERIODS = [
@@ -385,6 +457,12 @@ export function periodText(months) {
 }
 
 // 비율이 null이면(수익률 2개 미만 등) 산출하지 않음
+// 수익률처럼 부호가 뜻인 비율. 빼기는 U+2212
+export function signedPct(v) {
+  const t = (Math.abs(v) * 100).toFixed(1)
+  return `${t === '0.0' ? '' : v > 0 ? '+' : '−'}${t}%`
+}
+
 export function pctOrNa(v) {
   return v === null || v === undefined ? NOT_AVAILABLE : formatPct(v)
 }
@@ -416,7 +494,7 @@ export function simIntro(profileName) {
   return `${profileName} 기준 비율로 시작해 점검일마다 조정안을 그대로 따랐다고 다시 계산한 결과입니다. 행을 고르면 아래 차트가 바뀝니다.`
 }
 
-// ── 첫 화면·피드·알림 내역(명세서 5.2, JMC-69). 시험은 copy.test.js ──
+// 첫 화면·피드·알림 내역(명세서 5.2, JMC-69). 시험은 copy.test.js
 
 const KST_MS = 9 * 3600 * 1000
 // 실행 환경의 시간대에 기대지 않도록 KST로 옮긴 시각을 UTC 필드로 읽는다
@@ -447,13 +525,13 @@ export function timeText(iso, { now = new Date(), dateOnly = false } = {}) {
   return date
 }
 
-export const HOME_TAGLINE = '주가를 맞히는 대신, 내 포트폴리오가 얼마나 흔들릴 수 있는지 보여 줍니다'
+export const HOME_TAGLINE = '주가 대신 변동성을 예측해 포트폴리오 위험을 등급·비율·원화 금액으로 보여 줍니다'
 export const HOME_FEATURES = [
-  { title: '위험을 보여 준다', text: '종목 위험 등급, 앞으로 20거래일 가격 범위, "95% 확률로 한 달 손실 X원 이내"' },
-  { title: '직접 조절한다', text: '종목을 넣고 빼면 예상 변동성과 예상 손실을 바로 다시 계산합니다' },
-  { title: '분산을 돕는다', text: '함께 움직이는 묶음에 위험이 몰리면 짚어 주고, 다른 묶음의 종목을 제안합니다' },
-  { title: '성과를 본다', text: '평가액 차트와 코스피 200·S&P 500 대비 변동성·최대 낙폭' },
-  { title: '놓치지 않게 알린다', text: '장중 급변, 손절선 도달, 보유 종목의 새 공시, 점검일' },
+  { title: '위험 표시', text: '종목 위험 등급, 앞으로 20거래일 가격 범위, "95% 확률로 한 달 손실 X원 이내"' },
+  { title: '직접 조절', text: '종목을 넣고 빼거나 비중을 바꾸면 예상 변동성과 월간 예상 최대 손실을 다시 계산합니다' },
+  { title: '분산 점검', text: '함께 움직이는 묶음에 위험 기여가 몰리면 짚고, 다른 묶음의 종목을 후보로 보여 줍니다' },
+  { title: '성과 비교', text: '평가액 차트와 코스피 200·S&P 500 대비 변동성·최대 낙폭' },
+  { title: '알림', text: '장중 급변, 손절선 도달, 보유 종목의 새 공시, 점검일' },
 ]
 export const HOME_PRINCIPLES = [
   { title: '판정 대신 사실', text: '사고팔 신호나 가격 판정을 내지 않고, 위험을 등급·비율·원화 금액으로 보여 줍니다' },
@@ -463,6 +541,10 @@ export const HOME_PRINCIPLES = [
 export const FEED_FALLBACK_NOTE = '보유·관심 종목이 없어 관심도가 높은 종목의 소식을 보여 줍니다.'
 export const FEED_EMPTY = '아직 보여 줄 소식이 없습니다.'
 export const FEED_TYPE_LABEL = { news: '뉴스', disclosure: '공시' }
+export const FEED_TOPICS_LABEL = {
+  earnings: '실적·재무', financing: '증자·자금 조달', governance: '지배구조·경영', industry: '업황·시장', other: '기타', unsorted: '분류 전',
+}
+export const FEED_TOPIC_NOTE = '주제 분류는 아직 준비 중이라 모든 소식이 분류 전에 있습니다.'
 export const ALERTS_EMPTY = '아직 받은 알림이 없습니다.'
 export const ALERTS_LOAD_FAILED = '알림을 불러오지 못했습니다. 다시 시도하고 있습니다.'
 export const ALERTS_TAB_EMPTY = '이 종류의 알림이 없습니다.'
@@ -484,14 +566,21 @@ export function clusterScoreText(score, n) {
 }
 
 export function heldRiskText(riskShare) {
-  return `내 포트폴리오 위험의 ${formatPct(riskShare)}가 이 묶음에서 나옵니다`
+  return `내 포트폴리오 위험 기여 ${formatPct(riskShare)}`
 }
 
 export const CLUSTER_MAP_NOTE = '원 하나가 종목 묶음입니다. 원 넓이는 소속 종목 수, 색은 소속 종목 위험 점수 중앙값의 등급이고, '
   + '서로 비슷하게 움직이는 묶음일수록 가까이 놓았습니다. 확대하면 묶음 안 종목(시가총액 상위)이 보입니다. 점 넓이는 시가총액, '
-  + '선은 시장 영향을 걷어 낸 뒤에도 특히 같이 움직인 종목끼리 이은 것입니다. 굵은 테두리는 내 종목이 든 묶음, 고리를 두른 점은 내 종목입니다. '
+  + '선은 시장 영향을 걷어 낸 뒤에도 특히 같이 움직인 종목끼리 이은 것입니다. 빛나는 테두리는 내 종목이 든 묶음(가운데 숫자는 그 묶음의 위험 기여), 점선 궤도는 고른 묶음, 흰 점은 내 종목입니다. '
   + '점 설명의 대표성은 그 종목이 같은 묶음 다른 종목과 평균적으로 얼마나 같이 움직였는지(상관, 1에 가까울수록 함께)입니다.'
-export const CLUSTER_ZOOM_HINT = '묶음을 누르면 확대됩니다. 끌어서 옮기고, Ctrl+휠이나 두 손가락으로 확대·축소합니다.'
+export const CLUSTER_ZOOM_HINT = '휠·두 손가락으로 확대 · 끌어서 이동'
+// 종목 묶음 지도(2차 개편) 패널 문구
+export const CLUSTER_MAP_LEAD = '가까울수록 수익률이 비슷하게 움직인 묶음입니다. 원 크기는 종목 수, 색은 소속 종목 위험 점수 중앙값의 등급입니다.'
+export const CLUSTER_PICK_HINT = '지도의 원을 누르거나 위 고르기 상자에서 묶음을 고르세요.'
+export const CLUSTER_MINE_LEGEND = '내 종목이 든 묶음'
+export const CLUSTER_PICKED_LEGEND = '고른 묶음'
+export const CLUSTER_CURATION_TITLE = '분산 후보 · 다른 묶음의 종목'
+export const CLUSTER_CURATION_NOTE = '조정안의 분산 후보와 같은 기준으로, 내 종목이 없는 묶음에서 고른 종목입니다.'
 
 const gradeOrNone = (grade) => (grade ? GRADE_NAMES[grade - 1] : '점수 없음')
 
@@ -514,3 +603,24 @@ export function memberTitle(m) {
 export function membersNote(shown, size) {
   return size > shown ? `소속 ${size}종목 중 핵심 소속 ${shown}개를 시가총액 순으로 보여 줍니다` : null
 }
+
+// 화면에 직접 쓰던 빈 상태·안내 문장(금지어 테스트가 함께 본다)
+export const SCREEN_TEXT = {
+  sentimentSwitched: '시장 심리 구간이 바뀌었습니다',
+  newsEmpty: '최근 뉴스가 없습니다.',
+  clustersEmpty: '지금 보여 줄 묶음이 없습니다.',
+  clustersNoneHeld: '내 종목이 든 묶음이 없습니다.',
+  feedLead: '보유·관심 종목과 최근에 열어 본 종목의 소식을 모았습니다.',
+  bandNote: '100번 중 90번은 이 범위 안에 듭니다',
+  portfolioLead: '보유 종목을 바꾸면 예상 변동성을 바로 다시 계산합니다. 저장해야 다음에도 남습니다.',
+  pricesError: '차트 자료를 불러오지 못했습니다.',
+  pricesEmpty: '최근 1년 일봉이 없습니다.',
+  disclosuresError: '공시를 불러오지 못했습니다.',
+  disclosuresEmpty: '최근 공시가 없습니다.',
+  stocksEmpty: '조건에 맞는 종목이 없습니다. 시장·업종·등급 조건을 바꿔 보세요.',
+  scoreLegend: '는 같은 시장 종목 안에서 매긴 0~100점이고, 막대는 가격 변동·하락·유동성·재무 네 갈래입니다.',
+  myRiskShare: '내 포트폴리오 위험 기여',
+  withEdits: '(저장 전 편집 포함)',
+}
+// 트리맵 칸 설명과 넓이 전환의 읽기용 이름
+export const TREEMAP_TEXT = { cash: '현금', noScore: '점수 없음', basisLabel: '넓이 기준' }

@@ -19,19 +19,19 @@ const ROWS = [
   <table class="data-table metrics">
     <caption class="sr-only">{{ caption }}</caption>
     <thead>
-      <tr><th scope="col"></th><th scope="col">포트폴리오</th><th scope="col">{{ benchmarkLabel }}</th></tr>
+      <tr><th scope="col"></th><th scope="col" class="num">포트폴리오</th><th scope="col" class="num">{{ benchmarkLabel }}</th></tr>
     </thead>
     <tbody>
       <tr v-for="r in ROWS" :key="r.key">
         <th scope="row"><Term v-if="r.term" :k="r.term">{{ r.label }}</Term><template v-else>{{ r.label }}</template></th>
-        <td>{{ pctOrNa(summary.portfolio[r.key]) }}</td>
-        <td>{{ pctOrNa(summary.benchmark[r.key]) }}</td>
+        <td class="num mine">{{ pctOrNa(summary.portfolio[r.key]) }}</td>
+        <td class="num">{{ pctOrNa(summary.benchmark[r.key]) }}</td>
       </tr>
     </tbody>
   </table>
 </template>
 
 <style scoped>
-.metrics td { font-variant-numeric: tabular-nums; text-align: right; }
-.metrics thead th:not(:first-child) { text-align: right; }
+.metrics tbody th { font-weight: 400; }
+.mine { font-weight: 600; }
 </style>

@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  BANNED_WORDS, DISCLAIMER, KEEP_CASH_NOTE, NOTHING_TO_DO, PROPOSAL_TO_CURATION_NOTE, US_BRANCHES_NOTE, FALLBACK_NOTE, GRADE_NAMES, GROUP_NAMES, PROFILES, SAFE_HIGH_VOL_NOTE, assetLabel, formatDiff, formatKrw,
+  BANNED_WORDS, DISCLAIMER, KEEP_CASH_NOTE, NOTHING_TO_DO, PROPOSAL_TO_CURATION_NOTE, US_BRANCHES_NOTE, FALLBACK_NOTE, GRADE_NAMES, GROUP_NAMES, PROFILES, SAFE_HIGH_VOL_NOTE, assetLabel, formatDiff, formatKrw, formatKrwKo, signedPct, splitUnit, LOADING, PORTFOLIO_EMPTY, MARKETING_WORDS,
   formatPct, formatQuantity, gradeName, gradeOf, groupName, monthlyLossText, proposalNote, proposalStepText, remainingText,
-  warningText, checkupHeadline, nextCheckText, previewText, sentimentText, riskyText, cardRelation, trendDownText,
+  warningText, nextCheckText, previewText, sentimentText, riskyText, cardRelation, trendDownText,
 } from './copy.js'
 import {
   timeText, kstDate, HOME_TAGLINE, HOME_FEATURES, HOME_PRINCIPLES, FEED_FALLBACK_NOTE, FEED_EMPTY, ALERTS_EMPTY, ALERTS_TAB_EMPTY, PORTFOLIO_GONE,
@@ -55,10 +55,14 @@ const WARNINGS = [
 test('경고 문장(명세서 5.3)', () => {
   assert.deepEqual(WARNINGS, [
     '예상 변동성 15.2%가 중립형 기준 14.0%를 넘습니다',
-    "'삼성전자' 한 자산이 전체 위험의 42.0%를 만듭니다(기준 30.0%)",
-    "'달러 현금' 한 자산이 전체 위험의 35.0%를 만듭니다(기준 30.0%)",
-    "'반도체' 묶음이 전체 위험의 58.0%를 만듭니다(기준 50.0%)",
+    "'삼성전자' 자산의 위험 기여 42.0%가 한도 30.0%를 넘습니다",
+    "'달러 현금' 자산의 위험 기여 35.0%가 한도 30.0%를 넘습니다",
+    "'반도체' 묶음의 위험 기여 58.0%가 한도 50.0%를 넘습니다",
   ])
+})
+
+test('signedPct: 부호와 소수 첫째 자리', () => {
+  assert.deepEqual([0.46, -0.435, 0, 0.0004].map(signedPct), ['+46.0%', '−43.5%', '0.0%', '0.0%'])
 })
 
 test('묶음·자산 이름', () => {
@@ -67,15 +71,41 @@ test('묶음·자산 이름', () => {
   assert.equal(assetLabel({ cash_currency: 'KRW' }), '원화 현금')
   assert.equal(assetLabel({ market: 'kr', symbol: '005930', name: '삼성전자' }), '삼성전자')
   assert.equal(assetLabel({ market: 'us', symbol: 'AAPL', name: null }), 'AAPL')
+  assert.equal(assetLabel({ market: 'us', symbol: 'CG', name: 'The Carlyle Group Inc. - Common Stock' }), 'The Carlyle Group Inc.')
 })
 
 test('예상 월 손실 문장과 차이 표시', () => {
   assert.equal(monthlyLossText(122000), '95% 확률로 한 달 손실 122,000원 이내')
-  assert.deepEqual(formatDiff(1500, 'krw'), { arrow: '▲', text: '1,500원' })
-  assert.deepEqual(formatDiff(-0.012, 'pct'), { arrow: '▼', text: '1.2%p' })
-  assert.deepEqual(formatDiff(0.25, 'num'), { arrow: '▲', text: '0.25' })
-  assert.deepEqual(formatDiff(0, 'krw'), { arrow: '', text: '' })
-  assert.deepEqual(formatDiff(0.0001, 'pct'), { arrow: '', text: '' })
+  assert.deepEqual(formatDiff(1500, 'krw'), { sign: '+', text: '1,500원' })
+  assert.deepEqual(formatDiff(-0.012, 'pct'), { sign: '−', text: '1.2%p' })
+  assert.deepEqual(formatDiff(0.25, 'num'), { sign: '+', text: '0.25' })
+  assert.deepEqual(formatDiff(0, 'krw'), { sign: '', text: '' })
+  assert.deepEqual(formatDiff(0.0001, 'pct'), { sign: '', text: '' })
+})
+
+test('큰 금액은 억·만 단위로 쓴다(1억 미만은 쉼표 원 단위)', () => {
+  assert.equal(formatKrwKo(0), '0원')
+  assert.equal(formatKrwKo(99_999_999), '99,999,999원')
+  assert.equal(formatKrwKo(100_000_000), '1억 원')
+  assert.equal(formatKrwKo(123_000_000), '1억 2,300만 원')
+  assert.equal(formatKrwKo(123_456_789), '1억 2,346만 원')
+  assert.equal(formatKrwKo(1_234_500_000_000), '1조 2,345억 원')
+  assert.equal(formatKrwKo(-150_000_000), '−1억 5,000만 원')
+})
+
+test('숫자와 단위를 나눈다', () => {
+  assert.deepEqual(splitUnit('1,730,000원'), { num: '1,730,000', unit: '원' })
+  assert.deepEqual(splitUnit('1억 2,300만 원'), { num: '1억 2,300만', unit: '원' })
+  assert.deepEqual(splitUnit('1.2%p'), { num: '1.2', unit: '%p' })
+  assert.deepEqual(splitUnit('15.2%'), { num: '15.2', unit: '%' })
+  assert.deepEqual(splitUnit('3.5배'), { num: '3.5', unit: '배' })
+  assert.deepEqual(splitUnit('없음'), { num: '없음', unit: '' })
+})
+
+test('홍보 문구를 쓰지 않는다', () => {
+  const all = [PORTFOLIO_EMPTY, LOADING, ...HOME_FEATURES.flatMap((f) => [f.title, f.text]), ...HOME_PRINCIPLES.flatMap((p) => [p.title, p.text])].join(' ')
+  for (const w of [...MARKETING_WORDS, ...BANNED_WORDS]) assert.ok(!all.includes(w), w)
+  assert.ok(!all.includes('!'))
 })
 
 test('종목 화면 가격·추세 문장', async () => {
@@ -162,7 +192,7 @@ test('알림 문장 6종(명세서 4.5)과 판정어 없음', async () => {
   const { alertText } = await import('./copy.js')
   const cases = [
     [{ type: 'surge', payload: { name: '삼성전자', price: 72300, currency: 'KRW', day_return: -0.042, multiple: 3.14 } },
-      '삼성전자 72,300원(-4.2%) · 평소 하루 변동의 3.1배'],
+      '삼성전자 72,300원(−4.2%) · 평소 하루 변동의 3.1배'],
     [{ type: 'stoploss', payload: { name: 'AAPL', price: 181.5, currency: 'USD', stop_price: 185 } },
       'AAPL $181.50 · 손절선 $185.00 아래로 내려왔습니다'],
     [{ type: 'disclosure', payload: { name: '삼성전자', title: '주요사항보고서' } }, '삼성전자 · 주요사항보고서'],
@@ -195,9 +225,6 @@ test('알림 payload에 필드가 빠지면 기본 문장', async () => {
 })
 
 test('점검 카드 문장', () => {
-  assert.equal(checkupHeadline(null), '기준 안에 있습니다')
-  assert.equal(checkupHeadline({ group: 'stock', diff: 0.13 }), '주식이 기준보다 13.0%p 많습니다')
-  assert.equal(checkupHeadline({ group: 'cash', diff: -0.08 }), '현금이 기준보다 8.0%p 적습니다')
   assert.equal(nextCheckText('2027-02-03'), '2월 3일')
   assert.equal(sentimentText({ score: 78.4, zone: 'greed' }), '시장 심리 탐욕(78)')
   assert.equal(sentimentText({ score: 50, zone: null }), '시장 심리 지수 없음')
@@ -257,7 +284,7 @@ test('성과 화면 추가 문구: 판정어 없음, 벤치마크별 조사', as
   const all = [c.PERF_INTRO, c.PERF_CHART_NOTE, c.SIM_CHART_NOTE, c.NO_SAVED_HOLDINGS, c.NO_SIMULATION, c.simIntro('중립형'),
     ...Object.values(c.CHECK_STATUS), ...c.BENCHMARKS.map((b) => b.only)].join(' ')
   for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
-  assert.equal(c.benchmarkOf('spy').only, 'SPY로만 들었다면')
+  assert.equal(c.benchmarkOf('spy').only, 'SPY만 보유')
   assert.equal(c.benchmarkOf(undefined).label, 'KODEX 200')
 })
 
@@ -288,7 +315,7 @@ test('군집 화면 문장', async () => {
   const c = await import('./copy.js')
   assert.equal(c.clusterScoreText(41.9, 38), '소속 종목 위험 점수 중앙값 41 · 보통 (점수 있는 38종목)')
   assert.equal(c.clusterScoreText(null, 0), '점수가 있는 소속 종목이 없음')
-  assert.equal(c.heldRiskText(0.58), '내 포트폴리오 위험의 58.0%가 이 묶음에서 나옵니다')
+  assert.equal(c.heldRiskText(0.58), '내 포트폴리오 위험 기여 58.0%')
   // members는 핵심 소속만이라(약한 소속 제외) '시가총액 상위 n개'로 쓰면 빠진 까닭이 틀린다
   assert.equal(c.membersNote(12, 25), '소속 25종목 중 핵심 소속 12개를 시가총액 순으로 보여 줍니다')
   assert.equal(c.membersNote(3, 3), null)
@@ -310,4 +337,32 @@ test('kstDate: UTC 시각을 KST 날짜로 바꾼다', () => {
   assert.equal(kstDate('2026-11-15T15:00:00Z'), '2026-11-16')
   assert.equal(kstDate('2026-12-07T23:30:00+00:00'), '2026-12-08')
   assert.equal(kstDate('2026-12-08T05:00:00Z'), '2026-12-08')
+})
+
+test('주 화면 2차 개편 문장: 범위·기준·다음 점검', async () => {
+  const c = await import('./copy.js')
+  assert.equal(c.manRangeText(3724365, 5159797), '372만 ~ 516만 원')
+  assert.equal(c.manRangeText(1000, 2000), '1,000원 ~ 2,000원')
+  const base = { stock: 0.55, bond: 0.3, cash: 0.15 }
+  assert.equal(c.allocBasisText({ base, applied: base, sentiment: null }), '검은 세로선은 기준 경계입니다. 기준은 기본 비율 55 · 30 · 15입니다.')
+  assert.match(c.allocBasisText({ base, applied: { stock: 0.563, bond: 0.3, cash: 0.137 }, sentiment: { zone: 'fear', score: 31.1 } }), /시장 심리 공포\(31\)를 반영한 값입니다\.$/)
+  assert.equal(c.nextCheckLine('2027-05-02', 6), '다음 점검 5월 2일 · 6개월마다')
+  const all = [c.HOLDINGS_ERROR_NOTE, ...Object.values(c.HOLDINGS_MAP_NOTE), c.PORTFOLIO_EMPTY].join(' ')
+  for (const w of [...c.BANNED_WORDS, ...c.MARKETING_WORDS]) assert.ok(!all.includes(w), w)
+})
+
+test('copy.js가 내보내는 문장과 예시 인자로 만든 문장에 판정어가 없다(새 문구도 따로 등록하지 않아도 걸린다)', async () => {
+  const c = await import('./copy.js')
+  const strings = []
+  // 문장을 만드는 함수는 흔한 모양의 인자로 한 번씩 불러 본다. 다른 모양을 받아 던지는 함수는 넘긴다(위 개별 테스트가 본다)
+  const SAMPLES = [['삼성전자', 0.12, 0.2], [3], [0.1]]
+  const walk = (v) => {
+    if (typeof v === 'string') strings.push(v)
+    else if (typeof v === 'function') for (const args of SAMPLES) { try { const r = v(...args); if (typeof r === 'string') strings.push(r) } catch { /* 넘김 */ } }
+    else if (Array.isArray(v)) v.forEach(walk)
+    else if (v && typeof v === 'object') Object.values(v).forEach(walk)
+  }
+  for (const [k, v] of Object.entries(c)) if (k !== 'BANNED_WORDS' && k !== 'MARKETING_WORDS') walk(v)
+  assert.ok(strings.length > 100)
+  for (const s of strings) for (const w of BANNED_WORDS) assert.ok(!s.includes(w), `${w}: ${s}`)
 })

@@ -1,0 +1,115 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { join, relative, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+// 화면 규칙(명세서 5.5)을 파일 내용으로 확인한다
+const SRC = fileURLToPath(new URL('.', import.meta.url))
+// 떠 있는 요소(드롭다운, 토스트, 툴팁)만 그림자를 쓴다
+const SHADOW_OK = new Set(['components/AlertToasts.vue', 'components/SearchBox.vue', 'components/Term.vue'])
+// 이모지와 장식 기호(체크, 반짝이, 경고, 세모 화살표, 엑스, 동그라미 i, 괘선). 화살표 →, 가운뎃점 ·, 빼기 −, 곱하기 ×는 글자로 쓴다
+const PICTO = /[\u2300-\u23FF\u2460-\u24FF\u2500-\u257F\u25A0-\u25FF\u2600-\u27BF\u2B00-\u2BFF\uFE0F]|[\u{1F000}-\u{1FAFF}]/u
+const MOTION_PROPS = new Set(['opacity', 'color', 'background-color', 'border-color'])
+
+function walk(dir) {
+  return readdirSync(dir).flatMap((name) => {
+    const p = join(dir, name)
+    return statSync(p).isDirectory() ? walk(p) : [p]
+  })
+}
+const files = walk(SRC)
+  .map((p) => ({ path: p, rel: relative(SRC, p).split(sep).join('/') }))
+  .filter((f) => /\.(vue|css|js)$/.test(f.rel) && !f.rel.endsWith('.test.js'))
+  .map((f) => ({ ...f, text: readFileSync(f.path, 'utf8') }))
+
+// 걸린 곳을 '파일:줄 내용'으로 모은다
+function hits(re, pick = () => true) {
+  const out = []
+  for (const f of files.filter(pick)) {
+    f.text.split('\n').forEach((line, i) => {
+      if (re.test(line)) out.push(`${f.rel}:${i + 1} ${line.trim()}`)
+    })
+  }
+  return out
+}
+
+// 2차 개편에서 완화한 예외: 종목 묶음 지도는 어두운 우주 판이라 반투명 영역(방사형 그라데이션)·흐린 종목 점·유리 패널(블러)과
+// 별 반짝임·내 묶음 고리·고른 묶음 궤도 애니메이션을 쓴다(사용자 요청, 명세서 5.5). 그 두 파일 밖에서는 여전히 금지다
+const SPACE_MAP = new Set(['components/clusters/ClusterZoomMap.vue', 'views/ClusterView.vue'])
+// 트리맵 칸의 옅은 윤기(선형 그라데이션)도 예외다(사용자 요청 2026-12-11). 블러는 여전히 금지다
+const SHEEN = new Set(['components/portfolio/HoldingsTreemap.vue'])
+
+test('그라데이션·블러를 쓰지 않는다(종목 묶음 지도·트리맵 윤기 예외)', () => {
+  assert.deepEqual(hits(/gradient|backdrop-filter|blur\(/i, (f) => !SPACE_MAP.has(f.rel) && !SHEEN.has(f.rel)), [])
+  assert.deepEqual(hits(/backdrop-filter|blur\(/i, (f) => SHEEN.has(f.rel)), [])
+})
+
+test('이모지·장식 기호를 쓰지 않는다', () => {
+  assert.deepEqual(hits(PICTO), [])
+})
+
+test('그림자는 떠 있는 요소에만 --shadow-pop으로 쓴다(안쪽 테두리 inset은 그림자가 아니다)', () => {
+  const bad = hits(/box-shadow\s*:/).filter((h) => !/inset/.test(h))
+    .filter((h) => !(SHADOW_OK.has(h.split(':')[0]) && /var\(--shadow-pop\)/.test(h)))
+  assert.deepEqual(bad, [])
+})
+
+test('모서리는 둥글리지 않는다(원형 점 50%만)', () => {
+  assert.deepEqual(hits(/border-radius\s*:/).filter((h) => !/border-radius\s*:\s*50%/.test(h)), [])
+})
+
+test('글자 크기는 세 토큰만 쓴다', () => {
+  const bad = hits(/font-size\s*:/, (f) => !f.rel.endsWith('.js'))
+    .filter((h) => !/font-size\s*:\s*(var\(--fs-(sm|md|lg)\)|inherit)/.test(h))
+  assert.deepEqual(bad, [])
+})
+
+// 2차 개편에서 완화한 예외(사용자 요청, 명세서 5.5): 트리맵에서 놓은 칸이 제자리로 돌아가는 탄성 이동과,
+// 맞바꾸기·크기 조절 뒤 칸이 새 자리·크기로 미끄러지는 이동(위치·폭·높이, 500ms 이하)
+const MOTION_EXCEPTIONS = new Set(['components/portfolio/HoldingsTreemap.vue transition: transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1)'])
+const LAYOUT_MOTION = { file: 'components/portfolio/HoldingsTreemap.vue', props: new Set(['transform', 'width', 'height']), ms: 500 }
+
+test('움직임은 색·투명도만, 200ms 이하로', () => {
+  const bad = []
+  for (const f of files) {
+    for (const m of SPACE_MAP.has(f.rel) ? [] : f.text.matchAll(/@keyframes\s+[\w-]+\s*\{([\s\S]*?)\}\s*\}/g)) {
+      const props = [...m[1].matchAll(/([a-z-]+)\s*:/g)].map((x) => x[1])
+      if (props.some((p) => p !== 'opacity')) bad.push(`${f.rel} @keyframes ${props.join(',')}`)
+    }
+    for (const m of f.text.matchAll(/transition\s*:\s*([^;}"]+)/g)) {
+      if (m[1].trim() === 'none' || MOTION_EXCEPTIONS.has(`${f.rel} transition: ${m[1].trim()}`)) continue
+      // cubic-bezier(…) 안의 쉼표로 나뉘지 않게 먼저 지운다
+      for (const part of m[1].replace(/cubic-bezier\([^)]*\)/g, 'ease').split(',')) {
+        const [prop, dur] = part.trim().split(/\s+/)
+        const ms = dur?.endsWith('ms') ? parseFloat(dur) : parseFloat(dur) * 1000
+        const layout = f.rel === LAYOUT_MOTION.file && LAYOUT_MOTION.props.has(prop) && ms <= LAYOUT_MOTION.ms
+        if (!layout && (!MOTION_PROPS.has(prop) || !(ms <= 200))) bad.push(`${f.rel} transition: ${part.trim()}`)
+      }
+    }
+  }
+  assert.deepEqual(bad, [])
+})
+
+// #rrggbb를 색상(도)과 채도로 바꿔 보라·남보라(250~300도)를 잡는다
+function hsl(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+  const max = Math.max(r, g, b); const min = Math.min(r, g, b); const d = max - min
+  if (d === 0) return { h: 0, s: 0 }
+  const l = (max + min) / 2
+  const s = d / (1 - Math.abs(2 * l - 1))
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4
+  return { h: (h * 60 + 360) % 360, s }
+}
+
+test('보라색을 쓰지 않고, .vue에는 hex 색을 직접 쓰지 않는다', () => {
+  const purple = []
+  for (const f of files) {
+    for (const m of f.text.matchAll(/#[0-9a-fA-F]{6}\b/g)) {
+      const { h, s } = hsl(m[0])
+      if (h >= 250 && h <= 300 && s >= 0.25) purple.push(`${f.rel} ${m[0]}`)
+    }
+  }
+  assert.deepEqual(purple, [])
+  assert.deepEqual(hits(/#[0-9a-fA-F]{3,6}\b/, (f) => f.rel.endsWith('.vue')), [])
+})

@@ -98,19 +98,19 @@ const MARKET = { kr: '국내', us: '미국' }
 <style scoped>
 .search-box { position: relative; }
 input {
-  width: 100%; padding: 0.45rem 0.75rem; border: 1px solid var(--border); border-radius: 6px;
+  width: 100%; min-height: 2.25rem; padding: 0.35rem 0.75rem; border: 1px solid var(--border);
   font: inherit; background: var(--surface);
 }
 input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .list {
   position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 0.25rem;
-  list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.08); max-height: 20rem; overflow-y: auto;
+  list-style: none; background: var(--surface); border: 1px solid var(--border);
+  box-shadow: var(--shadow-pop); max-height: 20rem; overflow-y: auto;
 }
-li { display: flex; gap: 0.5rem; align-items: baseline; padding: 0.45rem 0.6rem; border-radius: 6px; cursor: pointer; }
+li { display: flex; gap: 0.5rem; align-items: baseline; padding: 0.45rem 0.6rem; cursor: pointer; }
 li.active { background: var(--background); }
-.message { color: var(--text-muted); cursor: default; font-size: 0.9rem; }
-.market { font-size: 0.75rem; color: var(--text-muted); min-width: 2rem; }
+.message { color: var(--text-muted); cursor: default; font-size: var(--fs-sm); }
+.market { font-size: var(--fs-sm); color: var(--text-muted); min-width: 2rem; }
 .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.symbol { font-size: 0.8rem; color: var(--text-muted); }
+.symbol { font-size: var(--fs-sm); color: var(--text-muted); }
 </style>

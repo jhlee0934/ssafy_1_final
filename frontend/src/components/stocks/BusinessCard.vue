@@ -15,7 +15,7 @@ const sigma = computed(() => props.forecast.sigma_ann ?? null)
 </script>
 
 <template>
-  <section class="card" aria-labelledby="biz-title">
+  <section class="section ruled" aria-labelledby="biz-title">
     <h2 id="biz-title">업황·실적</h2>
     <dl>
       <div class="row">
@@ -31,7 +31,7 @@ const sigma = computed(() => props.forecast.sigma_ann ?? null)
     </dl>
     <p class="note muted">{{ s ? sectorCompareNote(s.sector) : NO_SECTOR_NOTE }}</p>
     <!-- 재무와 예측의 기준일이 다를 수 있어 따로 쓴다(명세서 5.5) -->
-    <p class="as-of">
+    <p class="caption">
       <template v-if="fundamentals?.as_of">재무 기준일 {{ fundamentals.as_of }}</template>
       <template v-if="fundamentals?.as_of && (s || forecast.as_of)"> · </template>
       <template v-if="s">업종 비교 기준일 {{ s.as_of }}</template>
@@ -46,5 +46,5 @@ dl { margin: 0; display: flex; flex-direction: column; gap: var(--space-3); }
 dt { font-size: var(--fs-sm); color: var(--text-muted); }
 dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
 .peer { font-weight: 400; font-size: var(--fs-sm); color: var(--text-muted); }
-.note { font-size: var(--fs-xs); margin: var(--space-3) 0 0; }
+.note { font-size: var(--fs-sm); margin: 0; }
 </style>

@@ -1,20 +1,25 @@
 <script setup>
 import { onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import { useAlertsStore } from '../stores/alerts.js'
 import { useAuthStore } from '../stores/auth.js'
+import mark from '../assets/pago-mark.svg'
+import { THEME_TOGGLE } from '../copy.js'
+import { theme, toggleTheme } from '../theme.js'
 import AlertToasts from './AlertToasts.vue'
 import SearchBox from './SearchBox.vue'
 
 const auth = useAuthStore()
 const alerts = useAlertsStore()
 const router = useRouter()
+const route = useRoute()
 const openStock = (item) => router.push(`/stocks/${item.market}/${item.symbol}`)
 const serverUp = ref(null)
 
 const menu = [
-  { to: '/portfolio', label: '포트폴리오' },
+  // '/portfolio'는 성과(/portfolio/performance)의 앞부분이라 정확히 같을 때만 고른 것으로 본다
+  { to: '/portfolio', label: '포트폴리오', exact: true },
   { to: '/portfolio/performance', label: '성과' },
   { to: '/stocks', label: '종목' },
   { to: '/clusters', label: '종목 묶음' },
@@ -39,9 +44,13 @@ onMounted(async () => {
 <template>
   <div class="layout">
     <header class="header">
-      <RouterLink to="/" class="brand">포트폴리오 위험 점검</RouterLink>
+      <!-- 파고(波高): 파도의 높이. 변동성으로 포트폴리오 위험을 재는 서비스라 붙인 이름 -->
+      <RouterLink to="/" class="brand" aria-label="파고 PAGO 첫 화면">
+        <img :src="mark" alt="" width="28" height="28" />
+        <span class="ko">파고</span><span class="en" aria-hidden="true">PAGO</span>
+      </RouterLink>
       <nav class="menu" aria-label="주 메뉴">
-        <RouterLink v-for="m in menu" :key="m.to" :to="m.to">
+        <RouterLink v-for="m in menu" :key="m.to" :to="m.to" :class="{ on: m.exact ? route.path === m.to : route.path.startsWith(m.to) }">
           {{ m.label }}
           <span v-if="m.to === '/alerts' && alerts.unread" class="badge">
             {{ alerts.unread > 99 ? '99+' : alerts.unread }}<span class="sr-only">개 읽지 않음</span>
@@ -49,10 +58,13 @@ onMounted(async () => {
         </RouterLink>
       </nav>
       <SearchBox class="search" label="종목 검색" @select="openStock" />
-      <RouterLink v-if="auth.user" to="/me" class="account">내 정보</RouterLink>
-      <RouterLink v-else to="/login" class="account">로그인</RouterLink>
+      <!-- 보이는 글자가 누르면 바뀔 모드라, 눌림 상태나 따로 붙인 이름 없이 그 글자로 읽힌다(WCAG 2.5.3) -->
+      <button type="button" class="theme" @click="toggleTheme">{{ THEME_TOGGLE[theme] }}</button>
+      <RouterLink v-if="auth.user" to="/me" class="account link">내 정보</RouterLink>
+      <RouterLink v-else to="/login" class="account link">로그인</RouterLink>
     </header>
-    <main class="main">
+    <!-- meta.bleed: 종목 묶음 지도처럼 화면 폭을 다 쓰는 화면은 가운데 폭 제한과 여백을 뺀다 -->
+    <main class="main" :class="{ bleed: route.meta.bleed }">
       <slot />
     </main>
     <footer class="footer">
@@ -68,27 +80,38 @@ onMounted(async () => {
 .header {
   position: sticky; top: 0; z-index: 30;
   display: flex; align-items: center; flex-wrap: wrap; gap: 0.75rem var(--space-4);
-  padding: 0.75rem var(--space-4); background: var(--surface); border-bottom: 1px solid var(--border);
+  padding: 0.625rem var(--space-4); background: var(--header-bg); color: var(--header-text); border-bottom: 1px solid var(--header-line);
 }
-.brand { font-weight: 700; }
-.menu { display: flex; gap: var(--space-3); }
-.menu a { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--text-muted); padding: var(--space-1) 0; }
-.menu a:hover { color: var(--text); }
-.menu a.router-link-active { color: var(--text); box-shadow: inset 0 -2px var(--accent); }
+.brand { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
+.brand .ko { font-weight: 700; letter-spacing: -0.02em; }
+.brand .en { font-size: var(--fs-sm); font-weight: 600; letter-spacing: 0.2em; color: var(--header-muted); }
+/* relative: 알림 개수의 화면 읽기용 숨김 글(absolute)을 가로 스크롤 메뉴 안에 가둔다. 없으면 좁은 화면에서 페이지가 옆으로 는다 */
+.menu { position: relative; display: flex; gap: 1.25rem; }
+.menu a { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--header-muted); white-space: nowrap; padding: 0.4rem 0; border-bottom: 2px solid transparent; transition: color 150ms; }
+.menu a:hover { color: var(--header-text); }
+.menu a.on { color: var(--header-text); font-weight: 600; border-bottom-color: var(--accent); }
 .badge {
-  min-width: 1.15rem; padding: 0 0.3rem; border-radius: 999px; background: var(--grade-5); color: #fff;
-  font-size: 0.7rem; font-weight: 700; line-height: 1.15rem; text-align: center;
+  min-width: 1.25rem; padding: 0 0.3rem; background: var(--accent); color: var(--on-accent);
+  font-size: var(--fs-sm); font-weight: 600; line-height: 1.25rem; text-align: center;
 }
 .search { margin-left: auto; width: 16rem; }
-.account { color: var(--accent); }
+.theme { min-height: 2rem; padding: 0 0.625rem; border: 1px solid rgb(255 255 255 / 0.28); background: none; color: var(--header-text);
+  font: inherit; font-size: var(--fs-sm); cursor: pointer; transition: border-color 150ms; }
+.theme:hover { border-color: var(--header-text); }
+.theme:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.account { color: var(--header-text); }
+.account:hover { color: var(--header-muted); }
 .main { flex: 1; width: 100%; max-width: 72rem; margin: 0 auto; padding: var(--space-4); }
-.footer { padding: 0.75rem var(--space-4); font-size: 0.8rem; color: var(--text-muted); border-top: 1px solid var(--border); }
-.down { color: var(--grade-5); }
+.main.bleed { max-width: none; padding: 0; }
+.footer { padding: 0.75rem var(--space-4); font-size: var(--fs-sm); color: var(--text-muted); border-top: 1px solid var(--border); }
+.down { color: var(--danger); }
 /* 좁은 화면: 메뉴와 검색창이 각자 한 줄을 차지한다 */
 @media (max-width: 48rem) {
   .header { padding: 0.75rem var(--space-3); }
   .menu { order: 3; width: 100%; overflow-x: auto; }
   .search { order: 4; width: 100%; margin-left: 0; }
+  .theme { margin-left: auto; min-height: 2.75rem; }
   .main { padding: var(--space-3); }
+  .main.bleed { padding: 0; }
 }
 </style>

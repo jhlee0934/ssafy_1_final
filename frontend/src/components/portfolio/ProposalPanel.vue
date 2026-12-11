@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import {
-  KEEP_CASH_NOTE, MARKET_NAMES, RATIONALE_NOTE, assetLabel, NOTHING_TO_DO, PROPOSAL_TO_CURATION_NOTE, formatKrw, formatPct, formatQuantity, monthlyLossText,
+  GROUP_NAME, KEEP_CASH_NOTE, MARKET_NAMES, RATIONALE_NOTE, assetLabel, NOTHING_TO_DO, PROPOSAL_TO_CURATION_NOTE, formatKrw, formatKrwKo, formatPct, formatQuantity,
   proposalNote, proposalStepText, remainingText, riskyText,
 } from '../../copy.js'
 import { assetKey, receipt } from '../../portfolio.js'
@@ -9,7 +9,8 @@ import { usePortfolioStore } from '../../stores/portfolio.js'
 import Term from '../Term.vue'
 import ProposalCard from './ProposalCard.vue'
 
-// 명세서 5.3의 7번과 설계 4.4·4.8: 버튼은 늘 켜 두고, 결과는 덜기 → 채우기 영수증 한 장으로 보여 준다.
+// 명세서 5.3의 7번과 설계 4.4·4.8: 결과는 덜기 → 채우기 영수증 한 장. 여는 버튼은 비율 점검의 '조정안 보기' 하나뿐이라(2차 개편)
+// 이 칸은 조정안을 부른 뒤에만 보인다.
 // 카드 묶음은 채우기 칸 안에만 둔다(설계 2026-12-10 주 화면, 같은 종목이 두 곳에 다른 수량으로 보이지 않게)
 const props = defineProps({ result: { type: Object, required: true }, profileName: { type: String, required: true } })
 const store = usePortfolioStore()
@@ -35,15 +36,36 @@ const clusterLeft = computed(() => cardRows.value.length > 0 && p.value?.remaini
 // 심리 지수가 현금 몫을 올렸을 때만 다음 단계를 예고한다(설계 4.8)
 const keepNote = computed(() => r.value?.keepCash > 0 && p.value.allocation.applied.cash > p.value.allocation.base.cash)
 const pct = (x) => `주식 ${Math.round(x.stock * 100)} · 채권 ${Math.round(x.bond * 100)} · 현금 ${Math.round(x.cash * 100)}`
+// 자산군 막대: 위험 순서(주식 → 채권 → 현금)대로 진한 파랑에서 옅은 파랑. 주식 칸이 넉넉할 때만 칸 안에 글자를 쓴다
+const GROUPS = [['stock', 'var(--asset-stock)'], ['bond', 'var(--asset-bond)'], ['cash', 'var(--asset-cash)']]
+const allocRows = computed(() => {
+  if (!p.value) return []
+  const { applied, before, after } = p.value.allocation
+  return [['이번 기준', applied], ['지금', before], ['조정 뒤', after]]
+    .map(([label, x]) => ({ label, x, parts: GROUPS.map(([g, color]) => ({ g, color, v: x[g] })) }))
+})
+// 월간 예상 최대 손실: 지금(회색 비교 기준) → 조정 뒤(파랑). 막대 폭은 둘 중 큰 값 기준
+const lossRows = computed(() => {
+  if (!p.value) return []
+  const b = p.value.before.monthly_loss_krw
+  const a = p.value.after.monthly_loss_krw
+  const top = Math.max(a, b) || 1
+  return [
+    { label: '지금', v: b, w: b / top, color: 'var(--compare)' },
+    { label: '조정 뒤', v: a, w: a / top, color: 'var(--accent)' },
+  ]
+})
 const compare = computed(() => {
   if (!p.value) return []
   const { before: b, after: a } = p.value
   return [
     { k: 'portfolio_sigma', label: '예상 변동성', before: formatPct(b.sigma_p), after: formatPct(a.sigma_p) },
-    { k: 'monthly_loss', label: '예상 월 손실', before: monthlyLossText(b.monthly_loss_krw), after: monthlyLossText(a.monthly_loss_krw) },
     { k: 'risk_share', label: '가장 큰 위험 기여', before: formatPct(b.max_risk_share), after: formatPct(a.max_risk_share) },
   ]
 })
+// 영수증 행 막대: 가장 큰 금액 기준 비율. 덜기는 회색, 채우기는 파랑
+const moveMax = computed(() => Math.max(1, ...(r.value?.take ?? []).map((x) => x.krw), ...(r.value?.grow ?? []).map((x) => x.krw), r.value?.keepCash ?? 0))
+const w = (krw) => `${Math.max(2, (krw / moveMax.value) * 100).toFixed(1)}%`
 const asOf = computed(() => Object.entries(p.value?.as_of ?? {}).map(([m, d]) => `${MARKET_NAMES[m]} ${d}`).join(' · '))
 const riskyKey = (x) => `${x.market}:${x.symbol}`
 const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.key, 'take']),
@@ -51,13 +73,16 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
 </script>
 
 <template>
-  <section class="card proposal" aria-labelledby="proposal-title">
+  <section v-if="p || store.proposing || store.proposalError" class="card proposal" aria-labelledby="proposal-title">
     <!-- '다시 계산'은 고른 카드를 버리고 서버가 다시 고르게 한다. 카드를 모두 뺀 뒤 되살리는 길이다 -->
     <div class="card-head">
       <h2 id="proposal-title">조정안</h2>
-      <button type="button" class="button secondary" :disabled="store.proposing || store.evaluating" @click="store.propose({ cards: null })">
-        {{ store.proposing ? '계산 중' : p ? '다시 계산' : '조정안 보기' }}
-      </button>
+      <div class="head-actions">
+        <button type="button" class="button secondary small" :disabled="store.proposing || store.evaluating" @click="store.propose({ cards: null })">
+          {{ store.proposing ? '계산 중' : '다시 계산' }}
+        </button>
+        <button type="button" class="button secondary small" :disabled="store.proposing" @click="store.clearProposal()">닫기</button>
+      </div>
     </div>
     <p v-if="store.proposalError" class="form-error" role="alert">{{ store.proposalError }}</p>
 
@@ -65,7 +90,38 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
       <!-- 뺀 위험 종목은 서버가 보지 못해 nothing_to_do가 올 수 있다. 그때도 뺀 종목의 덜기·되돌리기·반영은 남긴다 -->
       <p v-if="p.nothing_to_do && !store.excluded.length" class="nothing">{{ NOTHING_TO_DO }}</p>
       <template v-else>
-        <p class="ratio">이번 기준 {{ pct(p.allocation.applied) }}<span class="muted"> · 지금 {{ pct(p.allocation.before) }} → 조정 뒤 {{ pct(p.allocation.after) }}</span></p>
+        <div v-if="p.steps.length" class="block">
+          <h3><Term k="monthly_loss">월간 예상 최대 손실</Term></h3>
+          <div class="pairs">
+            <template v-for="x in lossRows" :key="x.label">
+              <span class="caption">{{ x.label }}</span>
+              <div class="loss-line">
+                <span class="loss-bar" :style="{ width: `calc((100% - 7.5rem) * ${x.w.toFixed(4)})`, background: x.color }"></span>
+                <span class="num" :class="{ strong: x.label === '조정 뒤' }">{{ formatKrwKo(x.v) }}</span>
+              </div>
+            </template>
+          </div>
+        </div>
+
+        <div class="block">
+          <h3>주식·채권·현금 비율</h3>
+          <div class="pairs">
+            <template v-for="row in allocRows" :key="row.label">
+              <span class="caption">{{ row.label }}</span>
+              <div class="alloc" role="img" :aria-label="`${row.label} ${pct(row.x)}`" :title="pct(row.x)">
+                <span v-for="s in row.parts" :key="s.g" class="alloc-part" :class="s.g" :style="{ flexGrow: s.v, background: s.color }">
+                  {{ s.g === 'stock' && s.v >= 0.2 ? `주식 ${Math.round(s.v * 100)}%` : '' }}
+                </span>
+              </div>
+            </template>
+          </div>
+          <ul class="caption alloc-legend">
+            <li v-for="[g, color] in GROUPS" :key="g">
+              <span class="swatch" :style="{ background: color }" aria-hidden="true"></span>{{ GROUP_NAME[g] }}
+              <span class="num ink">{{ Math.round(p.allocation.before[g] * 100) }} → {{ Math.round(p.allocation.after[g] * 100) }}%</span>
+            </li>
+          </ul>
+        </div>
         <ul v-if="p.steps.length" class="steps">
           <li v-for="s in p.steps" :key="s">{{ proposalStepText(s) }}</li>
         </ul>
@@ -84,10 +140,11 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
                 <tr v-for="x in r.take" :key="x.key">
                   <th scope="row">{{ x.label }}<span v-if="store.excluded.includes(x.key)" class="chip">빼고 다시 보기</span></th>
                   <td class="num">{{ x.key === 'cash:KRW' ? '' : `${formatQuantity(x.before)} → ${formatQuantity(x.after)}` }}</td>
+                  <td class="move" aria-hidden="true"><span class="move-bar take" :style="{ width: w(x.krw) }"></span></td>
                   <td class="num">−{{ formatKrw(x.krw) }}</td>
                 </tr>
               </tbody>
-              <tfoot><tr><th scope="row">합계</th><td></td><td class="num">−{{ formatKrw(r.takeTotal) }}</td></tr></tfoot>
+              <tfoot><tr><th scope="row">합계</th><td></td><td></td><td class="num">−{{ formatKrw(r.takeTotal) }}</td></tr></tfoot>
             </table>
           </div>
           <div class="side">
@@ -102,13 +159,16 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
                 <tr v-for="x in r.grow" :key="x.key">
                   <th scope="row">{{ x.label }}<span v-if="riskyKeys.has(x.key)" class="chip danger">위험 종목</span></th>
                   <td class="num">{{ formatQuantity(x.before) }} → {{ formatQuantity(x.after) }}</td>
+                  <td class="move" aria-hidden="true"><span class="move-bar grow" :style="{ width: w(x.krw) }"></span></td>
                   <td class="num">+{{ formatKrw(x.krw) }}</td>
                 </tr>
                 <tr v-if="r.keepCash > 0">
-                  <th scope="row">현금으로 두기</th><td></td><td class="num">+{{ formatKrw(r.keepCash) }}</td>
+                  <th scope="row">현금으로 두기</th><td></td>
+                  <td class="move" aria-hidden="true"><span class="move-bar grow" :style="{ width: w(r.keepCash) }"></span></td>
+                  <td class="num">+{{ formatKrw(r.keepCash) }}</td>
                 </tr>
               </tbody>
-              <tfoot><tr><th scope="row">합계</th><td></td><td class="num">+{{ formatKrw(r.fillTotal) }}</td></tr></tfoot>
+              <tfoot><tr><th scope="row">합계</th><td></td><td></td><td class="num">+{{ formatKrw(r.fillTotal) }}</td></tr></tfoot>
             </table>
             <p v-if="keepNote" class="muted">{{ KEEP_CASH_NOTE }}</p>
           </div>
@@ -152,28 +212,42 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
 </template>
 
 <style scoped>
-.proposal { display: flex; flex-direction: column; gap: var(--space-2); }
+.head-actions { display: flex; gap: var(--space-2); }
+.proposal { display: flex; flex-direction: column; gap: var(--space-3); }
 /* 점검 카드의 '조정안 보기'가 이 칸으로 스크롤할 때 상단 고정 메뉴에 제목이 가리지 않게 */
 .proposal { scroll-margin-top: 5rem; }
 .data-table th .chip { margin-left: var(--space-1); }
 .proposal .card-head { margin-bottom: 0; }
 p { margin: 0; }
-h3 { margin: 0 0 var(--space-1); font-size: var(--fs-md); }
+h3 { margin: 0 0 0.375rem; }
 .muted { font-size: var(--fs-sm); color: var(--text-muted); }
 .nothing { font-weight: 600; }
-.ratio { font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
-.steps, .remaining { margin: 0; padding-left: 1.1rem; font-size: 0.9rem; display: flex; flex-direction: column; gap: 0.2rem; }
-.note { font-size: 0.9rem; font-weight: 600; }
-.receipt { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--space-3); }
+.pairs { display: grid; grid-template-columns: 4rem minmax(0, 1fr); gap: var(--space-2) 0.75rem; align-items: center; }
+.pairs > .caption { white-space: nowrap; }
+.loss-line { display: flex; align-items: center; gap: var(--space-2); }
+.loss-bar { height: 1.25rem; min-width: 2px; }
+.strong { font-weight: 600; }
+.alloc { display: flex; gap: 2px; height: 1.75rem; }
+.alloc-part { flex: 0 1 0; min-width: 0; display: flex; align-items: center; padding: 0 var(--space-2); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; overflow: hidden; color: var(--on-fill-light); }
+.alloc-part:not(.stock) { padding: 0; }
+.alloc-legend { margin: var(--space-2) 0 0; padding: 0; list-style: none; display: flex; gap: var(--space-1) var(--space-3); flex-wrap: wrap; }
+.ink { color: var(--text); }
+.steps, .remaining { margin: 0; padding-left: 1.1rem; font-size: var(--fs-sm); display: flex; flex-direction: column; gap: 0.2rem; }
+.note { font-size: var(--fs-sm); font-weight: 600; }
+.receipt { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--space-4); }
+.move { width: 22%; min-width: 3rem; }
+.move-bar { display: block; height: 0.5rem; }
+.move-bar.take { background: var(--compare); margin-left: auto; }
+.move-bar.grow { background: var(--accent); }
 .side { display: flex; flex-direction: column; gap: var(--space-2); }
 .cards { display: flex; flex-direction: column; gap: var(--space-2); }
 .data-table tbody th, .data-table tfoot th { font-weight: 600; }
 .data-table tfoot td, .data-table tfoot th { border-top: 2px solid var(--border); }
 .compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.5rem 1rem; margin: 0; }
-.compare dt { font-size: 0.8rem; color: var(--text-muted); }
+.compare dt { font-size: var(--fs-sm); color: var(--text-muted); }
 .compare dd { margin: 0.15rem 0 0; font-variant-numeric: tabular-nums; }
 .risky ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-2); }
-.risky li { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; font-size: 0.9rem; }
+.risky li { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; font-size: var(--fs-sm); }
 .apply { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
-.meta { font-size: var(--fs-xs); color: var(--text-muted); }
+.meta { font-size: var(--fs-sm); color: var(--text-muted); }
 </style>

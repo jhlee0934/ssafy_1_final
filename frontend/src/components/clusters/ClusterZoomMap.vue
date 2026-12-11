@@ -1,29 +1,41 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { CLUSTER_MAP_NOTE, CLUSTER_ZOOM_HINT, GRADE_NAMES, bubbleTitle, memberTitle } from '../../copy.js'
-import { heldKeys, memberSpots } from '../../clusters.js'
-import { NEUTRAL, cellColors } from '../../portfolio.js'
+import { CLUSTER_ZOOM_HINT, GRADE_NAMES, bubbleTitle, formatPct, memberTitle } from '../../copy.js'
+import { hazeSpots, heldKeys, memberSpots } from '../../clusters.js'
+import { mix } from '../../portfolio.js'
 import { shortName } from '../../stocks.js'
 
+// 종목 묶음 지도(2차 개편): 화면을 다 쓰는 어두운 우주 판. 묶음은 반투명한 영역이고 안의 종목 점이 흐릿하게 비친다.
+// 내 종목이 든 묶음은 빛나는 테두리와 퍼지는 고리, 고른 묶음은 도는 점선 궤도. 별 반짝임·고리·궤도는 움직임 줄이기 설정이면 멈춘다.
+// 그라데이션·블러·변형 애니메이션은 이 파일에서만 쓴다(명세서 5.5의 예외)
 const props = defineProps({
   map: { type: Object, required: true },
   selected: { type: String, default: null },
   // heldByCluster 결과. 로그인하지 않았으면 빈 Map
   held: { type: Map, default: () => new Map() },
+  // 떠 있는 패널이 가린 가장자리(px). 고른 묶음은 가리지 않은 빈자리 가운데로 옮긴다
+  inset: { type: Object, default: () => ({ l: 0, r: 0, t: 0, b: 0 }) },
 })
 const emit = defineEmits(['select'])
 const router = useRouter()
 
-// 글자 대비를 맞추는 cellColors가 실제 색 값을 받아야 해서 styles.css의 변수 값을 읽는다
+// SVG 속성에 쓸 실제 색 값. styles.css의 변수에서 읽는다
 const root = getComputedStyle(document.documentElement)
-const GRADE_COLORS = [1, 2, 3, 4, 5].map((g) => root.getPropertyValue(`--grade-${g}`).trim())
-const TEXT = root.getPropertyValue('--text').trim()
-const ACCENT = root.getPropertyValue('--accent').trim()
+const css = (name) => root.getPropertyValue(name).trim()
+const GRADE_COLORS = [1, 2, 3, 4, 5].map((g) => css(`--grade-${g}`))
+// 점수 없는 묶음은 등급 색이 아닌 회색
+const NO_SCORE = css('--map-none')
+const WHITE = css('--map-white')
+const INK = css('--map-ink')
+const MUTED = css('--map-muted')
+const GLOW = css('--map-glow')
+const STAR = css('--map-star')
+const BG = css('--map-bg')
+const NEB = [css('--map-neb-1'), css('--map-neb-2')]
 
-// 묶음 원이 화면에서 이 반지름(px)을 넘으면 원 대신 소속 종목을 그린다
+// 묶음 원이 화면에서 이 반지름(px)을 넘으면 흐린 점 대신 선으로 이은 소속 종목을 또렷하게 그린다
 const DETAIL_PX = 70
-// 종목 이름은 묶음이 이만큼 커지고 점도 이만큼 클 때만 적는다(작으면 이름끼리 겹친다)
 const NAME_CLUSTER_PX = 130
 const NAME_DOT_PX = 5
 const FONT = 12
@@ -33,20 +45,28 @@ const size = reactive({ w: 0, h: 0 })
 const view = reactive({ tx: 0, ty: 0, k: 1 })
 const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
-// '전체'는 가장 큰 묶음(좌표 원점)을 화면 가운데에 둔다(명세서 5.2). 그래서 원점에서 가장 먼 쪽 끝까지 들어오게 배율을 잡는다
+// '전체'는 가장 큰 묶음(좌표 원점)을 패널이 가리지 않은 빈자리 가운데에 두고 모든 묶음이 들어오게 맞춘다(명세서 5.2)
 const reach = computed(() => ({ x: Math.max(-props.map.minX, props.map.maxX), y: Math.max(-props.map.minY, props.map.maxY) }))
-const fitK = computed(() => Math.min(size.w / (2 * reach.value.x), size.h / (2 * reach.value.y)) * 0.95)
-const clampK = (k) => Math.min(Math.max(k, fitK.value * 0.8), fitK.value * 40)
+const freeW = computed(() => Math.max(160, size.w - props.inset.l - props.inset.r))
+const freeH = computed(() => Math.max(120, size.h - props.inset.t - props.inset.b))
+const fitK = computed(() => Math.min(freeW.value / (2 * reach.value.x), freeH.value / (2 * reach.value.y)) * 0.95)
+const clampK = (k) => Math.min(Math.max(k, fitK.value * 0.6), fitK.value * 40)
 
-const fitView = () => ({ k: fitK.value, tx: size.w / 2, ty: size.h / 2 })
+const fitView = () => ({ k: fitK.value, tx: props.inset.l + freeW.value / 2, ty: props.inset.t + freeH.value / 2 })
 function clusterView(c) {
-  const k = clampK((Math.min(size.w, size.h) * 0.42) / c.r)
-  return { k, tx: size.w / 2 - k * c.x, ty: size.h / 2 - k * c.y }
+  const k = clampK((Math.min(freeW.value, freeH.value) * 0.4) / c.r)
+  return { k, tx: props.inset.l + freeW.value / 2 - k * c.x, ty: props.inset.t + freeH.value / 2 - k * c.y }
 }
 
 let frame = 0
-function go(target, animate = true) {
+let landTimer = 0
+// 진행 중인 이동과 도착 맞춤 타이머를 함께 멈춘다. 타이머만 남으면 그 뒤의 휠·끌기·다음 이동을 앞 목적지로 되돌린다
+function stopGo() {
   cancelAnimationFrame(frame)
+  clearTimeout(landTimer)
+}
+function go(target, animate = true) {
+  stopGo()
   if (!animate || reduceMotion) return Object.assign(view, target)
   const from = { ...view }
   const start = performance.now()
@@ -59,17 +79,19 @@ function go(target, animate = true) {
     if (t < 1) frame = requestAnimationFrame(step)
   }
   frame = requestAnimationFrame(step)
+  // 창이 가려져 requestAnimationFrame이 멈춰도 도착 자리는 맞춘다
+  landTimer = setTimeout(() => { cancelAnimationFrame(frame); Object.assign(view, target) }, 400)
 }
 
 function zoomAt(px, py, factor) {
+  stopGo()
   const k = clampK(view.k * factor)
   Object.assign(view, { tx: px - ((px - view.tx) * k) / view.k, ty: py - ((py - view.ty) * k) / view.k, k })
 }
-const zoomButton = (factor) => go({ ...view, ...scaled(factor) })
-function scaled(factor) {
+function zoomButton(factor) {
   const k = clampK(view.k * factor)
-  const [cx, cy] = [size.w / 2, size.h / 2]
-  return { k, tx: cx - ((cx - view.tx) * k) / view.k, ty: cy - ((cy - view.ty) * k) / view.k }
+  const [cx, cy] = [props.inset.l + freeW.value / 2, props.inset.t + freeH.value / 2]
+  go({ k, tx: cx - ((cx - view.tx) * k) / view.k, ty: cy - ((cy - view.ty) * k) / view.k })
 }
 
 const byId = computed(() => new Map(props.map.clusters.map((c) => [c.id, c])))
@@ -79,7 +101,9 @@ function focusSelected(animate) {
   go(c ? clusterView(c) : fitView(), animate)
 }
 watch(() => props.selected, () => { if (ready) focusSelected(true) })
-// 이미 고른 묶음을 다시 고르면(지도 원·내 종목 칩) 주소가 그대로라 위 감시가 돌지 않는다. 화면이 이것으로 다시 맞춘다
+// 패널을 접거나 펴면 빈자리가 바뀌므로 고른 묶음을 다시 그 가운데로
+watch(() => [props.inset.l, props.inset.r, props.inset.t, props.inset.b].join(), () => { if (ready) focusSelected(true) })
+// 이미 고른 묶음을 다시 고르면 주소가 그대로라 위 감시가 돌지 않는다. 화면이 이것으로 다시 맞춘다
 defineExpose({ refocus: () => focusSelected(true) })
 
 // 끌기·두 손가락 확대. 조금이라도 끌었으면 손을 뗄 때의 클릭(묶음 고르기·종목 이동)을 무시한다
@@ -92,6 +116,7 @@ const local = (e) => {
   return { x: e.clientX - r.left, y: e.clientY - r.top }
 }
 function onDown(e) {
+  if (e.target.closest?.('button')) return
   pointers.set(e.pointerId, local(e))
   if (pointers.size === 1) {
     moved = false
@@ -118,24 +143,23 @@ function onMove(e) {
       moved = true
     }
     if (moved) {
-      cancelAnimationFrame(frame)
+      stopGo()
       Object.assign(view, { tx: drag.tx + p.x - drag.x, ty: drag.ty + p.y - drag.y })
     }
   }
 }
 function onUp(e) {
   pointers.delete(e.pointerId)
-  // 두 손가락 중 하나를 떼면 남은 손가락으로 이어서 끈다. 세 손가락에서 하나를 떼면 남은 두 손가락 거리로 집기를 다시 잡는다
+  // 두 손가락 중 하나를 떼면 남은 손가락으로 이어서 끈다
   const rest = [...pointers.values()]
   pinch = rest.length === 2 ? Math.hypot(rest[0].x - rest[1].x, rest[0].y - rest[1].y) : null
   drag = rest.length === 1 ? { ...rest[0], tx: view.tx, ty: view.ty } : null
 }
-// 그냥 휠은 페이지를 내린다. Ctrl(맥은 ⌘)이나 트랙패드 집기(ctrlKey가 켜진 휠)일 때만 지도를 확대한다
+// 2차 개편: 지도가 화면을 다 쓰므로 그냥 휠로 확대한다(페이지는 지도 밖에서 내린다)
 function onWheel(e) {
-  if (!e.ctrlKey && !e.metaKey) return
   e.preventDefault()
   const p = local(e)
-  cancelAnimationFrame(frame)
+  stopGo()
   zoomAt(p.x, p.y, Math.exp(-e.deltaY * 0.0025))
 }
 const pickCluster = (c) => { if (!moved) emit('select', c.id) }
@@ -146,8 +170,7 @@ onMounted(() => {
   observer = new ResizeObserver(([e]) => {
     const widened = e.contentRect.width !== size.w
     Object.assign(size, { w: e.contentRect.width, h: e.contentRect.height })
-    // 폭이 바뀌면(화면 회전, 좁은 화면 경계) 보던 묶음이 밖으로 밀리므로 고른 묶음이나 전체에 다시 맞춘다.
-    // 높이만 바뀔 때는 사용자가 옮겨 둔 화면을 그대로 둔다
+    // 폭이 바뀌면 보던 묶음이 밖으로 밀리므로 고른 묶음이나 전체에 다시 맞춘다. 높이만 바뀔 때는 옮겨 둔 화면을 그대로 둔다
     if (size.w && widened) {
       focusSelected(false)
       ready = true
@@ -159,7 +182,25 @@ onMounted(() => {
 onBeforeUnmount(() => {
   observer?.disconnect()
   box.value?.removeEventListener('wheel', onWheel)
-  cancelAnimationFrame(frame)
+  stopGo()
+})
+
+// 별: 판 크기에 비례한 수를 늘 같은 자리에(씨앗 고정 난수). 다섯에 하나만 반짝인다
+function seeded(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+const stars = computed(() => {
+  const rnd = seeded(7)
+  const n = Math.round(Math.min(260, (size.w * size.h) / 3600))
+  return Array.from({ length: n }, (_, i) => ({
+    x: rnd() * size.w, y: rnd() * size.h, r: [0.5, 0.6, 0.7, 0.9, 1.1, 1.4][Math.floor(rnd() * 6)], o: 0.25 + rnd() * 0.65,
+    tw: i % 5 === 0 ? { animationDelay: `-${(rnd() * 6).toFixed(1)}s`, animationDuration: `${(3 + rnd() * 4).toFixed(1)}s` } : null,
+  }))
 })
 
 // 글자는 원 지름 안에 들어갈 만큼만 적고 넘치면 말줄임표로 자른다. 한글은 글자 크기, 그 밖은 0.6배 폭으로 본다
@@ -175,112 +216,194 @@ function clip(text, max) {
 }
 const unit = (px) => px / view.k
 
-// 등급 색은 다섯 가지와 점수 없음뿐이라 글자 대비 계산(cellColors)을 한 번씩만 한다
-const LOOKS = [NEUTRAL, ...GRADE_COLORS].map((color, g) => ({ color, ...cellColors(color), gradeName: GRADE_NAMES[g - 1] ?? '점수 없음' }))
+const LOOKS = [NO_SCORE, ...GRADE_COLORS].map((color, g) => ({
+  g, color, dot: mix(color, WHITE, 0.15), light: mix(color, WHITE, 0.55), gradeName: GRADE_NAMES[g - 1] ?? '점수 없음',
+}))
 const mine = computed(() => heldKeys(props.held))
 
-// 확대한 묶음의 선은 종목 점 자리에만 달려 있어 묶음마다 한 번만 만든다
 const segCache = new WeakMap()
 function segsOf(c, spots) {
   if (!segCache.has(c)) {
     segCache.set(c, c.links.filter((l) => spots[l.a] && spots[l.b]).map((l) => ({
       x1: spots[l.a].x, y1: spots[l.a].y, x2: spots[l.b].x, y2: spots[l.b].y,
       // 상관 0.3(잇는 하한)에서 옅게, 0.8 이상이면 가장 진하게
-      opacity: 0.2 + 0.6 * Math.min(Math.max((l.corr - 0.3) / 0.5, 0), 1),
+      opacity: 0.12 + 0.5 * Math.min(Math.max((l.corr - 0.3) / 0.5, 0), 1),
     })))
   }
   return segCache.get(c)
 }
 
-// 화면 밖 묶음은 그리지 않는다. 확대하면 묶음 49개 × 종목 20개를 다 그릴 까닭이 없다
+// 화면 밖 묶음은 그리지 않는다
 const shown = computed(() => {
   const { tx, ty, k } = view
   return props.map.clusters.filter((c) => (c.x + c.r) * k + tx >= 0 && (c.x - c.r) * k + tx <= size.w
     && (c.y + c.r) * k + ty >= 0 && (c.y - c.r) * k + ty <= size.h).map((c) => {
     const look = LOOKS[c.grade ?? 0]
     const px = c.r * k
-    const picked = c.id === props.selected
-    const detail = px >= DETAIL_PX
     const keys = mine.value.get(c.id)
     const held = keys?.size ?? 0
-    const spots = detail ? memberSpots(c) : []
+    const riskShare = props.held.get(c.id)?.riskShare ?? null
+    const detail = px >= DETAIL_PX
+    const spots = detail ? memberSpots(c) : hazeSpots(c)
+    const isMine = (m) => keys?.has(`${m.market}:${m.symbol}`) ?? false
+    const names = detail && px >= NAME_CLUSTER_PX
+    // 등급 색만으로 전하지 않는다(명세서 5.5): 원이 넉넉하면 중심 종목과 등급 이름을 쓰고, 내 묶음은 위험 기여를 쓴다
+    const lines = detail || px < 26 ? []
+      : held ? [riskShare != null ? formatPct(riskShare) : `내 종목 ${held}`, px >= 34 && c.hubName && clip(c.hubName, px * 1.7)].filter(Boolean)
+        : [px >= 30 && c.hubName && clip(c.hubName, px * 1.7), px >= 40 && clip(look.gradeName, px * 1.7)].filter(Boolean)
     return {
-      ...c, ...look, detail, held,
-      // 색만으로 전하지 않는다(명세서 5.5): 고른 묶음은 강조색 굵은 테두리, 내 종목이 든 묶음은 굵은 테두리
-      stroke: picked ? ACCENT : held ? TEXT : detail ? look.color : 'none',
-      strokeWidth: picked ? 4 : held ? 3 : 1.5,
-      lines: !detail && px >= 30 ? [c.hubName && clip(c.hubName, px * 1.6), clip(look.gradeName, px * 1.6)].filter(Boolean) : [],
-      title: detail ? clip(`${c.name} · ${look.gradeName}`, px * 1.5) : null,
-      names: detail && px >= NAME_CLUSTER_PX,
-      spots: spots.map((m) => ({ ...m, held: keys?.has(`${m.market}:${m.symbol}`) ?? false })),
+      ...c, ...look, detail, held, picked: c.id === props.selected, lines,
+      title: detail ? clip(`${c.name} · ${look.gradeName}`, Math.max(px * 1.6, 220)) : null,
+      spots: placeNames(spots.map((m) => ({ ...m, held: isMine(m) })), names),
       segs: detail ? segsOf(c, spots) : [],
     }
   })
 })
+// 묶음 이름·숫자는 원 그림을 모두 그린 뒤 맨 위 층에 그린다(이웃 원과 종목 점에 덮이거나 덮지 않게).
+// 크게 본 묶음의 이름은 원 안쪽 위가 아니라 원 바로 위 바깥에 둔다: 안쪽에 두면 종목 점과 이름을 가린다(사용자 피드백 2026-12-11)
+const labels = computed(() => layered.value.flatMap((c) => {
+  if (c.detail) return c.title ? [{ key: `${c.id}-t`, x: c.x, y: c.y - c.r - unit(10), text: c.title, size: unit(FONT + 1), weight: 700, fill: INK }] : []
+  return c.lines.map((line, i) => ({
+    key: `${c.id}-${i}`, x: c.x, y: c.y + unit((i - (c.lines.length - 1) / 2) * 16 + 4), text: line,
+    size: unit(i === 0 && c.held ? FONT + 3 : FONT - 1), weight: i === 0 && c.held ? 700 : 400, fill: i === 0 && c.held ? WHITE : INK,
+  }))
+}))
+
+// 종목 이름이 서로 겹치면 뒤의 것을 감춘다. 내 종목을 먼저, 그다음 큰 점부터 자리를 잡는다(화면 px로 잰다)
+function placeNames(spots, on) {
+  if (!on) return spots
+  const k = view.k
+  const boxes = []
+  const order = [...spots.keys()].sort((a, b) => (spots[b].held - spots[a].held) || spots[b].r - spots[a].r)
+  for (const i of order) {
+    const m = spots[i]
+    if (!m.held && m.r * k < NAME_DOT_PX) continue
+    const text = clip(shortName(m.name, m.market) || m.symbol, 120)
+    if (!text) continue
+    const w = [...text].reduce((t, ch) => t + charWidth(ch) * ((FONT - 1) / FONT), 0) + 4
+    const box = { l: m.x * k - w / 2, r: m.x * k + w / 2, t: (m.y + m.r) * k + 1, b: (m.y + m.r) * k + FONT + 4 }
+    if (boxes.some((o) => box.l < o.r && box.r > o.l && box.t < o.b && box.b > o.t)) continue
+    boxes.push(box)
+    spots[i] = { ...m, label: text }
+  }
+  return spots
+}
+
+// 내 묶음·고른 묶음을 위에 그린다(빛나는 테두리가 이웃 원에 덮이지 않게)
+const layered = computed(() => [...shown.value].sort((a, b) => (a.held ? 1 : 0) + (a.picked ? 2 : 0) - (b.held ? 1 : 0) - (b.picked ? 2 : 0)))
 </script>
 
 <template>
-  <section class="card" aria-labelledby="cluster-map-title">
-    <div class="head">
-      <h2 id="cluster-map-title">묶음 지도</h2>
-      <div class="tools" role="group" aria-label="지도 확대">
-        <button type="button" aria-label="확대" @click="zoomButton(1.6)">+</button>
-        <button type="button" aria-label="축소" @click="zoomButton(1 / 1.6)">−</button>
-        <button type="button" @click="go(fitView())">전체</button>
-      </div>
-    </div>
-    <div ref="box" class="box" @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp">
-      <!-- 키보드·화면 낭독기로는 위의 고르기 상자로 같은 묶음을 고른다 -->
-      <svg v-if="size.w" :width="size.w" :height="size.h" aria-hidden="true">
-        <g :transform="`translate(${view.tx} ${view.ty}) scale(${view.k})`">
-          <g v-for="c in shown" :key="c.id" class="cluster" @click="pickCluster(c)">
-            <title>{{ bubbleTitle(c) }}</title>
-            <circle :cx="c.x" :cy="c.y" :r="c.r" :fill="c.detail ? c.color : c.bg" :fill-opacity="c.detail ? 0.12 : 1"
-                    :stroke="c.stroke" :stroke-width="c.strokeWidth" vector-effect="non-scaling-stroke" />
-            <text v-for="(line, i) in c.lines" :key="i" :x="c.x" :y="c.y + unit((i - (c.lines.length - 1) / 2) * 16 + 4)"
-                  :font-size="unit(i === 0 && c.lines.length > 1 ? FONT + 1 : FONT)" :font-weight="i === 0 && c.lines.length > 1 ? 700 : 400"
-                  :fill="c.fg" text-anchor="middle">{{ line }}</text>
-            <template v-if="c.detail">
-              <text v-if="c.title" :x="c.x" :y="c.y - c.r + unit(22)" :font-size="unit(FONT + 1)" font-weight="700" :fill="TEXT"
-                    stroke="#ffffff" :stroke-width="unit(3)" paint-order="stroke" text-anchor="middle">{{ c.title }}</text>
-              <line v-for="(s, i) in c.segs" :key="`l${i}`" :x1="s.x1" :y1="s.y1" :x2="s.x2" :y2="s.y2" :stroke="TEXT"
-                    :stroke-opacity="s.opacity" stroke-width="1.2" vector-effect="non-scaling-stroke" />
-              <g v-for="m in c.spots" :key="`${m.market}:${m.symbol}`" class="member" @click.stop="openStock(m)">
-                <title>{{ memberTitle(m) }}</title>
-                <circle :cx="m.x" :cy="m.y" :r="m.r" :fill="c.color" stroke="#ffffff" stroke-width="1"
-                        vector-effect="non-scaling-stroke" />
-                <circle v-if="m.held" :cx="m.x" :cy="m.y" :r="m.r + unit(3)" fill="none" :stroke="TEXT" stroke-width="2"
-                        vector-effect="non-scaling-stroke" />
-                <text v-if="c.names && m.r * view.k >= NAME_DOT_PX" :x="m.x" :y="m.y + m.r + unit(FONT + 1)" :font-size="unit(FONT - 1)"
-                      :fill="TEXT" stroke="#ffffff" :stroke-width="unit(3)" paint-order="stroke" text-anchor="middle">{{ clip(shortName(m.name, m.market) || m.symbol, 120) }}</text>
-              </g>
+  <div ref="box" class="space" @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp">
+    <!-- 키보드·화면 낭독기로는 패널의 고르기 상자로 같은 묶음을 고른다 -->
+    <svg v-if="size.w" :width="size.w" :height="size.h" aria-hidden="true">
+      <defs>
+        <radialGradient v-for="l in LOOKS" :id="`cm-rg-${l.g}`" :key="l.g" cx="50%" cy="50%" r="50%">
+          <stop offset="0" :stop-color="l.color" stop-opacity="0.2" />
+          <stop offset="0.7" :stop-color="l.color" stop-opacity="0.1" />
+          <stop offset="1" :stop-color="l.color" stop-opacity="0" />
+        </radialGradient>
+        <!-- 종목 점은 입체 구가 아니라 구름처럼: 가운데가 짙고 둘레로 갈수록 사라지는 면(사용자 피드백 2026-12-11).
+             점 반지름의 1.3배까지 퍼지므로 0.75 지점이 점 본래 크기쯤이다 -->
+        <radialGradient v-for="l in LOOKS" :id="`cm-dot-${l.g}`" :key="`d${l.g}`" cx="50%" cy="50%" r="50%">
+          <stop offset="0" :stop-color="l.light" stop-opacity="0.95" />
+          <stop offset="0.4" :stop-color="l.dot" stop-opacity="0.82" />
+          <stop offset="0.72" :stop-color="l.dot" stop-opacity="0.4" />
+          <stop offset="1" :stop-color="l.dot" stop-opacity="0" />
+        </radialGradient>
+        <radialGradient id="cm-dot-held" cx="50%" cy="50%" r="50%">
+          <stop offset="0" :stop-color="WHITE" />
+          <stop offset="0.45" :stop-color="WHITE" stop-opacity="0.9" />
+          <stop offset="0.75" :stop-color="GLOW" stop-opacity="0.4" />
+          <stop offset="1" :stop-color="GLOW" stop-opacity="0" />
+        </radialGradient>
+        <radialGradient v-for="(c, i) in NEB" :id="`cm-neb-${i}`" :key="`n${i}`" cx="50%" cy="50%" r="50%">
+          <stop offset="0" :stop-color="c" :stop-opacity="i ? 0.12 : 0.22" />
+          <stop offset="1" :stop-color="c" stop-opacity="0" />
+        </radialGradient>
+        <!-- 블러 크기는 화면 px로 고정한다: 확대된 묶음 안에서 user 단위가 배율만큼 커지므로 배율로 나눈다 -->
+        <filter id="cm-glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur :stdDeviation="5 / view.k" /></filter>
+        <filter id="cm-haze" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur :stdDeviation="0.9 / view.k" /></filter>
+      </defs>
+      <ellipse :cx="size.w * 0.42" :cy="size.h * 0.45" :rx="size.w * 0.38" :ry="size.h * 0.42" fill="url(#cm-neb-0)" />
+      <ellipse :cx="size.w * 0.7" :cy="size.h * 0.75" :rx="size.w * 0.3" :ry="size.h * 0.3" fill="url(#cm-neb-1)" />
+      <g>
+        <circle v-for="(s, i) in stars" :key="i" :cx="s.x" :cy="s.y" :r="s.r" :fill="STAR" :opacity="s.o" :class="{ tw: s.tw }" :style="s.tw" />
+      </g>
+      <g :transform="`translate(${view.tx} ${view.ty}) scale(${view.k})`">
+        <g v-for="c in layered" :key="c.id" class="cluster" @click="pickCluster(c)">
+          <title>{{ bubbleTitle(c) }}</title>
+          <template v-if="c.held">
+            <circle :cx="c.x" :cy="c.y" :r="c.r" fill="none" :stroke="GLOW" stroke-width="5" opacity="0.35" filter="url(#cm-glow)" vector-effect="non-scaling-stroke" />
+            <circle class="pulse" :cx="c.x" :cy="c.y" :r="c.r + unit(3)" fill="none" :stroke="GLOW" stroke-width="1.2" vector-effect="non-scaling-stroke" />
+          </template>
+          <!-- 윤곽선 없이 가장자리로 갈수록 사라지는 영역(사용자 피드백 2026-12-11). 내 묶음은 둘레의 빛과 고리로 가린다 -->
+          <circle :cx="c.x" :cy="c.y" :r="c.r" :fill="`url(#cm-rg-${c.g})`" />
+          <!-- 줌아웃: 소속 종목이 흐릿하게 비친다. 내 종목만 또렷한 흰 점 -->
+          <template v-if="!c.detail">
+            <g filter="url(#cm-haze)" :opacity="c.held ? 0.8 : 0.62" class="haze">
+              <circle v-for="(m, i) in c.spots" :key="i" :cx="m.x" :cy="m.y" :r="Math.max(m.r, unit(0.8))" :fill="c.dot" />
+            </g>
+            <template v-for="(m, i) in c.spots" :key="`h${i}`">
+              <circle v-if="m.held" :cx="m.x" :cy="m.y" :r="Math.max(m.r, unit(2.5))" :fill="WHITE" class="haze" />
             </template>
-          </g>
+          </template>
+          <circle v-if="c.picked" class="orbit" :cx="c.x" :cy="c.y" :r="c.r + unit(9)" fill="none" :stroke="WHITE" stroke-width="1"
+                  stroke-dasharray="2 5" vector-effect="non-scaling-stroke" />
+          <template v-if="c.detail">
+            <line v-for="(s, i) in c.segs" :key="`l${i}`" :x1="s.x1" :y1="s.y1" :x2="s.x2" :y2="s.y2" :stroke="WHITE"
+                  :stroke-opacity="s.opacity" stroke-width="1" vector-effect="non-scaling-stroke" />
+            <g v-for="m in c.spots" :key="`${m.market}:${m.symbol}`" class="member" @click.stop="openStock(m)">
+              <title>{{ memberTitle(m) }}</title>
+              <circle v-if="m.held" :cx="m.x" :cy="m.y" :r="m.r + unit(3)" :fill="GLOW" opacity="0.3" filter="url(#cm-glow)" />
+              <!-- 블러 필터 대신 방사형 면 하나로 흐리게 그려 점이 많아도 가볍다 -->
+              <circle :cx="m.x" :cy="m.y" :r="m.r * 1.3" :fill="m.held ? 'url(#cm-dot-held)' : `url(#cm-dot-${c.g})`" class="dot" />
+              <text v-if="m.label" :x="m.x" :y="m.y + m.r + unit(FONT + 1)" :font-size="unit(FONT - 1)"
+                    :font-weight="m.held ? 700 : 400" :fill="m.held ? WHITE : MUTED" :stroke="BG" :stroke-width="unit(3)" paint-order="stroke"
+                    text-anchor="middle" class="label">{{ m.label }}</text>
+            </g>
+          </template>
         </g>
-      </svg>
+        <text v-for="l in labels" :key="l.key" :x="l.x" :y="l.y" :font-size="l.size" :font-weight="l.weight" :fill="l.fill"
+              :stroke="BG" :stroke-width="unit(3)" paint-order="stroke" text-anchor="middle" class="label">{{ l.text }}</text>
+      </g>
+    </svg>
+    <div class="zoom" :style="{ right: `${inset.r + 16}px`, bottom: `${inset.b + 16}px` }" role="group" aria-label="지도 확대">
+      <button type="button" @click="zoomButton(1.6)">확대</button>
+      <button type="button" @click="zoomButton(1 / 1.6)">축소</button>
+      <button type="button" @click="go(fitView())">전체</button>
+      <span class="hint">{{ CLUSTER_ZOOM_HINT }}</span>
     </div>
-    <p class="hint">{{ CLUSTER_ZOOM_HINT }}</p>
-    <ul class="legend">
-      <li v-for="(name, i) in GRADE_NAMES" :key="name"><span class="swatch" :style="{ background: GRADE_COLORS[i] }" />{{ name }}</li>
-      <li><span class="swatch" :style="{ background: NEUTRAL }" />점수 없음</li>
-    </ul>
-    <p class="note">{{ CLUSTER_MAP_NOTE }}</p>
-  </section>
+  </div>
 </template>
 
 <style scoped>
-.head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
-.head h2 { margin: 0; }
-.tools { display: flex; gap: var(--space-1); }
-.tools button { min-width: 2.25rem; min-height: 2.25rem; padding: 0 var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
-@media (hover: hover) { .tools button:hover { background: var(--background); } }
-.box { height: 32rem; margin-top: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--background); overflow: hidden; touch-action: none; cursor: grab; user-select: none; }
-.box:active { cursor: grabbing; }
+.space { position: absolute; inset: 0; overflow: hidden; background: var(--map-bg); touch-action: none; cursor: grab; user-select: none; }
+.space:active { cursor: grabbing; }
 svg { display: block; }
 .cluster, .member { cursor: pointer; }
-.hint { margin: var(--space-1) 0 0; font-size: var(--fs-xs); color: var(--text-muted); }
-.legend { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: var(--space-2) 0 0; padding: 0; list-style: none; font-size: var(--fs-xs); color: var(--text-muted); }
-.swatch { display: inline-block; width: 0.75rem; height: 0.75rem; border-radius: 50%; margin-right: var(--space-1); vertical-align: -0.1rem; }
-.note { margin: var(--space-1) 0 0; font-size: var(--fs-xs); color: var(--text-muted); }
-@media (max-width: 48rem) { .box { height: 24rem; } }
+.haze, .label { pointer-events: none; }
+.dot { transition: opacity 150ms; }
+.member:hover .dot { opacity: 0.8; }
+/* 떠 있는 유리 패널. 어두운 판 위라 반투명 배경에 블러를 둔다(명세서 5.5의 예외) */
+.zoom { position: absolute; z-index: 3; display: flex; align-items: center; gap: 0.375rem; padding: 0.375rem; background: var(--map-panel);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--map-line); color: var(--map-ink); }
+.zoom button { min-height: 2.25rem; padding: 0 0.75rem; border: 1px solid rgb(255 255 255 / 0.28); background: rgb(255 255 255 / 0.04);
+  color: var(--map-ink); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; transition: background-color 150ms; }
+.zoom button:hover { background: rgb(255 255 255 / 0.12); }
+.zoom button:focus-visible { outline: 2px solid var(--map-glow); outline-offset: 1px; }
+.hint { padding: 0 0.5rem; font-size: var(--fs-sm); color: var(--map-muted); }
+@keyframes tw { 0%, 100% { opacity: 0.15; } 50% { opacity: 0.95; } }
+.tw { animation: tw 5s ease-in-out infinite; }
+@keyframes pulse { 0% { transform: scale(1); opacity: 0.85; } 100% { transform: scale(1.35); opacity: 0; } }
+.pulse { transform-box: fill-box; transform-origin: center; animation: pulse 2.4s ease-out infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.orbit { transform-box: fill-box; transform-origin: center; animation: spin 40s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .tw, .pulse, .orbit { animation: none; } }
+/* 휴대폰: 단추를 세로로, 누르는 곳 44px */
+@media (max-width: 48rem) {
+  .zoom { flex-direction: column; }
+  .zoom button { min-height: 2.75rem; min-width: 2.75rem; }
+  .hint { display: none; }
+}
 </style>

@@ -1,18 +1,23 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import ClusterDetail from '../components/clusters/ClusterDetail.vue'
 import ClusterZoomMap from '../components/clusters/ClusterZoomMap.vue'
 import { clusterMap, findCluster, heldByCluster, heldClusters, heldStatus, shouldLoadHoldings } from '../clusters.js'
 import {
-  CLUSTER_INTRO, CLUSTER_LOGIN_HINT, CLUSTER_SCOPE_NOTE, CLUSTER_UNAVAILABLE, FALLBACK_BRANCH_NOTE, MARKET_NAMES, clusterOption,
-  formatPct,
+  SCREEN_TEXT,
+  CLUSTER_CURATION_NOTE, CLUSTER_CURATION_TITLE, CLUSTER_INTRO, CLUSTER_LOGIN_HINT, CLUSTER_MAP_LEAD, CLUSTER_MAP_NOTE, CLUSTER_MINE_LEGEND,
+  CLUSTER_PICK_HINT, CLUSTER_PICKED_LEGEND, CLUSTER_SCOPE_NOTE, CLUSTER_UNAVAILABLE, FALLBACK_BRANCH_NOTE, GRADE_NAMES, LOADING, MARKET_NAMES,
+  clusterOption, formatPct, timeText,
 } from '../copy.js'
+import { evaluatePayload } from '../portfolio.js'
 import { useAuthStore } from '../stores/auth.js'
 import { usePortfolioStore } from '../stores/portfolio.js'
 import { shortName } from '../stocks.js'
 
+// 종목 묶음(2차 개편): 화면을 다 쓰는 어두운 지도 위에 접을 수 있는 유리 패널 두 장(왼쪽 목록, 오른쪽 고른 묶음).
+// 휴대폰은 위 띠와 아래 시트. 패널 안은 밝은 화면의 공통 컴포넌트를 쓰고 색 변수만 어두운 값으로 바꾼다
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
@@ -28,74 +33,186 @@ const status = computed(() => heldStatus(portfolio, chips.value))
 const selected = computed(() => route.query.c ?? null)
 // 달마다 다시 나뉘어 옛 주소의 묶음이 없으면 고르지 않은 상태로 둔다
 const found = computed(() => (tree.value && selected.value ? findCluster(tree.value, selected.value) : null))
+const count = computed(() => tree.value?.parents.reduce((n, p) => n + p.children.length, 0) ?? 0)
 
 const zoomMap = ref(null)
 // replace: 묶음을 여러 번 골라도 뒤로 가기 기록이 쌓이지 않는다
 function select(id) {
+  // 휴대폰은 아래 시트를 이름·위험 기여 한 줄로만 열어 지도를 가리지 않는다. 펴기로 자세히 본다
+  if (id) detailOpen.value = !phone.value
   if (id && id === selected.value) zoomMap.value?.refocus()
   else router.replace({ query: { ...route.query, c: id || undefined } })
 }
 
+// 패널 접기. 휴대폰 위 띠는 처음에 접어 지도를 넓게 보인다
+const phone = ref(false)
+const indexOpen = ref(true)
+const detailOpen = ref(true)
+const stage = ref(null)
+const indexEl = ref(null)
+const detailEl = ref(null)
+const stageH = ref(560)
+const box = reactive({ index: 0, detail: 0 })
+
+// 지도 판 높이는 창에서 머리 띠를 뺀 만큼에서 PEEK만 덜 쓴다. 지도는 휠·끌기를 확대·이동으로 쓰므로,
+// 아래 업종 묶음 표가 있다는 것을 보이고 그 띠에서 페이지를 내릴 수 있게 남긴다
+const PEEK = 72
+function measure() {
+  phone.value = window.matchMedia('(max-width: 48rem)').matches
+  if (stage.value) stageH.value = Math.max(phone.value ? 480 : 520, window.innerHeight - stage.value.getBoundingClientRect().top - window.scrollY - PEEK)
+}
+let panelObserver = null
+function observePanels() {
+  panelObserver?.disconnect()
+  panelObserver = new ResizeObserver(() => {
+    box.index = indexEl.value?.offsetHeight ?? 0
+    box.detail = detailEl.value?.offsetHeight ?? 0
+  })
+  for (const el of [indexEl.value, detailEl.value]) if (el) panelObserver.observe(el)
+}
+watch([found, tree], () => nextTick(observePanels))
+// 패널이 가린 가장자리. 데스크톱은 왼쪽(목록)·오른쪽(고른 묶음) 폭, 휴대폰은 위 띠·아래 시트 높이
+const inset = computed(() => phone.value
+  ? { l: 0, r: 0, t: box.index, b: found.value ? box.detail : 0 }
+  : { l: indexOpen.value ? 380 : 0, r: found.value && detailOpen.value ? 420 : 0, t: 0, b: 0 })
+
 onMounted(async () => {
+  measure()
+  if (phone.value) indexOpen.value = false
+  window.addEventListener('resize', measure)
   if (shouldLoadHoldings(auth.user, portfolio.dirty)) portfolio.load()
   try {
     tree.value = await api('/clusters/tree')
   } catch (e) {
     error.value = e.status === 503 ? CLUSTER_UNAVAILABLE : e.detail ?? '군집 정보를 불러오지 못했습니다.'
   }
+  await nextTick()
+  measure()
+  observePanels()
 })
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', measure)
+  panelObserver?.disconnect()
+})
+
+// 내 묶음별 위험 기여 띠. 위험 기여가 큰 묶음일수록 진한 빛 색
+const stripShade = (i) => ({ opacity: Math.max(0.25, 1 - i * 0.22) })
+
+// 분산 후보(조정안과 같은 큐레이션, 명세서 4.3). 내 묶음을 고르면 한 번 받고, 보유가 바뀌기 전까지 다시 부르지 않는다(분당 10회 한도)
+const curation = ref(null)
+let curationFor = ''
+watch([found, () => portfolio.result], async () => {
+  if (!found.value || !held.value.has(found.value.child.id)) return
+  const { holdings } = evaluatePayload(portfolio.rows)
+  const sig = JSON.stringify(holdings)
+  if (!holdings.length || sig === curationFor) return
+  curationFor = sig
+  let body = null
+  try {
+    body = await api('/portfolio/curation', { method: 'POST', body: { holdings } })
+  } catch { /* 후보 없이 묶음만 보인다 */ }
+  // 늦게 온 옛 보유의 응답이 새 응답을 덮지 않게, 지금 보유로 보낸 요청의 응답만 쓴다
+  if (sig === curationFor) curation.value = body
+})
+// 후보는 내 종목이 든 묶음을 골랐을 때만 보인다(그 묶음과 다른 묶음의 종목)
+const candidates = computed(() => (found.value && held.value.has(found.value.child.id)
+  ? (curation.value?.items ?? []).filter((i) => i.cluster_id !== found.value.child.id).slice(0, 3)
+  : []))
 
 const to = (s) => `/stocks/${s.market}/${s.symbol}`
 const label = (s) => shortName(s.name, s.market) || s.symbol
+const hubOf = (name) => name?.split(' · ')[1]?.split(',')[0]?.trim() ?? name
 </script>
 
 <template>
-  <div class="page">
-    <header class="page-head">
-      <div>
-        <h1>같이 움직이는 종목 묶음</h1>
-        <p class="muted">{{ CLUSTER_INTRO }}</p>
-      </div>
-      <p v-if="tree" class="as-of">군집 기준일 {{ tree.as_of }}</p>
-    </header>
+  <div class="clusters">
+    <p v-if="error" class="form-error page-pad" role="alert">{{ error }}</p>
+    <div v-else ref="stage" class="stage" :style="{ height: `${stageH}px` }">
+      <p v-if="!tree" class="sr-only" role="status">{{ LOADING }}</p>
+      <ClusterZoomMap v-if="map" ref="zoomMap" :map="map" :held="held" :selected="found ? selected : null" :inset="inset" @select="select" />
+      <p v-else-if="tree" class="glass empty-map">{{ SCREEN_TEXT.clustersEmpty }}</p>
 
-    <p v-if="error" class="form-error" role="alert">{{ error }}</p>
-    <p v-else-if="!tree" class="muted">불러오는 중…</p>
-
-    <template v-if="tree">
-      <section class="card controls" aria-label="묶음 고르기">
-        <label class="pick">
-          <span>묶음 고르기</span>
-          <select :value="found ? selected : ''" @change="select($event.target.value)">
-            <option value="">고르지 않음</option>
-            <optgroup v-for="p in tree.parents" :key="p.id" :label="p.name">
-              <option v-for="c in p.children" :key="c.id" :value="c.id">{{ clusterOption(c) }}</option>
-            </optgroup>
-          </select>
-        </label>
-        <div v-if="auth.user" class="mine">
-          <!-- 위험 기여는 포트폴리오마다 따로 계산한 값이라 합치지 않고, 지금 고른 포트폴리오 기준임을 밝힌다.
-               불러오는 중에는 고른 포트폴리오가 먼저 바뀌어 칩이 아직 앞 포트폴리오 것일 수 있어 이름을 숨긴다 -->
-          <span class="mine-title">내 종목이 든 묶음<template v-if="portfolio.current && !portfolio.loading"> · {{ portfolio.current.name }} 기준<template v-if="portfolio.dirty">(저장 전 편집 포함)</template></template></span>
-          <span v-if="status === 'loading'" class="muted">불러오는 중…</span>
-          <span v-else-if="status === 'error'" class="muted">{{ portfolio.error }}</span>
-          <span v-else-if="status === 'none'" class="muted">없음</span>
-          <button v-for="c in status === 'list' ? chips : []" :key="c.id" type="button" class="held-chip" :aria-pressed="c.id === selected" @click="select(c.id)">
-            {{ c.name }}<template v-if="c.riskShare != null"> · 위험 {{ formatPct(c.riskShare) }}</template>
+      <section ref="indexEl" class="glass index" aria-labelledby="clusters-title">
+        <div class="head">
+          <p class="lab">종목 묶음<template v-if="tree"> · {{ timeText(tree.as_of, { dateOnly: true }) }} 기준</template></p>
+          <button type="button" class="dbtn small" :aria-expanded="indexOpen" aria-controls="clusters-index-body" @click="indexOpen = !indexOpen">{{ indexOpen ? '접기' : '펴기' }}</button>
+        </div>
+        <h1 id="clusters-title">같이 움직이는 종목 묶음 <span class="n">{{ count || '' }}</span></h1>
+        <div v-if="phone && status === 'list'" class="chip-row" aria-label="내 종목이 든 묶음">
+          <button v-for="c in chips" :key="c.id" type="button" class="mine-chip" :aria-pressed="c.id === selected" @click="select(c.id)">
+            {{ hubOf(c.name) }}<b v-if="c.riskShare != null" class="n"> {{ formatPct(c.riskShare) }}</b>
           </button>
         </div>
-        <p v-else class="muted">{{ CLUSTER_LOGIN_HINT }}</p>
+        <div v-show="indexOpen" id="clusters-index-body" class="body">
+          <p class="cap">{{ CLUSTER_MAP_LEAD }}</p>
+          <label class="pick">
+            <span class="lab">묶음 고르기</span>
+            <select :value="found ? selected : ''" :disabled="!tree" @change="select($event.target.value)">
+              <option value="">고르지 않음</option>
+              <optgroup v-for="p in tree?.parents ?? []" :key="p.id" :label="p.name">
+                <option v-for="c in p.children" :key="c.id" :value="c.id">{{ clusterOption(c) }}</option>
+              </optgroup>
+            </select>
+          </label>
+          <div v-if="auth.user && !phone" class="mine">
+            <!-- 위험 기여는 포트폴리오마다 따로 계산한 값이라 지금 고른 포트폴리오 기준임을 밝힌다 -->
+            <p class="lab">{{ SCREEN_TEXT.myRiskShare }}<template v-if="portfolio.current && !portfolio.loading"> · {{ portfolio.current.name }} 기준<template v-if="portfolio.dirty">{{ SCREEN_TEXT.withEdits }}</template></template></p>
+            <p v-if="status === 'loading'" class="cap">{{ LOADING }}</p>
+            <p v-else-if="status === 'error'" class="cap">{{ portfolio.error }}</p>
+            <p v-else-if="status === 'none'" class="cap">{{ SCREEN_TEXT.clustersNoneHeld }}</p>
+            <template v-else>
+              <div class="strip" aria-hidden="true">
+                <span v-for="(c, i) in chips" :key="c.id" :style="{ flex: `${Math.max(c.riskShare ?? 0, 0.002)} 1 0`, ...stripShade(i) }"></span>
+              </div>
+              <ul class="mine-list">
+                <li v-for="(c, i) in chips" :key="c.id">
+                  <button type="button" :aria-pressed="c.id === selected" @click="select(c.id)">
+                    <span class="sq" :style="stripShade(i)"></span><span class="nm">{{ c.name }}</span><span class="n">{{ c.riskShare != null ? formatPct(c.riskShare) : '-' }}</span>
+                  </button>
+                </li>
+              </ul>
+            </template>
+          </div>
+          <p v-else-if="!auth.user" class="cap">{{ CLUSTER_LOGIN_HINT }}</p>
+          <ul class="legend" aria-label="색과 표시의 뜻">
+            <li v-for="(n, i) in GRADE_NAMES" :key="n"><span class="swatch dot" :style="{ background: `var(--grade-${i + 1})` }"></span>{{ n }}</li>
+            <li><span class="swatch dot" style="background: var(--map-none)"></span>점수 없음</li>
+            <li><span class="ring mine-ring"></span>{{ CLUSTER_MINE_LEGEND }}</li>
+            <li><span class="ring picked-ring"></span>{{ CLUSTER_PICKED_LEGEND }}</li>
+          </ul>
+        </div>
       </section>
 
-      <div class="body">
-        <ClusterZoomMap v-if="map" ref="zoomMap" :map="map" :held="held" :selected="found ? selected : null" @select="select" />
-        <p v-else class="card muted">지금 보여 줄 묶음이 없습니다.</p>
-        <ClusterDetail :found="found" :held="found ? held.get(found.child.id) : undefined" />
-      </div>
+      <aside v-if="found" ref="detailEl" class="glass picked-pane" :class="{ closed: !detailOpen }" aria-label="고른 묶음">
+        <div class="head">
+          <p class="lab">고른 묶음</p>
+          <span class="head-actions">
+            <button type="button" class="dbtn small" :aria-expanded="detailOpen" @click="detailOpen = !detailOpen">{{ detailOpen ? '접기' : '펴기' }}</button>
+            <button type="button" class="dbtn small" @click="select('')">닫기</button>
+          </span>
+        </div>
+        <p v-if="!detailOpen" class="closed-name">{{ found.child.name }}<template v-if="held.get(found.child.id)?.riskShare != null"> · <b class="n">{{ formatPct(held.get(found.child.id).riskShare) }}</b></template></p>
+        <div v-show="detailOpen" class="detail-body">
+          <ClusterDetail :found="found" :held="held.get(found.child.id)" />
+          <section v-if="candidates.length" class="cands" aria-labelledby="cands-title">
+            <h3 id="cands-title">{{ CLUSTER_CURATION_TITLE }}</h3>
+            <ul>
+              <li v-for="c in candidates" :key="`${c.market}:${c.symbol}`">
+                <span class="who"><RouterLink :to="to(c)">{{ label(c) }}</RouterLink><span class="cap">{{ c.cluster_name }}</span></span>
+                <span class="grade"><span class="swatch dot" :style="{ background: `var(--grade-${c.grade})` }"></span>{{ GRADE_NAMES[c.grade - 1] }}</span>
+              </li>
+            </ul>
+            <p class="cap">{{ CLUSTER_CURATION_NOTE }}</p>
+          </section>
+        </div>
+      </aside>
+      <p v-else-if="tree && !phone" class="glass pick-hint">{{ CLUSTER_PICK_HINT }}</p>
+    </div>
 
-      <section v-if="tree.fallback.length" class="card" aria-labelledby="fallback-title">
+    <div v-if="tree" class="page page-pad below">
+      <section v-if="tree.fallback.length" class="section" aria-labelledby="fallback-title">
         <h2 id="fallback-title">업종 묶음</h2>
-        <p class="muted note">{{ FALLBACK_BRANCH_NOTE }}</p>
+        <p class="caption">{{ FALLBACK_BRANCH_NOTE }}</p>
         <div class="table-scroll">
           <table class="data-table">
             <thead>
@@ -114,30 +231,83 @@ const label = (s) => shortName(s.name, s.market) || s.symbol
           </table>
         </div>
       </section>
-
-      <p class="muted">{{ CLUSTER_SCOPE_NOTE }}</p>
-    </template>
+      <p class="caption">{{ CLUSTER_INTRO }}</p>
+      <p class="caption">{{ CLUSTER_MAP_NOTE }}</p>
+      <p class="caption">{{ CLUSTER_SCOPE_NOTE }}</p>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); }
-.pick { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; max-width: 100%; font-size: var(--fs-xs); color: var(--text-muted); }
-/* 묶음 이름이 길어 상자가 내용 폭으로 늘어나면 좁은 화면에서 카드를 넘는다 */
-.pick select { width: 22rem; max-width: 100%; }
-.mine { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.mine-title { font-size: var(--fs-xs); color: var(--text-muted); }
-.held-chip { padding: var(--space-1) var(--space-2); border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font: inherit; font-size: var(--fs-sm); color: var(--text); cursor: pointer; }
-.held-chip[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
-.body { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-3); align-items: start; }
-.note { margin: 0 0 var(--space-2); }
-.tops { font-size: var(--fs-sm); }
-/* 대표 종목 칸이 길어 남는 폭을 다 가져가면 시장·업종이 한 글자씩 줄바꿈된다 */
-.keep { white-space: nowrap; }
-@media (hover: hover) {
-  .held-chip:hover { border-color: var(--accent); }
+.page-pad { max-width: 72rem; margin: 0 auto; padding: var(--space-4); }
+.stage { position: relative; overflow: hidden; background: var(--map-bg); }
+/* 유리 패널: 어두운 판 위 반투명 배경에 블러(명세서 5.5의 예외). 안의 공통 컴포넌트가 어두운 색을 쓰도록 색 변수를 바꾼다 */
+.glass {
+  position: absolute; z-index: 4; margin: 0; background: var(--map-panel); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--map-line); color: var(--map-ink);
+  --text: var(--map-ink); --text-muted: var(--map-muted); --border: var(--map-line); --surface: var(--map-bg);
+  --background: rgb(255 255 255 / 0.06); --accent: var(--map-glow); --track: rgb(255 255 255 / 0.12);
 }
+.glass a { color: var(--map-ink); }
+.glass a:hover { color: var(--map-glow); }
+.glass select { width: 100%; background: var(--map-bg); color: var(--map-ink); border-color: rgb(255 255 255 / 0.28); }
+.lab, .cap { margin: 0; font-size: var(--fs-sm); color: var(--map-muted); }
+.n { font-variant-numeric: tabular-nums; }
+.head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
+.head-actions { display: flex; gap: 0.375rem; }
+.dbtn { min-height: 2rem; padding: 0 0.75rem; border: 1px solid rgb(255 255 255 / 0.28); background: rgb(255 255 255 / 0.04); color: var(--map-ink);
+  font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; transition: background-color 150ms; }
+.dbtn:hover { background: rgb(255 255 255 / 0.12); }
+.glass button:focus-visible, .glass select:focus-visible, .glass a:focus-visible { outline: 2px solid var(--map-glow); outline-offset: 1px; }
+
+.index { left: 24px; top: 20px; width: 340px; max-height: calc(100% - 40px); overflow-y: auto; padding: 1.125rem 1.25rem; }
+.index h1 { margin: 0.125rem 0 0; font-size: var(--fs-md); font-weight: 700; line-height: 1.3; }
+.index h1 .n { color: var(--map-glow); font-weight: 400; }
+.body { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-2); }
+.pick { display: flex; flex-direction: column; gap: var(--space-1); }
+.mine { display: flex; flex-direction: column; gap: var(--space-1); }
+.strip { display: flex; gap: 2px; height: 10px; margin: 0.25rem 0; }
+.strip span, .sq { background: var(--map-glow); }
+.mine-list { list-style: none; margin: 0; padding: 0; font-size: var(--fs-sm); }
+.mine-list button { display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: 0.375rem 0; border: 0; border-top: 1px solid var(--map-line);
+  background: none; color: var(--map-ink); font: inherit; text-align: left; cursor: pointer; }
+.mine-list button[aria-pressed='true'] { font-weight: 600; color: var(--map-glow); }
+.sq { flex: none; width: 8px; height: 8px; }
+.nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.legend { display: flex; flex-wrap: wrap; gap: 0.375rem var(--space-3); margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); color: var(--map-muted); }
+.legend li { display: inline-flex; align-items: center; gap: 0.375rem; }
+.ring { display: inline-block; width: 12px; height: 12px; border-radius: 50%; }
+.mine-ring { border: 1.5px solid var(--map-glow); }
+.picked-ring { border: 1px dashed var(--map-ink); }
+
+.picked-pane { right: 24px; top: 20px; bottom: 24px; width: 380px; display: flex; flex-direction: column; padding: 1.125rem 1.25rem; }
+.picked-pane.closed { bottom: auto; }
+.detail-body { flex: 1; min-height: 0; overflow-y: auto; margin-top: var(--space-1); }
+.closed-name { margin: var(--space-1) 0 0; font-weight: 600; }
+.cands { margin-top: var(--space-3); }
+.cands h3 { margin: 0 0 var(--space-1); font-size: var(--fs-md); }
+.cands ul { list-style: none; margin: 0 0 var(--space-1); padding: 0; font-size: var(--fs-sm); }
+.cands li { display: flex; justify-content: space-between; gap: var(--space-2); padding: 0.4rem 0; border-top: 1px solid var(--map-line); }
+.who { display: flex; flex-direction: column; min-width: 0; }
+.who a { font-weight: 600; }
+.grade { display: inline-flex; align-items: center; gap: 0.375rem; white-space: nowrap; }
+.pick-hint { right: 24px; top: 20px; width: 300px; padding: 0.875rem 1rem; font-size: var(--fs-sm); color: var(--map-muted); }
+.empty-map { left: 50%; top: 50%; padding: 1rem; transform: translate(-50%, -50%); }
+.below { display: flex; flex-direction: column; gap: var(--space-2); }
+.tops { font-size: var(--fs-sm); }
+.keep { white-space: nowrap; }
+
+/* 휴대폰: 목록은 위 띠(내 묶음 칩 한 줄), 고른 묶음은 아래 시트 */
 @media (max-width: 48rem) {
-  .body { grid-template-columns: minmax(0, 1fr); }
+  .index { left: 0; right: 0; top: 0; width: auto; max-height: 70%; padding: 0.625rem var(--space-3); border-width: 0 0 1px; }
+  .index h1 { font-size: var(--fs-md); }
+  .chip-row { display: flex; gap: 0.375rem; overflow-x: auto; margin-top: var(--space-2); padding-bottom: 2px; }
+  .mine-chip { flex: none; display: inline-flex; align-items: center; gap: 0.375rem; min-height: 2.75rem; padding: 0 0.625rem; border: 1px solid rgb(255 255 255 / 0.28); background: none; color: var(--map-ink);
+    font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+  .mine-chip[aria-pressed='true'] { border-color: var(--map-glow); }
+  .picked-pane { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 60%; padding: 0.625rem var(--space-3) var(--space-3); border-width: 1px 0 0; }
+  .picked-pane.closed { bottom: 0; }
+  .dbtn { min-height: 2.75rem; }
+  .page-pad { padding: var(--space-3); }
 }
 </style>

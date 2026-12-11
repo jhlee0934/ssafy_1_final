@@ -1,8 +1,9 @@
 import test, { mock } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  CSV_TEMPLATE, HIGH, LOW, NEUTRAL, applyProposalRows, assetKey, clusterBars, debounce, evaluatePayload, latest, parseAmount, ratioColor,
-  cellColors, contrast, largestGap, receipt, sameHoldings, savePayload, toHolding, toRow, withoutExcluded, zoneOf,
+  changeRows, editedKeys, nestedSquarify, quantityFor, resizeBox, scalePatch, scaledWeight, squarify, swapPatch,
+  CSV_TEMPLATE, applyProposalRows, assetKey, clusterBars, debounce, evaluatePayload, latest, parseAmount,
+  cellColors, contrast, mix, receipt, sameHoldings, savePayload, toHolding, toRow, withoutExcluded, zoneOf,
 } from './portfolio.js'
 
 const SAMSUNG = { market: 'kr', symbol: '005930', name: '삼성전자', currency: 'KRW', is_etf: false, asset_class: 'equity' }
@@ -88,26 +89,15 @@ test('debounce: 마지막 호출만 ms 뒤에 한 번', () => {
   }
 })
 
-test('ratioColor: 1.0 중립, 0.5~2.0에서 고정', () => {
-  assert.equal(ratioColor(1), NEUTRAL)
-  assert.equal(ratioColor(2), HIGH)
-  assert.equal(ratioColor(9), HIGH)
-  assert.equal(ratioColor(0.5), LOW)
-  assert.equal(ratioColor(0.1), LOW)
-  const mid = ratioColor(1.5)
-  assert.match(mid, /^#[0-9a-f]{6}$/)
-  assert.ok(![NEUTRAL, HIGH, LOW].includes(mid))
-})
-
 test('CSV 템플릿은 backend가 읽는 열로 시작한다', () => {
   assert.ok(CSV_TEMPLATE.startsWith('market,symbol,quantity,avg_price\n'))
 })
 
-test('cellColors: 0.5~2.0 어느 색에서도 글자 대비 4.5:1 이상(WCAG AA)', () => {
+test('cellColors: 등급 색·회색 어느 배경에서도 글자 대비 4.5:1 이상(WCAG AA)', () => {
   assert.ok(Math.abs(contrast('#ffffff', '#000000') - 21) < 0.01)
-  for (let r = 0.4; r <= 2.1; r += 0.05) {
-    const { bg, fg } = cellColors(ratioColor(r))
-    assert.ok(contrast(fg, bg) >= 4.5, `ratio ${r.toFixed(2)}: ${fg} on ${bg} = ${contrast(fg, bg).toFixed(2)}`)
+  for (const c of ['#32856c', '#78bfa1', '#e9ddc4', '#e89960', '#c04732', '#eef1f4', '#8c959f', '#4f82d2']) {
+    const { bg, fg } = cellColors(c)
+    assert.ok(contrast(fg, bg) >= 4.5, `${fg} on ${bg} = ${contrast(fg, bg).toFixed(2)}`)
   }
 })
 
@@ -116,7 +106,7 @@ test('clusterBars: 위험 기여 내림차순, 이름 없는 대체 묶음은 gr
     { cluster_id: 'asset-cash', name: null, weight: 0.5, risk_share: 0 },
     { cluster_id: 'kr-7', name: '반도체', weight: 0.5, risk_share: 1 },
   ] }
-  assert.deepEqual(clusterBars(result, 0.5), { names: ['반도체', '현금'], weight: [0.5, 0.5], risk: [1, 0], limit: 0.5 })
+  assert.deepEqual(clusterBars(result, 0.5), { ids: ['kr-7', 'asset-cash'], names: ['반도체', '현금'], weight: [0.5, 0.5], risk: [1, 0], limit: 0.5 })
 })
 
 test('clusterBars: 시장만 다른 같은 업종 묶음은 국내·미국을 붙여 가른다', () => {
@@ -184,12 +174,6 @@ test('receipt: 채울 때 쓴 원화 현금은 덜기의 원화 현금에서 행
   assert.equal(r.takeTotal, r.fillTotal)
 })
 
-test('largestGap: 정확히 5%p는 기준 안, 넘으면 가장 큰 차이', () => {
-  const applied = { stock: 0.6, bond: 0.3, cash: 0.1 }
-  assert.equal(largestGap({ applied, current: { stock: 0.65, bond: 0.25, cash: 0.1 } }), null)
-  assert.deepEqual(largestGap({ applied, current: { stock: 0.73, bond: 0.2, cash: 0.07 } }), { group: 'stock', diff: 0.73 - 0.6 })
-})
-
 test('withoutExcluded: 뺀 종목 평가액을 원화 현금에 더하고, 행이 없으면 만든다', () => {
   const h = [{ market: 'kr', symbol: 'A', quantity: 3 }, { market: 'kr', symbol: 'B', quantity: 1 }]
   const assets = [{ market: 'kr', symbol: 'A', value_krw: 300000 }]
@@ -217,4 +201,112 @@ test('receipt: 서버 행별 반올림으로 차이 합이 0이 아니어도 두
     { cash_currency: 'KRW', quantity_before: 0, quantity_after: 502, diff_krw: 502 }] })
   assert.equal(r.keepCash, 501)
   assert.equal(r.takeTotal, r.fillTotal)
+})
+
+test('squarify: 칸 넓이는 값에 비례하고 전체 면을 겹침 없이 채운다', () => {
+  const cells = squarify([{ key: 'a', value: 6 }, { key: 'b', value: 6 }, { key: 'c', value: 4 }, { key: 'd', value: 3 },
+    { key: 'e', value: 2 }, { key: 'f', value: 2 }, { key: 'g', value: 1 }], 600, 400)
+  const area = Object.fromEntries(cells.map((c) => [c.key, c.w * c.h]))
+  assert.ok(Math.abs(area.a - 600 * 400 * (6 / 24)) < 1e-6)
+  assert.ok(Math.abs(cells.reduce((t, c) => t + c.w * c.h, 0) - 600 * 400) < 1e-6)
+  for (const c of cells) assert.ok(c.x >= -1e-9 && c.y >= -1e-9 && c.x + c.w <= 600 + 1e-9 && c.y + c.h <= 400 + 1e-9)
+  for (const p of cells) for (const q of cells) {
+    if (p === q) continue
+    const overlap = Math.min(p.x + p.w, q.x + q.w) - Math.max(p.x, q.x) > 1e-6 && Math.min(p.y + p.h, q.y + q.h) - Math.max(p.y, q.y) > 1e-6
+    assert.ok(!overlap, `${p.key}·${q.key} 겹침`)
+  }
+})
+
+test('squarify: 0 이하 값은 빼고, 모두 0이면 빈 목록', () => {
+  assert.deepEqual(squarify([{ key: 'a', value: 1 }, { key: 'b', value: -0.01 }], 100, 50).map((c) => c.key), ['a'])
+  assert.deepEqual(squarify([{ key: 'a', value: 0 }], 100, 50), [])
+})
+
+const KCTECH = { market: 'kr', symbol: '281820', name: '(주)케이씨텍', quantity: 17, value_krw: 1688100, weight: 0.385, risk_share: 0.842 }
+const CARLYLE = { market: 'us', symbol: 'CG', name: 'The Carlyle Group Inc.', quantity: 23, value_krw: 1188890, weight: 0.271, risk_share: 0.115 }
+
+test('swapPatch: 두 자산의 평가액을 맞바꾸는 정수 주 수량', () => {
+  // 케이씨텍 1주 99,300원, Carlyle 1주 51,691원: 1,188,890 ÷ 99,300 ≈ 11.97 → 12주, 1,688,100 ÷ 51,691 ≈ 32.66 → 33주
+  assert.deepEqual(swapPatch(KCTECH, CARLYLE), { 'kr:281820': 12, 'us:CG': 33 })
+})
+
+test('quantityFor: 원화 현금은 원, 달러 현금은 센트, 주식은 최소 1주', () => {
+  assert.equal(quantityFor({ cash_currency: 'KRW', quantity: 1000, value_krw: 1000 }, 2500.4), 2500)
+  assert.equal(quantityFor({ cash_currency: 'USD', quantity: 10, value_krw: 14000 }, 7000), 5)
+  assert.equal(quantityFor({ cash_currency: 'USD', quantity: 10, value_krw: 14000 }, 7007), 5.01)
+  assert.equal(quantityFor(KCTECH, 10), 1)
+})
+
+test('scalePatch·scaledWeight: 넓이 비율만큼 평가액을 바꾼다', () => {
+  assert.deepEqual(scalePatch(KCTECH, 0.75), { 'kr:281820': 13 })
+  assert.ok(Math.abs(scaledWeight(KCTECH, 4383716, 0.75) - (1266075 / (4383716 - 1688100 + 1266075))) < 1e-12)
+})
+
+test('editedKeys: 수량이 달라졌거나 더하고 뺀 행만', () => {
+  const saved = [{ key: 'a', quantity: '1' }, { key: 'b', quantity: 2 }, { key: 'c', quantity: '3' }]
+  const rows = [{ key: 'a', quantity: 1 }, { key: 'b', quantity: '5' }, { key: 'd', quantity: '1' }]
+  assert.deepEqual(editedKeys(saved, rows).sort(), ['b', 'c', 'd'])
+})
+
+test('changeRows: 지표 다섯과 고친 자산의 수량·비중·위험 기여, 뺀 자산은 지금 값 0', () => {
+  const before = { total_krw: 100, monthly_loss_krw: 10, sigma_p: 0.3, diversification: 0.2, effective_n: 4, assets: [KCTECH, CARLYLE] }
+  const after = { total_krw: 90, monthly_loss_krw: 8, sigma_p: 0.25, diversification: 0.25, effective_n: 3, assets: [CARLYLE] }
+  const saved = [{ key: 'kr:281820', quantity: '17' }, { key: 'us:CG', quantity: '23' }]
+  const rows = [{ key: 'us:CG', quantity: '23' }]
+  const out = changeRows(before, after, ['kr:281820'], saved, rows)
+  assert.deepEqual(out.slice(0, 5).map((r) => [r.metric, r.before, r.after]),
+    [['total_krw', 100, 90], ['monthly_loss_krw', 10, 8], ['sigma_p', 0.3, 0.25], ['diversification', 0.2, 0.25], ['effective_n', 4, 3]])
+  assert.deepEqual(out.slice(5).map((r) => [r.name, r.metric, r.kind, r.before, r.after]),
+    [['케이씨텍', 'quantity', 'qty', 17, 0], ['케이씨텍', 'weight', 'pct', 0.385, 0], ['케이씨텍', 'risk_share', 'pct', 0.842, 0]])
+})
+
+test('nestedSquarify: 묶음 칸 안에 그 묶음 종목만 들어가고, 띠는 넉넉한 칸에만 둔다', () => {
+  const groups = [
+    { id: 'g-1', items: [{ key: 'a', value: 4 }, { key: 'b', value: 2 }] },
+    { id: 'g-2', items: [{ key: 'c', value: 3 }, { key: 'd', value: 0 }] },
+    { id: 'cash', items: [{ key: 'e', value: 0.2 }] },
+  ]
+  const { frames, cells } = nestedSquarify(groups, 400, 200, { pad: 3, head: 20 })
+  assert.deepEqual(frames.map((f) => f.key), ['g-1', 'g-2', 'cash'])
+  assert.deepEqual(cells.map((c) => c.key).sort(), ['a', 'b', 'c', 'e'])
+  for (const c of cells) {
+    const f = frames.find((x) => x.key === c.group)
+    assert.ok(c.x >= f.x + 2.99 && c.x + c.w <= f.x + f.w - 2.99, c.key)
+    assert.ok(c.y >= f.y + (f.head ? 19.99 : 2.99) && c.y + c.h <= f.y + f.h - 2.99, c.key)
+  }
+  assert.equal(frames[0].head, true)
+  assert.equal(frames.find((f) => f.key === 'cash').head, false)
+})
+
+test('quantityFor: 소수로 가진 주식은 소수 6자리로, 정수로 가진 주식만 최소 1주', () => {
+  const frac = { market: 'us', symbol: 'AAPL', quantity: 0.3, value_krw: 90000 }
+  assert.equal(quantityFor(frac, 135000), 0.45)
+  assert.equal(quantityFor(frac, 15000), 0.05)
+  assert.equal(quantityFor({ ...frac, quantity: 3, value_krw: 900000 }, 15000), 1)
+})
+
+test('resizeBox: 끈 변만 움직이고, 왼쪽·위 변은 반대 방향이 늘어나며, 비율은 0.1~4배', () => {
+  const c = { x: 100, y: 50, w: 100, h: 50 }
+  assert.deepEqual(resizeBox(c, { r: true }, 50, 0), { x: 100, y: 50, w: 150, h: 50, ratio: 1.5 })
+  assert.deepEqual(resizeBox(c, { l: true }, -50, 0), { x: 50, y: 50, w: 150, h: 50, ratio: 1.5 })
+  assert.deepEqual(resizeBox(c, { t: true }, 0, 25), { x: 100, y: 75, w: 100, h: 25, ratio: 0.5 })
+  assert.equal(resizeBox(c, { r: true, b: true }, 50, 50).ratio, 3)
+  assert.equal(resizeBox(c, { r: true, b: true }, 300, 300).ratio, 4)
+  const tiny = resizeBox(c, { l: true }, 500, 0)
+  assert.equal(tiny.w, 8)
+  assert.equal(tiny.ratio, 0.1)
+})
+
+test('nestedSquarify: 여백을 둘 수 없는 아주 작은 묶음의 종목도 빠뜨리지 않는다', () => {
+  const groups = [{ id: 'big', items: [{ key: 'a', value: 1000 }] }, { id: 'tiny', items: [{ key: 'b', value: 0.5 }] }]
+  const { cells } = nestedSquarify(groups, 300, 200, { pad: 3, head: 20 })
+  assert.deepEqual(cells.map((c) => c.key).sort(), ['a', 'b'])
+})
+
+test('cellColors: 흰 윤기(lift)를 얹어도 흰 글자 대비 4.5:1 이상', () => {
+  for (const c of ['#32856c', '#c04732']) {
+    const { bg, fg } = cellColors(c, 0.12)
+    assert.equal(fg, '#ffffff')
+    assert.ok(contrast(fg, mix(bg, '#ffffff', 0.12)) >= 4.5, c)
+  }
 })

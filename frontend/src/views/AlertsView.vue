@@ -1,7 +1,7 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ALERT_TITLES, ALERTS_EMPTY, ALERTS_LOAD_FAILED, ALERTS_TAB_EMPTY, PORTFOLIO_GONE, alertText, timeText } from '../copy.js'
+import { ALERT_TITLES, ALERTS_EMPTY, ALERTS_LOAD_FAILED, ALERTS_TAB_EMPTY, LOADING, PORTFOLIO_GONE, alertText, timeText } from '../copy.js'
 import { logOpen } from '../events.js'
 import { useNow } from '../now.js'
 import { ALERT_TABS, alertTarget, inTab } from '../inbox.js'
@@ -71,7 +71,7 @@ async function readAll() {
     <header class="page-head">
       <div>
         <h1>알림 내역</h1>
-        <p class="muted">읽지 않은 알림 {{ alerts.unread }}개</p>
+        <p class="caption">읽지 않은 알림 {{ alerts.unread }}개</p>
       </div>
       <div class="tools">
         <div class="seg" role="group" aria-label="알림 종류">
@@ -82,10 +82,16 @@ async function readAll() {
     </header>
 
     <p class="sr-only" role="status">{{ announce }}</p>
-    <p v-if="!alerts.loaded && !alerts.items.length" class="muted">{{ alerts.failed ? ALERTS_LOAD_FAILED : '불러오는 중…' }}</p>
-    <p v-else-if="!alerts.items.length" class="muted">{{ ALERTS_EMPTY }}</p>
-    <p v-else-if="!shown.length" class="muted">{{ ALERTS_TAB_EMPTY }}</p>
-    <ul v-else class="card list">
+    <template v-if="!alerts.loaded && !alerts.items.length">
+      <p v-if="alerts.failed" class="empty">{{ ALERTS_LOAD_FAILED }}</p>
+      <div v-else aria-busy="true">
+        <p class="sr-only">{{ LOADING }}</p>
+        <span v-for="n in 5" :key="n" class="skeleton row-skel"></span>
+      </div>
+    </template>
+    <p v-else-if="!alerts.items.length" class="empty">{{ ALERTS_EMPTY }}</p>
+    <p v-else-if="!shown.length" class="empty">{{ ALERTS_TAB_EMPTY }}</p>
+    <ul v-else class="list">
       <li v-for="a in shown" :key="a.id" :class="{ read: a.read_at }">
         <button type="button" class="row" @click="open(a)">
           <span class="dot" :class="{ on: !a.read_at }" aria-hidden="true" />
@@ -105,19 +111,21 @@ async function readAll() {
 
 <style scoped>
 .tools { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.list { list-style: none; margin: 0; padding: 0; overflow: hidden; }
-.list li + li { border-top: 1px solid var(--border); }
+.list { list-style: none; margin: 0; padding: 0; max-width: 48rem; border-top: 1px solid var(--border); }
+.list li { border-bottom: 1px solid var(--border); }
 .row {
   display: grid; grid-template-columns: 0.5rem 1fr; column-gap: var(--space-2); row-gap: var(--space-1); align-items: baseline;
-  width: 100%; padding: 0.85rem 1.25rem; border: 0; background: transparent; font: inherit; text-align: left; color: var(--text); cursor: pointer;
+  width: 100%; padding: 0.75rem var(--space-2); border: 0; background: transparent; font: inherit; text-align: left; color: var(--text); cursor: pointer;
+  transition: background-color 150ms;
 }
 .row:hover { background: var(--background); }
+.row-skel { height: 3.5rem; margin-top: 2px; }
 .row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; align-self: center; }
 .dot.on { background: var(--accent); }
 .head { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); }
-.head time { margin-left: auto; font-size: var(--fs-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.text { grid-column: 2; font-size: var(--fs-sm); line-height: 1.5; text-wrap: pretty; }
+.head time { margin-left: auto; font-size: var(--fs-sm); color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.text { grid-column: 2; font-size: var(--fs-sm); text-wrap: pretty; }
 .read .head strong, .read .text { color: var(--text-muted); font-weight: 400; }
-.gone { margin: 0; padding: 0 1.25rem 0.85rem calc(1.25rem + 0.5rem + var(--space-2)); font-size: var(--fs-sm); color: var(--grade-5); }
+.gone { margin: 0; padding: 0 var(--space-2) 0.75rem calc(var(--space-2) * 2 + 0.5rem); font-size: var(--fs-sm); color: var(--danger); }
 </style>

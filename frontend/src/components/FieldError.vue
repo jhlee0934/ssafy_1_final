@@ -10,5 +10,5 @@ const message = computed(() => props.error?.fields?.[props.name]?.[0] ?? null)
 </template>
 
 <style scoped>
-.field-error { margin: 0.25rem 0 0; font-size: 0.8rem; color: var(--grade-5); }
+.field-error { margin: var(--space-1) 0 0; font-size: var(--fs-sm); color: var(--danger); }
 </style>
