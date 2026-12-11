@@ -21,6 +21,8 @@ const SHARE_KIND = /\b(Stock|Shares?|ADS|Units?|Warrants?|Rights?|Fund|Interests
 const SHARE_TAIL = /\s+(?:New\s+)?(?:Class ([A-Z])\s+)?(?:Common Stock|Ordinary Shares?|Common Shares?|American Deposit[ao]ry Shares?)$/i
 
 export function shortName(name, market) {
+  // DART 법인명은 '(주)케이씨텍', '주식회사 탑엔지니어링'처럼 회사 형태가 붙어 온다
+  if (name && market === 'kr') return name.replace(/^\s*(\(주\)|주식회사)\s*|\s*(\(주\)|주식회사)\s*$/g, '').trim() || name
   if (!name || market !== 'us') return name
   let base = name
   let cls = null
@@ -48,11 +50,18 @@ export const SORT_COLUMNS = [
   { key: 'attention', label: '관심도' },
 ]
 
-// 기본값(score·desc)은 undefined로 돌려 주소에서 뺀다. 다른 머리로 옮기면 높은 순부터 본다
+// 2차 개편: 목록은 거래대금 높은 순으로 연다(많이 거래되는 종목부터). API 기본값은 score라 요청에 늘 sort를 싣는다
+export const DEFAULT_SORT = 'value'
+
+// 기본값(거래대금·desc)은 undefined로 돌려 주소에서 뺀다. 다른 머리로 옮기면 높은 순부터 본다
 export function nextSort(current, key) {
   const order = current.sort === key && current.order === 'desc' ? 'asc' : 'desc'
-  return { sort: key === 'score' ? undefined : key, order: order === 'desc' ? undefined : order }
+  // 거래대금 낮은 순은 sort를 주소에 남긴다: sort 없이 order만 있는 주소는 예전(기본 정렬이 위험 점수이던 때) 링크다
+  return { sort: key === DEFAULT_SORT && order === 'desc' ? undefined : key, order: order === 'desc' ? undefined : order }
 }
+
+// 주소의 정렬 열. 기본 정렬이 위험 점수에서 거래대금으로 바뀌기 전의 '?order=asc' 링크는 위험 점수 순으로 연다
+export const sortOf = (query) => query.sort || (query.order ? 'score' : DEFAULT_SORT)
 
 // 명세서 4.3: /news는 뉴스 검색 서버가 꺼지면 503이다. 뉴스 카드만 이 문장을 쓰고 다른 카드는 그대로 둔다
 export function newsError(status) {
@@ -63,7 +72,8 @@ const LIST_KEYS = ['market', 'sector', 'grade', 'sort', 'order', 'page']
 
 export function listParams(query) {
   const p = new URLSearchParams()
-  for (const k of LIST_KEYS) if (query[k] !== undefined && query[k] !== null && query[k] !== '') p.set(k, query[k])
+  const q = { ...query, sort: sortOf(query) }
+  for (const k of LIST_KEYS) if (q[k] !== undefined && q[k] !== null && q[k] !== '') p.set(k, q[k])
   return p
 }
 

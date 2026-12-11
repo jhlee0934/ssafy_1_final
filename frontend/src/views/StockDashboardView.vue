@@ -9,8 +9,11 @@ import { logOpen } from '../events.js'
 import PriceChart from '../components/stocks/PriceChart.vue'
 import PriceLevelCard from '../components/stocks/PriceLevelCard.vue'
 import RiskScoreCard from '../components/stocks/RiskScoreCard.vue'
+import VolCompare from '../components/stocks/VolCompare.vue'
+import Num from '../components/Num.vue'
 import Term from '../components/Term.vue'
-import { NOT_COMPUTED, SUSPENDED_PRICE_NOTE, formatKrw, formatPrice, kstDate, priceRangeText, suspendedText, trendText } from '../copy.js'
+import GradeScale from '../components/stocks/GradeScale.vue'
+import { SCREEN_TEXT, LOADING, NOT_COMPUTED, SUSPENDED_PRICE_NOTE, displayScore, formatKrw, formatPrice, gradeName, gradeOf, kstDate, priceRangeText, suspendedText, trendText } from '../copy.js'
 import { latest } from '../portfolio.js'
 import { lastCloseDate, shortName } from '../stocks.js'
 import { useAuthStore } from '../stores/auth.js'
@@ -52,6 +55,11 @@ const priceAsOf = computed(() => {
     inst.value.currency === 'USD' && d.fx && `환율 ${formatKrw(d.fx.usdkrw)}/달러 (${d.fx.date})`,
   ].filter(Boolean).join(' · ')
 })
+const total = computed(() => detail.value?.score?.total ?? null)
+// 공시는 1년치가 20건을 넘기도 해 처음엔 최근 몇 건만 보이고 나머지는 펼쳐 본다
+const DISC_FIRST = 6
+const allDisclosures = ref(false)
+const shownDisclosures = computed(() => (Array.isArray(disclosures.value) && !allDisclosures.value ? disclosures.value.slice(0, DISC_FIRST) : disclosures.value))
 const loginFirst = () => router.push({ path: '/login', query: { next: route.fullPath } })
 
 async function load() {
@@ -59,6 +67,7 @@ async function load() {
   const token = turn.next()
   error.value = null
   detail.value = prices.value = disclosures.value = null
+  allDisclosures.value = false
   const base = `/instruments/${market}/${encodeURIComponent(symbol)}`
   // 차트는 최근 1년(200일선 추세를 볼 만큼)
   const from = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10)
@@ -116,91 +125,124 @@ function tryInPortfolio() {
 
 <template>
   <p v-if="error" class="form-error" role="alert">{{ error }}</p>
-  <p v-else-if="!detail" class="muted">불러오는 중…</p>
+  <!-- 불러오는 동안 머리말·주인공 숫자·차트 자리를 잡아 둔다 -->
+  <div v-else-if="!detail" class="page" aria-busy="true">
+    <p class="sr-only" role="status">{{ LOADING }}</p>
+    <span class="skeleton" style="width: 14rem; height: 1.25rem"></span>
+    <span class="skeleton" style="width: 18rem; height: 3.5rem"></span>
+    <span class="skeleton" style="height: 18rem"></span>
+  </div>
   <article v-else class="page">
-    <header class="page-head">
-      <div>
-        <h1>{{ title }}</h1>
-        <p v-if="title !== inst.name" class="muted full-name">{{ inst.name }}</p>
-        <p class="muted">
-          {{ inst.market === 'kr' ? '국내' : '미국' }} · {{ inst.symbol }} · {{ inst.is_etf ? 'ETF' : (inst.sector ?? '업종 없음') }}
-          <template v-if="inst.leveraged"> · <Term k="leverage" /></template>
-        </p>
+    <header class="head">
+      <div class="who">
+        <h1>{{ title }}
+          <span class="meta">
+            {{ inst.market === 'kr' ? '국내' : '미국' }} · {{ inst.symbol }} · {{ inst.is_etf ? 'ETF' : (inst.sector ?? '업종 없음') }}
+            <template v-if="inst.leveraged"> · <Term k="leverage" /></template>
+          </span>
+        </h1>
+        <p v-if="title !== inst.name" class="caption">{{ inst.name }}</p>
         <p v-if="suspended" class="suspended">{{ suspendedText(detail.forecast.last_trade) }}</p>
+        <div class="hero-row">
+          <div>
+            <p class="hero-label"><Term k="risk_score">종목 위험 등급</Term></p>
+            <p v-if="total !== null" class="hero">{{ gradeName(total) }}<span class="unit">위험 점수 {{ displayScore(total) }}점</span></p>
+            <p v-else class="hero-none">{{ NOT_COMPUTED }}</p>
+          </div>
+          <GradeScale v-if="total !== null" class="scale" :grade="gradeOf(total)" />
+        </div>
+        <p class="caption">0~100점, 100점에 가까울수록 위험이 큽니다 · 기준일 {{ detail.as_of }}</p>
       </div>
       <div class="actions">
         <button type="button" class="button secondary" :aria-pressed="watched" :disabled="watchBusy" @click="toggleWatch">
           {{ watched ? '관심 종목에서 빼기' : '관심 종목에 담기' }}
         </button>
         <template v-if="portfolio.portfolios.length > 1">
-          <label for="add-target" class="pick-label">넣을 포트폴리오</label>
+          <label for="add-target" class="caption">넣을 포트폴리오</label>
           <select id="add-target" v-model.number="target">
             <option v-for="p in portfolio.portfolios" :key="p.id" :value="p.id">{{ p.name }}</option>
           </select>
         </template>
         <button type="button" class="button" @click="tryInPortfolio">포트폴리오에 넣어 보기</button>
+        <p v-if="watchError" class="form-error" role="alert">{{ watchError }}</p>
       </div>
-      <p v-if="watchError" class="form-error" role="alert">{{ watchError }}</p>
     </header>
 
-    <div class="grid">
-      <RiskScoreCard :score="detail.score" :market="inst.market" :as-of="detail.as_of" />
+    <div class="split body">
+      <div class="stack">
+        <section class="section" aria-labelledby="price-title">
+          <div class="section-head">
+            <h2 id="price-title">주가와 <Term k="ma200" /></h2>
+            <p v-if="priceText" class="caption"><span class="price"><Num :text="priceText" /></span>
+              <template v-if="priceDate"> · {{ priceDate }} {{ suspended ? '기준가' : '종가' }}</template></p>
+          </div>
+          <p v-if="prices === 'error'" class="empty">{{ SCREEN_TEXT.pricesError }}</p>
+          <PriceChart v-else-if="prices?.length" :prices="prices" :currency="inst.currency" :range="suspended ? null : detail.forecast.price_range" />
+          <p v-else-if="prices" class="empty">{{ SCREEN_TEXT.pricesEmpty }}</p>
+          <p v-if="suspended" class="caption">{{ SUSPENDED_PRICE_NOTE }}</p>
+          <!-- 정지 중에는 기준가가 그대로라 추세 문장이 '몇 개월째'를 늘려 가며 움직임이 있는 것처럼 읽힌다 -->
+          <p v-else-if="fund?.ma200_gap != null && fund?.ma200_days != null">{{ trendText(fund.ma200_gap, fund.ma200_days) }}</p>
+          <p>
+            <Term k="price_range" />:
+            {{ detail.forecast.price_range ? priceRangeText(detail.forecast.price_range, inst.currency, usdkrw) : NOT_COMPUTED }}
+          </p>
+          <p v-if="priceAsOf" class="caption">{{ priceAsOf }}</p>
+        </section>
 
-      <section class="card wide" aria-labelledby="price-title">
-        <h2 id="price-title">주가와 <Term k="ma200" /></h2>
-        <p v-if="priceText" class="price">{{ priceText }} <span v-if="priceDate" class="muted">({{ priceDate }} {{ suspended ? '기준가' : '종가' }})</span></p>
-        <p v-if="prices === 'error'" class="muted">차트 자료를 불러오지 못했습니다.</p>
-        <PriceChart v-else-if="prices?.length" :prices="prices" :currency="inst.currency" />
-        <p v-else-if="prices" class="muted">최근 1년 일봉이 없습니다.</p>
-        <p v-if="suspended" class="line muted">{{ SUSPENDED_PRICE_NOTE }}</p>
-        <!-- 정지 중에는 기준가가 그대로라 추세 문장이 '몇 개월째'를 늘려 가며 움직임이 있는 것처럼 읽힌다 -->
-        <p v-else-if="fund?.ma200_gap != null && fund?.ma200_days != null" class="line">{{ trendText(fund.ma200_gap, fund.ma200_days) }}</p>
-        <p class="line">
-          <Term k="price_range" />:
-          {{ detail.forecast.price_range ? priceRangeText(detail.forecast.price_range, inst.currency, usdkrw) : NOT_COMPUTED }}
-        </p>
-        <p v-if="priceAsOf" class="as-of">{{ priceAsOf }}</p>
-        <Disclaimer />
-      </section>
+        <section class="section ruled" aria-labelledby="disc-title">
+          <h2 id="disc-title">최근 공시</h2>
+          <p v-if="disclosures === 'error'" class="empty">{{ SCREEN_TEXT.disclosuresError }}</p>
+          <p v-else-if="!disclosures?.length" class="empty">{{ SCREEN_TEXT.disclosuresEmpty }}</p>
+          <ul v-else class="list">
+            <li v-for="(d, n) in shownDisclosures" :key="n">
+              <span class="date">{{ kstDate(d.filed_at) }}</span>
+              <span class="item">
+                <a :href="d.url" target="_blank" rel="noopener noreferrer" @click="logOpen(!!auth.user, { event: 'open_disclosure', market: inst.market, symbol: inst.symbol })">{{ d.title }}</a>
+                <span v-if="d.event_type === 'dilution'" class="chip danger">희석성</span>
+              </span>
+            </li>
+          </ul>
+          <button v-if="disclosures?.length > DISC_FIRST && !allDisclosures" type="button" class="more link" @click="allDisclosures = true">
+            공시 {{ disclosures.length }}건 모두 보기
+          </button>
+        </section>
 
-      <PriceLevelCard :fundamentals="fund" :sector="inst.sector" />
-      <BusinessCard :fundamentals="fund" :forecast="detail.forecast" :sector-stats="detail.sector_stats" />
+        <NewsCard :market="inst.market" :symbol="inst.symbol" />
+      </div>
 
-      <section class="card" aria-labelledby="disc-title">
-        <h2 id="disc-title">최근 공시</h2>
-        <p v-if="disclosures === 'error'" class="muted">공시를 불러오지 못했습니다.</p>
-        <p v-else-if="!disclosures?.length" class="muted">최근 공시가 없습니다.</p>
-        <ul v-else class="disc">
-          <li v-for="(d, n) in disclosures" :key="n">
-            <span class="date">{{ kstDate(d.filed_at) }}</span>
-            <a :href="d.url" target="_blank" rel="noopener noreferrer" @click="logOpen(!!auth.user, { event: 'open_disclosure', market: inst.market, symbol: inst.symbol })">{{ d.title }}</a>
-            <span v-if="d.event_type === 'dilution'" class="chip danger">희석성</span>
-          </li>
-        </ul>
-      </section>
-
-      <NewsCard :market="inst.market" :symbol="inst.symbol" />
+      <aside class="stack" aria-label="위험 점수와 업종 비교">
+        <VolCompare :name="title" :forecast="detail.forecast" :sector-stats="detail.sector_stats" />
+        <RiskScoreCard :score="detail.score" :market="inst.market" />
+        <PriceLevelCard :fundamentals="fund" :sector="inst.sector" />
+        <BusinessCard :fundamentals="fund" :forecast="detail.forecast" :sector-stats="detail.sector_stats" />
+      </aside>
     </div>
+    <Disclaimer />
   </article>
 </template>
 
 <style scoped>
-.actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.pick-label { font-size: var(--fs-sm); font-weight: 600; }
+.head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3) var(--space-4); flex-wrap: wrap; }
+.who { flex: 1 1 22rem; min-width: 0; }
+h1 { margin: 0; }
+.meta { margin-left: var(--space-1); font-size: var(--fs-sm); font-weight: 400; color: var(--text-muted); }
+.suspended { margin: var(--space-1) 0 0; font-size: var(--fs-sm); font-weight: 600; }
+.hero-row { display: flex; align-items: flex-end; gap: var(--space-2) var(--space-4); flex-wrap: wrap; margin: var(--space-2) 0 var(--space-1); }
+.hero .unit { margin-left: var(--space-2); }
+.hero-none { margin: var(--space-1) 0 0; font-weight: 600; }
+.scale { flex: 1 1 16rem; max-width: 22rem; }
+.actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; justify-content: flex-end; }
+.actions .form-error { flex-basis: 100%; }
 .button[aria-pressed='true'] { background: var(--background); }
-/* 명세서 5.4 배치: [위험 점수 | 주가] → [가격 수준 | 업황·실적] → [공시 | 뉴스]. 6칸 격자에서 카드마다 칸 수를 준다 */
-.grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-3); align-items: start; }
-.grid > * { grid-column: span 3; min-width: 0; }
-.grid > :first-child { grid-column: span 2; }
-.grid > .wide { grid-column: span 4; }
-@media (max-width: 48rem) { .grid > *, .grid > :first-child, .grid > .wide { grid-column: 1 / -1; } }
-.full-name { font-size: var(--fs-xs); }
-.suspended { margin: var(--space-1) 0 0; font-size: var(--fs-sm); font-weight: 600; color: var(--grade-4); }
-.price { margin: 0 0 var(--space-2); font-size: var(--fs-figure); font-weight: 600; font-variant-numeric: tabular-nums; }
-.line { margin: var(--space-2) 0 0; font-size: var(--fs-md); }
-.disc { list-style: none; margin: 0; padding: 0; font-size: var(--fs-sm); }
-.disc li { display: flex; gap: var(--space-2); align-items: baseline; padding: var(--space-1) 0; border-top: 1px solid var(--border); }
-.disc li:first-child { border-top: 0; }
+.body { border-top: 1px solid var(--border); padding-top: var(--space-4); }
+.section p { margin: 0; }
+.price { color: var(--text); font-weight: 600; }
+.list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); font-size: var(--fs-sm); }
+.list li { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: 0.625rem; padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
 .date { color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.disc a { color: var(--text); }
+.item { min-width: 0; overflow-wrap: anywhere; }
+.item .chip { margin-left: var(--space-1); }
+.list a { color: var(--text); }
+.more { align-self: flex-start; min-height: 2rem; border: 0; background: none; padding: 0; font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.list a:hover { color: var(--accent); }
 </style>

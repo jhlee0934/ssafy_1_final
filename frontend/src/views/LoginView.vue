@@ -42,6 +42,6 @@ async function submit() {
       </label>
       <button class="button" type="submit" :disabled="busy">{{ busy ? '로그인 중…' : '로그인' }}</button>
     </form>
-    <p class="muted">처음이신가요? <RouterLink to="/signup">가입하기</RouterLink></p>
+    <p class="muted">처음이신가요? <RouterLink to="/signup" class="link">가입하기</RouterLink></p>
   </section>
 </template>

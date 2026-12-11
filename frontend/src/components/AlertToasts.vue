@@ -20,7 +20,7 @@ function open(id) {
         <span>{{ t.text }}</span>
       </button>
       <button type="button" class="close" @click="alerts.dismiss(t.id)">
-        <span aria-hidden="true">×</span><span class="sr-only">알림 닫기</span>
+        닫기<span class="sr-only"> 알림</span>
       </button>
     </div>
   </div>
@@ -33,8 +33,8 @@ function open(id) {
 }
 .toast {
   display: flex; align-items: flex-start; background: var(--surface); border: 1px solid var(--border);
-  border-left: 3px solid var(--accent); border-radius: var(--radius); box-shadow: var(--shadow-pop);
-  animation: rise 160ms ease-out;
+  border-left: 3px solid var(--accent); box-shadow: var(--shadow-pop);
+  animation: fade 150ms ease-out;
 }
 .body {
   flex: 1; display: flex; flex-direction: column; gap: var(--space-1); padding: 0.75rem var(--space-3);
@@ -42,8 +42,8 @@ function open(id) {
 }
 .body strong { font-size: var(--fs-sm); }
 .body span { font-size: var(--fs-sm); color: var(--text-muted); line-height: 1.5; text-wrap: pretty; }
-.close { border: 0; background: transparent; padding: 0.6rem 0.75rem; font-size: 1.1rem; line-height: 1; color: var(--text-muted); cursor: pointer; }
+.close { border: 0; background: transparent; padding: 0.75rem; font: inherit; font-size: var(--fs-sm); color: var(--text-muted); cursor: pointer; transition: color 150ms; }
 .close:hover { color: var(--text); }
-@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+@keyframes fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
 </style>

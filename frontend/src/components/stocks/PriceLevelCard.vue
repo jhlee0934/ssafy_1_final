@@ -20,7 +20,7 @@ const missing = computed(() => METRICS.some((m) => f.value?.[m.key] === null || 
 </script>
 
 <template>
-  <section class="card" aria-labelledby="level-title">
+  <section class="section ruled" aria-labelledby="level-title">
     <h2 id="level-title">가격 수준</h2>
     <div v-for="m in METRICS" :key="m.key" class="metric">
       <p class="metric-head"><Term :k="m.term" /> <strong>{{ f?.[m.key] != null ? f[m.key].toFixed(1) : NOT_COMPUTED }}</strong></p>
@@ -39,18 +39,18 @@ const missing = computed(() => METRICS.some((m) => f.value?.[m.key] === null || 
       <template v-if="missing"> {{ PER_NOT_COMPUTED_NOTE }}</template>
     </p>
     <p v-if="cyclical" class="note muted">{{ CYCLICAL_NOTE }}</p>
-    <p v-if="f?.as_of" class="as-of">기준일 {{ f.as_of }}</p>
+    <p v-if="f?.as_of" class="caption">기준일 {{ f.as_of }}</p>
   </section>
 </template>
 
 <style scoped>
-.metric { margin-bottom: var(--space-2); }
+.metric { margin-bottom: var(--space-1); }
 .metric-head { margin: 0 0 var(--space-1); display: flex; gap: var(--space-2); align-items: baseline; }
 .metric-head strong { font-variant-numeric: tabular-nums; }
-.pos { display: grid; grid-template-columns: 5.5rem 1fr 2rem; align-items: center; gap: var(--space-2); font-size: var(--fs-xs); margin-bottom: var(--space-1); }
+.pos { display: grid; grid-template-columns: 5.5rem 1fr 2rem; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); margin-bottom: var(--space-1); }
 .pos-label { color: var(--text-muted); }
-.track { position: relative; height: 0.4rem; border-radius: 999px; background: var(--background); border: 1px solid var(--border); }
+.track { position: relative; height: 0.375rem; background: var(--track); }
 .marker { position: absolute; top: 50%; width: 0.75rem; height: 0.75rem; border-radius: 50%; background: var(--accent); transform: translate(-50%, -50%); border: 2px solid var(--surface); }
 .pos-value { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-muted); }
-.note { font-size: var(--fs-xs); margin: var(--space-1) 0 0; line-height: 1.5; }
+.note { font-size: var(--fs-sm); margin: 0; }
 </style>

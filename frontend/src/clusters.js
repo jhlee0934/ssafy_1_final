@@ -17,9 +17,8 @@ export function heldByCluster(result) {
   return held
 }
 
-// a·b에서 각각 a.r + r, b.r + r 떨어진 두 점(두 원의 교점)
-function touching(a, b, r) {
-  const [da, db] = [a.r + r, b.r + r]
+// a에서 da, b에서 db 떨어진 두 점(두 원의 교점)
+function touching(a, b, da, db) {
   const [dx, dy] = [b.x - a.x, b.y - a.y]
   const d = Math.hypot(dx, dy)
   if (d === 0 || d > da + db || d < Math.abs(da - db)) return []
@@ -29,7 +28,21 @@ function touching(a, b, r) {
   return [{ x: mx - (h * dy) / d, y: my + (h * dx) / d }, { x: mx + (h * dy) / d, y: my - (h * dx) / d }]
 }
 
-const GAP = 0.8
+// 묶음 사이 간격(2차 개편, 사용자 요청 '가까운 묶음은 더 가깝게'): near 상관을 전체 최소~최대로 0~1에 놓고
+// 높을수록 GAP_MIN에, 낮거나 near에 없으면 GAP_MIN + GAP_SPAN에 가깝게. 거듭제곱으로 상관이 높은 쌍만 확실히 붙인다.
+// 값은 상관 0.026~0.241(중앙값 0.074)인 지금 트리에서 지도 판에 고르게 퍼지도록 맞췄다
+const GAP_MIN = 0.6
+const GAP_SPAN = 15
+const GAP_POW = 1.6
+function gapOf(sim, corrs) {
+  const [lo, hi] = [Math.min(...corrs), Math.max(...corrs)]
+  return (i, j) => {
+    // 상관 값이 하나뿐(또는 모두 같음)이면 near에 있는 쌍은 모두 가장 가까운 쌍이다
+    const s = sim(i, j)
+    const rel = hi > lo ? Math.min(1, Math.max(0, (s - lo) / (hi - lo))) : s > 0 ? 1 : 0
+    return GAP_MIN + GAP_SPAN * (1 - rel) ** GAP_POW
+  }
+}
 // 화면이 옆으로 넓어서 가운데로 당길 때 위아래 거리를 더 친다
 const SQUASH = 1.6
 // 비슷한 원 곁에 붙이려는 힘에 견준, 가운데로 모으는 힘. 작으면 비슷한 원끼리 길게 늘어선다
@@ -37,7 +50,7 @@ const GRAVITY = 0.35
 
 // 묶음 원 배치: 가장 큰 묶음을 가운데(0, 0)에 두고, 이미 놓인 묶음과 가장 비슷한 묶음부터 하나씩 놓는다.
 // 자리는 놓인 두 원에 함께 닿는 곳 중 비슷한 묶음들에 가깝고 가운데에 가까운 곳이다
-function placeClusters(items, sim) {
+function placeClusters(items, sim, gap) {
   const order = [items.reduce((b, c, i) => (c.r > items[b].r ? i : b), 0)]
   const placed = [{ ...items[order[0]], x: 0, y: 0 }]
   const rest = new Set(items.keys())
@@ -47,14 +60,15 @@ function placeClusters(items, sim) {
     const i = [...rest].reduce((b, c) => (near(c) > near(b) || (near(c) === near(b) && items[c].r > items[b].r) ? c : b))
     rest.delete(i)
     const r = items[i].r
+    const need = (p) => p.r + r + gap(i, p.i)
     const cands = placed.length === 1
-      ? Array.from({ length: 24 }, (_, k) => ({ x: (placed[0].r + r + GAP) * Math.cos((k * Math.PI) / 12), y: (placed[0].r + r + GAP) * Math.sin((k * Math.PI) / 12) }))
-      : placed.flatMap((a, ai) => placed.slice(ai + 1).flatMap((b) => touching(a, b, r + GAP)))
+      ? Array.from({ length: 24 }, (_, k) => ({ x: need(placed[0]) * Math.cos((k * Math.PI) / 12), y: need(placed[0]) * Math.sin((k * Math.PI) / 12) }))
+      : placed.flatMap((a, ai) => placed.slice(ai + 1).flatMap((b) => touching(a, b, need(a), need(b))))
     const weights = placed.map((p) => sim(i, p.i))
     const total = weights.reduce((a, b) => a + b, 0)
     let best = null
     for (const c of cands) {
-      if (!placed.every((p) => Math.hypot(p.x - c.x, p.y - c.y) >= p.r + r + GAP - 1e-9)) continue
+      if (!placed.every((p) => Math.hypot(p.x - c.x, p.y - c.y) >= need(p) - 1e-9)) continue
       const pull = total ? placed.reduce((a, p, k) => a + weights[k] * Math.hypot(p.x - c.x, p.y - c.y), 0) / total : 0
       const v = pull + (total ? GRAVITY : 1) * Math.hypot(c.x, SQUASH * c.y)
       if (!best || v < best.v) best = { ...c, v }
@@ -137,7 +151,7 @@ export function clusterMap(tree) {
     }
   })
   const sim = (i, j) => simTable.get(i < j ? `${i}-${j}` : `${j}-${i}`) ?? 0
-  const placed = placeClusters(children.map((c, i) => ({ i, r: Math.sqrt(c.size) })), sim)
+  const placed = placeClusters(children.map((c, i) => ({ i, r: Math.sqrt(c.size) })), sim, gapOf(sim, [...simTable.values()]))
   const clusters = placed.map(({ i, x, y, r }) => {
     const c = children[i]
     return { id: c.id, name: c.name, size: c.size, score: c.score, grade: gradeOf(c.score), hubName: c.hub?.name ?? null,
@@ -160,6 +174,23 @@ export function memberSpots(c) {
     spotCache.set(c, c.members.map((m, k) => ({ ...m, x: c.x + spots[k].x, y: c.y + spots[k].y, r: spots[k].r })))
   }
   return spotCache.get(c)
+}
+
+// 줌아웃 지도의 흐릿한 종목 점(2차 개편). 자리는 계산 없이 해바라기 배치(시가총액 큰 종목이 가운데)이고 넓이만 시가총액을 따른다.
+// memberSpots는 선을 따라 자리를 잡느라 묶음 49개를 다 하면 0.2초쯤 걸려, 흐리게만 보이는 점에는 쓰지 않는다
+const hazeCache = new WeakMap()
+export function hazeSpots(c) {
+  if (!hazeCache.has(c)) {
+    const n = c.members.length
+    const maxCap = Math.max(0, ...c.members.map((m) => m.cap ?? 0))
+    const golden = Math.PI * (3 - Math.sqrt(5))
+    hazeCache.set(c, c.members.map((m, i) => {
+      const d = 0.78 * c.r * Math.sqrt((i + 0.5) / n)
+      const r = 0.16 * c.r * Math.max(0.3, maxCap && m.cap ? Math.sqrt(m.cap / maxCap) : 0)
+      return { market: m.market, symbol: m.symbol, x: c.x + d * Math.cos(i * golden), y: c.y + d * Math.sin(i * golden), r }
+    }))
+  }
+  return hazeCache.get(c)
 }
 
 // heldByCluster 결과 → 하위 묶음 id별 내 종목 키 집합. 지도가 묶음 테두리와 종목 고리를 그린다

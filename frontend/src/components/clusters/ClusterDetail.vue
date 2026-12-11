@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
-import { ROLE_NAMES, clusterScoreText, gradeOf, heldRiskText, membersNote } from '../../copy.js'
+import { ROLE_NAMES, clusterScoreText, formatPct, gradeOf, membersNote } from '../../copy.js'
 import { memberRows } from '../../clusters.js'
 import { shortName } from '../../stocks.js'
 
@@ -16,7 +16,7 @@ const label = (s) => shortName(s.name, s.market) || s.symbol
 </script>
 
 <template>
-  <section class="card detail" aria-labelledby="cluster-detail-title">
+  <section class="section detail" aria-labelledby="cluster-detail-title">
     <!-- 묶음을 고를 때마다 소속 종목 목록까지 읽어 주지 않게 이름 줄만 알린다 -->
     <div aria-live="polite">
       <h2 id="cluster-detail-title">{{ found ? found.child.name : '묶음 정보' }}</h2>
@@ -28,10 +28,14 @@ const label = (s) => shortName(s.name, s.market) || s.symbol
         <div><dt>종목 수</dt><dd>국내 {{ found.child.markets.kr }} · 미국 {{ found.child.markets.us }}</dd></div>
       </dl>
       <p class="score">
-        <span v-if="found.child.score !== null" class="dot" :style="{ background: `var(--grade-${gradeOf(found.child.score)})` }" />
+        <span v-if="found.child.score !== null" class="dot swatch" :class="`grade-${gradeOf(found.child.score)}`" :style="{ background: `var(--grade-${gradeOf(found.child.score)})` }" />
         {{ clusterScoreText(found.child.score, found.child.score_n) }}
       </p>
-      <p v-if="held?.riskShare != null" class="mine">{{ heldRiskText(held.riskShare) }}</p>
+      <!-- 내 종목이 든 묶음이면 내 위험에서 이 묶음이 차지하는 몫이 이 칸의 주인공 숫자다 -->
+      <div v-if="held?.riskShare != null" class="mine">
+        <p class="hero-label">내 포트폴리오 위험 기여</p>
+        <p class="hero">{{ formatPct(held.riskShare).replace('%', '') }}<span class="unit">%</span></p>
+      </div>
 
       <h3>소속 종목</h3>
       <ul class="members">
@@ -55,17 +59,18 @@ const label = (s) => shortName(s.name, s.market) || s.symbol
 </template>
 
 <style scoped>
-.detail h3 { font-size: var(--fs-sm); margin: var(--space-3) 0 var(--space-1); }
-.sub { margin: 0; font-size: var(--fs-xs); color: var(--text-muted); }
+.detail h3 { margin: var(--space-3) 0 var(--space-1); }
+.detail h2 { margin: 0; }
+.sub { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); }
 .facts { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: var(--space-2) 0 0; font-size: var(--fs-sm); }
 .facts div { display: flex; gap: var(--space-1); }
 .facts dt { color: var(--text-muted); white-space: nowrap; }
 .facts dd { margin: 0; }
-.score, .mine { margin: var(--space-2) 0 0; font-size: var(--fs-sm); }
-.mine { font-weight: 600; }
-.dot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; margin-right: var(--space-1); }
-.members { margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); }
-.members li { display: flex; align-items: center; gap: var(--space-1); padding: var(--space-1) 0; border-top: 1px solid var(--border); }
-.members li:first-child { border-top: 0; }
+.score { margin: var(--space-2) 0 0; font-size: var(--fs-sm); }
+.mine { margin-top: var(--space-3); }
+.mine p { margin: 0; }
+.dot { display: inline-block; width: 0.625rem; height: 0.625rem; border-radius: 50%; margin-right: var(--space-1); }
+.members { margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); border-top: 1px solid var(--border); }
+.members li { display: flex; align-items: center; gap: var(--space-1); padding: 0.375rem 0; border-bottom: 1px solid var(--border); }
 .chip.held { background: var(--text); color: var(--surface); }
 </style>

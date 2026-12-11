@@ -63,20 +63,22 @@ async function submit() {
       </fieldset>
       <button class="button" type="submit" :disabled="busy">{{ busy ? '가입 중…' : '가입하기' }}</button>
     </form>
-    <p class="muted">이미 계정이 있으신가요? <RouterLink to="/login">로그인</RouterLink></p>
+    <p class="muted">이미 계정이 있으신가요? <RouterLink to="/login" class="link">로그인</RouterLink></p>
   </section>
 </template>
 
 <style scoped>
 .profiles { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.5rem; }
-.profiles legend { font-size: 0.9rem; margin-bottom: 0.35rem; }
+.profiles legend { font-size: var(--fs-sm); margin-bottom: var(--space-1); }
 .profile {
   display: grid; grid-template-columns: auto 1fr; column-gap: 0.6rem; row-gap: 0.2rem;
-  padding: 0.75rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); cursor: pointer;
+  padding: 0.75rem; border: 1px solid var(--border); background: var(--surface); cursor: pointer;
+  transition: border-color 150ms;
 }
 .profile input { grid-row: span 2; margin-top: 0.2rem; }
-.profile.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+/* 고른 칸은 파랑 테두리 두 겹(안쪽 inset). 떠 있는 요소가 아니라 바깥 그림자는 쓰지 않는다 */
+.profile.selected { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .profile-name { font-weight: 600; }
-.profile-target { font-weight: 400; color: var(--text-muted); font-size: 0.85rem; margin-left: 0.35rem; }
-.profile-desc { color: var(--text-muted); font-size: 0.85rem; }
+.profile-target { font-weight: 400; color: var(--text-muted); font-size: var(--fs-sm); margin-left: 0.35rem; }
+.profile-desc { color: var(--text-muted); font-size: var(--fs-sm); }
 </style>

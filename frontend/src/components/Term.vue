@@ -22,7 +22,7 @@ const id = useId()
 .term { position: relative; text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
 .tip {
   position: absolute; left: 0; top: calc(100% + 6px); z-index: 10; width: 18rem;
-  padding: 0.5rem 0.75rem; border-radius: 6px; background: var(--text); color: #fff;
-  font-size: 0.8rem; line-height: 1.5; font-weight: 400; text-decoration: none;
+  padding: 0.5rem 0.75rem; border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  box-shadow: var(--shadow-pop); font-size: var(--fs-sm); line-height: 1.5; font-weight: 400; text-decoration: none;
 }
 </style>

@@ -6,7 +6,9 @@ import BenchmarkTable from '../components/performance/BenchmarkTable.vue'
 import MetricsTable from '../components/performance/MetricsTable.vue'
 import SimulationSection from '../components/performance/SimulationSection.vue'
 import ValueChart from '../components/performance/ValueChart.vue'
-import { BENCHMARKS, NO_SAVED_HOLDINGS, NO_SNAPSHOT, PERF_CHART_NOTE, PERF_INTRO, PERIODS, PROFILES, SHORT_HISTORY, benchmarkOf, formatKrw } from '../copy.js'
+import Num from '../components/Num.vue'
+import Term from '../components/Term.vue'
+import { SCREEN_TEXT, BENCHMARKS, LOADING, NO_SAVED_HOLDINGS, NO_SNAPSHOT, PERF_CHART_NOTE, PERF_INTRO, PERIODS, PROFILES, SHORT_HISTORY, benchmarkOf, formatKrwKo, signedPct } from '../copy.js'
 import { evaluatePayload, latest } from '../portfolio.js'
 import { periodFrom } from '../performance.js'
 import { useAuthStore } from '../stores/auth.js'
@@ -98,6 +100,20 @@ async function onPortfolio(e) {
 
 const empty = computed(() => perf.value && !perf.value.series.length)
 const lastValue = computed(() => perf.value?.series.at(-1)?.value_krw)
+// 이틀치 이상이면 기간 수익률이 주인공 숫자, 하루치면 평가액(수익률이 0이라 뜻이 없다)
+const heroReturn = computed(() => (perf.value?.summary && perf.value.series.length >= 2 ? perf.value.summary.portfolio.return : null))
+// 화면 안 탭: 내 포트폴리오 | 이 방식대로 했다면(시뮬레이션). 둘을 한 화면에 쌓으면 차트 두 벌이 이어져 길다
+const tab = ref('mine')
+// 한 달 뒤 가격 범위 막대: 범위 양끝에 5% 여백을 두고 지금 평가액을 점으로 놓는다
+const range = computed(() => {
+  const r = perf.value?.price_range_krw
+  const v = lastValue.value
+  if (!r || v == null) return null
+  const lo = Math.min(r[0], v) * 0.95
+  const hi = Math.max(r[1], v) * 1.05
+  const at = (x) => `${(((x - lo) / (hi - lo)) * 100).toFixed(1)}%`
+  return { from: at(r[0]), to: at(r[1]), now: at(v), lo: r[0], hi: r[1] }
+})
 </script>
 
 <template>
@@ -105,7 +121,7 @@ const lastValue = computed(() => perf.value?.series.at(-1)?.value_krw)
     <header class="page-head">
       <div>
         <h1>성과</h1>
-        <p class="muted">{{ PERF_INTRO }}</p>
+        <p class="caption">{{ PERF_INTRO }}</p>
       </div>
       <div class="controls">
         <label v-if="store.portfolios.length > 1">
@@ -120,44 +136,74 @@ const lastValue = computed(() => perf.value?.series.at(-1)?.value_krw)
       </div>
     </header>
 
+    <div v-if="auth.user" class="tabs" role="tablist" aria-label="성과 보기">
+      <button id="tab-mine" type="button" role="tab" :aria-selected="tab === 'mine'" aria-controls="panel-mine" @click="tab = 'mine'">내 포트폴리오</button>
+      <button id="tab-sim" type="button" role="tab" :aria-selected="tab === 'sim'" aria-controls="panel-sim" @click="tab = 'sim'">이 방식대로 했다면</button>
+    </div>
+
     <p v-if="store.error" class="form-error" role="alert">{{ store.error }}</p>
 
-    <section class="card" aria-labelledby="perf-title" :aria-busy="perfBusy" :class="{ busy: perfBusy && perf }">
-      <div class="card-head">
-        <h2 id="perf-title">평가액</h2>
-        <div class="seg" role="group" aria-label="기간">
-          <button v-for="p in PERIODS" :key="p.label" type="button" :aria-pressed="months === p.months" :disabled="p.months && !lastAsOf" @click="months = p.months">{{ p.label }}</button>
-        </div>
+    <div v-show="tab === 'mine'" id="panel-mine" role="tabpanel" aria-labelledby="tab-mine" class="split">
+      <div class="stack">
+        <section class="section" aria-labelledby="perf-title" :aria-busy="perfBusy" :class="{ busy: perfBusy && perf }">
+          <p v-if="perfError" class="form-error" role="alert">{{ perfError }}</p>
+          <p v-else-if="empty" class="empty">{{ NO_SNAPSHOT }}</p>
+          <template v-else-if="perf">
+            <div class="hero-head">
+              <div>
+                <h2 id="perf-title" class="hero-label">{{ heroReturn !== null ? `기간 수익률 · ${perf.from}부터` : '평가액' }}</h2>
+                <p v-if="heroReturn !== null" class="hero"><Num :text="signedPct(heroReturn)" /></p>
+                <p v-else class="hero"><Num :text="formatKrwKo(lastValue)" /></p>
+                <p class="caption">
+                  <template v-if="heroReturn !== null">평가액 {{ formatKrwKo(lastValue) }} · {{ perfBench }} {{ signedPct(perf.summary.benchmark.return) }}</template>
+                  <template v-else>{{ SHORT_HISTORY }}</template>
+                </p>
+              </div>
+              <div class="seg" role="group" aria-label="기간">
+                <button v-for="p in PERIODS" :key="p.label" type="button" :aria-pressed="months === p.months" :disabled="p.months && !lastAsOf" @click="months = p.months">{{ p.label }}</button>
+              </div>
+            </div>
+            <!-- 점 하나로는 선이 그려지지 않고 기간 지표도 모두 0이라, 이틀째부터 차트와 표를 보인다 -->
+            <template v-if="perf.series.length >= 2">
+              <ValueChart :series="perf.series" :drawdowns="perf.drawdowns" :benchmark-label="`${perfBench}(같은 입출금)`" :price-range="perf.price_range_krw"
+                :label="`평가액과 ${perfBench} 비교 차트, ${perf.from}부터 ${perf.as_of}까지`" />
+              <p class="caption">{{ perf.from }} ~ {{ perf.as_of }} · {{ PERF_CHART_NOTE }}</p>
+            </template>
+            <MetricsTable v-if="perf.summary && perf.series.length >= 2" :summary="perf.summary" :benchmark-label="perfBench" caption="포트폴리오와 벤치마크의 수익률·변동성·낙폭" />
+          </template>
+          <template v-else>
+            <p class="sr-only" role="status">{{ LOADING }}</p>
+            <span class="skeleton" style="width: 12rem; height: 3.25rem"></span>
+            <span class="skeleton" style="height: 18rem"></span>
+          </template>
+        </section>
       </div>
-      <p v-if="perfError" class="form-error" role="alert">{{ perfError }}</p>
-      <p v-else-if="empty" class="muted">{{ NO_SNAPSHOT }}</p>
-      <template v-else-if="perf">
-        <p class="headline">
-          {{ formatKrw(lastValue) }}
-          <span v-if="perf.price_range_krw" class="muted">· 20거래일 가격 범위 {{ formatKrw(perf.price_range_krw[0]) }} ~ {{ formatKrw(perf.price_range_krw[1]) }}</span>
-        </p>
-        <!-- 점 하나로는 선이 그려지지 않고 기간 지표도 모두 0이라, 이틀째부터 차트와 표를 보인다 -->
-        <p v-if="perf.series.length < 2" class="muted">{{ SHORT_HISTORY }}</p>
-        <template v-else>
-          <ValueChart :series="perf.series" :drawdowns="perf.drawdowns" :benchmark-label="`${perfBench}(같은 입출금)`" :price-range="perf.price_range_krw"
-            :label="`평가액과 ${perfBench} 비교 차트, ${perf.from}부터 ${perf.as_of}까지`" />
-          <p class="as-of">{{ perf.from }} ~ {{ perf.as_of }} · {{ PERF_CHART_NOTE }}</p>
-        </template>
-        <MetricsTable v-if="perf.summary && perf.series.length >= 2" :summary="perf.summary" :benchmark-label="perfBench" caption="포트폴리오와 벤치마크의 수익률·변동성·낙폭" />
-      </template>
-      <p v-else class="muted" aria-busy="true">계산 중</p>
-    </section>
 
-    <section class="card" aria-labelledby="compare-title" :aria-busy="compareBusy" :class="{ busy: compareBusy && compare }">
-      <div class="card-head"><h2 id="compare-title">지금 보유 구성과 {{ compare ? compareBench : '벤치마크' }} 비교</h2></div>
-      <p v-if="compareError" class="form-error" role="alert">{{ compareError }}</p>
-      <p v-else-if="store.loading" class="muted" aria-busy="true">불러오는 중</p>
-      <BenchmarkTable v-else-if="compare" :data="compare" :benchmark-label="compareBench" />
-      <p v-else-if="compareBusy" class="muted" aria-busy="true">계산 중</p>
-      <p v-else-if="!store.error" class="muted">{{ NO_SAVED_HOLDINGS }}</p>
-    </section>
+      <aside class="stack" aria-label="가격 범위와 벤치마크 비교">
+        <section v-if="range" class="section" aria-labelledby="range-title">
+          <h2 id="range-title"><Term k="price_range">한 달 뒤 가격 범위</Term></h2>
+          <div class="range" role="img" :aria-label="`90% 확률 범위 ${formatKrwKo(range.lo)}~${formatKrwKo(range.hi)}, 지금 ${formatKrwKo(lastValue)}`">
+            <span class="rail"></span>
+            <span class="band" :style="{ left: range.from, width: `calc(${range.to} - ${range.from})` }"></span>
+            <span class="now" :style="{ left: range.now }"></span>
+          </div>
+          <p class="caption range-ends"><span>{{ formatKrwKo(range.lo) }}</span><span class="ink">지금 {{ formatKrwKo(lastValue) }}</span><span>{{ formatKrwKo(range.hi) }}</span></p>
+          <p class="caption">{{ SCREEN_TEXT.bandNote }}</p>
+        </section>
 
-    <SimulationSection v-if="auth.user" :profile="profile.value" :profile-name="profile.name" :benchmark="benchmark" />
+        <section class="section" :class="{ ruled: range }" aria-labelledby="compare-title" :aria-busy="compareBusy">
+          <h2 id="compare-title">지금 보유 구성과 {{ compare ? compareBench : '벤치마크' }} 비교</h2>
+          <p v-if="compareError" class="form-error" role="alert">{{ compareError }}</p>
+          <span v-else-if="store.loading || (compareBusy && !compare)" class="skeleton" style="height: 8rem" role="status" :aria-label="LOADING"></span>
+          <BenchmarkTable v-else-if="compare" :class="{ busy: compareBusy }" :data="compare" :benchmark-label="compareBench" />
+          <p v-else-if="!store.error" class="empty">{{ NO_SAVED_HOLDINGS }}</p>
+        </section>
+      </aside>
+    </div>
+
+    <div v-if="auth.user" v-show="tab === 'sim'" id="panel-sim" role="tabpanel" aria-labelledby="tab-sim">
+      <SimulationSection :profile="profile.value" :profile-name="profile.name" :benchmark="benchmark" />
+    </div>
 
     <Disclaimer />
   </section>
@@ -166,6 +212,12 @@ const lastValue = computed(() => perf.value?.series.at(-1)?.value_krw)
 <style scoped>
 .controls { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
 .busy { opacity: 0.6; transition: opacity 150ms; }
-.headline { margin: 0 0 var(--space-2); font-size: var(--fs-figure); font-weight: 700; font-variant-numeric: tabular-nums; }
-.headline .muted { font-size: var(--fs-sm); font-weight: 400; }
+.section p { margin: 0; }
+.hero-head { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--space-2) var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-2); }
+.range { position: relative; height: 1.5rem; }
+.rail { position: absolute; left: 0; right: 0; top: 0.5rem; height: 0.5rem; background: var(--track); }
+.band { position: absolute; top: 0.5rem; height: 0.5rem; background: var(--accent-soft); }
+.now { position: absolute; top: 0.25rem; width: 0.875rem; height: 0.875rem; margin-left: -0.4375rem; border-radius: 50%; background: var(--accent); border: 2px solid var(--surface); }
+.range-ends { display: flex; justify-content: space-between; gap: var(--space-2); }
+.ink { color: var(--text); font-weight: 600; }
 </style>

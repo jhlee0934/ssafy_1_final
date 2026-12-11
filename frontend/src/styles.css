@@ -1,23 +1,68 @@
-/* 디자인 기준(명세서 5.5). 화면 카드는 여기 변수와 공통 클래스를 쓰고, 화면에만 있는 배치만 scoped CSS에 둔다 */
+/* 디자인 기준(명세서 5.5). 화면은 여기 변수와 공통 클래스를 쓰고, 화면에만 있는 배치만 scoped CSS에 둔다.
+   구조는 여백 → 1px 선 → 배경 단차 순으로 나눈다. 모서리는 둥글리지 않는다(원형 점만 예외, 2차 개편) */
 :root {
-  /* 등급 색 한 벌(명세서 5.5). 색만으로 전달하지 않고 언제나 등급 이름 글자와 함께 쓴다 */
-  --grade-1: #3b7dd8;
-  --grade-2: #5fa8c9;
-  --grade-3: #c9a83a;
-  --grade-4: #e0803c;
-  --grade-5: #d1453b;
+  /* 등급 색(명세서 5.5): 초록(낮음)→베이지(보통)→빨강(높음) 발산형. 색만으로 전달하지 않고 언제나 등급 이름 글자와 함께 쓴다.
+     오류·주의 같은 상태 색으로 쓰지 않는다. 보통(3)은 흰 바탕에서 옅어 --grade-3-ring 테두리를 함께 그린다 */
+  --grade-1: #32856c;
+  --grade-2: #78bfa1;
+  --grade-3: #e9ddc4;
+  --grade-3-ring: #c9b994;
+  --grade-4: #e89960;
+  --grade-5: #c04732;
 
   --text: #1f2328;
+  /* 주 버튼·고른 단추·굵은 선의 면. 글자색(--text)보다 한 단계 짙어 면으로 쓸 때 또렷하다. 다크 모드에서는 밝은 면이 된다 */
+  --ink: #0a0d14;
+  --ink-hover: #1f2328;
+  /* --ink 면 위의 글자 */
+  --on-ink: #ffffff;
+  /* 머리 띠는 두 모드 모두 어둡다. 흐린 글자는 대비 7:1 이상 */
+  --header-bg: #0a0d14;
+  --header-line: #0a0d14;
+  --header-text: #ffffff;
+  --header-muted: #a3acb9;
   --text-muted: #656d76;
   --border: #d8dee4;
   --surface: #ffffff;
   --background: #f6f8fa;
+  /* 파랑은 '이 화면의 주인공'(나·이 방식·지금 보는 종목)과 링크에만 쓴다 */
   --accent: #2f5fb3;
+  --accent-strong: #1f4a96;
+  --accent-soft: #dbe6f6;
+  --on-accent: #ffffff;
+  /* 비교 기준(KODEX 200, 조정 전 '지금')은 회색 하나. 막대·선이 들어갈 빈 칸은 --track */
+  --compare: #8c959f;
+  --track: #eef1f4;
+  /* 자산군은 파랑 진하기 세 단계(위험 순서: 주식이 가장 진함). 청록·자주 같은 새 색은 등급 색과 구분되지 않아 쓰지 않는다 */
+  --asset-stock: #1f4a96;
+  --asset-bond: #4f82d2;
+  --asset-cash: #93b3e6;
 
-  /* 상태 바탕색. 글자색은 위 등급 색을 함께 쓴다(오류 --grade-5, 주의 --grade-4) */
+  /* 데이터 색(등급·자산군) 면 위의 글자. 데이터 색은 두 모드에서 같아 글자색도 고정이다 */
+  --on-fill-dark: #1f2328;
+  --on-fill-light: #ffffff;
+
+  /* 종목 묶음 지도(2차 개편)의 어두운 우주 판. 이 화면에만 쓴다. 글자는 판 위 반투명 패널에서도 4.5:1을 넘는다 */
+  --map-bg: #03050a;
+  --map-panel: rgb(9 12 20 / 0.78);
+  --map-line: rgb(255 255 255 / 0.14);
+  --map-ink: #e8ecf2;
+  --map-muted: #9aa6b6;
+  --map-glow: #9cc0ff;
+  --map-star: #dfe8ff;
+  --map-neb-1: #2f5fb3;
+  --map-neb-2: #32856c;
+  --map-none: #eef1f4;
+  --map-white: #ffffff;
+
+  /* 늘어남·줄어듦. 한국 시장 관례대로 빨강·파랑이고 늘 부호(+/−)와 함께 쓴다(트리맵 편집의 바뀐 값, 사용자 요청 2026-12-11) */
+  --rise: #c62828;
+  --fall: #1f5fd1;
+
+  /* 오류 글자색. 등급 색과 섞이지 않게 따로 둔다 */
+  --danger: #b42318;
   --danger-bg: #fdecea;
   --warn-bg: #fff7ed;
-  --warn-border: #fed7aa;
 
   /* 간격은 4px 배수 네 단계만 쓴다 */
   --space-1: 0.25rem;
@@ -25,74 +70,151 @@
   --space-3: 1rem;
   --space-4: 1.5rem;
 
-  /* 글자 크기: 보조 · 작은 본문 · 본문 · 카드 제목 · 화면 제목 · 큰 숫자 */
-  --fs-xs: 0.75rem;
-  --fs-sm: 0.85rem;
-  --fs-md: 0.95rem;
-  --fs-card: 1rem;
-  --fs-page: 1.4rem;
-  --fs-figure: 1.1rem;
+  /* 글자 크기는 세 단계: 설명·라벨 · 본문·제목 · 주인공 숫자(한 화면에 하나) */
+  --fs-sm: 0.8125rem;
+  --fs-md: 0.9375rem;
+  --fs-lg: 3rem;
 
-  --radius-sm: 6px;
-  --radius: 10px;
+  /* 그림자는 떠 있는 요소(드롭다운, 토스트, 툴팁)에만 쓴다 */
   --shadow-pop: 0 6px 20px rgb(0 0 0 / 0.08);
 
+  color-scheme: light;
   font-family: 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
+  font-size: var(--fs-md);
+  line-height: 1.5;
   color: var(--text);
-  background: var(--background);
+  background: var(--surface);
   font-variant-numeric: tabular-nums;
+}
+
+/* 다크 모드(사용자 요청 2026-12-11). 저장한 선택이 없으면 시스템 설정을 따른다(theme.js, index.html).
+   글자·면·선·강조만 바꾸고 등급·자산군 같은 데이터 색은 두 모드에서 같게 둔다(같은 색이 같은 뜻). 글자는 --surface 위 4.5:1 이상 */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --text: #e6e9ee;
+  --text-muted: #9aa4b1;
+  --ink: #e6e9ee;
+  --ink-hover: #c4cad3;
+  --on-ink: #0a0d14;
+  --header-bg: #05070b;
+  --header-line: #232a34;
+  --border: #2b323c;
+  --surface: #0f131a;
+  --background: #161b23;
+  --accent: #7aa7f0;
+  --accent-strong: #a8c4f5;
+  --accent-soft: #1f2f4a;
+  --on-accent: #0a0d14;
+  --compare: #7d8794;
+  --track: #232a34;
+  /* 주식 파랑은 어두운 바탕에서 묻혀 한 단계 밝힌다(흰 글자 대비 6:1 유지) */
+  --asset-stock: #2f5fb3;
+  --rise: #ff7a70;
+  --fall: #6ea8ff;
+  --danger: #ff8a80;
+  --danger-bg: #3b1d1b;
+  --warn-bg: #33280f;
+  --shadow-pop: 0 6px 20px rgb(0 0 0 / 0.5);
 }
 
 * { box-sizing: border-box; }
 body { margin: 0; }
 a { color: inherit; text-decoration: none; }
-h1 { font-size: var(--fs-page); margin: 0 0 var(--space-2); text-wrap: balance; }
+/* 제목은 크기가 아니라 굵기로 위계를 만든다. 큰 글자는 주인공 숫자(.hero) 하나뿐이다 */
+h1, h2 { font-size: var(--fs-md); font-weight: 600; margin: 0 0 var(--space-2); text-wrap: balance; }
+h3 { font-size: var(--fs-sm); font-weight: 600; margin: 0 0 var(--space-1); }
+.link { color: var(--accent); }
+.link:hover { color: var(--accent-strong); }
 
 /* 입력 요소 공통. 화면마다 테두리·모서리를 따로 적지 않는다 */
 select, .input {
-  padding: 0.45rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-sm);
-  font: inherit; color: var(--text); background: var(--surface);
+  min-height: 2rem; padding: 0.3rem 0.6rem; border: 1px solid var(--border);
+  font: inherit; font-size: var(--fs-sm); color: var(--text); background: var(--surface);
 }
 :is(a, button, input, select, textarea, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* 가입·로그인·내 정보 폼 공통 */
 .form-page { max-width: 28rem; margin: 2rem auto; }
 .form { display: flex; flex-direction: column; gap: var(--space-3); }
-.form label { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.9rem; }
-.form input:not([type='radio']) {
-  padding: 0.55rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-sm); font: inherit; background: var(--surface);
+.form label { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--fs-sm); }
+.form input:not([type='radio']):not([type='checkbox']) {
+  min-height: 2.5rem; padding: 0.45rem 0.75rem; border: 1px solid var(--border); font: inherit; background: var(--surface);
 }
 .button {
-  padding: 0.6rem 1rem; border: 0; border-radius: var(--radius-sm); background: var(--accent); color: #fff;
-  font: inherit; font-weight: 600; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; min-height: 2.5rem; padding: 0 1rem;
+  border: 1px solid var(--ink); background: var(--ink); color: var(--on-ink);
+  font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background-color 150ms;
 }
+.button:hover:not(:disabled) { background: var(--ink-hover); }
 .button:disabled { opacity: 0.6; cursor: default; }
-.button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--border); }
-.button.small { padding: 0.35rem 0.75rem; font-size: var(--fs-sm); }
-.button.danger { background: var(--grade-5); }
-.form-error { margin: 0; padding: 0.6rem 0.75rem; border-radius: var(--radius-sm); background: var(--danger-bg); color: var(--grade-5); font-size: 0.9rem; }
-.form-ok { margin: 0; font-size: 0.9rem; color: var(--text-muted); }
-.muted { color: var(--text-muted); font-size: 0.9rem; }
+.button.secondary { background: var(--surface); color: var(--text); border-color: var(--text); }
+.button.secondary:hover:not(:disabled) { background: var(--background); }
+.button.small { min-height: 2rem; padding: 0 0.75rem; font-size: var(--fs-sm); }
+.button.danger { background: var(--danger); border-color: var(--danger); }
+.form-error { margin: 0; padding: var(--space-2) 0.75rem; background: var(--danger-bg); color: var(--danger); font-size: var(--fs-sm); }
+.form-ok { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); }
+.muted { color: var(--text-muted); font-size: var(--fs-sm); }
+.caption { margin: 0; color: var(--text-muted); font-size: var(--fs-sm); }
 
-/* 화면 뼈대: 위아래로 카드를 쌓는 화면과 그 제목 줄 */
-.page { display: flex; flex-direction: column; gap: var(--space-3); }
+/* 화면 뼈대 */
+.page { display: flex; flex-direction: column; gap: var(--space-4); }
 .page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--space-3); flex-wrap: wrap; }
-.page-head h1 { margin: 0 0 0.2rem; }
+.page-head h1 { margin: 0; }
 .page-head p { margin: 0; }
 
-/* 카드: 화면의 모든 덩어리(요약, 트리맵, 조정안, 종목 카드)는 이 모양 하나를 쓴다. 기준일은 계산값 옆에 늘 쓴다(5.5) */
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3) 1.25rem; }
-.card h2 { font-size: var(--fs-card); margin: 0 0 0.75rem; }
-.card-head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); margin-bottom: 0.75rem; }
-.card-head h2 { margin: 0; }
-.card.warn { background: var(--warn-bg); border-color: var(--warn-border); }
-.as-of { margin: 0.6rem 0 0; font-size: var(--fs-xs); color: var(--text-muted); }
+/* 주 정보 2/3, 보조 정보 1/3. 좁은 화면에서는 한 줄로 쌓는다 */
+.split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-4) 2.5rem; align-items: start; }
+.stack { display: flex; flex-direction: column; gap: 2rem; min-width: 0; }
+@media (max-width: 48rem) { .split { grid-template-columns: minmax(0, 1fr); } }
 
-/* 표: 머리글은 흐린 작은 글자, 숫자 열은 .num으로 오른쪽 정렬 */
-.data-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-.data-table th, .data-table td { padding: 0.45rem 0.6rem; text-align: left; border-top: 1px solid var(--border); }
-.data-table thead th { border-top: 0; font-weight: 500; color: var(--text-muted); font-size: 0.8rem; }
-.data-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* 섹션: 여백과 위쪽 1px 선으로 나눈다(카드 아님) */
+.section { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.section.ruled { border-top: 1px solid var(--border); padding-top: var(--space-3); }
+.section-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-1) var(--space-3); flex-wrap: wrap; }
+.section-head h2 { margin: 0; }
+
+/* 주인공 숫자: 화면에 하나. 라벨은 흐린 본문, 값은 가장 큰 글자, 단위는 본문 크기로 흐리게 */
+.hero-label { margin: 0; color: var(--text-muted); }
+.hero { margin: 0.1rem 0 0; font-size: var(--fs-lg); font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hero .unit { font-size: var(--fs-md); }
+
+/* 숫자 칸과 단위 */
+.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.unit { font-size: var(--fs-sm); font-weight: 400; color: var(--text-muted); margin-left: 0.1em; }
+
+/* 카드: 따로 열고 닫거나 조작하는 단위(조정안)에만 쓴다. 모서리 없는 1px 틀. 기준일은 계산값 옆에 늘 쓴다(5.5) */
+.card { background: var(--surface); border: 1px solid var(--border); padding: 1.25rem var(--space-4); }
+.card h2 { margin: 0 0 0.75rem; }
+.card-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-3); margin-bottom: 0.75rem; flex-wrap: wrap; }
+.card-head h2 { margin: 0; }
+.as-of { margin: var(--space-2) 0 0; font-size: var(--fs-sm); color: var(--text-muted); }
+
+/* 안내 띠: 배경 단차만(테두리·모서리 없음) */
+.notice { margin: 0; padding: 0.75rem var(--space-3); background: var(--warn-bg); font-size: var(--fs-sm); }
+.notice ul { margin: 0; padding-left: 1.1rem; }
+
+/* 빈 상태: 이유와 다음 행동 한 줄, 왼쪽 정렬 */
+.empty { margin: 0; color: var(--text-muted); }
+
+/* 불러오는 중: 레이아웃을 그대로 두는 자리 표시. 높이는 쓰는 곳에서 style로 준다. 움직이지 않는다 */
+.skeleton { display: block; background: var(--track); }
+
+/* 가로 막대(몫·비교). 칸은 .bar-track, 채운 부분은 .bar */
+.bar-track { position: relative; height: 0.5rem; background: var(--track); overflow: hidden; }
+.bar { display: block; height: 100%; }
+
+/* 색 견본(범례). 색 옆에는 늘 이름 글자를 둔다 */
+.swatch { display: inline-block; width: 0.625rem; height: 0.625rem; margin-right: 0.3rem; vertical-align: -1px; }
+.swatch.dot { border-radius: 50%; }
+.swatch.grade-3 { box-shadow: inset 0 0 0 1px var(--grade-3-ring); }
+
+/* 표: 머리글은 흐린 작은 글자, 행은 선 하나로 나눈다(얼룩무늬 없음). 숫자 열은 .num으로 오른쪽 정렬 */
+.data-table { width: 100%; border-collapse: collapse; }
+.data-table th, .data-table td { padding: 0.55rem 0.6rem; text-align: left; border-top: 1px solid var(--border); }
+.data-table th:first-child, .data-table td:first-child { padding-left: 0; }
+.data-table th:last-child, .data-table td:last-child { padding-right: 0; }
+.data-table thead th { border-top: 0; font-weight: 400; color: var(--text-muted); font-size: var(--fs-sm); }
+.data-table .num { text-align: right; }
 /* 표는 .table-scroll로 감싸, 좁은 화면에서 페이지 전체가 아니라 표만 가로로 스크롤한다.
    표 자체를 display: block으로 바꾸면 넓은 칸에서 행이 폭을 채우지 못해 감싸는 쪽에 둔다.
    relative: 화면 읽기용 숨김 글(position: absolute)도 안에 가둬야 페이지가 옆으로 늘지 않는다 */
@@ -103,15 +225,25 @@ select, .input {
 }
 
 /* 칩: 플래그·공시 종류 같은 짧은 꼬리표. .danger는 희석성 공시처럼 눈에 띄어야 하는 것 */
-.chip { display: inline-block; padding: 0.1rem 0.4rem; border-radius: 4px; font-size: 0.7rem; white-space: nowrap; background: var(--background); color: var(--text-muted); }
-.chip.danger { background: var(--danger-bg); color: var(--grade-5); }
+.chip { display: inline-block; padding: 0.05rem 0.4rem; font-size: var(--fs-sm); white-space: nowrap; background: var(--background); color: var(--text-muted); }
+.chip.danger { background: var(--danger-bg); color: var(--danger); }
 
 /* 고르기 단추 묶음(기간, 종류 탭). 고른 것은 aria-pressed로 알린다 */
-.seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
-.seg button { border: 0; background: var(--surface); padding: 0.35rem 0.75rem; font: inherit; font-size: var(--fs-sm); cursor: pointer; color: var(--text-muted); }
-.seg button + button { border-left: 1px solid var(--border); }
-.seg button[aria-pressed='true'] { background: var(--text); color: var(--surface); }
+.seg { display: inline-flex; border: 1px solid var(--text); overflow: hidden; }
+.seg button { min-height: 2rem; border: 0; background: var(--surface); padding: 0 0.75rem; font: inherit; font-size: var(--fs-sm); cursor: pointer; color: var(--text); transition: background-color 150ms; }
+.seg button + button { border-left: 1px solid var(--text); }
+.seg button[aria-pressed='true'] { background: var(--ink); color: var(--on-ink); font-weight: 600; }
 .seg button:disabled { cursor: not-allowed; opacity: 0.5; }
+
+/* 화면 안 탭(성과의 '내 포트폴리오 | 이 방식대로 했다면' 같은 것) */
+.tabs { display: flex; gap: var(--space-4); border-bottom: 1px solid var(--border); }
+.tabs a, .tabs button { display: inline-flex; align-items: center; min-height: 2.5rem; padding: 0; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; font: inherit; color: var(--text-muted); cursor: pointer; }
+.tabs [aria-current='page'], .tabs [aria-selected='true'] { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+
+/* 휴대폰: 누르는 것은 44px 이상 */
+@media (max-width: 48rem) {
+  .button, .seg button, .tabs a, .tabs button, select { min-height: 2.75rem; }
+}
 
 /* 화면에는 안 보이고 화면 읽기 프로그램만 읽는 글(차트의 표 대체, 아이콘 버튼 이름) */
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }

@@ -148,6 +148,18 @@ export const usePortfolioStore = defineStore('portfolio', {
       Object.assign(row, patch)
       this.changed()
     },
+    // 트리맵 끌어서 편집: 여러 행의 수량을 한 번에 바꾸고 한 번만 다시 계산한다
+    setQuantities(patch) {
+      for (const row of this.rows) if (row.key in patch) row.quantity = String(patch[row.key])
+      this.changed()
+    },
+    // 저장본으로 되돌리기(바뀐 값 칸의 '되돌리기')
+    revert() {
+      this.rows = this.saved.map((r) => ({ ...r }))
+      // 저장본은 조정안을 반영하기 전 표라, 남겨 두면 손으로 고친 저장이 조정안 반영으로 기록된다(설계 4.8)
+      this.fromProposal = false
+      this.changed()
+    },
     remove(key) {
       this.rows = this.rows.filter((r) => r.key !== key)
       this.changed()
@@ -216,6 +228,8 @@ export const usePortfolioStore = defineStore('portfolio', {
         schedule?.cancel()
         inflight?.abort()
         turn.next()
+        // 끊은 요청은 finally에서 evaluating을 풀지 않는다(isLatest가 아니라서). 트리맵 편집 잠금이 남지 않게 여기서 푼다
+        this.evaluating = false
         const body = await api(scoped('/portfolio', this.currentId), { method: 'PUT', body: { holdings, from_proposal: fromProposal } })
         this.applySaved(body, !sameHoldings(this.rows, sent))
         // '반영했어요' 저장은 서버가 점검 기준일을 오늘로 바꾼다(설계 4.8). 점검 카드의 다음 점검일을 다시 받는다

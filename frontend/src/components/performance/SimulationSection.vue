@@ -25,6 +25,7 @@ const turn = latest()
 
 const mine = computed(() => profileSims(sims.value, props.profile))
 const checks = computed(() => (detail.value?.checks ?? []).slice().reverse())
+const retMax = computed(() => Math.max(1e-9, ...mine.value.map((s) => s.summary.return ?? 0)))
 
 onMounted(async () => {
   try {
@@ -63,22 +64,21 @@ const seedText = (n) => `${Math.round(n / 10000).toLocaleString('ko-KR')}만 원
 </script>
 
 <template>
-  <section class="card sim" aria-labelledby="sim-title">
-    <div class="card-head">
-      <h2 id="sim-title">2020년부터 이 서비스로 관리했다면</h2>
-    </div>
-    <p class="muted">{{ simIntro(profileName) }}</p>
-    <p class="muted note">{{ SIM_LIMIT_NOTE }}</p>
+  <section class="section sim" aria-labelledby="sim-title">
+    <h2 id="sim-title">2020년부터 이 서비스로 관리했다면</h2>
+    <p class="caption">{{ simIntro(profileName) }}</p>
+    <p class="caption">{{ SIM_LIMIT_NOTE }}</p>
     <p v-if="listError" class="form-error" role="alert">{{ listError }}</p>
-    <p v-else-if="listed && !mine.length" class="muted">{{ NO_SIMULATION }}</p>
+    <p v-else-if="listed && !mine.length" class="empty">{{ NO_SIMULATION }}</p>
 
     <div v-if="mine.length" class="table-scroll">
       <table class="data-table list">
         <caption class="sr-only">{{ profileName }} 시뮬레이션 {{ mine.length }}개 비교</caption>
         <thead>
           <tr>
-            <th scope="col">시작 금액</th><th scope="col">점검 주기</th><th scope="col">마지막 평가액</th>
-            <th scope="col">수익률</th><th scope="col">실현 변동성</th><th scope="col">최대 낙폭</th><th scope="col">반영 / 점검</th>
+            <th scope="col">시작 금액</th><th scope="col">점검 주기</th><th scope="col" class="num">마지막 평가액</th>
+            <th scope="col" class="num">수익률</th><th scope="col" class="bar-col"><span class="sr-only">수익률 막대</span></th>
+            <th scope="col" class="num">실현 변동성</th><th scope="col" class="num">최대 낙폭</th><th scope="col" class="num">반영 / 점검</th>
           </tr>
         </thead>
         <tbody>
@@ -87,11 +87,13 @@ const seedText = (n) => `${Math.round(n / 10000).toLocaleString('ko-KR')}만 원
               <button type="button" class="pick" :aria-pressed="s.id === selected" @click.stop="selected = s.id">{{ seedText(s.seed_krw) }}</button>
             </td>
             <td>{{ periodText(s.check_months) }}</td>
-            <td>{{ formatKrw(s.summary.final_krw) }}</td>
-            <td>{{ pctOrNa(s.summary.return) }}</td>
-            <td>{{ pctOrNa(s.summary.volatility) }}</td>
-            <td>{{ pctOrNa(s.summary.max_drawdown) }}</td>
-            <td>{{ s.summary.applied }} / {{ s.summary.checks }}</td>
+            <td class="num">{{ formatKrw(s.summary.final_krw) }}</td>
+            <td class="num">{{ pctOrNa(s.summary.return) }}</td>
+            <!-- 아홉 행의 수익률을 같은 눈금 막대로 놓아 시작 금액·주기에 따른 차이가 보이게 한다 -->
+            <td class="bar-col" aria-hidden="true"><span class="ret-track"><span v-if="s.summary.return > 0" class="ret-bar" :class="{ on: s.id === selected }" :style="{ width: `${(s.summary.return / retMax) * 100}%` }"></span></span></td>
+            <td class="num">{{ pctOrNa(s.summary.volatility) }}</td>
+            <td class="num">{{ pctOrNa(s.summary.max_drawdown) }}</td>
+            <td class="num">{{ s.summary.applied }} / {{ s.summary.checks }}</td>
           </tr>
         </tbody>
       </table>
@@ -105,7 +107,7 @@ const seedText = (n) => `${Math.round(n / 10000).toLocaleString('ko-KR')}만 원
           :series="detail.series" :drawdowns="detail.drawdowns" :benchmark-label="bench.only"
           :sentiment="detail.sentiment" :marks="appliedDates(detail.checks)"
           :label="`시뮬레이션 평가액과 ${bench.label} 비교, 아래 칸은 같은 기간 시장 심리 지수`" />
-        <p class="as-of">{{ SIM_CHART_NOTE }}</p>
+        <p class="caption">{{ SIM_CHART_NOTE }}</p>
         <MetricsTable :summary="detail.summary" :benchmark-label="bench.label" caption="시뮬레이션과 벤치마크의 수익률·변동성·낙폭" />
 
         <h3>자산군 비율 변화</h3>
@@ -113,7 +115,7 @@ const seedText = (n) => `${Math.round(n / 10000).toLocaleString('ko-KR')}만 원
 
         <details class="checks">
           <summary>점검 기록 {{ detail.checks.length }}회 (최근 순)</summary>
-          <p class="muted">{{ SIM_TRADES_NOTE }}</p>
+          <p class="caption">{{ SIM_TRADES_NOTE }}</p>
           <ol>
             <li v-for="c in checks" :key="c.date">
               <p class="check-head">
@@ -140,13 +142,14 @@ const seedText = (n) => `${Math.round(n / 10000).toLocaleString('ko-KR')}만 원
 </template>
 
 <style scoped>
-.sim { display: flex; flex-direction: column; gap: var(--space-2); }
 .sim > p { margin: 0; }
-.note { font-size: var(--fs-xs); }
-h3 { margin: var(--space-2) 0 0; font-size: var(--fs-md); }
-.list td { font-variant-numeric: tabular-nums; }
+h3 { margin: var(--space-3) 0 0; font-size: var(--fs-md); }
 .list tr { cursor: pointer; }
 .list tr.on { background: var(--background); }
+.bar-col { width: 18%; min-width: 5rem; }
+.ret-track { display: block; height: 0.5rem; background: var(--track); overflow: hidden; }
+.ret-bar { display: block; height: 100%; background: var(--compare); }
+.ret-bar.on { background: var(--accent); }
 .pick { all: unset; cursor: pointer; font-weight: 600; text-decoration: underline dotted; }
 .pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .detail { display: flex; flex-direction: column; gap: var(--space-2); }
@@ -155,5 +158,5 @@ h3 { margin: var(--space-2) 0 0; font-size: var(--fs-md); }
 .checks ol { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 .checks li p { margin: 0; }
 .check-head { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
-.trades { margin: 0.25rem 0 0; padding-left: 1.1rem; font-size: var(--fs-sm); color: var(--text-muted); }
+.trades { margin: var(--space-1) 0 0; padding-left: 1.1rem; font-size: var(--fs-sm); color: var(--text-muted); }
 </style>

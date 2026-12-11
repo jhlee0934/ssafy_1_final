@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { clusterMap, findCluster, heldKeys, memberSpots, heldByCluster, heldClusters, heldStatus, memberRows, shouldLoadHoldings } from './clusters.js'
+import { clusterMap, findCluster, hazeSpots, heldKeys, memberSpots, heldByCluster, heldClusters, heldStatus, memberRows, shouldLoadHoldings } from './clusters.js'
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 
@@ -60,6 +60,16 @@ test('clusterMap places similar clusters next to each other', () => {
   assert.ok(gap(clusterMap(tree(false))) > 5)
 })
 
+test('clusterMap: 상관이 높은 쌍일수록 사이가 좁다(불규칙 간격)', () => {
+  // a·b는 상관 0.5, a·c는 0.1, 나머지는 near에 없다
+  const tree = flat(child('a', 64, { near: [{ id: 'b', corr: 0.5 }, { id: 'c', corr: 0.1 }] }), child('b', 49), child('c', 49), child('d', 49))
+  const c = byId(clusterMap(tree))
+  const gap = (p, q) => dist(p, q) - p.r - q.r
+  assert.ok(gap(c.a, c.b) < 1)
+  assert.ok(gap(c.a, c.c) > gap(c.a, c.b) + 5)
+  assert.ok(gap(c.a, c.d) >= 15)
+})
+
 const CAPS = [9e14, 4e14, 2e14, 1.2e14, 9e13, null]
 const MEMBERS = CAPS.map((cap, i) => ({ market: 'kr', symbol: `S${i}`, name: `종목${i}`, role: i ? 'core' : 'hub', fit: 0.4, cap }))
 
@@ -82,6 +92,15 @@ test('memberSpots sizes member dots by market cap and keeps them inside the circ
 test('memberSpots puts a lone member at the center', () => {
   const a = byId(clusterMap(flat(child('a', 2, { members: MEMBERS.slice(0, 1) })))).a
   assert.deepEqual([memberSpots(a)[0].x, memberSpots(a)[0].y], [a.x, a.y])
+})
+
+test('hazeSpots: 종목마다 원 안의 점 하나, 같은 원이면 다시 계산하지 않는다', () => {
+  const a = byId(clusterMap(flat(child('a', 50, { members: MEMBERS })))).a
+  const h = hazeSpots(a)
+  assert.equal(hazeSpots(a), h)
+  assert.equal(h.length, MEMBERS.length)
+  for (const s of h) assert.ok(Math.hypot(s.x - a.x, s.y - a.y) + s.r <= a.r + 1e-9)
+  assert.ok(h[0].r > h[h.length - 1].r)
 })
 
 test('clusterMap is null without clusters', () => {

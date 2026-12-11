@@ -4,10 +4,11 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import AttentionStrip from '../components/stocks/AttentionStrip.vue'
 import BranchBars from '../components/stocks/BranchBars.vue'
+import GradeLabel from '../components/GradeLabel.vue'
 import Term from '../components/Term.vue'
-import { FLAG_TEXT, GRADE_NAMES, US_PRICE_BRANCH_NOTE, displayScore, formatKrw, gradeName, largeKrw, gradeOf } from '../copy.js'
+import { SCREEN_TEXT, FLAG_TEXT, GRADE_NAMES, LOADING, US_PRICE_BRANCH_NOTE, displayScore, formatKrw, largeKrw, gradeOf } from '../copy.js'
 import { latest } from '../portfolio.js'
-import { SECTORS, SORT_COLUMNS, listError, listParams, nextSort, shortName } from '../stocks.js'
+import { SECTORS, SORT_COLUMNS, listError, listParams, nextSort, shortName, sortOf } from '../stocks.js'
 
 const PAGE_SIZE = 50 // 명세서 4.3 /instruments 페이지 크기
 const MARKETS = [{ value: '', label: '전체 시장' }, { value: 'kr', label: '국내' }, { value: 'us', label: '미국' }]
@@ -25,7 +26,7 @@ const filters = computed(() => ({
   market: route.query.market ?? '',
   sector: route.query.sector ?? '',
   grade: route.query.grade ?? '',
-  sort: route.query.sort ?? 'score',
+  sort: sortOf(route.query),
   order: route.query.order ?? 'desc',
 }))
 const page = computed(() => Number(route.query.page) || 1)
@@ -48,7 +49,8 @@ function sortBy(key) {
   for (const k of ['sort', 'order']) if (query[k] === undefined) delete query[k]
   router.push({ query })
 }
-const arrow = (key) => (filters.value.sort === key ? (filters.value.order === 'asc' ? ' ▲' : ' ▼') : '')
+// 방향은 기호 대신 글자로 쓴다(명세서 5.5)
+const arrow = (key) => (filters.value.sort === key ? (filters.value.order === 'asc' ? ' 낮은 순' : ' 높은 순') : '')
 const ariaSort = (key) => (filters.value.sort === key ? (filters.value.order === 'asc' ? 'ascending' : 'descending') : undefined)
 
 // 관심도 랭킹은 한 번 받아 위쪽 띠와 관심도 열에 함께 쓴다. 검색 서버가 꺼지면(503) 띠를 숨기고 열은 '-'
@@ -121,7 +123,7 @@ watch(() => route.query, load, { immediate: true })
       <div class="sort-pick">
         <span id="sort-label">정렬</span>
         <div class="seg" role="group" aria-labelledby="sort-label">
-          <button v-for="c in SORT_COLUMNS" :key="c.key" type="button" :aria-pressed="filters.sort === c.key" @click="sortBy(c.key)">{{ c.label }}<span aria-hidden="true">{{ arrow(c.key) }}</span><span v-if="filters.sort === c.key" class="sr-only">{{ filters.order === 'asc' ? ' 낮은 순' : ' 높은 순' }}</span></button>
+          <button v-for="c in SORT_COLUMNS" :key="c.key" type="button" :aria-pressed="filters.sort === c.key" @click="sortBy(c.key)">{{ c.label }}<span class="dir">{{ arrow(c.key) }}</span></button>
         </div>
       </div>
     </form>
@@ -132,20 +134,20 @@ watch(() => route.query, load, { immediate: true })
     </div>
 
     <template v-else-if="data">
-      <p class="legend">
-        <Term k="risk_score" />는 같은 시장 종목 안에서 매긴 0~100점이고, 막대는 가격 변동·하락·유동성·재무 네 갈래입니다.
+      <p class="caption">
+        <Term k="risk_score" />{{ SCREEN_TEXT.scoreLegend }}
         <template v-if="hasUs"><br>{{ US_PRICE_BRANCH_NOTE }}</template>
       </p>
-      <p v-if="!data.results.length" class="muted">조건에 맞는 종목이 없습니다.</p>
+      <p v-if="!data.results.length" class="empty">{{ SCREEN_TEXT.stocksEmpty }}</p>
       <div v-else class="table-scroll">
       <table class="data-table list" :aria-busy="loading">
         <thead>
           <tr>
             <th scope="col">종목</th><th scope="col">업종</th>
-            <th scope="col" class="num" :aria-sort="ariaSort('score')"><button type="button" class="sort" @click="sortBy('score')">{{ SORT_COLUMNS[0].label }}<span aria-hidden="true">{{ arrow('score') }}</span></button></th>
+            <th scope="col" class="num" :aria-sort="ariaSort('score')"><button type="button" class="sort" @click="sortBy('score')">{{ SORT_COLUMNS[0].label }}<span class="dir" aria-hidden="true">{{ arrow('score') }}</span></button></th>
             <th scope="col">네 갈래</th>
             <th v-for="c in SORT_COLUMNS.slice(1)" :key="c.key" scope="col" class="num" :aria-sort="ariaSort(c.key)">
-              <button type="button" class="sort" @click="sortBy(c.key)">{{ c.label }}<span aria-hidden="true">{{ arrow(c.key) }}</span></button>
+              <button type="button" class="sort" @click="sortBy(c.key)">{{ c.label }}<span class="dir" aria-hidden="true">{{ arrow(c.key) }}</span></button>
             </th>
             <th scope="col">표시</th>
           </tr>
@@ -160,7 +162,7 @@ watch(() => route.query, load, { immediate: true })
             <td class="num">
               <template v-if="r.total !== null">
                 <strong>{{ displayScore(r.total) }}</strong>
-                <span class="grade"><span class="dot" :style="{ background: `var(--grade-${gradeOf(r.total)})` }" />{{ gradeName(r.total) }}</span>
+                <GradeLabel class="grade" :grade="gradeOf(r.total)" />
               </template>
               <span v-else class="muted">없음</span>
             </td>
@@ -182,7 +184,10 @@ watch(() => route.query, load, { immediate: true })
         <button type="button" class="button secondary small" :disabled="!data.next" @click="goPage(page + 1)">다음</button>
       </nav>
     </template>
-    <p v-else-if="loading" class="muted">불러오는 중…</p>
+    <div v-else-if="loading" aria-busy="true">
+      <p class="sr-only" role="status">{{ LOADING }}</p>
+      <span v-for="n in 8" :key="n" class="skeleton row-skel"></span>
+    </div>
   </section>
 </template>
 
@@ -191,20 +196,21 @@ watch(() => route.query, load, { immediate: true })
 .head h1 { margin: 0; }
 .head p { margin: 0; }
 .filters { display: flex; gap: var(--space-2); flex-wrap: wrap; }
-.filters label, .sort-pick { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--fs-xs); color: var(--text-muted); }
-.legend { margin: 0; font-size: var(--fs-xs); color: var(--text-muted); line-height: 1.6; }
-.list { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.filters { align-items: flex-end; }
+.filters label, .sort-pick { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--fs-sm); color: var(--text-muted); }
+.dir { font-weight: 400; }
 .list[aria-busy='true'] { opacity: 0.6; }
-.list th, .list td { padding: var(--space-2) var(--space-2); vertical-align: middle; }
-.list tbody th { font-weight: 400; }
-.name { display: block; font-weight: 600; color: var(--text); }
-.code { font-size: var(--fs-xs); color: var(--text-muted); }
-.grade { display: block; font-size: var(--fs-xs); color: var(--text-muted); }
-.dot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; margin-right: var(--space-1); }
+.list th, .list td { padding-top: var(--space-2); padding-bottom: var(--space-2); vertical-align: middle; }
+.list tbody th { font-weight: 400; max-width: 16rem; }
+.name { display: block; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name:hover { color: var(--accent); }
+.code { font-size: var(--fs-sm); color: var(--text-muted); }
+.grade { display: block; font-size: var(--fs-sm); color: var(--text-muted); }
+.row-skel { height: 2.75rem; margin-top: 2px; }
 .sector { white-space: nowrap; }
 .sort { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
 .sort:hover { color: var(--text); }
 .flag { margin: 0 var(--space-1) var(--space-1) 0; cursor: help; }
-.pager { display: flex; align-items: center; justify-content: center; gap: var(--space-3); font-size: var(--fs-md); }
+.pager { display: flex; align-items: center; gap: var(--space-3); font-size: var(--fs-sm); }
 .form-error { display: flex; align-items: center; gap: var(--space-2); }
 </style>

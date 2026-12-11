@@ -3,7 +3,7 @@ import { ref, watch } from 'vue'
 import { api } from '../../api.js'
 import { logOpen } from '../../events.js'
 import { latest } from '../../portfolio.js'
-import { kstDate } from '../../copy.js'
+import { SCREEN_TEXT, LOADING, kstDate } from '../../copy.js'
 import { newsError } from '../../stocks.js'
 import { useAuthStore } from '../../stores/auth.js'
 
@@ -33,11 +33,11 @@ const open = (n) => logOpen(!!auth.user, { event: 'open_news', market: props.mar
 </script>
 
 <template>
-  <section class="card" aria-labelledby="news-title">
+  <section class="section ruled" aria-labelledby="news-title">
     <h2 id="news-title">최근 뉴스</h2>
-    <p v-if="error" class="muted">{{ error }}</p>
-    <p v-else-if="!items" class="muted">불러오는 중…</p>
-    <p v-else-if="!items.length" class="muted">최근 뉴스가 없습니다.</p>
+    <p v-if="error" class="empty">{{ error }}</p>
+    <span v-else-if="!items" class="skeleton" style="height: 6rem" role="status" :aria-label="LOADING"></span>
+    <p v-else-if="!items.length" class="empty">{{ SCREEN_TEXT.newsEmpty }}</p>
     <ul v-else class="news">
       <li v-for="n in items" :key="n.doc_id">
         <span class="date">{{ kstDate(n.published_at) }}</span>
@@ -51,11 +51,11 @@ const open = (n) => logOpen(!!auth.user, { event: 'open_news', market: props.mar
 </template>
 
 <style scoped>
-.news { list-style: none; margin: 0; padding: 0; font-size: var(--fs-sm); }
-.news li { display: flex; gap: var(--space-2); align-items: baseline; padding: var(--space-2) 0; border-top: 1px solid var(--border); }
-.news li:first-child { border-top: 0; }
+.news { list-style: none; margin: 0; padding: 0; font-size: var(--fs-sm); border-top: 1px solid var(--border); }
+.news li { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: 0.625rem; padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
 .date { color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .body { min-width: 0; }
-.body a { color: var(--text); }
-.desc { margin: var(--space-1) 0 0; font-size: var(--fs-xs); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.body a { color: var(--text); overflow-wrap: anywhere; }
+.body a:hover { color: var(--accent); }
+.desc { margin: var(--space-1) 0 0; font-size: var(--fs-sm); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

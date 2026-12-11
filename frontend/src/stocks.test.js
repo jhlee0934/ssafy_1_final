@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { branchValueText } from './copy.js'
-import { BRANCHES, CYCLICAL_SECTORS, SECTORS, listParams, newsError, nextSort, penaltyPoints, shortName, trendMonths } from './stocks.js'
+import { BRANCHES, CYCLICAL_SECTORS, SECTORS, listParams, newsError, nextSort, sortOf, penaltyPoints, shortName, trendMonths } from './stocks.js'
 
 test('newsError: 검색 서버가 꺼진 503과 나머지 실패', () => {
   assert.equal(newsError(503), '뉴스 검색 서버에 연결할 수 없습니다.')
@@ -9,11 +9,17 @@ test('newsError: 검색 서버가 꺼진 503과 나머지 실패', () => {
   assert.equal(newsError(0), '뉴스를 불러오지 못했습니다.')
 })
 
-test('nextSort: 같은 머리는 순서만 뒤집고 다른 머리는 높은 순부터, 기본값은 주소에서 뺀다', () => {
-  assert.deepEqual(nextSort({ sort: 'score', order: 'desc' }, 'score'), { sort: undefined, order: 'asc' })
-  assert.deepEqual(nextSort({ sort: 'score', order: 'asc' }, 'score'), { sort: undefined, order: undefined })
-  assert.deepEqual(nextSort({ sort: 'score', order: 'asc' }, 'value'), { sort: 'value', order: undefined })
+test('nextSort: 같은 머리는 순서만 뒤집고 다른 머리는 높은 순부터, 기본값(거래대금)은 주소에서 뺀다', () => {
   assert.deepEqual(nextSort({ sort: 'value', order: 'desc' }, 'value'), { sort: 'value', order: 'asc' })
+  assert.deepEqual(nextSort({ sort: 'value', order: 'asc' }, 'value'), { sort: undefined, order: undefined })
+  assert.deepEqual(nextSort({ sort: 'value', order: 'asc' }, 'score'), { sort: 'score', order: undefined })
+  assert.deepEqual(nextSort({ sort: 'score', order: 'desc' }, 'score'), { sort: 'score', order: 'asc' })
+})
+
+test('sortOf: 정렬이 없으면 거래대금, order만 있는 예전 주소는 위험 점수', () => {
+  assert.equal(sortOf({}), 'value')
+  assert.equal(sortOf({ order: 'asc' }), 'score')
+  assert.equal(sortOf({ sort: 'value', order: 'asc' }), 'value')
 })
 
 test('shortName: 미국 종목명의 증권 종류 꼬리말을 뗀다', () => {
@@ -22,6 +28,13 @@ test('shortName: 미국 종목명의 증권 종류 꼬리말을 뗀다', () => {
   assert.equal(shortName('Berkshire Hathaway Inc. New Common Stock', 'us'), 'Berkshire Hathaway Inc.')
   assert.equal(shortName('ASML Holding N.V. - New York Registry Shares', 'us'), 'ASML Holding N.V.')
   assert.equal(shortName('Taiwan Semiconductor Manufacturing Company Ltd.', 'us'), 'Taiwan Semiconductor Manufacturing Company Ltd.')
+})
+
+test('shortName: 국내 종목은 (주)·주식회사를 뗀다', () => {
+  assert.equal(shortName('(주)케이씨텍', 'kr'), '케이씨텍')
+  assert.equal(shortName('삼성전자(주)', 'kr'), '삼성전자')
+  assert.equal(shortName('주식회사 탑엔지니어링', 'kr'), '탑엔지니어링')
+  assert.equal(shortName('삼성전자우', 'kr'), '삼성전자우')
 })
 
 test('shortName: Series A/C도 Class처럼 남겨 같은 회사 두 종목을 가른다', () => {
@@ -45,9 +58,14 @@ test('shortName: 줄일 수 없는 이름은 그대로 둔다', () => {
   assert.equal(shortName(null, 'us'), null)
 })
 
-test('listParams: 목록 쿼리만 남기고 빈 값은 뺀다', () => {
-  assert.equal(listParams({ market: 'us', sector: '', page: '2', x: '1' }).toString(), 'market=us&page=2')
-  assert.equal(listParams({}).toString(), '')
+test('listParams: 예전 정렬 주소(order만)는 위험 점수로 요청한다', () => {
+  assert.equal(listParams({ order: 'asc' }).toString(), 'sort=score&order=asc')
+})
+
+test('listParams: 목록 쿼리만 남기고 빈 값은 빼며, 정렬이 없으면 거래대금으로 요청한다', () => {
+  assert.equal(listParams({ market: 'us', sector: '', page: '2', x: '1' }).toString(), 'market=us&sort=value&page=2')
+  assert.equal(listParams({}).toString(), 'sort=value')
+  assert.equal(listParams({ market: 'kr', sort: 'score', order: 'asc', grade: '' }).toString(), 'market=kr&sort=score&order=asc')
 })
 
 test('penaltyPoints: 총점과 값이 있는 갈래 평균의 차이', () => {

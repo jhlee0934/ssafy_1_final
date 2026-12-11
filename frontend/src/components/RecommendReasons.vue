@@ -24,7 +24,7 @@ const items = computed(() => (props.recommend.situations ?? [])
         <p class="fact">{{ x.fact }}</p>
         <p v-if="x.theory" class="theory">
           {{ x.theory.text }}
-          <span class="info" tabindex="0" role="note" :title="x.theory.info" :aria-label="`출처: ${x.theory.info}`">ⓘ</span>
+          <span class="info" tabindex="0" role="note" :title="x.theory.info" :aria-label="`출처: ${x.theory.info}`">출처</span>
         </p>
       </li>
     </ul>
@@ -38,6 +38,6 @@ ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: col
 p { margin: 0; }
 .fact { font-size: var(--fs-sm); }
 .theory { font-size: var(--fs-sm); color: var(--text-muted); }
-.info { cursor: help; margin-left: var(--space-1); }
-.note { font-size: var(--fs-xs); color: var(--text-muted); }
+.info { cursor: help; margin-left: var(--space-1); text-decoration: underline dotted; text-underline-offset: 3px; }
+.note { font-size: var(--fs-sm); color: var(--text-muted); }
 </style>

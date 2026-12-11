@@ -2,7 +2,8 @@
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '../api.js'
-import { FEED_EMPTY, FEED_FALLBACK_NOTE, FEED_TYPE_LABEL, timeText } from '../copy.js'
+import { SCREEN_TEXT, FEED_EMPTY, FEED_FALLBACK_NOTE, FEED_TOPIC_NOTE, FEED_TOPICS_LABEL, FEED_TYPE_LABEL, LOADING, timeText } from '../copy.js'
+import { UNSORTED, groupByTopic } from '../feed.js'
 import { logOpen } from '../events.js'
 import { useNow } from '../now.js'
 import { newsError, shortName } from '../stocks.js'
@@ -18,6 +19,9 @@ const now = useNow()
 api('/feed').then((r) => { feed.value = r }, (e) => { error.value = e.status === 503 ? newsError(503) : e.detail })
 
 const shown = computed(() => (feed.value?.results ?? []).filter((r) => tab.value === 'all' || r.type === tab.value))
+// 2차 개편: 주제 묶음. 주제 안의 순서는 서버가 준 순서(관련도) 그대로다
+const groups = computed(() => groupByTopic(shown.value))
+const allUnsorted = computed(() => shown.value.length > 0 && groups.value.every((g) => g.key === UNSORTED || !g.items.length))
 
 // 누른 기록이 다음 피드 순서에 쓰인다(4.4). 링크는 새 창으로 바로 열리고 기록은 기다리지 않는다
 const open = (r) => logOpen(true, r.type === 'news'
@@ -30,7 +34,7 @@ const open = (r) => logOpen(true, r.type === 'news'
     <header class="page-head">
       <div>
         <h1>뉴스·공시</h1>
-        <p class="muted">보유·관심 종목과 최근에 열어 본 종목의 소식을 모았습니다.</p>
+        <p class="caption">{{ SCREEN_TEXT.feedLead }}</p>
       </div>
       <div class="seg" role="group" aria-label="종류">
         <button v-for="t in TABS" :key="t.key" type="button" :aria-pressed="tab === t.key" @click="tab = t.key">{{ t.label }}</button>
@@ -38,36 +42,73 @@ const open = (r) => logOpen(true, r.type === 'news'
     </header>
 
     <p v-if="error" class="form-error">{{ error }}</p>
-    <p v-else-if="!feed" class="muted">불러오는 중…</p>
+    <div v-else-if="!feed" aria-busy="true">
+      <p class="sr-only" role="status">{{ LOADING }}</p>
+      <span v-for="n in 6" :key="n" class="skeleton row-skel"></span>
+    </div>
     <template v-else>
-      <p v-if="feed.fallback" class="note">{{ FEED_FALLBACK_NOTE }}</p>
-      <p v-if="!shown.length" class="muted">{{ FEED_EMPTY }}</p>
-      <ul v-else class="card list">
-        <li v-for="r in shown" :key="`${r.type}:${r.market}:${r.symbol}:${r.doc_id ?? r.url}`">
-          <div class="meta">
-            <span class="chip">{{ FEED_TYPE_LABEL[r.type] ?? r.type }}</span>
-            <RouterLink :to="`/stocks/${r.market}/${r.symbol}`" class="stock">{{ shortName(r.name, r.market) ?? r.symbol }}</RouterLink>
-            <time :datetime="r.published_at">{{ timeText(r.published_at, { now, dateOnly: r.type === 'disclosure' }) }}</time>
-          </div>
-          <a v-if="r.url" :href="r.url" target="_blank" rel="noopener noreferrer" class="title" @click="open(r)">{{ r.title }}</a>
-          <!-- 원문 문서가 없는 미국 공시는 url이 null이다(silver primary_doc). 열리지 않는 링크와 열람 기록 대신 종목 화면으로 보낸다 -->
-          <RouterLink v-else :to="`/stocks/${r.market}/${r.symbol}`" class="title">{{ r.title }}</RouterLink>
-          <p v-if="r.type === 'news' && r.description" class="desc">{{ r.description }}</p>
-        </li>
-      </ul>
+      <p v-if="feed.fallback" class="notice">{{ FEED_FALLBACK_NOTE }}</p>
+      <p v-if="!shown.length" class="empty">{{ FEED_EMPTY }}</p>
+      <div v-else class="topics">
+        <nav class="index" aria-label="주제">
+          <ol>
+            <li v-for="g in groups" :key="g.key">
+              <a v-if="g.items.length" :href="`#topic-${g.key}`">{{ FEED_TOPICS_LABEL[g.key] }}<span class="n">{{ g.items.length }}</span></a>
+              <span v-else class="off">{{ FEED_TOPICS_LABEL[g.key] }}<span class="n">0</span></span>
+            </li>
+          </ol>
+          <p v-if="allUnsorted" class="caption">{{ FEED_TOPIC_NOTE }}</p>
+        </nav>
+        <div class="sections">
+          <section v-for="g in groups.filter((x) => x.items.length)" :id="`topic-${g.key}`" :key="g.key" :aria-labelledby="`topic-${g.key}-title`">
+            <h2 :id="`topic-${g.key}-title`" class="topic-title">{{ FEED_TOPICS_LABEL[g.key] }} <span class="n">{{ g.items.length }}</span></h2>
+            <ul class="list">
+              <li v-for="r in g.items" :key="`${r.type}:${r.market}:${r.symbol}:${r.doc_id ?? r.url}`">
+                <div class="meta">
+                  <span class="chip">{{ FEED_TYPE_LABEL[r.type] ?? r.type }}</span>
+                  <RouterLink :to="`/stocks/${r.market}/${r.symbol}`" class="stock">{{ shortName(r.name, r.market) ?? r.symbol }}</RouterLink>
+                  <time :datetime="r.published_at">{{ timeText(r.published_at, { now, dateOnly: r.type === 'disclosure' }) }}</time>
+                </div>
+                <a v-if="r.url" :href="r.url" target="_blank" rel="noopener noreferrer" class="title" @click="open(r)">{{ r.title }}</a>
+                <!-- 원문 문서가 없는 미국 공시는 url이 null이다(silver primary_doc). 열리지 않는 링크와 열람 기록 대신 종목 화면으로 보낸다 -->
+                <RouterLink v-else :to="`/stocks/${r.market}/${r.symbol}`" class="title">{{ r.title }}</RouterLink>
+                <p v-if="r.type === 'news' && r.description" class="desc">{{ r.description }}</p>
+              </li>
+            </ul>
+          </section>
+        </div>
+      </div>
     </template>
   </section>
 </template>
 
 <style scoped>
-.note { margin: 0; padding: 0.6rem 0.75rem; border-radius: var(--radius-sm); background: var(--warn-bg); border: 1px solid var(--warn-border); font-size: var(--fs-sm); }
-.list { list-style: none; margin: 0; padding: 0; }
-.list li { display: flex; flex-direction: column; gap: var(--space-1); padding: 0.85rem 1.25rem; }
-.list li + li { border-top: 1px solid var(--border); }
-.meta { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-xs); color: var(--text-muted); }
+.topics { display: grid; grid-template-columns: minmax(10rem, 13rem) minmax(0, 48rem); gap: var(--space-4); align-items: start; }
+.index { position: sticky; top: var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); }
+.index ol { list-style: none; margin: 0; padding: 0; border-top: 2px solid var(--ink); }
+.index li { border-bottom: 1px solid var(--border); }
+.index a, .index .off { display: flex; justify-content: space-between; padding: 0.55rem 0; color: var(--text); font-weight: 600; }
+.index a:hover { color: var(--accent); }
+.index .off { color: var(--text-muted); font-weight: 400; }
+.n { color: var(--text-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.sections { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.sections section { scroll-margin-top: var(--space-4); }
+.topic-title { margin: 0 0 var(--space-2); font-size: var(--fs-md); }
+/* 휴대폰은 주제 목록을 위에 한 줄로 */
+@media (max-width: 48rem) {
+  .topics { grid-template-columns: minmax(0, 1fr); }
+  .index { position: static; }
+  .index ol { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); border-top: 0; }
+  .index li { border-bottom: 0; }
+  .index a, .index .off { gap: 0.375rem; min-height: 44px; align-items: center; padding: 0; }
+}
+.list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
+.list li { display: flex; flex-direction: column; gap: var(--space-1); padding: 0.75rem 0; border-bottom: 1px solid var(--border); }
+.meta { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); color: var(--text-muted); }
+.row-skel { height: 4rem; margin-top: 2px; }
 .stock { font-weight: 600; color: var(--text); }
 .meta time { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.title { font-weight: 600; color: var(--text); text-wrap: pretty; }
+.title { font-weight: 600; color: var(--text); text-wrap: pretty; overflow-wrap: anywhere; }
 .title:hover { color: var(--accent); }
-.desc { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.desc { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 </style>

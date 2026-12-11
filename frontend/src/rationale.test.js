@@ -61,7 +61,7 @@ test('모든 출처 설명은 같은 꼬리 문장으로 끝난다', () => {
 })
 
 test('이론 문장은 남의 관점으로만 쓰고 예측하지 않는다', () => {
-  // 지환 12/05 답변: '○○에서는 이런 모습을 △△로 봅니다'처럼 쓰고 '오를 것입니다' 같은 예측형은 쓰지 않는다
+  // 지환 12/05 답변: 'OO에서는 이런 모습을 XX로 봅니다'처럼 쓰고 '오를 것입니다' 같은 예측형은 쓰지 않는다
   const all = [...Object.values(FACTS).flatMap((f) => (typeof f === 'string' ? [f] : Object.values(f))),
     ...THEORIES.map((t) => t.text)].join(' ')
   assert.doesNotMatch(all, /것입니다|겠습니다|전망|예상됩니다|기대됩니다/)
