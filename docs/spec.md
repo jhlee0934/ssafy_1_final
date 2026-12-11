@@ -60,6 +60,7 @@
 
 - backend는 뜰 때 `migrate`를 적용하고 daphne로 호스트 8001번(컨테이너 8000, 호스트 8000은 Windows가 예약하는 경우가 있다)을, frontend는 Vite 개발 서버로 5173번을 연다. 둘 다 코드 폴더를 붙여 고치면 바로 반영된다(frontend는 Windows 바인드 마운트라 폴링).
 - Elasticsearch 이미지는 nori 플러그인을 설치한 것을 `infra/elasticsearch/Dockerfile`로 만든다. Kibana는 같은 버전. 개발용 단일 노드이고 보안(인증·TLS)을 꺼서 9200번을 `127.0.0.1`에만 연다. 색인 매핑은 `infra/elasticsearch/*.json`이고(2.7), airflow와 backend에 읽기 전용으로 붙인다. 접속 주소는 환경변수 `ELASTICSEARCH_URL`(컨테이너 안 `http://elasticsearch:9200`)이다.
+- 이 PC를 서버로 공개할 때는 `infra/docker-compose.prod.yml`을 덧씌운다. frontend를 빌드한 정적 파일과 nginx 이미지(`infra/frontend/`)로 바꿔 `/api`·`/ws`를 backend로 넘기고 호스트 `127.0.0.1:8090`에만 연다. backend는 코드 마운트 없이 이미지의 코드로 돌며 운영 설정(`DJANGO_DEBUG=0`, 허용 호스트·CSRF 출처 `DEPLOY_HOST`, 보안 쿠키, `NUM_PROXIES=1`)을 받는다. `flink-alert-job`은 한 번 제출하고 끝나지 않고 5분마다 잡이 있는지 확인해 없으면 다시 올린다(잡매니저 재시작 대비). 바깥 입구는 Cloudflare 터널 컨테이너 `tunnel` 하나다(README '배포').
 - Kafka 토픽은 `infra/kafka/create-topics.sh`로 만든다(2.6의 표).
 - Airflow와 Spark master·worker는 같은 이미지(`infra/airflow/Dockerfile`)를 쓴다. 드라이버와 워커의 PySpark·Python 버전을 맞추기 위해서다.
 - 저장소는 컨테이너의 `/opt/project`에 붙인다. airflow에는 `pipelines/`, `data/`(수집 스크립트가 쓰므로 읽기·쓰기), `.env`(읽기 전용)를, spark에는 `pipelines/`만 읽기 전용으로 붙인다. 이미 받은 원천(약 4.7GB)은 airflow 컨테이너에서 HDFS로 올린다.
@@ -563,7 +564,7 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 ### 4.1 구성
 
 - Django + Django REST Framework + Channels(ASGI, daphne). Python 의존성은 `backend/requirements.txt`에 둔다.
-- 인증은 Django 세션 쿠키와 CSRF 토큰. 개발 중에는 Vite 프록시로 같은 출처를 만든다. WebSocket도 같은 세션으로 인증한다(`AuthMiddlewareStack`).
+- 인증은 Django 세션 쿠키와 CSRF 토큰. 개발 중에는 Vite 프록시로 같은 출처를 만든다. 운영(2.1의 prod 덧씌우기)에서는 nginx가 같은 출처를 만들고, 실제 접속 IP(`CF-Connecting-IP`)를 `X-Forwarded-For` 한 값으로 넘겨 로그인 시도 제한을 사람마다 센다. WebSocket도 같은 세션으로 인증한다(`AuthMiddlewareStack`).
 - 앱:
 
 | 앱 | 맡는 일 |
