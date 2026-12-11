@@ -94,3 +94,38 @@ data/               수집 데이터와 산출물 (git 제외)
    ```
 
 수집 스크립트 실행법과 출력 표는 [pipelines/collect/README.md](pipelines/collect/README.md)에 있다.
+
+## 배포(이 PC를 서버로)
+
+이 PC에서 돌린 서비스를 `https://pago.dpdns.org`로 바깥에 공개한다. 공유기 포트는 열지 않는다. Cloudflare 터널(`tunnel` 컨테이너)이 바깥으로 연결을 걸어 두고 요청을 받아 온다. 개발용 실행 방법은 위 '환경 준비' 그대로다.
+
+```text
+방문자 → Cloudflare(HTTPS) → 터널 → frontend(nginx: 화면 파일, /api·/ws 전달) → backend(daphne)
+```
+
+1. `.env`에 아래 두 줄이 있어야 한다(`.env.example`의 '배포' 절).
+   - `DEPLOY_HOST=pago.dpdns.org`
+   - `CLOUDFLARE_TUNNEL_TOKEN=`: Cloudflare 대시보드 Networking → Tunnels → `pago-local` → Tunnel token. 비밀값이라 공유하지 않는다.
+2. 저장소 루트에서 운영 덧씌우기 파일을 함께 주어 띄운다. 실시간 알림까지 공개하려면 `realtime`도 붙인다.
+
+   ```bash
+   docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml --env-file .env --profile service --profile realtime up -d --build
+   ```
+
+   | 주소 | 용도 |
+   | --- | --- |
+   | https://pago.dpdns.org | 공개 주소 |
+   | http://localhost:8090 | 이 PC에서 확인(nginx) |
+
+   내릴 때는 `up -d --build`를 `down`으로 바꾼다. 개발용으로 돌아가려면 덧씌우기 파일 없이 다시 `up` 한다. backend 코드는 이미지에 들어가므로, 고친 코드를 공개 주소에 반영하려면 `--build`로 다시 띄운다.
+3. 공개되는 것은 화면·`/api`·`/ws`뿐이다. Airflow·Kibana·Elasticsearch·Flink·DB는 터널에 연결하지 않는다. 다만 Airflow(8080)·HDFS(9870)·Spark(8081) 화면은 모든 인터페이스에 열려 있어, batch 프로필을 함께 띄우면 같은 공유기 안에서는 접속된다.
+
+**처음 한 번 설정한 것**(다시 할 때 참고)
+
+- 도메인: DigitalPlat FreeDomain에서 `pago.dpdns.org`를 무료로 받았다(GitHub 계정 인증, 만료 2027-12-11, 대시보드에서 연장). 네임서버는 Cloudflare(`ganz`·`rachel.ns.cloudflare.com`)로 넘겼다.
+- Cloudflare: 무료 요금제로 `pago.dpdns.org` 존을 추가했다. Networking → Tunnels에서 터널 `pago-local`을 만들고, 라우트(Published application) `pago.dpdns.org` → `http://frontend:80`을 넣었다. DNS CNAME은 Cloudflare가 자동으로 만든다. SSL/TLS → Edge Certificates에서 'Always Use HTTPS'를 켜 `http://`로 들어오면 301로 `https://`에 넘긴다.
+
+**PC를 서버로 둘 때**
+
+- 전원 옵션: 전원 연결 시 절전 '안 함', 덮개를 닫아도 '아무것도 안 함'.
+- Docker Desktop 설정 'Start Docker Desktop when you sign in'을 켠다. 모든 서비스에 `restart: unless-stopped`가 있어 Docker가 뜨면 사이트도 다시 뜬다. Docker Desktop은 Windows에 로그인해야 뜨므로, 재부팅 뒤 로그인할 때까지는 사이트가 내려가 있다.

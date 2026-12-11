@@ -2,6 +2,7 @@ from datetime import date
 
 from dateutil.relativedelta import relativedelta
 from django.contrib.auth import get_user_model
+from django.conf import settings
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
@@ -214,6 +215,9 @@ class AuthSafetyTests(TestCase):
                          content_type="application/json")
         assert self._wrong_logins(10)[-1] == 429
 
+    # 프록시 없이 받을 때(NUM_PROXIES=0)의 방어다. 운영(prod 덧씌우기)은 1이고 nginx가 헤더를 덮어써 막으므로,
+    # 운영 컨테이너에서 돌려도 같은 전제로 확인하게 고정한다
+    @override_settings(REST_FRAMEWORK={**settings.REST_FRAMEWORK, "NUM_PROXIES": 0})
     def test_spoofed_forwarded_for_does_not_reset_throttle(self):
         codes = [self._wrong_logins(1, HTTP_X_FORWARDED_FOR=f"10.0.0.{i}")[0] for i in range(11)]
         assert codes[10] == 429
