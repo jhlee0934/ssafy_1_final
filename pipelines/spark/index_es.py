@@ -3,6 +3,7 @@
     spark-submit --master $SPARK_MASTER_URL /opt/project/pipelines/spark/index_es.py   # instrument(silver)
     spark-submit /opt/project/pipelines/spark/index_es.py news [--hours 24]           # news(data/raw/*/news)
     spark-submit /opt/project/pipelines/spark/index_es.py disclosure                  # disclosure(서비스 DB)
+    python index_es.py news_prune [--apply]   # 이미 넣은 news에서 종목명이 없는 기사를 센다(--apply면 지운다)
 
 두 시장 문서를 합쳐 1만 건 안팎이라 Spark 커넥터 없이 드라이버로 모아 파이썬 클라이언트로 넣는다.
 새 색인을 만든 뒤 별칭을 옮기므로 검색은 색인하는 동안에도 이전 색인을 본다.
@@ -171,6 +172,44 @@ def main_news(hours: int) -> None:
     print(f"index_es news files={len(files)} docs={n}")
 
 
+def prune_news(es: Elasticsearch, names: dict[tuple[str, str], str], index: str = "news", apply: bool = False) -> dict:
+    """수집이 거르기 전(명세서 2.2)에 들어간 기사에 같은 규칙을 한 번 적용한다. 이름을 모르는 종목은 건드리지 않는다."""
+    from news_match import load_alias, match_terms, relevant
+
+    aliases, terms, drop = load_alias(), {}, []
+    for h in helpers.scan(es, index=index, query={"query": {"match_all": {}}},
+                          _source=["market", "symbol", "title", "description"]):
+        s = h["_source"]
+        key = (s["market"], s["symbol"])
+        if key not in names:
+            continue
+        if key not in terms:
+            terms[key] = match_terms(key[0], names[key], aliases.get(key))
+        if not relevant({"title": s.get("title") or "", "description": s.get("description") or ""}, terms[key]):
+            drop.append(h["_id"])
+    if apply and drop:
+        helpers.bulk(es, ({"_op_type": "delete", "_index": index, "_id": i} for i in drop), refresh=True)
+    return {"checked_symbols": len(terms), "irrelevant": len(drop), "deleted": len(drop) if apply else 0}
+
+
+def main_news_prune(apply: bool) -> None:
+    import sys
+
+    from common import pg_connect
+
+    # 거르기 규칙을 수집과 한 곳에 두려고 pipelines/collect/news_match.py를 그대로 쓴다
+    sys.path.append(str(Path(__file__).resolve().parents[1] / "collect"))
+    conn = pg_connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT market, symbol, name FROM batch_instrument")
+            names = {(m, s): n for m, s, n in cur.fetchall()}
+    finally:
+        conn.close()
+    es = Elasticsearch(os.environ["ELASTICSEARCH_URL"], request_timeout=60)
+    print(f"index_es news_prune {prune_news(es, names, apply=apply)}")
+
+
 def main_disclosure() -> None:
     from common import pg_connect
 
@@ -206,13 +245,16 @@ def main() -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("target", nargs="?", default="instrument", choices=["instrument", "news", "disclosure"])
+    parser.add_argument("target", nargs="?", default="instrument", choices=["instrument", "news", "news_prune", "disclosure"])
     # 이미 넣은 파일은 _news_indexed.json으로 거르므로 이 창은 색인이 오래 멈췄다 돌아올 때 메울 범위의 상한이다.
     # 하루 넘게 멈췄다면 --hours를 늘려 손으로 한 번 돌린다
     parser.add_argument("--hours", type=int, default=24)
+    parser.add_argument("--apply", action="store_true", help="news_prune에서 실제로 지운다. 없으면 세기만 한다")
     args = parser.parse_args()
     if args.target == "news":
         main_news(args.hours)
+    elif args.target == "news_prune":
+        main_news_prune(args.apply)
     elif args.target == "disclosure":
         main_disclosure()
     else:

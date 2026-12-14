@@ -3,6 +3,7 @@ import time
 import uuid
 from unittest import mock
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 from elasticsearch import Elasticsearch
@@ -195,6 +196,22 @@ def test_upsert_is_idempotent_and_prunes(news_index):
     client.indices.refresh(index=index)
     ids = sorted(h["_source"]["doc_id"] for h in client.search(index=index, size=10)["hits"]["hits"])
     assert ids == ["a"]
+
+
+def test_prune_news_counts_then_deletes_irrelevant(news_index):
+    import sys
+    sys.path.append(str(Path(index_es.__file__).resolve().parents[1] / "collect"))
+    client, index = news_index
+    hit, miss, unknown = (news_row(d, s, _now_iso()) for d, s in [("hit", "005930"), ("miss", "005930"), ("u", "999999")])
+    hit["title"], miss["title"], unknown["title"] = "삼성전자 실적", "모두의 AI 정보", "아무 기사"
+    index_es.upsert_news(client, [hit, miss, unknown], index)
+    names = {("kr", "005930"): "삼성전자(주)"}
+    assert index_es.prune_news(client, names, index)["irrelevant"] == 1
+    assert client.count(index=index)["count"] == 3
+    assert index_es.prune_news(client, names, index, apply=True)["deleted"] == 1
+    # 이름을 모르는 종목(999999)은 남긴다
+    left = sorted(h["_source"]["doc_id"] for h in client.search(index=index, size=10)["hits"]["hits"])
+    assert left == ["hit", "u"]
 
 
 def test_publish_custom_key(es):
