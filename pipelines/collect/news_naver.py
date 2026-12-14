@@ -19,6 +19,8 @@ from email.utils import parsedate_to_datetime
 import pandas as pd
 
 from common import RAW, RateLimiter, load_env, log, raw_dir, session, write_meta
+# 거르기 규칙은 index_es.py(news_prune)도 쓴다. 그쪽은 spark/common.py와 이름이 겹쳐 이 파일을 불러올 수 없다
+from news_match import load_alias, match_terms, query_name, relevant
 
 URL = "https://naverapihub.apigw.ntruss.com/search/v1/news"
 # 명세서 2.2: 하루 25,000회. 01시 전체 회차(약 2,900)가 가장 크고, 나머지 23회는 보유·관심 종목만 돈다.
@@ -27,24 +29,11 @@ MAX_CALLS = 3500
 US_TOP = 300
 UNIVERSE = {"kr": RAW / "kr" / "kis_daily" / "_universe.csv", "us": RAW / "us" / "kis_daily" / "_universe.csv"}
 COLUMNS = ["doc_id", "market", "symbol", "title", "description", "link", "originallink", "published_at"]
-
-KR_CORP = re.compile(r"\(주\)|㈜|주식회사")
-# 법인 표기가 붙으면 기사 제목과 맞지 않는다. 끝에서부터 반복해서 뗀다(Inc. Class B, Group Inc)
-US_SUFFIX = re.compile(r"[\s,.]+(inc|corp|corporation|co|company|ltd|limited|holdings?|group|plc|class [a-z])\.?$", re.I)
 TAG = re.compile(r"<[^>]+>")
 
 
 def doc_id(link: str) -> str:
     return hashlib.sha1(link.encode("utf-8")).hexdigest()
-
-
-def query_name(market: str, name: str) -> str:
-    if market == "kr":
-        return " ".join(KR_CORP.sub(" ", name).split())
-    name = name.strip()
-    while (shorter := US_SUFFIX.sub("", name)) != name:
-        name = shorter
-    return name.strip(" ,.")
 
 
 def _clean(text: str) -> str:
@@ -135,13 +124,20 @@ def main(mode: str) -> None:
         return
     s = session({"X-NCP-APIGW-API-KEY-ID": key_id, "X-NCP-APIGW-API-KEY": key})
     limiter = RateLimiter(10)
-    rows, failed = {"kr": [], "us": []}, []
+    aliases = load_alias()
+    rows, failed, dropped = {"kr": [], "us": []}, [], {"kr": 0, "us": 0}
     for market, symbol, name in targets:
+        alias = aliases.get((market, symbol))
         try:
-            rows[market] += parse_items(market, symbol, fetch(s, limiter, query_name(market, name)))
+            terms = match_terms(market, name, alias)
+            items = parse_items(market, symbol, fetch(s, limiter, alias[0] if alias else query_name(market, name or "")))
         except Exception as e:  # 한 종목 실패로 회차 전체를 버리지 않는다
             failed.append(f"{market}:{symbol}")
             log(f"news: {market}:{symbol} 실패 {type(e).__name__}")
+            continue
+        kept = [r for r in items if relevant(r, terms)]
+        dropped[market] += len(items) - len(kept)
+        rows[market] += kept
     stamp = datetime.now().strftime("%Y%m%dT%H%M")
     for market, part in rows.items():
         n_targets = sum(1 for t in targets if t[0] == market)
@@ -153,9 +149,10 @@ def main(mode: str) -> None:
             tmp = out.with_name(out.name + ".tmp")
             pd.DataFrame(part, columns=COLUMNS).to_csv(tmp, index=False, compression="gzip")
             os.replace(tmp, out)
-        write_meta(market, "news", {"mode": mode, "calls": n_targets, "rows": len(part),
+        write_meta(market, "news", {"mode": mode, "calls": n_targets, "rows": len(part), "dropped": dropped[market],
                                     "failed": [f for f in failed if f.startswith(market)]})
-    log(f"news: {mode} 대상 {len(targets)} 실패 {len(failed)} 기사 {sum(map(len, rows.values()))}")
+    log(f"news: {mode} 대상 {len(targets)} 실패 {len(failed)} 기사 {sum(map(len, rows.values()))} "
+        f"거름 {sum(dropped.values())}")
     # 대부분이 실패면 키·한도 문제라 실패로 끝내 Airflow 화면에 드러낸다(hourly_news는 재시도하지 않는다)
     if failed and len(failed) > len(targets) / 2:
         sys.exit(f"{len(failed)}/{len(targets)} 종목이 실패했다")
