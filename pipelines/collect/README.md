@@ -18,6 +18,7 @@ python kis_prices.py update  # KIS 일봉 증분 갱신 (국내 약 10분·미�
 python kis_flow.py backfill  # KIS 국내 수급(공매도·투자자별 매매) 2016-12부터 (실측 약 8.5시간, 이어받기)
 python kis_flow.py update    # 최근 14일을 다시 받아 합친다(손으로만 돌린다. 서비스에 쓰지 않아 DAG에서 뺐다)
 python kis_quotes.py all     # KIS 현재가 스냅샷: 상장주식수·시가총액·PER·PBR 현재값 (국내 약 5분·미국 약 10분)
+python etf_holdings.py all    # ETF 구성종목·비중: 국내 KIS(상위 30종목), 미국 SEC N-PORT (약 1분)
 python kr_fsc.py             # 공공데이터포털 주식시세정보: 국내 일별 상장주식수·시가총액 (2020~, 거래일당 1회 호출)
 python news_naver.py hot     # NAVER API HUB 뉴스: 보유·관심 종목(서비스 DB). all은 국내 전체 + 미국 상위 300 (약 2,900회)
 ```
@@ -34,6 +35,7 @@ python news_naver.py hot     # NAVER API HUB 뉴스: 보유·관심 종목(서�
 | KR | `kr_fsc.py` | 공공데이터포털 금융위원회_주식시세정보 | `fsc_stock/YYYYMM.csv.gz` (일별 `lstgStCnt` 상장주식수, `mrktTotAmt` 시가총액, 원천 필드 그대로) | PER·PBR 시가총액과 5년 범위 |
 | KR | `kis_flow.py` | KIS 공매도 일별추이(`FHPST04830000`)·종목별 투자자매매동향 일별(`FHPTJ04160001`) | `kis_flow/short_sale/{code}.csv`(공매도 수량·거래량 비중·거래대금·거래대금 비중), `kis_flow/investor/{code}.csv`(외국인·기관계·개인 순매수 수량·대금(백만 원), 거래대금(원)), 2016-12-01부터 | 추천 점수 수급 갈래 실험(JMC-56, `model/recommend_value/RESULT.md`) |
 | KR·US | `kis_quotes.py` | KIS 현재가 시세 | `kis_quote/quote_YYYYMMDD.csv` (국내 `lstn_stcn`·`hts_avls`(억원), 미국 `shar`·`tomv`, PER·PBR·EPS·BPS) | 상장주식수 현재값. 미국 클래스주처럼 `dei`가 없는 종목을 메운다 |
+| KR·US | `etf_holdings.py` | KIS ETF 구성종목시세(`FHKST121600C0`), SEC EDGAR N-PORT(NPORT-P) | `etf_holdings/{YYYYMMDD}/{ETF}.csv` 월말 스냅샷 (국내 `code, name, weight_pct, cu_shares, cu_value`, 미국 `name, cusip, isin, ticker, assetCat, valUSD, weight_pct` 등). 날짜 폴더의 `_meta.json`에 국내 전체 구성 수·비중 합, 미국 기준일·공시번호 | ETF를 보유 종목으로 펼친 분산·위험 계산 재료 |
 | KR·US | `news_naver.py` | NAVER API HUB 뉴스 검색 | `news/{YYYYMMDDTHHMM}.csv.gz` (`doc_id, market, symbol, title, description, link, originallink, published_at`, 본문 없음) | 종목 뉴스, 피드, 관심도 랭킹(`news` 색인) |
 | US | `us_symbols.py` | Nasdaq Trader, SEC | `universe.csv` (보통주 후보 + CIK, 시장·통화 필드 포함) | 미국 종목 마스터 |
 | US | `us_fred.py` | FRED | `DFF`, `DGS3MO`, `DGS10`, `VIXCLS`, `DEXKOUS`, `SP500` 등 | 현금 기대수익률, 시장 피처, 지수 |

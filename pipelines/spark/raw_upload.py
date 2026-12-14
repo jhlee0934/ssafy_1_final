@@ -21,7 +21,8 @@ COLLECT = Path(__file__).resolve().parents[1] / "collect"
 SKIP_SUFFIXES = {".zip", ".log", ".tmp", ".part"}
 # kis_flow: 국내 수급(JMC-56)은 아직 silver가 읽지 않는데 update가 매일 5천여 파일(약 520MB)을 다시 써서 dt마다 통째로 쌓인다.
 # silver에서 쓰게 되면 뺀다
-SKIP_SOURCES = {"kis_flow"}
+# etf_holdings: ETF 구성종목 월말 스냅샷도 아직 읽는 Spark 잡이 없다. 쓰게 되면 뺀다
+SKIP_SOURCES = {"kis_flow", "etf_holdings"}
 
 
 def local_path(jvm, f: Path):
