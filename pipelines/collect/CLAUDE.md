@@ -21,6 +21,7 @@ export PYTHONIOENCODING=utf-8      # Windows 콘솔(cp949)에서 한글 로그�
 ../../.venv/Scripts/python kis_quotes.py {kr|us|all}   # 현재가 스냅샷(상장주식수·시가총액·PER·PBR 현재값)
 ../../.venv/Scripts/python kr_fsc.py [YYYYMM]          # 국내 일별 상장주식수·시가총액(공공데이터포털), 기본 2020-01부터
 ../../.venv/Scripts/python news_naver.py {hot|all}      # 네이버 뉴스. hot은 서비스 DB(POSTGRES_*)에서 보유·관심 종목을 읽는다
+../../.venv/Scripts/python etf_holdings.py {kr|us|all}  # ETF 구성종목·비중(etf_category.csv의 ETF). 날짜 폴더 스냅샷, 같은 날은 덮어쓴다. monthly_etf DAG가 월말에 부른다
 ```
 
 `kis_quotes.py`·`kis_flow.py`·`kis_prices.py`를 동시에 돌리면 프로세스끼리 KIS 한도를 나눠 써서 둘 다 느려진다. 하나씩 돌린다.
@@ -32,6 +33,7 @@ export PYTHONIOENCODING=utf-8      # Windows 콘솔(cp949)에서 한글 로그�
 - `kr_fsc.py`: 지난 달 파일이 그 달 마지막 거래일까지 들어 있으면 건너뛴다. 월말이 빠진 파일(공개가 다음 영업일이라 월말 직후에 받은 경우)과 이번 달은 다시 받는다.
 - `kis_flow.py`: 백필은 종목 파일이 있으면 건너뛴다. `update`는 종목별 마지막 날짜 14일 전부터 다시 받아 겹치는 날을 새 값으로 바꾼다(투자자 값은 장 종료 뒤 확정, 공매도는 보고 지연으로 며칠 뒤 고쳐질 수 있다).
 - `kis_quotes.py`: 이어받기 없음. 실행한 날짜 파일을 통째로 다시 쓴다.
+- `etf_holdings.py`: 이어받기 없음. 실행한 날짜 폴더(`etf_holdings/YYYYMMDD/`)를 통째로 다시 쓴다.
 
 관세청 HS8542(`data/raw/kr/customs/`)는 공공데이터포털 파일을 복사해 둔 것이고 만드는 스크립트는 없다.
 
@@ -45,7 +47,7 @@ export PYTHONIOENCODING=utf-8      # Windows 콘솔(cp949)에서 한글 로그�
 - 의존 순서:
   - `kr_dart.py corps`의 `company_info.csv`(corp_cls Y=코스피, K=코스닥)가 국내 KIS 유니버스다.
   - `us_symbols.py`의 `universe.csv`와 `us_sec.py`의 `facts_major.csv.gz`(Assets)가 미국 KIS 유니버스와 수집 순서를 정한다.
-- `kis.py`는 KIS 클라이언트다. 토큰은 `data/.kis_token.json`에 24시간 캐시. 시세 조회 TR만 쓴다: 일봉 국내 `FHKST03010100`·해외 `HHDFS76240000`, 현재가 국내 `FHKST01010100`·해외 `HHDFS76200200`, 국내 수급 공매도 일별추이 `FHPST04830000`·투자자매매동향 일별 `FHPTJ04160001`. 실시간은 접속키 `/oauth2/Approval`과 국내 체결가 `H0STCNT0` 구독만 쓴다(`pipelines/stream/kis_ws.py`).
+- `kis.py`는 KIS 클라이언트다. 토큰은 `data/.kis_token.json`에 24시간 캐시. 시세 조회 TR만 쓴다: 일봉 국내 `FHKST03010100`·해외 `HHDFS76240000`, 현재가 국내 `FHKST01010100`·해외 `HHDFS76200200`, 국내 ETF 구성종목 `FHKST121600C0`, 국내 수급 공매도 일별추이 `FHPST04830000`·투자자매매동향 일별 `FHPTJ04160001`. 실시간은 접속키 `/oauth2/Approval`과 국내 체결가 `H0STCNT0` 구독만 쓴다(`pipelines/stream/kis_ws.py`).
 - 상장주식수는 출처가 셋이다(명세서 2.2): 국내 과거 `kr_fsc.py`, 미국 과거 `facts_major.csv.gz`의 `dei:EntityCommonStockSharesOutstanding`, 두 시장 현재 `kis_quotes.py`.
 - `kis_prices.py`는 스레드 8개. 실패 종목은 `_failed.csv`에 바로 기록되고, `us` 단계 뒤 `retry("kr")`, `retry("us")`가 자동 실행된다(대상: 유니버스 중 파일이 없는 종목).
 
@@ -64,6 +66,9 @@ export PYTHONIOENCODING=utf-8      # Windows 콘솔(cp949)에서 한글 로그�
 - SHY·IEF ETF는 KIS에 2017-08-02부터만 있다(어느 거래소 코드로도 그 전 값이 없다). AGG·BIL은 2016년부터 있다.
 - KIS 공매도 일별추이는 기간을 받지만 최근 쪽 100행만 준다(140 달력일씩 끊어 받는다). 투자자매매동향(일별)은 기준일부터 과거 30행이고, **그날 날짜는 15:40(KST) 전에 넣으면 `OPSQ2001 TIME LIMIT`으로 거절**한다. 공매도 전면 금지 기간(2020-03-16~2021-05-02, 2023-11-06~2025-03-30)에도 시장조성자 몫이 있어 0이 아니다.
 - KIS 공매도 **거래량** 비중(`ssts_vol_rlim`)은 액면분할 전 구간이 수십 분의 1로 찍힌다(수정 거래량에 수정 전 공매도 수량을 나눈 값. 삼성전자 2018-05 분할 전 0.03~0.11%, 같은 날 거래대금 비중 1.5~5.5%). 비중은 거래대금 비중(`ssts_tr_pbmn_rlim`)을 쓴다. 거래정지일은 두 API 모두 빈 값이 아니라 0인 행으로 온다.
+- KIS ETF 구성종목(`FHKST121600C0`)은 **국내 상장 종목만, 비중 상위 30개까지** 주고 연속조회가 없다. 해외주식은 오지 않아 TIGER 미국S&P500·나스닥100은 빈 파일이다. 전체 구성은 KRX PDF가 필요하다. 대상은 분류표의 주식 ETF(`asset_class=equity`)이고 주식이 없는 인버스(`INVERSE`)는 뺀다.
+- SEC N-PORT는 40-Act 투자회사만 낸다. SPY(UIT)는 `company_tickers_mf.json`에 없어 건너뛴다. `pctVal`에는 증권대여 담보 재투자(`assetCat=STIV`)와 파생상품이 섞여 합이 100%를 넘을 수 있다(IWM 112%). 분기 말 3개월째 보고만 공개돼 기준일이 2~3개월 전이다.
+- 레버리지 ETF의 `weight_pct`는 노출 비율이 아니다. N-PORT 스왑(`assetCat=DE`)은 평가손익만 잡혀 TQQQ 합이 약 99%이고, KODEX 레버리지는 선물이 빠져 주식 비중만 온다. 노출은 `etf_category.csv`의 `leveraged`로 따로 다룬다.
 - SMH ETF는 1,736일치뿐이라 반도체 지표는 SOXX를 쓴다. FRED 하이일드 스프레드는 최근 3년, S&P500은 최근 10년만 제공한다.
 
 ## API 키 상태

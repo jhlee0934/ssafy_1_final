@@ -116,6 +116,14 @@ def kr_quote(code: str) -> dict:
         "FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code})["output"]
 
 
+def kr_etf_components(code: str) -> tuple[dict, list[dict]]:
+    """국내 ETF 구성종목시세. (ETF 요약, 구성종목 목록)을 돌려준다.
+    구성종목은 비중 상위 30개까지만 오고 연속조회도 없다. 전체 수는 요약의 etf_cnfg_issu_cnt."""
+    j = get("/uapi/etfetn/v1/quotations/inquire-component-stock-price", "FHKST121600C0", {
+        "FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code, "FID_COND_SCR_DIV_CODE": "11216"})
+    return j.get("output1") or {}, j.get("output2") or []
+
+
 def us_quote(symbol: str, excd: str) -> dict:
     """해외주식 현재가상세. 상장주수(shar)·시가총액(tomv)·PER·PBR·EPS·BPS 현재값. 클래스주는 클래스별 주수다."""
     return get("/uapi/overseas-price/v1/quotations/price-detail", "HHDFS76200200", {
