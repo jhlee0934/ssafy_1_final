@@ -276,7 +276,7 @@ export function penaltyText(points) {
 }
 
 // 명세서 3.2 갈래 간 상관: 미국은 가격 변동–하락 순위 상관이 평균 0.82
-export const US_PRICE_BRANCH_NOTE = '미국 종목은 가격 변동과 하락 두 갈래가 함께 움직이는 경우가 많습니다(순위 상관 평균 0.82). 둘 다 가격에서 나오므로 총점의 절반쯤이 가격 움직임을 반영합니다.'
+export const US_PRICE_BRANCH_NOTE = '미국 종목은 가격 변동과 하락 두 요인이 함께 움직이는 경우가 많습니다(순위 상관 평균 0.82). 둘 다 가격에서 나오므로 총점의 절반쯤이 가격 움직임을 반영합니다.'
 export const CYCLICAL_NOTE = '경기순환 업종은 이익이 경기에 따라 크게 오르내려, 같은 기업도 시점에 따라 PER 위치가 크게 달라질 수 있습니다.'
 export const NOT_COMPUTED = '산출하지 않음'
 export const PER_NOT_COMPUTED_NOTE = '적자이거나 재무 자료가 없으면 산출하지 않습니다.'
@@ -557,7 +557,7 @@ export const HOME_PRINCIPLES = [
   { title: '한 값 대신 범위', text: '"20일 뒤 X원" 대신 일어날 수 있는 가격 범위를 보여 줍니다' },
   { title: '공식 데이터만', text: 'DART·SEC EDGAR·KIS 같은 공식 API와 공개 파일만 씁니다' },
 ]
-export const FEED_FALLBACK_NOTE = '보유·관심 종목이 없어 관심도가 높은 종목의 소식을 보여 줍니다.'
+export const FEED_FALLBACK_NOTE = '보유·즐겨찾기 종목이 없어 관심도가 높은 종목의 소식을 보여 줍니다.'
 export const FEED_EMPTY = '아직 보여 줄 소식이 없습니다.'
 export const FEED_TYPE_LABEL = { news: '뉴스', disclosure: '공시' }
 export const FEED_TOPICS_LABEL = {
@@ -629,17 +629,22 @@ export const SCREEN_TEXT = {
   newsEmpty: '최근 뉴스가 없습니다.',
   clustersEmpty: '지금 보여 줄 묶음이 없습니다.',
   clustersNoneHeld: '내 종목이 든 묶음이 없습니다.',
-  feedLead: '보유·관심 종목과 최근에 열어 본 종목의 소식을 모았습니다.',
+  feedLead: '보유·즐겨찾기 종목과 최근에 열어 본 종목의 소식을 모았습니다.',
   bandNote: '100번 중 90번은 이 범위 안에 듭니다',
   portfolioLead: '보유 종목을 바꾸면 예상 변동성을 바로 다시 계산합니다. 저장해야 다음에도 남습니다.',
   pricesError: '차트 자료를 불러오지 못했습니다.',
   pricesEmpty: '최근 1년 일봉이 없습니다.',
   disclosuresError: '공시를 불러오지 못했습니다.',
   disclosuresEmpty: '최근 공시가 없습니다.',
-  stocksEmpty: '조건에 맞는 종목이 없습니다. 시장·업종·등급 조건을 바꿔 보세요.',
-  scoreLegend: '는 같은 시장 종목 안에서 매긴 0~100점이고, 막대는 가격 변동·하락·유동성·재무 네 갈래입니다.',
+  stocksEmpty: '조건에 맞는 종목이 없습니다. 시장·유형·업종·등급 조건을 바꿔 보세요.',
+  watchEmpty: '조건에 맞는 즐겨찾기 종목이 없습니다. 종목 이름 옆 별을 누르면 즐겨찾기에 담깁니다.',
+  watchLogin: '즐겨찾기 종목만 보려면 로그인해 주세요.',
+  scoreLegend: '는 같은 시장 종목 안에서 매긴 0~100점이고, 막대는 가격 변동·하락·유동성·재무 세부 요인입니다.',
   myRiskShare: '내 포트폴리오 위험 기여',
   withEdits: '(저장 전 편집 포함)',
 }
 // 트리맵 칸 설명과 넓이 전환의 읽기용 이름
 export const TREEMAP_TEXT = { cash: '현금', noScore: '점수 없음', basisLabel: '넓이 기준' }
+
+// 즐겨찾기 별을 눌렀는데 서버가 이유 없이 실패했을 때(한도 초과처럼 이유가 있으면 서버 문장을 쓴다)
+export const FAVORITE_ERROR = '즐겨찾기를 바꾸지 못했습니다. 잠시 뒤 다시 눌러 주세요.'

@@ -7,7 +7,7 @@ from django.db import transaction
 from django.db.models import Avg, Case, Count, F, FloatField, OuterRef, Q, RowRange, Subquery, Value, When, Window
 from rest_framework import serializers, status
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotAuthenticated, ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -101,7 +101,7 @@ def watchlist(request):
         if mine.filter(instrument=inst).exists():
             return _watch_response(request.user)
         if mine.count() >= WATCHLIST_MAX:
-            raise ValidationError(f"관심 종목은 {WATCHLIST_MAX}개까지 담을 수 있습니다.")
+            raise ValidationError(f"즐겨찾기는 {WATCHLIST_MAX}개까지 담을 수 있습니다.")
         # 잠금이 한도 초과를 막고, 그래도 같은 종목이 겹치면 get_or_create가 유일 제약 충돌을 기존 행으로 받는다
         _, created = Watchlist.objects.get_or_create(user=request.user, instrument=inst)
     return _watch_response(request.user, status.HTTP_201_CREATED if created else status.HTTP_200_OK)
@@ -117,6 +117,16 @@ class ListParams(serializers.Serializer):
     grade = serializers.IntegerField(min_value=1, max_value=5, required=False)
     sort = serializers.ChoiceField(["score", "value", "attention"], default="score")
     order = serializers.ChoiceField(["asc", "desc"], default="desc")
+    zone = serializers.ChoiceField(list(search.ZONES), required=False)
+    watch = serializers.BooleanField(default=False)
+
+
+# 명세서 3.7의 입력 구역. 자동완성(search._zone_filter)과 같은 기준이라 목록과 검색이 같은 종목을 '채권'으로 본다
+ZONE_Q = {
+    "stock": Q(instrument__is_etf=False),
+    "bond": Q(instrument__is_etf=True, instrument__asset_class="bond"),
+    "etf": Q(instrument__is_etf=True) & ~Q(instrument__asset_class="bond"),
+}
 
 
 @api_view(["GET"])
@@ -142,6 +152,13 @@ def instrument_list(request):
         qs = qs.filter(instrument__sector=p["sector"])
     if "grade" in p:
         qs = qs.filter(grade=p["grade"])
+    if "zone" in p:
+        qs = qs.filter(ZONE_Q[p["zone"]])
+    if p["watch"]:
+        # 목록은 로그인 없이 부르지만 즐겨찾기(watchlist)는 사용자 것이라 이 조건만 로그인을 요구한다(비로그인 403, /watchlist와 같다)
+        if not request.user.is_authenticated:
+            raise NotAuthenticated()
+        qs = qs.filter(instrument__in=Watchlist.objects.filter(user=request.user).values("instrument"))
     day_value = Subquery(PriceDaily.objects.filter(instrument=OuterRef("instrument"), date=OuterRef("as_of"))
                          .values("value")[:1], output_field=FloatField())
     # 상세 화면과 같은 _fx로 미국 점수 기준일 이하 환율을 쓴다. 기준일 뒤 환율이 쌓여도 두 화면의 원화 값이 같다

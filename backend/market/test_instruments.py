@@ -104,9 +104,35 @@ class InstrumentListTests(TestCase):
         assert [r["symbol"] for r in self.results(sector="금융")] == ["JPM"]
         assert [r["symbol"] for r in self.results(grade=4)] == ["JPM"]
 
+    def test_zone_filter_matches_search_zones(self):
+        # 명세서 3.7 입력 구역: 주식(ETF 아님), 채권(ETF이고 bond), ETF(나머지 ETF, asset_class가 비어도 ETF)
+        make_stock("kr", "005930")
+        make_stock("kr", "069500", is_etf=True)
+        for symbol, cls in [("148070", "bond"), ("GLD", None)]:
+            inst = make_stock("kr" if symbol[0].isdigit() else "us", symbol, is_etf=True)
+            inst.asset_class = cls
+            inst.save(update_fields=["asset_class"])
+        assert [r["symbol"] for r in self.results(zone="stock")] == ["005930"]
+        assert [r["symbol"] for r in self.results(zone="bond")] == ["148070"]
+        assert sorted(r["symbol"] for r in self.results(zone="etf")) == ["069500", "GLD"]
+
+    def test_watch_filter_is_per_user_and_needs_login(self):
+        from django.contrib.auth import get_user_model
+        from market.models import Watchlist
+
+        a, b = make_stock("kr", "005930"), make_stock("kr", "000660")
+        users = [get_user_model().objects.create_user(email=f"{n}@example.com", password="pw-test-1234") for n in ("u1", "u2")]
+        Watchlist.objects.create(user=users[0], instrument=a)
+        Watchlist.objects.create(user=users[1], instrument=b)
+        assert self.client.get(self.URL, {"watch": "1"}).status_code == 403
+        self.client.force_login(users[0])
+        assert [r["symbol"] for r in self.results(watch="1")] == ["005930"]
+        # 꺼 두면 로그인해도 전체다
+        assert len(self.results()) == 2
+
     def test_bad_params_are_400(self):
         make_stock("kr", "005930")
-        for key, value in [("sort", "views"), ("order", "up"), ("grade", "6"), ("market", "jp")]:
+        for key, value in [("sort", "views"), ("order", "up"), ("grade", "6"), ("market", "jp"), ("zone", "cash")]:
             r = self.client.get(self.URL, {key: value})
             assert r.status_code == 400 and key in r.json()["fields"], (key, r.content)
 

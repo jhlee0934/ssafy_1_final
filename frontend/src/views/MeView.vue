@@ -191,7 +191,7 @@ async function logout() {
 
     <form class="form block" @submit.prevent="removeAccount">
       <h2>탈퇴</h2>
-      <p class="muted">계정과 저장한 포트폴리오·관심 종목이 모두 지워지고 되돌릴 수 없습니다. 확인을 위해 현재 비밀번호를 입력해 주세요.</p>
+      <p class="muted">계정과 저장한 포트폴리오·즐겨찾기가 모두 지워지고 되돌릴 수 없습니다. 확인을 위해 현재 비밀번호를 입력해 주세요.</p>
       <label>현재 비밀번호
         <input v-model="del.data.current_password" type="password" autocomplete="current-password" required />
         <FieldError :error="del.error.value" name="current_password" />

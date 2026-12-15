@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import Disclaimer from '../components/Disclaimer.vue'
@@ -13,25 +13,25 @@ import VolCompare from '../components/stocks/VolCompare.vue'
 import Num from '../components/Num.vue'
 import Term from '../components/Term.vue'
 import GradeScale from '../components/stocks/GradeScale.vue'
+import StarButton from '../components/StarButton.vue'
 import { SCREEN_TEXT, LOADING, NOT_COMPUTED, SUSPENDED_PRICE_NOTE, displayScore, formatKrw, formatPrice, gradeName, gradeOf, kstDate, priceRangeText, suspendedText, trendText } from '../copy.js'
 import { latest } from '../portfolio.js'
 import { lastCloseDate, shortName } from '../stocks.js'
 import { useAuthStore } from '../stores/auth.js'
+import { useFavoritesStore } from '../stores/favorites.js'
 import { usePortfolioStore } from '../stores/portfolio.js'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const portfolio = usePortfolioStore()
+const fav = useFavoritesStore()
 const turn = latest()
 
 const detail = ref(null)
 const prices = ref(null)
 const disclosures = ref(null)
 const error = ref(null)
-const watched = ref(false)
-const watchBusy = ref(false)
-const watchError = ref(null)
 
 const inst = computed(() => detail.value?.instrument)
 const usdkrw = computed(() => detail.value?.fx?.usdkrw ?? null)
@@ -71,9 +71,7 @@ async function load() {
   const base = `/instruments/${market}/${encodeURIComponent(symbol)}`
   // 차트는 최근 1년(200일선 추세를 볼 만큼)
   const from = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10)
-  const [d, p, s, w] = await Promise.allSettled([
-    api(base), api(`${base}/prices?from=${from}`), api(`${base}/disclosures`), auth.user ? api('/watchlist') : Promise.resolve([]),
-  ])
+  const [d, p, s] = await Promise.allSettled([api(base), api(`${base}/prices?from=${from}`), api(`${base}/disclosures`)])
   if (!turn.isLatest(token)) return
   if (d.status === 'rejected') {
     const st = d.reason.status
@@ -83,25 +81,10 @@ async function load() {
   detail.value = d.value
   prices.value = p.status === 'fulfilled' ? p.value : 'error'
   disclosures.value = s.status === 'fulfilled' ? s.value : 'error'
-  const i = d.value.instrument
-  watched.value = w.status === 'fulfilled' && w.value.some((x) => x.market === i.market && x.symbol === i.symbol)
 }
 watch(() => [route.params.market, route.params.symbol], load, { immediate: true })
-
-async function toggleWatch() {
-  if (!auth.user) return loginFirst()
-  watchBusy.value = true
-  watchError.value = null
-  try {
-    const { market, symbol } = inst.value
-    const list = await api('/watchlist', { method: watched.value ? 'DELETE' : 'POST', body: { market, symbol } })
-    watched.value = (list ?? []).some((x) => x.market === market && x.symbol === symbol)
-  } catch (e) {
-    watchError.value = e.detail ?? '관심 종목을 바꾸지 못했습니다.'
-  } finally {
-    watchBusy.value = false
-  }
-}
+// 별 오류는 스토어에 있어 다른 화면으로 따라가지 않게 떠날 때 비운다
+onUnmounted(() => { fav.error = null })
 
 // 넣을 포트폴리오. 고르지 않으면 주 화면에서 보던 포트폴리오다
 const target = ref(null)
@@ -135,12 +118,15 @@ function tryInPortfolio() {
   <article v-else class="page">
     <header class="head">
       <div class="who">
-        <h1>{{ title }}
+        <!-- 별은 h1 밖에 둔다. 안에 두면 제목 이름에 버튼 이름이 섞여 읽힌다 -->
+        <div class="title-row">
+        <h1>{{ title }}</h1>
+        <StarButton :market="inst.market" :symbol="inst.symbol" :name="title" @need-login="loginFirst" />
           <span class="meta">
             {{ inst.market === 'kr' ? '국내' : '미국' }} · {{ inst.symbol }} · {{ inst.is_etf ? 'ETF' : (inst.sector ?? '업종 없음') }}
             <template v-if="inst.leveraged"> · <Term k="leverage" /></template>
           </span>
-        </h1>
+        </div>
         <p v-if="title !== inst.name" class="caption">{{ inst.name }}</p>
         <p v-if="suspended" class="suspended">{{ suspendedText(detail.forecast.last_trade) }}</p>
         <div class="hero-row">
@@ -154,9 +140,6 @@ function tryInPortfolio() {
         <p class="caption">0~100점, 100점에 가까울수록 위험이 큽니다 · 기준일 {{ detail.as_of }}</p>
       </div>
       <div class="actions">
-        <button type="button" class="button secondary" :aria-pressed="watched" :disabled="watchBusy" @click="toggleWatch">
-          {{ watched ? '관심 종목에서 빼기' : '관심 종목에 담기' }}
-        </button>
         <template v-if="portfolio.portfolios.length > 1">
           <label for="add-target" class="caption">넣을 포트폴리오</label>
           <select id="add-target" v-model.number="target">
@@ -164,7 +147,7 @@ function tryInPortfolio() {
           </select>
         </template>
         <button type="button" class="button" @click="tryInPortfolio">포트폴리오에 넣어 보기</button>
-        <p v-if="watchError" class="form-error" role="alert">{{ watchError }}</p>
+        <p v-if="fav.error" class="form-error" role="alert">{{ fav.error }}</p>
       </div>
     </header>
 
@@ -225,7 +208,8 @@ function tryInPortfolio() {
 .head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3) var(--space-4); flex-wrap: wrap; }
 .who { flex: 1 1 22rem; min-width: 0; }
 h1 { margin: 0; }
-.meta { margin-left: var(--space-1); font-size: var(--fs-sm); font-weight: 400; color: var(--text-muted); }
+.title-row { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-1); }
+.meta { font-size: var(--fs-sm); font-weight: 400; color: var(--text-muted); }
 .suspended { margin: var(--space-1) 0 0; font-size: var(--fs-sm); font-weight: 600; }
 .hero-row { display: flex; align-items: flex-end; gap: var(--space-2) var(--space-4); flex-wrap: wrap; margin: var(--space-2) 0 var(--space-1); }
 .hero .unit { margin-left: var(--space-2); }

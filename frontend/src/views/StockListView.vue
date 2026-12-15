@@ -1,15 +1,18 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import AttentionStrip from '../components/stocks/AttentionStrip.vue'
 import BranchBars from '../components/stocks/BranchBars.vue'
 import GradeLabel from '../components/GradeLabel.vue'
 import SentimentStrip from '../components/SentimentStrip.vue'
+import StarButton from '../components/StarButton.vue'
 import Term from '../components/Term.vue'
 import { SCREEN_TEXT, FLAG_TEXT, GRADE_NAMES, LOADING, US_PRICE_BRANCH_NOTE, displayScore, formatKrw, largeKrw, gradeOf } from '../copy.js'
 import { latest } from '../portfolio.js'
-import { SECTORS, SORT_COLUMNS, listError, listParams, nextSort, shortName, sortOf } from '../stocks.js'
+import { useAuthStore } from '../stores/auth.js'
+import { useFavoritesStore } from '../stores/favorites.js'
+import { BRANCHES, SECTORS, SORT_COLUMNS, ZONES, listError, listParams, nextSort, orderOf, shortName, sortOf } from '../stocks.js'
 
 const PAGE_SIZE = 50 // 명세서 4.3 /instruments 페이지 크기
 const MARKETS = [{ value: '', label: '전체 시장' }, { value: 'kr', label: '국내' }, { value: 'us', label: '미국' }]
@@ -17,6 +20,10 @@ const FLAG_SHORT = { new_listing: '신규 상장', insufficient: '자료 부족'
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
+const fav = useFavoritesStore()
+// 별 오류는 스토어에 있어 다른 화면으로 따라가지 않게 떠날 때 비운다
+onUnmounted(() => { fav.error = null })
 const data = ref(null)
 const error = ref(null)
 const loading = ref(false)
@@ -25,10 +32,12 @@ const turn = latest()
 // 목록 조건은 주소에 둔다: 뒤로 가기와 링크 공유가 그대로 된다
 const filters = computed(() => ({
   market: route.query.market ?? '',
+  zone: route.query.zone ?? '',
+  watch: route.query.watch === '1',
   sector: route.query.sector ?? '',
   grade: route.query.grade ?? '',
   sort: sortOf(route.query),
-  order: route.query.order ?? 'desc',
+  order: orderOf(route.query),
 }))
 const page = computed(() => Number(route.query.page) || 1)
 const pages = computed(() => (data.value ? Math.max(1, Math.ceil(data.value.count / PAGE_SIZE)) : 1))
@@ -85,7 +94,7 @@ async function load() {
       return router.replace({ query })
     }
     data.value = null
-    error.value = r.message ?? e.detail ?? '목록을 불러오지 못했습니다.'
+    error.value = r.login ? SCREEN_TEXT.watchLogin : (r.message ?? e.detail ?? '목록을 불러오지 못했습니다.')
   } finally {
     if (turn.isLatest(token)) loading.value = false
   }
@@ -110,6 +119,11 @@ watch(() => route.query, load, { immediate: true })
           <option v-for="m in MARKETS" :key="m.value" :value="m.value">{{ m.label }}</option>
         </select>
       </label>
+      <label>유형
+        <select :value="filters.zone" @change="setFilter('zone', $event.target.value)">
+          <option v-for="z in ZONES" :key="z.value" :value="z.value">{{ z.label }}</option>
+        </select>
+      </label>
       <label>업종
         <select :value="filters.sector" @change="setFilter('sector', $event.target.value)">
           <option value="">전체 업종</option>
@@ -122,6 +136,9 @@ watch(() => route.query, load, { immediate: true })
           <option v-for="(g, i) in GRADE_NAMES" :key="g" :value="String(i + 1)">{{ g }}</option>
         </select>
       </label>
+      <label v-if="auth.user" class="check">
+        <input type="checkbox" :checked="filters.watch" @change="setFilter('watch', $event.target.checked ? '1' : '')">즐겨찾기만
+      </label>
       <!-- 머리글 정렬만으로는 정렬할 수 있다는 것이 잘 보이지 않아 같은 상태를 쓰는 버튼을 위에도 둔다 -->
       <div class="sort-pick">
         <span id="sort-label">정렬</span>
@@ -131,6 +148,7 @@ watch(() => route.query, load, { immediate: true })
       </div>
     </form>
 
+    <p v-if="fav.error" class="form-error" role="alert">{{ fav.error }}</p>
     <div v-if="error" class="form-error" role="alert">
       {{ error }}
       <button v-if="Object.keys(route.query).length" type="button" class="button secondary small" @click="resetFilters">조건 초기화</button>
@@ -141,14 +159,20 @@ watch(() => route.query, load, { immediate: true })
         <Term k="risk_score" />{{ SCREEN_TEXT.scoreLegend }}
         <template v-if="hasUs"><br>{{ US_PRICE_BRANCH_NOTE }}</template>
       </p>
-      <p v-if="!data.results.length" class="empty">{{ SCREEN_TEXT.stocksEmpty }}</p>
+      <p v-if="!data.results.length" class="empty">{{ filters.watch ? SCREEN_TEXT.watchEmpty : SCREEN_TEXT.stocksEmpty }}</p>
       <div v-else class="table-scroll">
       <table class="data-table list" :aria-busy="loading">
         <thead>
           <tr>
+            <!-- 별은 행 머리(th) 밖 칸에 둔다. 안에 두면 스크린리더가 칸마다 버튼 이름까지 행 머리로 읽는다 -->
+            <th v-if="auth.user" scope="col" class="star-col"><span class="sr-only">즐겨찾기</span></th>
             <th scope="col">종목</th><th scope="col">업종</th>
             <th scope="col" class="num" :aria-sort="ariaSort('score')"><button type="button" class="sort" @click="sortBy('score')">{{ SORT_COLUMNS[0].label }}<span class="dir" aria-hidden="true">{{ arrow('score') }}</span></button></th>
-            <th scope="col">네 갈래</th>
+            <!-- 요인 이름은 행마다 쓰지 않고 머리에 한 번, 아래 막대 넷과 같은 4칸 격자로 맞춘다(BranchBars compact) -->
+            <th scope="col" class="factors-head">
+              <Term k="risk_factors">세부 요인</Term>
+              <span class="factor-names" aria-hidden="true"><span v-for="b in BRANCHES" :key="b.key">{{ b.short }}</span></span>
+            </th>
             <th v-for="c in SORT_COLUMNS.slice(1)" :key="c.key" scope="col" class="num" :aria-sort="ariaSort(c.key)">
               <button type="button" class="sort" @click="sortBy(c.key)">{{ c.label }}<span class="dir" aria-hidden="true">{{ arrow(c.key) }}</span></button>
             </th>
@@ -157,6 +181,7 @@ watch(() => route.query, load, { immediate: true })
         </thead>
         <tbody>
           <tr v-for="r in data.results" :key="`${r.market}:${r.symbol}`">
+            <td v-if="auth.user" class="star-col"><StarButton :market="r.market" :symbol="r.symbol" :name="shortName(r.name, r.market)" /></td>
             <th scope="row">
               <RouterLink :to="`/stocks/${r.market}/${r.symbol}`" class="name" :title="shortName(r.name, r.market) !== r.name ? r.name : undefined">{{ shortName(r.name, r.market) }}</RouterLink>
               <span class="code">{{ r.market === 'kr' ? '국내' : '미국' }} · {{ r.symbol }}</span>
@@ -201,10 +226,14 @@ watch(() => route.query, load, { immediate: true })
 .filters { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .filters { align-items: flex-end; }
 .filters label, .sort-pick { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--fs-sm); color: var(--text-muted); }
+.filters .check { flex-direction: row; align-items: center; gap: var(--space-1); min-height: 2.25rem; color: var(--text); }
 .dir { font-weight: 400; }
 .list[aria-busy='true'] { opacity: 0.6; }
 .list th, .list td { padding-top: var(--space-2); padding-bottom: var(--space-2); vertical-align: middle; }
 .list tbody th { font-weight: 400; max-width: 16rem; }
+.factors-head { vertical-align: bottom; }
+.factor-names { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-1); min-width: 12rem; margin-top: 0.125rem; font-weight: 400; }
+.list .star-col { width: 2rem; padding-right: 0; }
 .name { display: block; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .name:hover { color: var(--accent); }
 .code { font-size: var(--fs-sm); color: var(--text-muted); }

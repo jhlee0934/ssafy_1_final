@@ -27,6 +27,8 @@
   --background: #f6f8fa;
   /* 파랑은 '이 화면의 주인공'(나·이 방식·지금 보는 종목)과 링크에만 쓴다 */
   --accent: #2f5fb3;
+  /* 즐겨찾기 별(사용자 요청 2026-12-15). 등급·상태 색과 겹치지 않는 노랑이고 별 말고는 쓰지 않는다 */
+  --star: #e0a100;
   --accent-strong: #1f4a96;
   --accent-soft: #dbe6f6;
   --on-accent: #ffffff;
@@ -102,6 +104,7 @@
   --surface: #0f131a;
   --background: #161b23;
   --accent: #7aa7f0;
+  --star: #f2c14e;
   --accent-strong: #a8c4f5;
   --accent-soft: #1f2f4a;
   --on-accent: #0a0d14;
