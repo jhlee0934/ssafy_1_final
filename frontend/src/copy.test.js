@@ -383,3 +383,35 @@ test('시장 심리 칸과 계산 방법 문장', async () => {
   assert.equal(c.marketSentimentText({ zone: 'panic', score_5d: 10 }), '아직 없음')
   assert.ok(!c.allocBasisText({ base: { stock: 0.5, bond: 0.3, cash: 0.2 }, applied: { stock: 0.5, bond: 0.3, cash: 0.2 } }).includes('검은'))
 })
+
+test('뉴스·공시 요약 문장은 숫자를 옮긴 사실만 쓴다(명세서 4.3 digest)', async () => {
+  const { newsDigestText, disclosureDigestText, feedSummaryLines, digestAsOfText, BANNED_WORDS, EVENT_NAMES } = await import('./copy.js')
+  assert.equal(newsDigestText({ count_24h: 12, count_7d: 30, ratio: 3, latest_at: 'x' }), '최근 24시간 기사 12건, 7일 30건으로 평소(직전 7일 하루 평균)의 3.0배입니다.')
+  // 배수가 없으면(문턱 미만·직전 자료 부족) 건수만
+  assert.equal(newsDigestText({ count_24h: 2, count_7d: 9, ratio: null, latest_at: 'x' }), '최근 24시간 기사 2건, 7일 9건입니다.')
+  assert.equal(newsDigestText({ count_24h: 0, count_7d: 0, ratio: null, latest_at: '2026-11-24T20:00:00Z' }), '최근 7일 기사가 없습니다. 마지막 기사는 11/25입니다.')
+  assert.equal(newsDigestText({ count_24h: 0, count_7d: 0, ratio: null, latest_at: null }), '받은 기사가 없습니다.')
+  assert.equal(newsDigestText(null), null)
+  // 01시 창 뒤에만 기사가 있으면 '없다'가 아니라 그 뒤 새 기사가 있다고 쓴다(아래 이야기 목록과 어긋나지 않게)
+  const asOf = '2026-12-15T01:00:00+09:00'
+  assert.equal(newsDigestText({ count_24h: 0, count_7d: 0, ratio: null, latest_at: '2026-12-15T03:00:00Z' }, asOf), '12/15 01시까지 7일 동안 기사가 없었고, 그 뒤 새 기사가 있습니다.')
+  assert.equal(newsDigestText({ count_24h: 0, count_7d: 0, ratio: null, latest_at: '2026-11-24T20:00:00Z' }, asOf), '최근 7일 기사가 없습니다. 마지막 기사는 11/25입니다.')
+  const d = { days: 30, count: 4, latest: { filed_at: '2026-12-13T15:00:00Z', title: '분기보고서' },
+    events: [{ event_type: 'dilution', count: 2 }, { event_type: 'new_kind', count: 1 }] }
+  assert.equal(disclosureDigestText(d), "최근 30일 공시 4건, 이 중 희석성 공시 2건, 기타 주의 공시 1건입니다. 가장 최근은 12/14 '분기보고서'입니다.")
+  assert.equal(disclosureDigestText({ days: 30, count: 0, events: [], latest: null }), '최근 30일 공시가 없습니다.')
+  assert.equal(digestAsOfText('2026-12-15T01:00:00+09:00'), '기사 건수 기준 12/15 01시')
+  const lines = feedSummaryLines({ event_days: 7, as_of: '2026-12-15T01:00:00+09:00',
+    busy: [{ market: 'kr', symbol: '005930', name: '삼성전자', ratio: 3 }],
+    events: [{ market: 'us', symbol: 'X', name: null, event_type: 'late_filing', filed_at: '2026-12-04T05:00:00Z' }] })
+  assert.deepEqual(lines, ['기사가 평소보다 많은 종목: 삼성전자 3.0배 (기사 건수 기준 12/15 01시)', '최근 7일 주의 공시: X 보고서 제출 지연(12/04)'])
+  assert.deepEqual(feedSummaryLines(null), [])
+  const { STORIES_TITLE, storyCountText } = await import('./copy.js')
+  assert.equal(storyCountText(17), '같은 이야기 기사 17건')
+  const { FEED_STORIES_TITLE, storyWhoText } = await import('./copy.js')
+  const sym = (symbol, name) => ({ market: 'kr', symbol, name })
+  assert.equal(storyWhoText({ count: 4, symbols: [sym('005930', '삼성전자')] }), '삼성전자 · 기사 4건')
+  assert.equal(storyWhoText({ count: 9, symbols: [sym('a', 'A'), sym('b', 'B'), sym('c', null)] }), 'A·B 등 · 기사 9건')
+  const all = [...lines, ...Object.values(EVENT_NAMES), newsDigestText({ count_24h: 1, count_7d: 1, ratio: 1 }), STORIES_TITLE, storyCountText(2), FEED_STORIES_TITLE].join(' ')
+  for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
+})

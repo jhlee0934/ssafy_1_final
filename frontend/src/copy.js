@@ -656,3 +656,61 @@ export const TREEMAP_TEXT = { cash: '현금', noScore: '점수 없음', basisLab
 
 // 즐겨찾기 별을 눌렀는데 서버가 이유 없이 실패했을 때(한도 초과처럼 이유가 있으면 서버 문장을 쓴다)
 export const FAVORITE_ERROR = '즐겨찾기를 바꾸지 못했습니다. 잠시 뒤 다시 눌러 주세요.'
+
+// 명세서 2장 event_type(자체 분류)의 화면 이름. 요약 문장(digest)과 피드 요약에 쓴다
+export const EVENT_NAMES = {
+  dilution: '희석성 공시',
+  shelf: '증권 일괄신고',
+  delisting_notice: '상장 유지 요건 통지',
+  bankruptcy: '파산·회생',
+  restatement: '재무제표 정정',
+  auditor_change: '감사인 변경',
+  late_filing: '보고서 제출 지연',
+}
+const eventName = (t) => EVENT_NAMES[t] ?? '기타 주의 공시'
+const md = (iso) => kstDate(iso).slice(5).replace('-', '/')
+
+// 명세서 4.3 digest: 숫자를 옮긴 사실 문장만 쓴다(기사 내용을 해석하지 않는다). 뉴스 검색 서버가 꺼졌으면 null
+// asOf는 건수 창의 끝(직전 01시). 그 뒤 매시 들어온 기사는 건수에 없어, 0건이어도 '없다'고만 쓰지 않는다
+export function newsDigestText(n, asOf) {
+  if (!n) return null
+  if (!n.count_7d) {
+    if (n.latest_at && asOf && new Date(n.latest_at) > new Date(asOf)) return `${md(asOf)} 01시까지 7일 동안 기사가 없었고, 그 뒤 새 기사가 있습니다.`
+    return n.latest_at ? `최근 7일 기사가 없습니다. 마지막 기사는 ${md(n.latest_at)}입니다.` : '받은 기사가 없습니다.'
+  }
+  const head = `최근 24시간 기사 ${n.count_24h}건, 7일 ${n.count_7d}건`
+  return n.ratio != null ? `${head}으로 평소(직전 7일 하루 평균)의 ${n.ratio.toFixed(1)}배입니다.` : `${head}입니다.`
+}
+
+export function disclosureDigestText(d) {
+  if (!d) return null
+  if (!d.count) return `최근 ${d.days}일 공시가 없습니다.`
+  const kinds = d.events.map((e) => `${eventName(e.event_type)} ${e.count}건`).join(', ')
+  return `최근 ${d.days}일 공시 ${d.count}건${kinds ? `, 이 중 ${kinds}` : ''}입니다. 가장 최근은 ${md(d.latest.filed_at)} '${d.latest.title}'입니다.`
+}
+
+// 명세서 4.3 digest stories: 비슷한 제목끼리 묶은 이야기. 제목은 기사 원문 그대로 옮긴다
+export const STORIES_TITLE = '최근 24시간 많이 다뤄진 이야기'
+export const storyCountText = (n) => `같은 이야기 기사 ${n}건`
+// 피드는 내 종목 기사를 함께 묶어, 이야기마다 어느 종목 기사인지(많은 순 2개, 더 있으면 '등')를 붙인다
+export const FEED_STORIES_TITLE = '내 종목 뉴스에서 많이 다뤄진 이야기 (최근 24시간)'
+export function storyWhoText(st) {
+  const names = st.symbols.slice(0, 2).map((x) => shortName(x.name ?? x.symbol, x.market)).join('·')
+  return `${names}${st.symbols.length > 2 ? ' 등' : ''} · 기사 ${st.count}건`
+}
+
+// 요약의 기준 시각. 뉴스 건수는 관심도와 같은 01시 회차까지 센다(명세서 4.4)
+export const digestAsOfText = (iso) => `기사 건수 기준 ${md(iso)} 01시`
+
+// 명세서 4.4 피드 summary. 내 종목이 없으면(대체 목록) 줄이 없다
+export function feedSummaryLines(s) {
+  if (!s) return []
+  const lines = []
+  if (s.busy.length) {
+    lines.push(`기사가 평소보다 많은 종목: ${s.busy.map((r) => `${shortName(r.name ?? r.symbol, r.market)} ${r.ratio.toFixed(1)}배`).join(', ')} (${digestAsOfText(s.as_of)})`)
+  }
+  if (s.events.length) {
+    lines.push(`최근 ${s.event_days}일 주의 공시: ${s.events.map((e) => `${shortName(e.name ?? e.symbol, e.market)} ${eventName(e.event_type)}(${md(e.filed_at)})`).join(', ')}`)
+  }
+  return lines
+}
