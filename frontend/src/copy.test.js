@@ -344,8 +344,8 @@ test('주 화면 2차 개편 문장: 범위·기준·다음 점검', async () =>
   assert.equal(c.manRangeText(3724365, 5159797), '372만 ~ 516만 원')
   assert.equal(c.manRangeText(1000, 2000), '1,000원 ~ 2,000원')
   const base = { stock: 0.55, bond: 0.3, cash: 0.15 }
-  assert.equal(c.allocBasisText({ base, applied: base, sentiment: null }), '검은 세로선은 기준 경계입니다. 기준은 기본 비율 55 · 30 · 15입니다.')
-  assert.match(c.allocBasisText({ base, applied: { stock: 0.563, bond: 0.3, cash: 0.137 }, sentiment: { zone: 'fear', score: 31.1 } }), /시장 심리 공포\(31\)를 반영한 값입니다\.$/)
+  assert.equal(c.allocBasisText({ base, applied: base, sentiment: null }), '막대 위 세로선은 기준 경계입니다. 기준은 기본 비율 55 · 30 · 15입니다.')
+  assert.match(c.allocBasisText({ base, applied: { stock: 0.563, bond: 0.3, cash: 0.137 }, sentiment: { zone: 'fear', score: 31.1 } }), /보유 시장 비중으로 섞은 시장 심리 공포\(31\)를 반영한 값입니다\.$/)
   assert.equal(c.nextCheckLine('2027-05-02', 6), '다음 점검 5월 2일 · 6개월마다')
   const all = [c.HOLDINGS_ERROR_NOTE, ...Object.values(c.HOLDINGS_MAP_NOTE), c.PORTFOLIO_EMPTY].join(' ')
   for (const w of [...c.BANNED_WORDS, ...c.MARKETING_WORDS]) assert.ok(!all.includes(w), w)
@@ -365,4 +365,21 @@ test('copy.js가 내보내는 문장과 예시 인자로 만든 문장에 판정
   for (const [k, v] of Object.entries(c)) if (k !== 'BANNED_WORDS' && k !== 'MARKETING_WORDS') walk(v)
   assert.ok(strings.length > 100)
   for (const s of strings) for (const w of BANNED_WORDS) assert.ok(!s.includes(w), `${w}: ${s}`)
+})
+
+test('시장 심리 칸과 계산 방법 문장', async () => {
+  const c = await import('./copy.js')
+  assert.equal(c.marketSentimentText({ zone: 'fear', score: 38.2, score_5d: 41.04 }), '공포 41')
+  assert.equal(c.marketSentimentText(null), '아직 없음')
+  // 5일 평균이 아직 없으면 구간도 없다(명세서 3.10)
+  assert.equal(c.marketSentimentText({ zone: null, score: 50, score_5d: null }), '아직 없음')
+  assert.equal(c.methodText('har@1+lw@1+cluster@2+sector_fallback'),
+    '변동성 예측: 과거 하루·한 주·한 달 변동성(HAR) · 종목 간 상관: 수축 추정(Ledoit-Wolf) · 묶음: 함께 움직이는 종목끼리 · 묶음이 없는 종목은 업종으로')
+  assert.equal(c.methodText('new@9+lw@1'), '종목 간 상관: 수축 추정(Ledoit-Wolf)')
+  assert.equal(c.methodText(undefined), '')
+  // 모르는 코드만 오면 빈 문자열이고, SummaryBand는 이때 '계산 방법'을 숨긴다
+  assert.equal(c.methodText('new@9'), '')
+  assert.equal(c.marketSentimentText({ zone: 'extreme_greed', score_5d: 80.4 }), '극단적 탐욕 80')
+  assert.equal(c.marketSentimentText({ zone: 'panic', score_5d: 10 }), '아직 없음')
+  assert.ok(!c.allocBasisText({ base: { stock: 0.5, bond: 0.3, cash: 0.2 }, applied: { stock: 0.5, bond: 0.3, cash: 0.2 } }).includes('검은'))
 })

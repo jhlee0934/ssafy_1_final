@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import {
-  HERO_LOSS_LABEL, HERO_LOSS_NOTE, MARKET_NAMES, formatDiff, formatKrw, formatKrwKo, formatPct, manRangeText, sigmaTargetText,
+  HERO_LOSS_LABEL, HERO_LOSS_NOTE, MARKET_NAMES, formatDiff, formatKrw, formatKrwKo, formatPct, manRangeText, methodText, sigmaTargetText,
 } from '../../copy.js'
 import Num from '../Num.vue'
 import Term from '../Term.vue'
@@ -35,6 +35,7 @@ const range = computed(() => {
 })
 const enDiff = computed(() => diff((x) => x.effective_n, 'num'))
 const divDiff = computed(() => diff((x) => x.diversification, 'pct'))
+const method = computed(() => methodText(props.result.method))
 const asOf = computed(() => Object.entries(props.result.as_of).map(([m, d]) => `${MARKET_NAMES[m]} ${d}`).join(' · '))
 </script>
 
@@ -77,7 +78,7 @@ const asOf = computed(() => Object.entries(props.result.as_of).map(([m, d]) => `
         <dd class="value"><Num :text="`${result.effective_n.toFixed(1)}개`" /> · <Num :text="formatPct(result.diversification)" /></dd>
         <dd v-if="enDiff.text || divDiff.text" class="wide caption">직전 저장보다 {{ enDiff.sign }}{{ enDiff.text || '0' }}개 · {{ divDiff.sign }}{{ divDiff.text || '0.0%p' }}</dd>
       </div>
-      <p class="caption asof">기준일 {{ asOf }} · <span class="method" :title="result.method">계산 방법</span></p>
+      <p class="caption asof">기준일 {{ asOf }}<template v-if="method"> · <span class="method" :title="method">계산 방법</span></template></p>
     </dl>
   </section>
 </template>

@@ -234,8 +234,9 @@ export function manRangeText(lo, hi) {
 export function allocBasisText({ base, applied, sentiment }) {
   const r = (x) => ['stock', 'bond', 'cash'].map((g) => Math.round(x[g] * 100)).join(' · ')
   const same = ['stock', 'bond', 'cash'].every((g) => Math.abs(base[g] - applied[g]) < 5e-4)
-  if (same || !sentiment?.zone) return `검은 세로선은 기준 경계입니다. 기준은 기본 비율 ${r(base)}입니다.`
-  return `검은 세로선은 기준 경계입니다. 기준은 기본 비율 ${r(base)}에 ${sentimentText(sentiment)}를 반영한 값입니다.`
+  if (same || !sentiment?.zone) return `막대 위 세로선은 기준 경계입니다. 기준은 기본 비율 ${r(base)}입니다.`
+  // 위의 시장 심리 줄은 시장마다의 값이고 여기는 보유 시장 몫으로 섞은 값이라(명세서 3.6) 숫자가 다를 수 있음을 밝힌다
+  return `막대 위 세로선은 기준 경계입니다. 기준은 기본 비율 ${r(base)}에 보유 시장 비중으로 섞은 ${sentimentText(sentiment)}를 반영한 값입니다.`
 }
 
 export function nextCheckLine(iso, months) {
@@ -404,6 +405,24 @@ export function nextCheckText(iso) {
 export function sentimentText(sentiment) {
   if (!sentiment?.zone || !Number.isFinite(sentiment.score)) return '시장 심리 지수 없음'
   return `시장 심리 ${SENTIMENT_ZONES[sentiment.zone]}(${Math.round(sentiment.score)})`
+}
+
+// 종목 목록·주 화면의 시장 심리 칸(GET /market/sentiment, 명세서 3.10). 구간이 score_5d로 정해지므로 숫자도 score_5d를 쓴다
+export function marketSentimentText(s) {
+  if (!SENTIMENT_ZONES[s?.zone] || !Number.isFinite(s.score_5d)) return '아직 없음'
+  return `${SENTIMENT_ZONES[s.zone]} ${Math.round(s.score_5d)}`
+}
+
+// '계산 방법' 툴팁(명세서 1의 방법 기록). 응답 method는 '+'로 이은 코드이고, 모르는 코드는 문장에서 뺀다
+const METHOD_TEXT = {
+  'har@1': '변동성 예측: 과거 하루·한 주·한 달 변동성(HAR)',
+  'lgbm@1': '변동성 예측: 머신러닝(LightGBM)',
+  'lw@1': '종목 간 상관: 수축 추정(Ledoit-Wolf)',
+  'cluster@2': '묶음: 함께 움직이는 종목끼리',
+  sector_fallback: '묶음이 없는 종목은 업종으로',
+}
+export function methodText(method) {
+  return (method ?? '').split('+').map((m) => METHOD_TEXT[m]).filter(Boolean).join(' · ')
 }
 
 // 설계 4.4의 3: 추천용 위험 점수는 화면 총점과 달라(가격 변동 갈래 제외) 총점과 비교하지 않고 이유로 쓴다

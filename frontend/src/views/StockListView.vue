@@ -5,6 +5,7 @@ import { api } from '../api.js'
 import AttentionStrip from '../components/stocks/AttentionStrip.vue'
 import BranchBars from '../components/stocks/BranchBars.vue'
 import GradeLabel from '../components/GradeLabel.vue'
+import SentimentStrip from '../components/SentimentStrip.vue'
 import Term from '../components/Term.vue'
 import { SCREEN_TEXT, FLAG_TEXT, GRADE_NAMES, LOADING, US_PRICE_BRANCH_NOTE, displayScore, formatKrw, largeKrw, gradeOf } from '../copy.js'
 import { latest } from '../portfolio.js'
@@ -98,6 +99,8 @@ watch(() => route.query, load, { immediate: true })
       <h1 id="stocks-title">전체 종목</h1>
       <p v-if="data" class="muted">{{ data.count.toLocaleString('ko-KR') }}개 · 기준일 {{ asOfText }}</p>
     </header>
+
+    <SentimentStrip />
 
     <AttentionStrip v-if="ranking?.results?.length" :ranking="ranking" />
 
