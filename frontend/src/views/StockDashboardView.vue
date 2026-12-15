@@ -14,7 +14,7 @@ import Num from '../components/Num.vue'
 import Term from '../components/Term.vue'
 import GradeScale from '../components/stocks/GradeScale.vue'
 import StarButton from '../components/StarButton.vue'
-import { SCREEN_TEXT, LOADING, NOT_COMPUTED, SUSPENDED_PRICE_NOTE, displayScore, formatKrw, formatPrice, gradeName, gradeOf, kstDate, priceRangeText, suspendedText, trendText } from '../copy.js'
+import { SCREEN_TEXT, LOADING, NOT_COMPUTED, disclosureDigestText, SUSPENDED_PRICE_NOTE, displayScore, formatKrw, formatPrice, gradeName, gradeOf, kstDate, priceRangeText, suspendedText, trendText } from '../copy.js'
 import { latest } from '../portfolio.js'
 import { lastCloseDate, shortName } from '../stocks.js'
 import { useAuthStore } from '../stores/auth.js'
@@ -31,6 +31,8 @@ const turn = latest()
 const detail = ref(null)
 const prices = ref(null)
 const disclosures = ref(null)
+// 명세서 4.3 digest: 뉴스·공시 요약 숫자. 본문과 따로 받아 늦거나 실패해도 다른 칸을 막지 않는다
+const digest = ref(null)
 const error = ref(null)
 
 const inst = computed(() => detail.value?.instrument)
@@ -56,8 +58,8 @@ const priceAsOf = computed(() => {
   ].filter(Boolean).join(' · ')
 })
 const total = computed(() => detail.value?.score?.total ?? null)
-// 공시는 1년치가 20건을 넘기도 해 처음엔 최근 몇 건만 보이고 나머지는 펼쳐 본다
-const DISC_FIRST = 6
+// 명세서 5.4: 공시·뉴스는 요약 문장을 먼저 두고 목록은 최근 3건만, 나머지는 펼쳐 본다
+const DISC_FIRST = 3
 const allDisclosures = ref(false)
 const shownDisclosures = computed(() => (Array.isArray(disclosures.value) && !allDisclosures.value ? disclosures.value.slice(0, DISC_FIRST) : disclosures.value))
 const loginFirst = () => router.push({ path: '/login', query: { next: route.fullPath } })
@@ -66,11 +68,12 @@ async function load() {
   const { market, symbol } = route.params
   const token = turn.next()
   error.value = null
-  detail.value = prices.value = disclosures.value = null
+  detail.value = prices.value = disclosures.value = digest.value = null
   allDisclosures.value = false
   const base = `/instruments/${market}/${encodeURIComponent(symbol)}`
   // 차트는 최근 1년(200일선 추세를 볼 만큼)
   const from = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10)
+  api(`${base}/digest`).then((r) => { if (turn.isLatest(token)) digest.value = r }, () => {})
   const [d, p, s] = await Promise.allSettled([api(base), api(`${base}/prices?from=${from}`), api(`${base}/disclosures`)])
   if (!turn.isLatest(token)) return
   if (d.status === 'rejected') {
@@ -174,6 +177,7 @@ function tryInPortfolio() {
 
         <section class="section ruled" aria-labelledby="disc-title">
           <h2 id="disc-title">최근 공시</h2>
+          <p v-if="digest" class="digest">{{ disclosureDigestText(digest.disclosures) }}</p>
           <p v-if="disclosures === 'error'" class="empty">{{ SCREEN_TEXT.disclosuresError }}</p>
           <p v-else-if="!disclosures?.length" class="empty">{{ SCREEN_TEXT.disclosuresEmpty }}</p>
           <ul v-else class="list">
@@ -190,7 +194,7 @@ function tryInPortfolio() {
           </button>
         </section>
 
-        <NewsCard :market="inst.market" :symbol="inst.symbol" />
+        <NewsCard :market="inst.market" :symbol="inst.symbol" :digest="digest" />
       </div>
 
       <aside class="stack" aria-label="위험 점수와 업종 비교">
@@ -229,4 +233,5 @@ h1 { margin: 0; }
 .list a { color: var(--text); }
 .more { align-self: flex-start; min-height: 2rem; border: 0; background: none; padding: 0; font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .list a:hover { color: var(--accent); }
+.digest { margin: 0 0 var(--space-2); font-size: var(--fs-sm); }
 </style>

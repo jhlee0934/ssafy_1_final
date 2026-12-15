@@ -13,7 +13,7 @@ from feed import es as feed_es
 from feed.models import UserEvent
 from feed.scoring import cap_per_symbol, dedupe, holding_weights, symbol_weights
 from feed.tests.test_news import news
-from market.models import FxDaily, Instrument, PriceDaily, Watchlist
+from market.models import Disclosure, FxDaily, Instrument, PriceDaily, Watchlist
 from portfolio.models import Holding, Portfolio
 from risk.tests.test_evaluate import LOCMEM
 
@@ -153,12 +153,54 @@ class FeedViewTests(TestCase):
         UserEvent.objects.create(user=self.user, event="open_news", market="kr", symbol="005930")
         item = {"type": "news", "market": "kr", "symbol": "005930", "title": "t", "url": "u",
                 "published_at": "2026-12-08T00:00:00+00:00", "doc_id": "d", "score": 1.0}
-        with mock.patch("feed.es.feed", return_value=[item]) as m:
+        busy = [{"market": "kr", "symbol": "005930", "count_24h": 9, "ratio": 3.0}]
+        story = {"title": "t", "url": "u", "doc_id": "d", "count": 4, "symbols": [{"market": "kr", "symbol": "005930"}]}
+        with mock.patch("feed.es.feed", return_value=[item]) as m, \
+                mock.patch("feed.es.busy_symbols", return_value=busy) as b, \
+                mock.patch("feed.es.feed_stories", return_value=[story]) as st:
             body = self.client.get(self.URL).json()
         (weights,), _ = m.call_args
         self.assertAlmostEqual(weights["kr:005930"], 0.1 + 0.05)
         assert body["fallback"] is False and body["method"] == "feed@1"
         assert body["results"] == [{**item, "name": "삼성전자"}]
+        # 요약은 내 종목(보유·즐겨찾기)만 본다
+        assert b.call_args.args[0] == [("kr", "005930")]
+        assert body["summary"]["busy"] == [{**busy[0], "name": "삼성전자"}]
+        assert body["summary"]["events"] == [] and body["summary"]["event_days"] == 7
+        # 이야기도 내 종목 기사만 묶고, 종목 이름을 붙여 준다
+        assert st.call_args.args[0] == [("kr", "005930")]
+        assert body["summary"]["stories"] == [{**story, "symbols": [{"market": "kr", "symbol": "005930", "name": "삼성전자"}]}]
+
+    def test_summary_events_latest_per_symbol_within_7_days(self):
+        self.client.force_login(self.user)
+        Watchlist.objects.create(user=self.user, instrument=self.inst)
+        now = datetime.now(timezone.utc)
+        for days, ev, title in [(1, "dilution", "유상증자결정"), (2, "shelf", "일괄신고"), (9, "dilution", "옛 증자"),
+                                (0, None, "분기보고서")]:
+            Disclosure.objects.create(instrument=self.inst, filed_at=now - timedelta(days=days), form="f",
+                                      title=title, event_type=ev, source_id=title)
+        with mock.patch("feed.es.feed", return_value=[]), mock.patch("feed.es.busy_symbols", return_value=[]), \
+                mock.patch("feed.es.feed_stories", return_value=[]):
+            body = self.client.get(self.URL).json()
+        # 종류 없는 공시는 빼고, 한 종목은 가장 최근 주의 공시 하나만
+        assert [(e["symbol"], e["event_type"], e["title"]) for e in body["summary"]["events"]] == [
+            ("005930", "dilution", "유상증자결정")]
+
+    def test_summary_failure_keeps_list(self):
+        self.client.force_login(self.user)
+        Watchlist.objects.create(user=self.user, instrument=self.inst)
+        item = {"type": "news", "market": "kr", "symbol": "005930", "title": "t", "url": "u",
+                "published_at": "2026-12-08T00:00:00+00:00", "doc_id": "d", "score": 1.0}
+        with mock.patch("feed.es.feed", return_value=[item]), mock.patch("feed.es.busy_symbols", return_value=[]), \
+                mock.patch("feed.es.feed_stories", side_effect=feed_es.FeedUnavailable("x")):
+            r = self.client.get(self.URL)
+        # 요약은 덧붙인 칸이라 실패해도 목록은 200으로 준다
+        assert r.status_code == 200 and r.json()["summary"] is None and len(r.json()["results"]) == 1
+
+    def test_fallback_has_no_summary(self):
+        self.client.force_login(self.user)
+        with mock.patch("feed.es.attention", return_value=[]), mock.patch("feed.es.feed", return_value=[]):
+            assert self.client.get(self.URL).json()["summary"] is None
 
     def test_cash_only_falls_back(self):
         self.client.force_login(self.user)

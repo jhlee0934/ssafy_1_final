@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '../api.js'
-import { SCREEN_TEXT, FEED_EMPTY, FEED_FALLBACK_NOTE, FEED_TOPIC_NOTE, FEED_TOPICS_LABEL, FEED_TYPE_LABEL, LOADING, timeText } from '../copy.js'
+import { SCREEN_TEXT, FEED_EMPTY, FEED_FALLBACK_NOTE, FEED_TOPIC_NOTE, FEED_TOPICS_LABEL, FEED_TYPE_LABEL, FEED_STORIES_TITLE, LOADING, feedSummaryLines, storyWhoText, timeText } from '../copy.js'
 import { UNSORTED, groupByTopic } from '../feed.js'
 import { logOpen } from '../events.js'
 import { useNow } from '../now.js'
@@ -21,6 +21,7 @@ api('/feed').then((r) => { feed.value = r }, (e) => { error.value = e.status ===
 const shown = computed(() => (feed.value?.results ?? []).filter((r) => tab.value === 'all' || r.type === tab.value))
 // 2차 개편: 주제 묶음. 주제 안의 순서는 서버가 준 순서(관련도) 그대로다
 const groups = computed(() => groupByTopic(shown.value))
+const summaryLines = computed(() => feedSummaryLines(feed.value?.summary))
 const allUnsorted = computed(() => shown.value.length > 0 && groups.value.every((g) => g.key === UNSORTED || !g.items.length))
 
 // 누른 기록이 다음 피드 순서에 쓰인다(4.4). 링크는 새 창으로 바로 열리고 기록은 기다리지 않는다
@@ -48,6 +49,20 @@ const open = (r) => logOpen(true, r.type === 'news'
     </div>
     <template v-else>
       <p v-if="feed.fallback" class="notice">{{ FEED_FALLBACK_NOTE }}</p>
+      <!-- 명세서 4.4 summary: 내 종목 중 기사가 몰린 종목·주의 공시를 목록 위에 먼저 -->
+      <ul v-if="summaryLines.length" class="summary">
+        <li v-for="line in summaryLines" :key="line">{{ line }}</li>
+      </ul>
+      <!-- 명세서 4.4 summary.stories: 내 종목 기사를 비슷한 제목끼리 묶은 이야기. 제목은 원문 그대로 -->
+      <div v-if="feed.summary?.stories?.length" class="stories">
+        <h2>{{ FEED_STORIES_TITLE }}</h2>
+        <ul>
+          <li v-for="st in feed.summary.stories" :key="st.doc_id">
+            <a :href="st.url" target="_blank" rel="noopener noreferrer" @click="open({ type: 'news', ...st })">{{ st.title }}</a>
+            <span class="who">{{ storyWhoText(st) }}</span>
+          </li>
+        </ul>
+      </div>
       <p v-if="!shown.length" class="empty">{{ FEED_EMPTY }}</p>
       <div v-else class="topics">
         <nav class="index" aria-label="주제">
@@ -111,4 +126,12 @@ const open = (r) => logOpen(true, r.type === 'news'
 .title { font-weight: 600; color: var(--text); text-wrap: pretty; overflow-wrap: anywhere; }
 .title:hover { color: var(--accent); }
 .desc { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.stories { margin: 0 0 var(--space-3); font-size: var(--fs-sm); }
+.stories h2 { margin: 0 0 var(--space-1); font-size: var(--fs-sm); font-weight: 600; color: var(--text-muted); }
+.stories ul { margin: 0; padding-left: 1.1rem; }
+.stories li { padding: 0.125rem 0; }
+.stories a { color: var(--text); overflow-wrap: anywhere; }
+.stories a:hover { color: var(--accent); }
+.who { margin-left: 0.375rem; color: var(--text-muted); white-space: nowrap; }
+.summary { margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); list-style: none; border: 1px solid var(--border); font-size: var(--fs-sm); display: grid; gap: var(--space-1); }
 </style>

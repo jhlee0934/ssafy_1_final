@@ -14,8 +14,8 @@ from market.models import Instrument
 NEWS_MAPPING = settings.ROOT / "infra" / "elasticsearch" / "news.json"
 
 
-def news(i, symbol="005930", hours_ago=0, market="kr"):
-    t = datetime.now(timezone.utc) - timedelta(hours=hours_ago)
+def news(i, symbol="005930", hours_ago=0, market="kr", now=None):
+    t = (now or datetime.now(timezone.utc)) - timedelta(hours=hours_ago)
     return {"doc_id": f"d{symbol}{i}", "market": market, "symbol": symbol, "title": f"기사 {i}", "description": "요약",
             "link": f"https://n.news.naver.com/{i}", "originallink": f"https://press/{i}" if i % 2 else "",
             "published_at": t.isoformat()}

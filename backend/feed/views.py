@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from feed import es
 from feed.models import UserEvent
 from feed.scoring import cap_per_symbol, dedupe, holding_weights, key, symbol_weights
-from market.models import Instrument, Watchlist
+from market.models import Disclosure, Instrument, Watchlist
 from portfolio.models import Holding
 from market.queries import get_instrument
 
@@ -55,6 +55,87 @@ def instrument_news(request, market, symbol):
         return Response(es.instrument_news(inst.market, inst.symbol))
     except es.FeedUnavailable as e:
         return _unavailable(e)
+
+
+# 명세서 4.3 digest: 공시는 하루 한 번 들어와 30일, 피드의 주의 공시는 '새로 나온 것'이라 7일
+DIGEST_DISCLOSURE_DAYS = 30
+FEED_EVENT_DAYS = 7
+FEED_SUMMARY_TOP = 3
+
+
+def disclosure_digest(inst, now: datetime) -> dict:
+    rows = list(Disclosure.objects.filter(instrument=inst, filed_at__gte=now - timedelta(days=DIGEST_DISCLOSURE_DAYS))
+                .order_by("-filed_at", "source_id").values("filed_at", "title", "event_type"))
+    events = {}
+    for r in rows:
+        # 최신 순으로 돌므로 종류마다 처음 본 것이 가장 최근 건이다
+        if r["event_type"]:
+            e = events.setdefault(r["event_type"], {"event_type": r["event_type"], "count": 0,
+                                                    "latest": {"filed_at": r["filed_at"], "title": r["title"]}})
+            e["count"] += 1
+    latest = rows[0] if rows else None
+    return {"days": DIGEST_DISCLOSURE_DAYS, "count": len(rows), "events": list(events.values()),
+            "latest": {"filed_at": latest["filed_at"], "title": latest["title"]} if latest else None}
+
+
+# 로그인 없이 부르는 화면 요청이라 종목마다 잠깐 캐시한다. 새 기사는 매시 들어오므로 1분 늦어도 된다
+DIGEST_TTL = 60
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def instrument_digest(request, market, symbol):
+    # 요약은 저장하지 않고 요청 때 센다. 새 기사·공시가 들어오면 다음 요청에 바로 반영된다(LLM 요약은 범위 밖)
+    inst = get_instrument(market, symbol)
+    cache_key = f"feed:digest:{inst.market}:{inst.symbol}"
+    body = cache.get(cache_key)
+    if body is None:
+        now = datetime.now(timezone.utc)
+        end = es.anchor(now)
+        try:
+            news = es.news_digest(inst.market, inst.symbol, end)
+            news["stories"] = es.top_stories(inst.market, inst.symbol, now)
+        except es.FeedUnavailable:
+            # ES가 꺼져도 공시 요약은 DB에서 줄 수 있다. 꺼진 응답은 캐시하지 않는다
+            news = None
+        body = {"news": news, "disclosures": disclosure_digest(inst, now),
+                "as_of": end.isoformat(timespec="seconds"), "method": "digest@1"}
+        if news is not None:
+            cache.set(cache_key, body, DIGEST_TTL)
+    return Response(body)
+
+
+def feed_summary(pairs: list[tuple[str, str]]) -> dict:
+    """명세서 4.4: 보유·즐겨찾기 중 기사가 평소보다 많은 종목, 최근 주의 공시가 나온 종목, 함께 묶은 이야기."""
+    now = datetime.now(timezone.utc)
+    end = es.anchor(now)
+    wanted = set(pairs)
+    insts = {(i.market, i.symbol): i for i in Instrument.objects.filter(
+        market__in={m for m, _ in pairs}, symbol__in={s for _, s in pairs}) if (i.market, i.symbol) in wanted}
+
+    def named(r):
+        i = insts.get((r["market"], r["symbol"]))
+        return {**r, "name": i.name if i else None}
+
+    busy = es.busy_symbols(pairs, end)[:FEED_SUMMARY_TOP]
+    events, seen = [], set()
+    for r in (Disclosure.objects.filter(instrument_id__in=[i.id for i in insts.values()], event_type__isnull=False,
+                                        filed_at__gte=now - timedelta(days=FEED_EVENT_DAYS))
+              .order_by("-filed_at", "source_id")
+              .values("instrument__market", "instrument__symbol", "event_type", "filed_at", "title")):
+        k = (r["instrument__market"], r["instrument__symbol"])
+        # 한 종목은 가장 최근 주의 공시 하나만 보인다
+        if k in seen:
+            continue
+        seen.add(k)
+        events.append({"market": k[0], "symbol": k[1], "event_type": r["event_type"], "filed_at": r["filed_at"],
+                       "title": r["title"]})
+        if len(events) == FEED_SUMMARY_TOP:
+            break
+    stories = es.feed_stories(pairs, now)
+    return {"busy": [named(r) for r in busy], "events": [named(r) for r in events], "event_days": FEED_EVENT_DAYS,
+            "stories": [{**st, "symbols": [named(x) for x in st["symbols"]]} for st in stories],
+            "as_of": end.isoformat(timespec="seconds")}
 
 
 @api_view(["GET"])
@@ -121,4 +202,11 @@ def feed(request):
         items = cap_per_symbol(dedupe(es.feed(weights)), es.PER_SYMBOL)[:es.FEED_SIZE] if weights else []
     except es.FeedUnavailable as e:
         return _unavailable(e)
-    return Response({"results": with_names(items), "fallback": fallback, "method": "feed@1"})
+    # 요약은 내 종목(보유·즐겨찾기)만 본다. 대체 목록(관심도 상위)이면 랭킹과 같은 말이라 주지 않는다.
+    # 요약은 덧붙인 칸이라 그 질의가 실패해도 목록은 그대로 준다
+    mine = sorted({tuple(k.split(":", 1)) for k in [*holding, *watch]})
+    try:
+        summary = feed_summary(mine) if mine else None
+    except es.FeedUnavailable:
+        summary = None
+    return Response({"results": with_names(items), "fallback": fallback, "summary": summary, "method": "feed@1"})
