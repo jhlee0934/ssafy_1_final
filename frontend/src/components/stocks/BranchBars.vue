@@ -2,8 +2,9 @@
 import { computed } from 'vue'
 import { GRADE_NAMES, SUSPENDED_BRANCH, branchValueText, gradeOf } from '../../copy.js'
 import { BRANCHES } from '../../stocks.js'
+import Term from '../Term.vue'
 
-// 명세서 5.2·5.4: 네 갈래 막대. 막대 색은 갈래 점수가 속한 20점 구간의 등급 색이고(5.5), 숫자와 등급 이름을 늘 함께 쓴다
+// 명세서 5.2·5.4: 세부 요인(네 갈래) 막대. 막대 색은 갈래 점수가 속한 20점 구간의 등급 색이고(5.5), 숫자와 등급 이름을 늘 함께 쓴다
 const props = defineProps({
   score: { type: Object, required: true },
   compact: { type: Boolean, default: false },
@@ -21,7 +22,8 @@ const title = (b) => `${b.label} ${text(b.key, false)}${has(b.key) ? ` ${GRADE_N
 <template>
   <ul class="bars" :class="{ compact }">
     <li v-for="b in BRANCHES" :key="b.key" :title="compact ? title(b) : undefined">
-      <span class="label" :class="{ 'sr-only': compact }">{{ b.label }}</span>
+      <span v-if="compact" class="label sr-only">{{ b.label }}</span>
+      <span v-else class="label"><Term :k="b.term">{{ b.label }}</Term></span>
       <span class="track" aria-hidden="true">
         <span v-if="has(b.key)" class="fill" :class="{ ring: band(score[b.key]) === 3 }"
           :style="{ width: `${Math.max(score[b.key], 1.5)}%`, background: `var(--grade-${band(score[b.key])})` }" />

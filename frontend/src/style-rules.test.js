@@ -10,7 +10,7 @@ const SRC = fileURLToPath(new URL('.', import.meta.url))
 const SHADOW_OK = new Set(['components/AlertToasts.vue', 'components/SearchBox.vue', 'components/Term.vue'])
 // 이모지와 장식 기호(체크, 반짝이, 경고, 세모 화살표, 엑스, 동그라미 i, 괘선). 화살표 →, 가운뎃점 ·, 빼기 −, 곱하기 ×는 글자로 쓴다
 const PICTO = /[\u2300-\u23FF\u2460-\u24FF\u2500-\u257F\u25A0-\u25FF\u2600-\u27BF\u2B00-\u2BFF\uFE0F]|[\u{1F000}-\u{1FAFF}]/u
-const MOTION_PROPS = new Set(['opacity', 'color', 'background-color', 'border-color'])
+const MOTION_PROPS = new Set(['opacity', 'color', 'background-color', 'border-color', 'fill'])
 
 function walk(dir) {
   return readdirSync(dir).flatMap((name) => {
@@ -70,12 +70,16 @@ test('글자 크기는 세 토큰만 쓴다', () => {
 const MOTION_EXCEPTIONS = new Set(['components/portfolio/HoldingsTreemap.vue transition: transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1)'])
 const LAYOUT_MOTION = { file: 'components/portfolio/HoldingsTreemap.vue', props: new Set(['transform', 'width', 'height']), ms: 500 }
 
+// 즐겨찾기 별을 누를 때 한 번 커졌다 돌아오는 움직임(사용자 요청 2026-12-15)
+const KEYFRAME_TRANSFORM_OK = new Set(['components/StarButton.vue'])
+
 test('움직임은 색·투명도만, 200ms 이하로', () => {
   const bad = []
   for (const f of files) {
+    const allowed = KEYFRAME_TRANSFORM_OK.has(f.rel) ? ['opacity', 'transform'] : ['opacity']
     for (const m of SPACE_MAP.has(f.rel) ? [] : f.text.matchAll(/@keyframes\s+[\w-]+\s*\{([\s\S]*?)\}\s*\}/g)) {
       const props = [...m[1].matchAll(/([a-z-]+)\s*:/g)].map((x) => x[1])
-      if (props.some((p) => p !== 'opacity')) bad.push(`${f.rel} @keyframes ${props.join(',')}`)
+      if (props.some((p) => !allowed.includes(p))) bad.push(`${f.rel} @keyframes ${props.join(',')}`)
     }
     for (const m of f.text.matchAll(/transition\s*:\s*([^;}"]+)/g)) {
       if (m[1].trim() === 'none' || MOTION_EXCEPTIONS.has(`${f.rel} transition: ${m[1].trim()}`)) continue

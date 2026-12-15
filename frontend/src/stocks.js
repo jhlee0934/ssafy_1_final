@@ -7,12 +7,12 @@ export const SECTORS = ['산업재', '소재·화학', '헬스케어', '반도�
 // 명세서 5.4 "경기순환 업종 안내"를 붙일 업종. 이익이 경기에 따라 크게 오르내리는 업종이다
 export const CYCLICAL_SECTORS = new Set(['소재·화학', '반도체·전자', '에너지', '자동차·운송장비', '건설', '운송', '경기소비재'])
 
-// 명세서 3.2의 네 갈래
+// 명세서 3.2의 네 갈래. 화면 이름은 '세부 요인'이고, short는 목록 열 머리처럼 좁은 칸, term은 용어 설명(glossary) 키
 export const BRANCHES = [
-  { key: 's_vol', label: '가격 변동' },
-  { key: 's_drawdown', label: '하락' },
-  { key: 's_liquidity', label: '유동성' },
-  { key: 's_financial', label: '재무' },
+  { key: 's_vol', label: '가격 변동', short: '변동', term: 'factor_vol' },
+  { key: 's_drawdown', label: '하락', short: '하락', term: 'factor_drawdown' },
+  { key: 's_liquidity', label: '유동성', short: '유동성', term: 'factor_liquidity' },
+  { key: 's_financial', label: '재무', short: '재무', term: 'factor_financial' },
 ]
 
 // 미국 종목명은 Nasdaq 목록 그대로 'Apple Inc. - Common Stock'처럼 증권 종류가 붙어 있다(절반 가까이 40자 초과).
@@ -53,12 +53,17 @@ export const SORT_COLUMNS = [
 // 2차 개편: 목록은 거래대금 높은 순으로 연다(많이 거래되는 종목부터). API 기본값은 score라 요청에 늘 sort를 싣는다
 export const DEFAULT_SORT = 'value'
 
+// 낮은 순을 두는 열은 위험 점수뿐이다. 거래대금 낮은 순은 거래가 거의 없는 종목만, 관심도는 상위 10만 값이 있어 낮은 순이 뜻이 없다(JMC-85)
+const TWO_WAY = new Set(['score'])
+
 // 기본값(거래대금·desc)은 undefined로 돌려 주소에서 뺀다. 다른 머리로 옮기면 높은 순부터 본다
 export function nextSort(current, key) {
-  const order = current.sort === key && current.order === 'desc' ? 'asc' : 'desc'
-  // 거래대금 낮은 순은 sort를 주소에 남긴다: sort 없이 order만 있는 주소는 예전(기본 정렬이 위험 점수이던 때) 링크다
-  return { sort: key === DEFAULT_SORT && order === 'desc' ? undefined : key, order: order === 'desc' ? undefined : order }
+  const order = TWO_WAY.has(key) && current.sort === key && current.order === 'desc' ? 'asc' : 'desc'
+  return { sort: key === DEFAULT_SORT ? undefined : key, order: order === 'desc' ? undefined : order }
 }
+
+// 예전 '거래대금 낮은 순' 주소(sort=value&order=asc)는 높은 순으로 연다
+export const orderOf = (query) => (TWO_WAY.has(sortOf(query)) && query.order === 'asc' ? 'asc' : 'desc')
 
 // 주소의 정렬 열. 기본 정렬이 위험 점수에서 거래대금으로 바뀌기 전의 '?order=asc' 링크는 위험 점수 순으로 연다
 export const sortOf = (query) => query.sort || (query.order ? 'score' : DEFAULT_SORT)
@@ -68,11 +73,20 @@ export function newsError(status) {
   return status === 503 ? '뉴스 검색 서버에 연결할 수 없습니다.' : '뉴스를 불러오지 못했습니다.'
 }
 
-const LIST_KEYS = ['market', 'sector', 'grade', 'sort', 'order', 'page']
+// 명세서 3.7 입력 구역(GET /instruments의 zone)
+export const ZONES = [
+  { value: '', label: '전체 유형' },
+  { value: 'stock', label: '주식' },
+  { value: 'etf', label: 'ETF' },
+  { value: 'bond', label: '채권' },
+]
+
+const LIST_KEYS = ['market', 'zone', 'sector', 'grade', 'watch', 'sort', 'order', 'page']
 
 export function listParams(query) {
   const p = new URLSearchParams()
-  const q = { ...query, sort: sortOf(query) }
+  const order = orderOf(query)
+  const q = { ...query, sort: sortOf(query), order: order === 'asc' ? order : undefined }
   for (const k of LIST_KEYS) if (q[k] !== undefined && q[k] !== null && q[k] !== '') p.set(k, q[k])
   return p
 }
@@ -102,5 +116,8 @@ export function listError(status, query) {
   if (status === 404 && query.page !== undefined) return { firstPage: true }
   if (status === 503) return { message: '위험 점수 배치 결과가 아직 없습니다.' }
   if (status === 400) return { message: '목록 조건이 올바르지 않습니다.' }
+  // 즐겨찾기만 보기는 로그인이 필요하다(로그아웃한 채 그 주소로 들어온 경우)
+  // 문장은 copy.js(SCREEN_TEXT.watchLogin)에 있다. copy.js가 이 파일을 불러 여기서 부르면 순환이 되므로 화면이 바꿔 쓴다
+  if (status === 403 && query.watch) return { message: null, login: true }
   return { message: null }
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createPinia, setActivePinia } from 'pinia'
 import { useAuthStore } from './auth.js'
 import { usePortfolioStore } from './portfolio.js'
+import { useFavoritesStore } from './favorites.js'
 
 const json = (status, body) => ({ ok: status < 400, status, text: async () => JSON.stringify(body) })
 
@@ -41,4 +42,17 @@ test('로그인 전에 넣어 둔 종목은 로그인해도 남는다', async ()
   await auth.login('a@x', 'pw')
   assert.deepEqual(portfolio.pending, [{ market: 'kr', symbol: '005930' }])
   assert.equal(portfolio.currentId, 3)
+})
+
+test('계정이 바뀌면 앞 계정의 즐겨찾기를 비우고 다시 받게 한다', async () => {
+  let user = { email: 'a@x' }
+  const { auth } = fresh(() => json(200, user))
+  await auth.login('a@x', 'pw')
+  const fav = useFavoritesStore()
+  fav.keys = new Set(['kr:005930'])
+  fav.loaded = true
+  user = { email: 'b@x' }
+  await auth.login('b@x', 'pw')
+  assert.equal(fav.has('kr', '005930'), false)
+  assert.equal(fav.loaded, false)
 })

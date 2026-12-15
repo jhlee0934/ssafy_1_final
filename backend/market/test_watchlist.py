@@ -64,7 +64,7 @@ class WatchlistTests(TestCase):
         self.client.force_login(self.a)
         r = self.send("post", "kr", "005930")
         assert r.status_code == 400
-        assert r.json()["detail"] == "관심 종목은 100개까지 담을 수 있습니다."
+        assert r.json()["detail"] == "즐겨찾기는 100개까지 담을 수 있습니다."
 
     def test_remove_missing_is_ok(self):
         self.client.force_login(self.a)

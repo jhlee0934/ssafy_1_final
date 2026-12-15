@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { api } from '../api.js'
+import { useFavoritesStore } from './favorites.js'
 import { usePortfolioStore } from './portfolio.js'
 
 // 실패는 ApiError를 그대로 던진다. 화면이 detail과 fields를 폼에 띄운다
@@ -9,7 +10,10 @@ export const useAuthStore = defineStore('auth', {
     // 같은 탭에서 계정이 바뀌면 앞 계정의 보유·평가가 군집 탐색 같은 화면에 남지 않게 포트폴리오 스토어를 비운다.
     // 로그아웃 상태에서 로그인할 때는 비우지 않는다: 종목 화면 '넣어 보기'가 로그인 화면을 거치며 넣어 둔 종목을 잃는다
     setUser(user) {
-      if (this.user && user?.email !== this.user.email) usePortfolioStore().$reset()
+      if (this.user && user?.email !== this.user.email) {
+        usePortfolioStore().$reset()
+        useFavoritesStore().$reset()
+      }
       this.user = user
     },
     async fetchMe() {

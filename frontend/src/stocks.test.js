@@ -10,8 +10,10 @@ test('newsError: 검색 서버가 꺼진 503과 나머지 실패', () => {
 })
 
 test('nextSort: 같은 머리는 순서만 뒤집고 다른 머리는 높은 순부터, 기본값(거래대금)은 주소에서 뺀다', () => {
-  assert.deepEqual(nextSort({ sort: 'value', order: 'desc' }, 'value'), { sort: 'value', order: 'asc' })
-  assert.deepEqual(nextSort({ sort: 'value', order: 'asc' }, 'value'), { sort: undefined, order: undefined })
+  // 거래대금·관심도는 높은 순만 있다(JMC-85)
+  assert.deepEqual(nextSort({ sort: 'value', order: 'desc' }, 'value'), { sort: undefined, order: undefined })
+  assert.deepEqual(nextSort({ sort: 'attention', order: 'desc' }, 'attention'), { sort: 'attention', order: undefined })
+  assert.deepEqual(nextSort({ sort: 'score', order: 'asc' }, 'value'), { sort: undefined, order: undefined })
   assert.deepEqual(nextSort({ sort: 'value', order: 'asc' }, 'score'), { sort: 'score', order: undefined })
   assert.deepEqual(nextSort({ sort: 'score', order: 'desc' }, 'score'), { sort: 'score', order: 'asc' })
 })
@@ -60,6 +62,10 @@ test('shortName: 줄일 수 없는 이름은 그대로 둔다', () => {
 
 test('listParams: 예전 정렬 주소(order만)는 위험 점수로 요청한다', () => {
   assert.equal(listParams({ order: 'asc' }).toString(), 'sort=score&order=asc')
+  // 예전 거래대금·관심도 낮은 순 주소는 높은 순으로 요청한다
+  assert.equal(listParams({ sort: 'value', order: 'asc' }).toString(), 'sort=value')
+  assert.equal(listParams({ sort: 'attention', order: 'asc' }).toString(), 'sort=attention')
+  assert.equal(listParams({ zone: 'bond', watch: '1' }).toString(), 'zone=bond&watch=1&sort=value')
 })
 
 test('listParams: 목록 쿼리만 남기고 빈 값은 빼며, 정렬이 없으면 거래대금으로 요청한다', () => {
@@ -101,4 +107,5 @@ test('listError: 없는 쪽·잘못된 쪽 번호는 첫 쪽으로, 나머지는
   assert.deepEqual(listError(404, { page: 'abc' }), { firstPage: true })
   assert.equal(listError(400, { grade: '9' }).message, '목록 조건이 올바르지 않습니다.')
   assert.equal(listError(503, {}).message, '위험 점수 배치 결과가 아직 없습니다.')
+  assert.equal(listError(403, { watch: '1' }).login, true)
 })
