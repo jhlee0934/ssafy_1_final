@@ -28,6 +28,8 @@ HUB_TOP = 5
 # 108개월 중 62개월(최고 58%), Ward 16개는 2개월, Ward 20개는 0개월(최고 30%)이었다
 K_TOP = 20
 PARENT_LINKAGE = "ward"
+# 명세서 3.5의 5번 최상위(스타일) 묶음 수. 지도의 첫 화면이 이만큼만 보인다
+K_STYLE = 4
 MEMBERS_TOP = 20
 SECTOR_TOP = 5
 # 군집 지도(명세서 5.2 /clusters)가 확대했을 때 종목끼리 잇는 선: 종목마다 잔차 상관이 가장 큰 상대 LINK_PER개 중 LINK_MIN 이상.
@@ -100,6 +102,11 @@ def _with_market(close: pd.DataFrame, cap: pd.Series):
     c = cap.reindex(R.columns).to_numpy(dtype=float)
     Rm = R.to_numpy().T
     return R, Rm, market_return(Rm, sqrt_cap_weights(c)), c
+
+
+def annual_vol(close: pd.DataFrame, cols: pd.Index) -> np.ndarray:
+    """주말 종가 → cols 종목의 104주 주간 로그수익률 표준편차(연환산, √52). market_residuals와 같은 수익률을 쓴다."""
+    return weekly_returns(close)[cols].std(ddof=1).to_numpy(dtype=float) * np.sqrt(52)
 
 
 def etf_residuals(close_etf: pd.DataFrame, close: pd.DataFrame, cap: pd.Series) -> tuple[pd.Index, np.ndarray]:
@@ -212,6 +219,8 @@ class Universe:
     sector: np.ndarray
     code3: np.ndarray       # 세부 업종 앞 3자리(국내 KSIC, 미국 SIC). 없으면 None
     cap_krw: np.ndarray     # 원화 시가총액. 모르면 NaN
+    # 104주 연환산 변동성(annual_vol). 없으면 상위 이름에서 변동성 말을 뺀다(비교 실험은 넘기지 않는다)
+    vol: np.ndarray | None = None
 
 
 @dataclass
@@ -394,10 +403,13 @@ def _cap_key(cap: float) -> float:
     return -cap if np.isfinite(cap) else np.inf
 
 
-def pick_hub(E: np.ndarray, idx: np.ndarray, cap_krw: np.ndarray, symbol: np.ndarray) -> int:
-    """중심 종목 위치: 원화 시가총액 상위 HUB_TOP 중 다른 핵심 종목과의 평균 상관 최대(설계 5.3의 6번)."""
-    known = [i for i in idx if np.isfinite(cap_krw[i])]
-    cand = sorted(known, key=lambda i: (_cap_key(cap_krw[i]), symbol[i]))[:HUB_TOP] or list(idx)
+def pick_hub(E: np.ndarray, idx: np.ndarray, cap_krw: np.ndarray, symbol: np.ndarray,
+             cand_idx: np.ndarray | None = None) -> int:
+    """중심 종목 위치: cand_idx(없으면 idx)의 원화 시가총액 상위 HUB_TOP 중 다른 핵심 종목(idx 전체)과의 평균 상관 최대
+    (설계 5.3의 6번, 명세서 3.5의 5번)."""
+    pool = list(idx) if cand_idx is None else list(cand_idx)
+    known = [i for i in pool if np.isfinite(cap_krw[i])]
+    cand = sorted(known, key=lambda i: (_cap_key(cap_krw[i]), symbol[i]))[:HUB_TOP] or pool
     Z = _unit_rows(E[idx])
     total = Z.sum(axis=0)
     pos = {i: j for j, i in enumerate(idx)}
@@ -428,7 +440,8 @@ def _numbering(new: dict[str, int], prev: dict[str, int]) -> tuple[dict[int, int
 
 
 # 미국 종목 이름은 Nasdaq Trader 표기("… - Common Stock")라 군집 이름에 그대로 쓰면 100자를 금방 넘는다
-_SECURITY = re.compile(r"\s*(-\s.*|(Class [A-Z] )?(Common Stock|Common Shares|Ordinary Shares|American Depositary Shares).*)$")
+# 2026-12-04 이름에 "Banco Santander, S.A. Sponsored ADR (Spain)"처럼 ADR 꼬리가 남았다. 꼬리를 떼면 법인 꼬리(", S.A.")가 끝에 와서 아래에서 떨어진다
+_SECURITY = re.compile(r"\s*(-\s.*|(Class [A-Z] )?(Common Stock|Common Shares|Ordinary Shares|American Depositary Shares|Sponsored ADR|ADR).*)$")
 _LEGAL = re.compile(r"[,\s]+(Inc\.?|Corporation|Corp\.?|Company|Co\.?|Ltd\.?|Limited|plc|PLC|N\.V\.|S\.A\.|AG|\(The\))$")
 
 
@@ -445,10 +458,115 @@ def short_name(name: str) -> str:
     return s or name
 
 
-def _top_sectors(sectors: list) -> list[str]:
-    """가장 많은 업종, 그리고 그 수의 절반 이상인 2위 업종(상위 이름용). 같은 수면 이름순."""
-    counts = sorted(Counter(s for s in sectors if s is not None).items(), key=lambda kv: (-kv[1], kv[0]))
-    return [s for n, (s, c) in enumerate(counts[:2]) if n == 0 or c * 2 >= counts[0][1]]
+def cap_sectors(sectors: list, caps: list[float], loose: bool = False) -> list[str]:
+    """원화 시가총액 합이 가장 큰 업종, 그리고 그 합의 절반 이상인 2위 업종(명세서 3.5의 5번). 같으면 이름순.
+
+    loose면 절반 조건 없이 모든 업종을 합 순서로 준다(상위 이름이 겹칠 때 업종을 더 붙이려고).
+    """
+    # 종목 수로 세면 국내 '산업재'처럼 넓은 업종이 자주 이겨, 2026-12-04 하위 49개 중 16개가 중심 종목 업종과 어긋났다
+    total, count = Counter(), Counter()
+    for s, c in zip(sectors, caps):
+        if s is not None:
+            total[s] += c if np.isfinite(c) and c > 0 else 0.0
+            count[s] += 1
+    # 시가총액을 하나도 모르면(실험 데이터 등) 종목 수로 센다
+    w = total if sum(total.values()) > 0 else count
+    order = sorted(w.items(), key=lambda kv: (-kv[1], kv[0]))
+    if loose:
+        return [s for s, _ in order]
+    return [s for n, (s, v) in enumerate(order[:2]) if n == 0 or v * 2 >= order[0][1]]
+
+
+# 명세서 3.5의 5번 상위 이름. 변동성은 대상 전체 분위와 비교한다: 묶음끼리만 줄 세우면 대형주 묶음끼리도 고·저로 갈린다
+VOL_Q = (1 / 3, 2 / 3)
+ONE_MARKET = 0.8
+BIG_SHARE = 0.5
+SMALL_SHARE = 0.1
+
+
+def _vol_word(idx: np.ndarray, u: Universe, vol_cut: tuple[float, float] | None) -> str:
+    vols = u.vol[idx][np.isfinite(u.vol[idx])] if u.vol is not None and vol_cut is not None else []
+    if not len(vols):
+        return ""
+    med = float(np.median(vols))
+    return "고변동" if med > vol_cut[1] else "저변동" if med < vol_cut[0] else ""
+
+
+def parent_label(idx: np.ndarray, u: Universe, big: np.ndarray, vol_cut: tuple[float, float] | None,
+                 fuller: bool = False) -> str:
+    """상위 이름 "{변동성} {시장} {업종1[/업종2]} {규모}"(명세서 3.5의 5번). fuller면 업종을 3개까지 붙인다(겹침 풀기용)."""
+    words = [_vol_word(idx, u, vol_cut)]
+    kr = float((u.market[idx] == "kr").mean())
+    words.append("국내" if kr >= ONE_MARKET else "미국" if 1 - kr >= ONE_MARKET else "")
+    secs, caps = list(u.sector[idx]), list(u.cap_krw[idx])
+    # 업종 이름에 '·'가 들어 있어("반도체·전자") 두 업종은 '/'로 잇는다
+    words.append("/".join(cap_sectors(secs, caps, loose=True)[:3] if fuller else cap_sectors(secs, caps)))
+    share = float(big[idx].mean())
+    words.append("대형주" if share >= BIG_SHARE else "중소형주" if share <= SMALL_SHARE else "")
+    # 명세서 4.2: 이름을 비우지 않는다
+    return (" ".join(w for w in words if w) or "여러 업종")[:NAME_MAX]
+
+
+# 명세서 3.5의 5번 스타일 표. 가치·배당·고성장은 쓰지 않는다: 배당 데이터가 없고 가치·성장은 저평가·고평가 판정으로 읽힌다(CLAUDE.md)
+STYLE_OF = {
+    **dict.fromkeys(["반도체·전자", "IT·소프트웨어"], "growth"),
+    **dict.fromkeys(["필수소비재", "헬스케어", "통신·미디어"], "defensive"),
+    **dict.fromkeys(["부동산", "유틸리티"], "rate"),
+    **dict.fromkeys(["산업재", "소재·화학", "에너지", "금융", "경기소비재", "자동차·운송장비", "건설", "운송"], "cyclical"),
+}
+STYLE_NAMES = {"growth": "성장·기술", "cyclical": "경기 민감", "defensive": "경기 방어", "rate": "금리 민감"}
+
+
+# 스타일 이름에 넣는 기준: 그 묶음의 비율이 핵심 종목 전체 비율의 이 배수 이상인 스타일(두드러진 스타일)
+STYLE_LIFT = 1.2
+
+
+def style_names(groups: dict[int, np.ndarray], u: Universe, vol_cut: tuple[float, float] | None) -> dict[int, str]:
+    """스타일 묶음 라벨 → 이름(명세서 3.5의 5번). 원화 시가총액 비율이 전체의 STYLE_LIFT배 이상인 스타일을 lift 순으로
+    2개까지 '·'로 잇고(없으면 비율 1위 하나), 앞에 상위와 같은 변동성 말을 붙인다. 이름이 겹치면 그 스타일 lift가 가장 큰
+    묶음만 두고 나머지는 이름에 없는 스타일 중 비율 1위를 " + "로 더한다."""
+    # 스타일을 겹치지 않게 하나씩 나눠 주면 2026-12-04에 반도체·에너지 묶음이 남은 '금리 민감'을 받았다
+    every = np.concatenate(list(groups.values()))
+    cap = np.where(np.isfinite(u.cap_krw) & (u.cap_krw > 0), u.cap_krw, 0.0)
+    w = cap if cap[every].sum() > 0 else np.ones(len(cap))
+    order = list(STYLE_NAMES)
+
+    def shares(idx):
+        tot = w[idx].sum()
+        return {b: (w[idx][[STYLE_OF.get(s) == b for s in u.sector[idx]]].sum() / tot if tot else 0.0) for b in order}
+
+    base = shares(every)
+    share = {g: shares(idx) for g, idx in groups.items()}
+    lift = {g: {b: sh[b] / base[b] if base[b] else 0.0 for b in order} for g, sh in share.items()}
+    words = {}
+    for g in groups:
+        strong = sorted((b for b in order if lift[g][b] >= STYLE_LIFT), key=lambda b: (-lift[g][b], order.index(b)))[:2]
+        words[g] = strong or [max(order, key=lambda b: (share[g][b], -order.index(b)))]
+    names = {g: "·".join(STYLE_NAMES[b] for b in words[g]) for g in groups}
+    for name in {n for n in names.values() if list(names.values()).count(n) > 1}:
+        same = sorted((g for g in groups if names[g] == name), key=lambda g: (-lift[g][words[g][0]], g))
+        for g in same[1:]:
+            rest = [b for b in order if b not in words[g]]
+            extra = max(rest, key=lambda b: (share[g][b], -order.index(b)))
+            names[g] = f"{name} + {STYLE_NAMES[extra]}"
+    return {g: " ".join(x for x in (_vol_word(idx, u, vol_cut), names[g]) if x) for g, idx in groups.items()}
+
+
+def unique_names(names: dict[int, str], fuller: dict[int, str], order: list[int]) -> dict[int, str]:
+    """겹치는 이름은 fuller로 바꾸고, 그래도 겹치면 order 순서대로 " 1", " 2"를 붙인다(NAME_MAX 안에서)."""
+    def dups(d):
+        seen = Counter(d.values())
+        return [t for t in order if seen[d[t]] > 1]
+
+    out = dict(names)
+    for t in dups(out):
+        out[t] = fuller[t]
+    n = Counter()
+    for t in dups(out):
+        n[out[t]] += 1
+        suffix = f" {n[out[t]]}"
+        out[t] = out[t][:NAME_MAX - len(suffix)] + suffix
+    return out
 
 
 def _label(sectors: list[str], names: list[str]) -> str:
@@ -487,18 +605,33 @@ def finish_tree(E: np.ndarray, u: Universe, labels: np.ndarray, n_split: int, p:
     hub, child_name = {}, {}
     for k in passed:
         idx = np.flatnonzero(core == k)
-        hub[k] = pick_hub(E, idx, u.cap_krw, u.symbol)
-        others = [i for i in by_cap(idx) if i != hub[k]][:2]
-        child_name[k] = _label(_top_sectors(list(u.sector[idx]))[:1], [nm[hub[k]], *nm[others]])
-    parent_hub, parent_name = {}, {}
+        sec = cap_sectors(list(u.sector[idx]), list(u.cap_krw[idx]))[:1]
+        # 이름의 업종과 종목이 어긋나지 않게 중심 종목·나머지 2개를 그 업종 안에서 고른다(명세서 3.5의 5번)
+        pool = [i for i in idx if u.sector[i] in sec]
+        hub[k] = pick_hub(E, idx, u.cap_krw, u.symbol, np.array(pool) if pool else None)
+        others = [i for i in by_cap(pool or idx) if i != hub[k]][:2]
+        child_name[k] = _label(sec, [nm[hub[k]], *nm[others]])
+    vol_cut = tuple(float(q) for q in np.nanquantile(u.vol, VOL_Q)) if u.vol is not None and np.isfinite(u.vol).any() else None
+    parent_hub, base, fuller = {}, {}, {}
     for t in sorted(set(parent.values())):
         kids = [k for k in passed if parent[k] == t]
+        # 상위 중심 종목은 이름에 쓰지 않지만 트리 API의 hub로 남긴다
         parent_hub[t] = by_cap([hub[k] for k in kids])[0]
-        sectors = [u.sector[i] for i in np.flatnonzero(np.isin(core, kids))]
-        parent_name[t] = _label(_top_sectors(sectors), [nm[parent_hub[t]]])
+        idx = np.flatnonzero(np.isin(core, kids))
+        # 종목명을 넣으면 "금융 · Coca-Cola"처럼 업종과 어긋나 상위는 성격으로 짓는다(2026-12-14 결정)
+        base[t] = parent_label(idx, u, big, vol_cut)
+        fuller[t] = parent_label(idx, u, big, vol_cut, fuller=True)
+    parent_name = unique_names(base, fuller, sorted(base, key=lambda t: parent_no[t]))
 
     cid = {k: f"g-{child_no[k]}" for k in passed}
     pid = {t: f"gp-{parent_no[t]}" for t in parent_name}
+    # 최상위(스타일) 묶음: 상위를 같은 상관 거리로 다시 묶는다. 고정 업종표로 상위를 나누면 2026-12-04에 15·3·2·0개로 쏠렸다
+    style = parent_of(E, np.array([parent[int(c)] if c > 0 else 0 for c in core]), K_STYLE)
+    style_kids = {s: [k for k in passed if style[parent[k]] == s] for s in set(style.values())}
+    style_name = style_names({s: np.flatnonzero(np.isin(core, kids)) for s, kids in style_kids.items()}, u, vol_cut)
+    # 화면 표시용이고 다른 계산이 ID를 쓰지 않아 번호를 물려받지 않고 크기 순으로 매긴다
+    by_size = sorted(style_kids, key=lambda s: (-int(np.isin(group, style_kids[s]).sum()), s))
+    sid = {s: f"gs-{n}" for n, s in enumerate(by_size, 1)}
     fit = member_fit(E, core, group)
     rows = []
     for i in np.flatnonzero(group):
@@ -518,9 +651,13 @@ def finish_tree(E: np.ndarray, u: Universe, labels: np.ndarray, n_split: int, p:
     Z = _unit_rows(E)
     near = cluster_near(Z, core)
     nodes = []
+    for s in by_size:
+        hubs = by_cap([parent_hub[t] for t in parent_name if style[t] == s])
+        nodes.append((sid[s], "style", None, style_name[s], key[hubs[0]], None, None,
+                      *sizes(np.isin(group, style_kids[s])), ",".join(key[i] for i in hubs), None, None))
     for t in parent_name:
         kids = [k for k in passed if parent[k] == t]
-        nodes.append((pid[t], "parent", None, parent_name[t], key[parent_hub[t]], None, None,
+        nodes.append((pid[t], "parent", sid[style[t]], parent_name[t], key[parent_hub[t]], None, None,
                       *sizes(np.isin(group, kids)), top([hub[k] for k in kids], len(kids)), None, None))
     for k in passed:
         shown = np.array(by_cap(np.flatnonzero(core == k))[:MEMBERS_TOP])

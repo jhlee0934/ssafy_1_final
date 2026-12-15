@@ -94,13 +94,20 @@ def _build(as_of) -> dict:
                 "id": n.node_id, "name": n.name, "hub": hub(n), "size": _size(n), "cohesion": n.cohesion,
                 "kind": n.kind, "markets": {"kr": n.size_kr, "us": n.size_us}, "members": members,
                 "score": score, "score_n": score_n, "links": _links(n.links), "near": _near(n.near)})
-    parents = [{"id": n.node_id, "name": n.name, "hub": hub(n), "size": _size(n),
-                "children": _by_size(children.get(n.node_id, []))}
-               for n in nodes if n.kind == "parent"]
+    parents = _by_size([{"id": n.node_id, "name": n.name, "hub": hub(n), "size": _size(n), "style": n.parent_id,
+                         "children": _by_size(children.get(n.node_id, []))}
+                        for n in nodes if n.kind == "parent"])
+    # 명세서 3.5의 5번 최상위(스타일) 묶음. 지도의 첫 화면용이고, style 행이 없는 옛 as_of는 빈 목록이다
+    styles = []
+    for n in nodes:
+        if n.kind == "style":
+            kids = [p for p in parents if p["style"] == n.node_id]
+            styles.append({"id": n.node_id, "name": n.name, "size": sum(p["size"] for p in kids),
+                           "parents": [p["id"] for p in kids]})
     fallback = [{"id": n.node_id, "market": n.node_id.split("-", 1)[0], "sector": n.name, "size": _size(n),
                  "top": [stock(k) for k in _keys(n.top)]}
                 for n in nodes if n.kind == "sector"]
-    return {"as_of": as_of.isoformat(), "method": METHOD, "parents": _by_size(parents), "fallback": _by_size(fallback)}
+    return {"as_of": as_of.isoformat(), "method": METHOD, "styles": _by_size(styles), "parents": parents, "fallback": _by_size(fallback)}
 
 
 def cluster_as_of() -> dict:

@@ -61,6 +61,18 @@ class ClusterTreeTests(TestCase):
         assert t["fallback"] == [{"id": "kr-sector-금융", "market": "kr", "sector": "금융", "size": 30,
                                   "top": [{"market": "kr", "symbol": "035420", "name": "NAVER"}]}]
 
+    def test_tree_groups_parents_under_styles(self):
+        ClusterMeta.objects.filter(node_id="gp-1").update(parent_id="gs-1")
+        node("gp-2", "parent", parent="gs-1", name="저변동 국내 금융", size=(50, 0))
+        node("gs-1", "style", name="고변동 성장·기술", hub="kr:005930", size=(63, 30), top="kr:005930")
+        t = self.tree()
+        assert t["styles"] == [{"id": "gs-1", "name": "고변동 성장·기술", "size": 93, "parents": ["gp-2", "gp-1"]}]
+        assert {p["id"]: p["style"] for p in t["parents"]} == {"gp-1": "gs-1", "gp-2": "gs-1"}
+
+    def test_tree_without_styles(self):
+        t = self.tree()
+        assert t["styles"] == [] and t["parents"][0]["style"] is None
+
     def test_tree_members_follow_top_order(self):
         c = self.tree()["parents"][0]["children"][0]
         # 대표성(fit)·원화 시가총액(cap)은 그대로 싣고, 이 열 전에 적재한 행은 null이다

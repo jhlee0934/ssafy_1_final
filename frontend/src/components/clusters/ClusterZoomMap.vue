@@ -1,8 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { CLUSTER_ZOOM_HINT, GRADE_NAMES, bubbleTitle, formatPct, memberTitle } from '../../copy.js'
-import { hazeSpots, heldKeys, memberSpots } from '../../clusters.js'
+import { CLUSTER_ZOOM_HINT, GRADE_NAMES, bubbleTitle, formatPct, memberTitle, regionCount, regionTitle } from '../../copy.js'
+import { PARENT_ZOOM, STYLE_ZOOM, hazeSpots, heldKeys, mapLayers, mapLevel, memberSpots, openPath } from '../../clusters.js'
 import { mix } from '../../portfolio.js'
 import { shortName } from '../../stocks.js'
 
@@ -53,8 +53,8 @@ const fitK = computed(() => Math.min(freeW.value / (2 * reach.value.x), freeH.va
 const clampK = (k) => Math.min(Math.max(k, fitK.value * 0.6), fitK.value * 40)
 
 const fitView = () => ({ k: fitK.value, tx: props.inset.l + freeW.value / 2, ty: props.inset.t + freeH.value / 2 })
-function clusterView(c) {
-  const k = clampK((Math.min(freeW.value, freeH.value) * 0.4) / c.r)
+function clusterView(c, minK = 0) {
+  const k = clampK(Math.max((Math.min(freeW.value, freeH.value) * 0.4) / c.r, minK))
   return { k, tx: props.inset.l + freeW.value / 2 - k * c.x, ty: props.inset.t + freeH.value / 2 - k * c.y }
 }
 
@@ -163,6 +163,10 @@ function onWheel(e) {
   zoomAt(p.x, p.y, Math.exp(-e.deltaY * 0.0025))
 }
 const pickCluster = (c) => { if (!moved) emit('select', c.id) }
+// 닫힌 영역을 누르면 그 영역에 맞춰 확대한다. 영역이 커서 맞춤 배율이 다음 단계에 못 미치면 다음 단계 배율까지 올린다
+const openRegion = (r) => {
+  if (!moved) go(clusterView(r, fitK.value * (r.kind === 'style' ? STYLE_ZOOM : PARENT_ZOOM) * 1.05))
+}
 const openStock = (m) => { if (!moved) router.push(`/stocks/${m.market}/${m.symbol}`) }
 
 let observer
@@ -215,6 +219,14 @@ function clip(text, max) {
   return out
 }
 const unit = (px) => px / view.k
+// 영역 이름은 길어(상위 이름은 업종이 셋까지 붙는다) 띄어쓰기에서 두 줄로 나누고, 둘째 줄이 넘치면 자른다
+function wrap2(text, max) {
+  if (clip(text, max) === text) return [text]
+  const words = text.split(' ')
+  let first = ''
+  while (words.length > 1 && clip(`${first} ${words[0]}`.trim(), max) === `${first} ${words[0]}`.trim()) first = `${first} ${words.shift()}`.trim()
+  return first ? [first, clip(words.join(' '), max)].filter(Boolean) : [clip(text, max)].filter(Boolean)
+}
 
 const LOOKS = [NO_SCORE, ...GRADE_COLORS].map((color, g) => ({
   g, color, dot: mix(color, WHITE, 0.15), light: mix(color, WHITE, 0.55), gradeName: GRADE_NAMES[g - 1] ?? '점수 없음',
@@ -233,11 +245,28 @@ function segsOf(c, spots) {
   return segCache.get(c)
 }
 
+// 3단 지도(명세서 5.2): 배율로 스타일 → 상위 → 하위 단계를 정하고, 고른 하위 묶음이 든 스타일·상위는 배율과 상관없이 연다
+// level은 문턱을 넘을 때만 값이 바뀌므로, 끌기·확대 프레임마다 다시 계산하는 것은 아래 '화면 안' 거르기뿐이다
+const level = computed(() => mapLevel(view.k, fitK.value))
+const path = computed(() => openPath(props.map, props.selected))
+const layers = computed(() => mapLayers(props.map, level.value, path.value))
+const onScreen = (c) => (c.x + c.r) * view.k + view.tx >= 0 && (c.x - c.r) * view.k + view.tx <= size.w
+  && (c.y + c.r) * view.k + view.ty >= 0 && (c.y - c.r) * view.k + view.ty <= size.h
+// 닫힌 영역 안의 하위 묶음은 이름 없이 흐리게만 비친다(누르면 영역이 열린다)
+const ghostAll = computed(() => layers.value.closed.map((c) => ({ ...c, ...LOOKS[c.grade ?? 0], spots: hazeSpots(c) })))
+const ghosts = computed(() => ghostAll.value.filter(onScreen))
+const regionAll = computed(() => layers.value.regions.map((r) => ({ ...r, held: r.inside.some((id) => mine.value.get(id)?.size) })))
+const regions = computed(() => regionAll.value.filter(onScreen).map((r) => {
+  const px = r.r * view.k
+  return { ...r, px, lines: px < 30 ? [] : [...wrap2(r.name, Math.max(px * 2, 90)), px >= 46 && regionCount(r.kind, r.kids.length)].filter(Boolean) }
+}))
+// 상위 단계에서는 열린 스타일의 테두리와 이름을 옅게 남겨 어느 스타일의 상위인지 보이게 한다
+const frames = computed(() => layers.value.frames.filter(onScreen))
+
 // 화면 밖 묶음은 그리지 않는다
 const shown = computed(() => {
-  const { tx, ty, k } = view
-  return props.map.clusters.filter((c) => (c.x + c.r) * k + tx >= 0 && (c.x - c.r) * k + tx <= size.w
-    && (c.y + c.r) * k + ty >= 0 && (c.y - c.r) * k + ty <= size.h).map((c) => {
+  return layers.value.open.filter(onScreen).map((c) => {
+    const k = view.k
     const look = LOOKS[c.grade ?? 0]
     const px = c.r * k
     const keys = mine.value.get(c.id)
@@ -261,13 +290,17 @@ const shown = computed(() => {
 })
 // 묶음 이름·숫자는 원 그림을 모두 그린 뒤 맨 위 층에 그린다(이웃 원과 종목 점에 덮이거나 덮지 않게).
 // 크게 본 묶음의 이름은 원 안쪽 위가 아니라 원 바로 위 바깥에 둔다: 안쪽에 두면 종목 점과 이름을 가린다(사용자 피드백 2026-12-11)
-const labels = computed(() => layered.value.flatMap((c) => {
+const labels = computed(() => [...layered.value.flatMap((c) => {
   if (c.detail) return c.title ? [{ key: `${c.id}-t`, x: c.x, y: c.y - c.r - unit(10), text: c.title, size: unit(FONT + 1), weight: 700, fill: INK }] : []
   return c.lines.map((line, i) => ({
     key: `${c.id}-${i}`, x: c.x, y: c.y + unit((i - (c.lines.length - 1) / 2) * 16 + 4), text: line,
     size: unit(i === 0 && c.held ? FONT + 3 : FONT - 1), weight: i === 0 && c.held ? 700 : 400, fill: i === 0 && c.held ? WHITE : INK,
   }))
-}))
+}), ...regions.value.flatMap((r) => r.lines.map((line, i) => {
+  const count = i === r.lines.length - 1 && r.px >= 46
+  return { key: `${r.id}-${i}`, x: r.x, y: r.y + unit((i - (r.lines.length - 1) / 2) * 18 + 4), text: line,
+    size: unit(count ? FONT - 1 : FONT + 2), weight: count ? 400 : 700, fill: count ? MUTED : WHITE }
+})), ...frames.value.map((s) => ({ key: `f-${s.id}`, x: s.x, y: s.y - s.r - unit(10), text: s.name, size: unit(FONT + 1), weight: 700, fill: MUTED }))])
 
 // 종목 이름이 서로 겹치면 뒤의 것을 감춘다. 내 종목을 먼저, 그다음 큰 점부터 자리를 잡는다(화면 px로 잰다)
 function placeNames(spots, on) {
@@ -331,6 +364,21 @@ const layered = computed(() => [...shown.value].sort((a, b) => (a.held ? 1 : 0) 
         <circle v-for="(s, i) in stars" :key="i" :cx="s.x" :cy="s.y" :r="s.r" :fill="STAR" :opacity="s.o" :class="{ tw: s.tw }" :style="s.tw" />
       </g>
       <g :transform="`translate(${view.tx} ${view.ty}) scale(${view.k})`">
+        <g v-for="c in ghosts" :key="`gh-${c.id}`" class="ghost">
+          <circle :cx="c.x" :cy="c.y" :r="c.r" :fill="`url(#cm-rg-${c.g})`" />
+          <g filter="url(#cm-haze)" opacity="0.4">
+            <circle v-for="(m, i) in c.spots" :key="i" :cx="m.x" :cy="m.y" :r="Math.max(m.r, unit(0.8))" :fill="c.dot" />
+          </g>
+        </g>
+        <circle v-for="s in frames" :key="`f-${s.id}`" :cx="s.x" :cy="s.y" :r="s.r" fill="none" :stroke="MUTED" stroke-opacity="0.3"
+                stroke-width="1" vector-effect="non-scaling-stroke" class="ghost" />
+        <g v-for="r in regions" :key="`r-${r.id}`" class="region" @click="openRegion(r)">
+          <title>{{ regionTitle(r.kind, r) }}</title>
+          <circle v-if="r.held" :cx="r.x" :cy="r.y" :r="r.r" fill="none" :stroke="GLOW" stroke-width="5" opacity="0.35" filter="url(#cm-glow)" vector-effect="non-scaling-stroke" />
+          <!-- 테두리 안 전체를 누를 수 있게 투명하게 채운다 -->
+          <circle :cx="r.x" :cy="r.y" :r="r.r" fill="transparent" :stroke="r.held ? GLOW : MUTED" :stroke-opacity="r.held ? 0.9 : 0.45"
+                  :stroke-width="r.kind === 'style' ? 1.5 : 1" :stroke-dasharray="r.kind === 'style' ? null : '4 4'" vector-effect="non-scaling-stroke" />
+        </g>
         <g v-for="c in layered" :key="c.id" class="cluster" @click="pickCluster(c)">
           <title>{{ bubbleTitle(c) }}</title>
           <template v-if="c.held">
@@ -382,13 +430,14 @@ const layered = computed(() => [...shown.value].sort((a, b) => (a.held ? 1 : 0) 
 .space:active { cursor: grabbing; }
 svg { display: block; }
 .cluster, .member { cursor: pointer; }
-.haze, .label { pointer-events: none; }
+.haze, .label, .ghost { pointer-events: none; }
+.region { cursor: zoom-in; }
 .dot { transition: opacity 150ms; }
 .member:hover .dot { opacity: 0.8; }
 /* 떠 있는 유리 패널. 어두운 판 위라 반투명 배경에 블러를 둔다(명세서 5.5의 예외) */
 .zoom { position: absolute; z-index: 3; display: flex; align-items: center; gap: 0.375rem; padding: 0.375rem; background: var(--map-panel);
   backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--map-line); color: var(--map-ink); }
-.zoom button { min-height: 2.25rem; padding: 0 0.75rem; border: 1px solid rgb(255 255 255 / 0.28); background: rgb(255 255 255 / 0.04);
+.zoom button { min-height: 2.25rem; padding: 0 0.75rem; white-space: nowrap; border: 1px solid rgb(255 255 255 / 0.28); background: rgb(255 255 255 / 0.04);
   color: var(--map-ink); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; transition: background-color 150ms; }
 .zoom button:hover { background: rgb(255 255 255 / 0.12); }
 .zoom button:focus-visible { outline: 2px solid var(--map-glow); outline-offset: 1px; }

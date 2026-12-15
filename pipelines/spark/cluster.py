@@ -17,7 +17,7 @@ from pyspark.sql import functions as F
 
 from cluster_tree import (  # noqa: F401 (MIN_COHESION·cluster_labels·cohesion·adjusted_rand는 S4-2 실험이 cluster.*로 쓴다)
     METHOD, MIN_COHESION, WEEKS, Universe, adjusted_rand, assign_etfs, build_tree, cluster_labels, cohesion,
-    etf_best_clusters, etf_residuals, market_residuals,
+    annual_vol, etf_best_clusters, etf_residuals, market_residuals,
 )
 
 CLUSTER_SCHEMA = ("market string, symbol string, as_of date, cluster_id string, cluster_name string, method string, "
@@ -235,13 +235,14 @@ def cluster_at(spark, as_of: date, prev_rows: list) -> ClusterRun:
         meta.append(pd.DataFrame({
             "symbol": cols, "market": m, "name": info["name"].to_numpy(), "sector": info["sector"].to_numpy(),
             "code3": [c[:3] if isinstance(c, str) and len(c) >= 3 else None for c in info.industry_code],
-            "cap_krw": cap * fx[m],
+            "cap_krw": cap * fx[m], "vol": annual_vol(close, cols),
         }))
     E = np.vstack(resid)
     mt = pd.concat(meta, ignore_index=True)
     u = Universe(symbol=mt["symbol"].to_numpy(), market=mt["market"].to_numpy(), name=mt["name"].to_numpy(dtype=object),
                  sector=mt["sector"].astype(object).where(mt["sector"].notna(), None).to_numpy(),
-                 code3=mt["code3"].to_numpy(dtype=object), cap_krw=mt["cap_krw"].to_numpy(dtype=float))
+                 code3=mt["code3"].to_numpy(dtype=object), cap_krw=mt["cap_krw"].to_numpy(dtype=float),
+                 vol=mt["vol"].to_numpy(dtype=float))
 
     prev_child, prev_parent = prev_numbers(prev_rows)
     tree = build_tree(E, u, prev_child, prev_parent)

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { clusterMap, findCluster, hazeSpots, heldKeys, memberSpots, heldByCluster, heldClusters, heldStatus, memberRows, shouldLoadHoldings } from './clusters.js'
+import { clusterMap, findCluster, mapLayers, mapLevel, openPath, hazeSpots, heldKeys, memberSpots, heldByCluster, heldClusters, heldStatus, memberRows, shouldLoadHoldings } from './clusters.js'
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 
@@ -60,6 +60,15 @@ test('clusterMap places similar clusters next to each other', () => {
   assert.ok(gap(clusterMap(tree(false))) > 5)
 })
 
+test('clusterMap uses near inside a parent that is not the first one', () => {
+  // 앞 상위가 있어 하위의 전체 번호와 상위 안 번호가 다를 때도 e·g가 붙어야 한다
+  const sizes = { b: 100, c: 81, d: 64, f: 64, g: 49, h: 49, a: 36, e: 25 }
+  const kids = Object.entries(sizes).map(([id, s]) => child(id, s, 'eg'.includes(id) ? { near: [{ id: id === 'e' ? 'g' : 'e', corr: 0.4 }] } : {}))
+  const tree = { parents: [{ id: 'gp-0', name: '앞', size: 0, children: [child('p', 9), child('q', 4)] }, { id: 'gp-1', name: '뒤', size: 0, children: kids }], fallback: [] }
+  const c = byId(clusterMap(tree))
+  assert.ok(dist(c.e, c.g) - c.e.r - c.g.r <= 1)
+})
+
 test('clusterMap: 상관이 높은 쌍일수록 사이가 좁다(불규칙 간격)', () => {
   // a·b는 상관 0.5, a·c는 0.1, 나머지는 near에 없다
   const tree = flat(child('a', 64, { near: [{ id: 'b', corr: 0.5 }, { id: 'c', corr: 0.1 }] }), child('b', 49), child('c', 49), child('d', 49))
@@ -68,6 +77,88 @@ test('clusterMap: 상관이 높은 쌍일수록 사이가 좁다(불규칙 간�
   assert.ok(gap(c.a, c.b) < 1)
   assert.ok(gap(c.a, c.c) > gap(c.a, c.b) + 5)
   assert.ok(gap(c.a, c.d) >= 15)
+})
+
+// 스타일 2(gs-1: gp-1·gp-2, gs-2: gp-3), 상위 3, 하위 6
+const STYLED = {
+  styles: [{ id: 'gs-1', name: '성장·기술', size: 0, parents: ['gp-1', 'gp-2'] }, { id: 'gs-2', name: '경기 민감', size: 0, parents: ['gp-3'] }],
+  parents: [
+    { id: 'gp-1', name: '반도체', size: 0, style: 'gs-1', children: [child('g-1', 100, { near: [{ id: 'g-2', corr: 0.3 }] }), child('g-2', 36)] },
+    { id: 'gp-2', name: '소프트웨어', size: 0, style: 'gs-1', children: [child('g-3', 49), child('g-4', 25)] },
+    { id: 'gp-3', name: '금융', size: 0, style: 'gs-2', children: [child('g-5', 64), child('g-6', 16, { near: [{ id: 'g-1', corr: 0.2 }] })] },
+  ],
+  fallback: [],
+}
+const inside = (a, b) => dist(a, b) + a.r <= b.r + 1e-9
+
+test('clusterMap groups children inside their parent and parents inside their style', () => {
+  const map = clusterMap(STYLED)
+  const c = byId(map)
+  const p = Object.fromEntries(map.parents.map((x) => [x.id, x]))
+  const s = Object.fromEntries(map.styles.map((x) => [x.id, x]))
+  for (const k of map.clusters) {
+    assert.ok(inside(k, p[k.parent]), k.id)
+    assert.equal(k.style, p[k.parent].style)
+  }
+  for (const q of map.parents) assert.ok(inside(q, s[q.style]), q.id)
+  for (const a of map.parents) for (const b of map.parents) if (a.id < b.id) assert.ok(dist(a, b) >= a.r + b.r - 1e-9, `${a.id}-${b.id}`)
+  for (const a of map.styles) for (const b of map.styles) if (a.id < b.id) assert.ok(dist(a, b) >= a.r + b.r - 1e-9)
+  assert.deepEqual(s['gs-1'].parents, ['gp-1', 'gp-2'])
+  assert.deepEqual(p['gp-3'].children, ['g-5', 'g-6'])
+  assert.equal(s['gs-1'].name, '성장·기술')
+  assert.equal(c['g-1'].parent, 'gp-1')
+  for (const r of map.styles) assert.ok(r.x - r.r >= map.minX - 1e-9 && r.x + r.r <= map.maxX + 1e-9 && r.y - r.r >= map.minY - 1e-9 && r.y + r.r <= map.maxY + 1e-9)
+})
+
+test('clusterMap without styles', () => {
+  const map = clusterMap({ ...STYLED, styles: [], parents: STYLED.parents.map((x) => ({ ...x, style: null })) })
+  assert.deepEqual(map.styles, [])
+  assert.equal(map.parents.length, 3)
+  for (const k of map.clusters) assert.equal(k.style, null)
+})
+
+test('mapLevel steps from style to parent to child as you zoom in', () => {
+  assert.equal(mapLevel(1, 1), 'style')
+  assert.equal(mapLevel(2, 1), 'parent')
+  assert.equal(mapLevel(5, 1), 'child')
+})
+
+test('openPath returns the style and parent of the selected cluster', () => {
+  const map = clusterMap(STYLED)
+  assert.deepEqual(openPath(map, 'g-4'), { style: 'gs-1', parent: 'gp-2' })
+  assert.equal(openPath(map, 'g-unknown'), null)
+  assert.equal(openPath(map, null), null)
+})
+
+const ids = (xs) => xs.map((x) => x.id)
+
+test('mapLayers closes every style at the style level', () => {
+  const l = mapLayers(clusterMap(STYLED), 'style', null)
+  assert.deepEqual(ids(l.regions).sort(), ['gs-1', 'gs-2'])
+  assert.deepEqual(l.regions.map((r) => r.kind), ['style', 'style'])
+  assert.deepEqual([...l.regions.find((r) => r.id === 'gs-1').inside].sort(), ['g-1', 'g-2', 'g-3', 'g-4'])
+  assert.deepEqual(l.open, [])
+  assert.equal(l.closed.length, 6)
+  assert.deepEqual(l.frames, [])
+})
+
+test('mapLayers shows parents with style frames at the parent level, and every child at the child level', () => {
+  const map = clusterMap(STYLED)
+  const p = mapLayers(map, 'parent', null)
+  assert.deepEqual(ids(p.regions).sort(), ['gp-1', 'gp-2', 'gp-3'])
+  assert.deepEqual(p.regions.find((r) => r.id === 'gp-2').inside, ['g-3', 'g-4'])
+  assert.deepEqual(ids(p.frames).sort(), ['gs-1', 'gs-2'])
+  const c = mapLayers(map, 'child', null)
+  assert.deepEqual(c.regions, [])
+  assert.equal(c.open.length, 6)
+  assert.deepEqual(c.closed, [])
+})
+
+test('mapLayers keeps the selected path open at the style level', () => {
+  const map = clusterMap(STYLED)
+  const l = mapLayers(map, 'style', openPath(map, 'g-4'))
+  assert.deepEqual(ids(l.regions).sort(), ['gp-1', 'gs-2'])
+  assert.deepEqual(ids(l.open).sort(), ['g-3', 'g-4'])
 })
 
 const CAPS = [9e14, 4e14, 2e14, 1.2e14, 9e13, null]
