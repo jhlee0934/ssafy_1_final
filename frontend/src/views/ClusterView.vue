@@ -121,6 +121,8 @@ const candidates = computed(() => (found.value && held.value.has(found.value.chi
 
 const to = (s) => `/stocks/${s.market}/${s.symbol}`
 const label = (s) => shortName(s.name, s.market) || s.symbol
+// 고르기 상자는 optgroup을 겹칠 수 없어 스타일 이름을 상위 묶음 이름 앞에 붙인다
+const groupLabel = (p) => [tree.value?.styles?.find((s) => s.id === p.style)?.name, p.name].filter(Boolean).join(' › ')
 const hubOf = (name) => name?.split(' · ')[1]?.split(',')[0]?.trim() ?? name
 </script>
 
@@ -149,7 +151,7 @@ const hubOf = (name) => name?.split(' · ')[1]?.split(',')[0]?.trim() ?? name
             <span class="lab">묶음 고르기</span>
             <select :value="found ? selected : ''" :disabled="!tree" @change="select($event.target.value)">
               <option value="">고르지 않음</option>
-              <optgroup v-for="p in tree?.parents ?? []" :key="p.id" :label="p.name">
+              <optgroup v-for="p in tree?.parents ?? []" :key="p.id" :label="groupLabel(p)">
                 <option v-for="c in p.children" :key="c.id" :value="c.id">{{ clusterOption(c) }}</option>
               </optgroup>
             </select>

@@ -160,10 +160,10 @@ class Cluster(models.Model):
 
 
 class ClusterMeta(models.Model):
-    """군집 트리의 노드(상위 군집·하위 군집·업종 묶음). 시장을 넘으므로 종목 행과 따로 둔다(설계 5.5)."""
+    """군집 트리의 노드(스타일 묶음·상위 군집·하위 군집·업종 묶음). 시장을 넘으므로 종목 행과 따로 둔다(설계 5.5)."""
     as_of = models.DateField()
-    node_id = models.CharField(max_length=60)  # "gp-3", "g-12", "kr-sector-반도체"
-    kind = models.CharField(max_length=10)  # parent, industry, theme, sector
+    node_id = models.CharField(max_length=60)  # "gs-1", "gp-3", "g-12", "kr-sector-반도체"
+    kind = models.CharField(max_length=10)  # style, parent, industry, theme, sector
     parent_id = models.CharField(max_length=60, null=True)
     name = models.CharField(max_length=100)
     hub = models.CharField(max_length=30, null=True)  # "kr:005930"

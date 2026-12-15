@@ -569,11 +569,11 @@ export function heldRiskText(riskShare) {
   return `내 포트폴리오 위험 기여 ${formatPct(riskShare)}`
 }
 
-export const CLUSTER_MAP_NOTE = '원 하나가 종목 묶음입니다. 원 넓이는 소속 종목 수, 색은 소속 종목 위험 점수 중앙값의 등급이고, '
+export const CLUSTER_MAP_NOTE = '처음에는 같이 움직이는 상위 묶음을 다시 모은 스타일 묶음(성장·기술, 경기 민감 등)이 보이고, 누르거나 확대하면 그 안의 상위 묶음, 다시 그 안의 묶음이 열립니다. 원 하나가 종목 묶음입니다. 원 넓이는 소속 종목 수, 색은 소속 종목 위험 점수 중앙값의 등급이고, '
   + '서로 비슷하게 움직이는 묶음일수록 가까이 놓았습니다. 확대하면 묶음 안 종목(시가총액 상위)이 보입니다. 점 넓이는 시가총액, '
   + '선은 시장 영향을 걷어 낸 뒤에도 특히 같이 움직인 종목끼리 이은 것입니다. 빛나는 테두리는 내 종목이 든 묶음(가운데 숫자는 그 묶음의 위험 기여), 점선 궤도는 고른 묶음, 흰 점은 내 종목입니다. '
   + '점 설명의 대표성은 그 종목이 같은 묶음 다른 종목과 평균적으로 얼마나 같이 움직였는지(상관, 1에 가까울수록 함께)입니다.'
-export const CLUSTER_ZOOM_HINT = '휠·두 손가락으로 확대 · 끌어서 이동'
+export const CLUSTER_ZOOM_HINT = '확대하면 스타일 → 상위 → 묶음 순으로 열림 · 끌어서 이동'
 // 종목 묶음 지도(2차 개편) 패널 문구
 export const CLUSTER_MAP_LEAD = '가까울수록 수익률이 비슷하게 움직인 묶음입니다. 원 크기는 종목 수, 색은 소속 종목 위험 점수 중앙값의 등급입니다.'
 export const CLUSTER_PICK_HINT = '지도의 원을 누르거나 위 고르기 상자에서 묶음을 고르세요.'
@@ -588,6 +588,14 @@ export function bubbleTitle(c) {
   const lines = [c.name, `${c.size}종목 · 소속 종목 위험 점수 ${gradeOrNone(c.grade)}`]
   if (c.held) lines.push(`내 종목 ${c.held}개`)
   return lines.join('\n')
+}
+
+// 지도에서 닫힌 영역(스타일·상위 묶음) 아래 줄과 마우스를 올렸을 때의 설명
+export function regionCount(kind, n) {
+  return kind === 'style' ? `상위 묶음 ${n}개` : `묶음 ${n}개`
+}
+export function regionTitle(kind, r) {
+  return `${r.name}\n${regionCount(kind, kind === 'style' ? r.parents.length : r.children.length)} · 누르면 펼쳐집니다`
 }
 
 export function clusterOption(c) {

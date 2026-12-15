@@ -137,6 +137,50 @@ function placeMembers(members, links, r) {
 
 // 묶음 지도(명세서 5.2 /clusters). 원 넓이 = 소속 종목 수, 단위는 √종목 수. 좌표는 가장 큰 묶음이 원점이다.
 // 트리에만 달린 계산이라 보유가 바뀌어도 다시 하지 않는다(보유 표시는 heldKeys). 묶음이 없으면 null
+// 영역(상위·스타일 묶음)의 테두리와 안쪽 원 사이 여백(지도 단위, 하위 원 반지름은 √종목 수)
+const REGION_PAD = 1.5
+// 지도 단계(명세서 5.2 /clusters): 전체 맞춤 배율의 이 배수 미만이면 스타일 묶음, 그다음 상위 묶음, 그 위는 하위 묶음과 종목
+export const STYLE_ZOOM = 1.8
+export const PARENT_ZOOM = 4
+
+export function mapLevel(k, fitK) {
+  return k < fitK * STYLE_ZOOM ? 'style' : k < fitK * PARENT_ZOOM ? 'parent' : 'child'
+}
+
+// 고른 하위 묶음이 든 스타일·상위. 지도는 배율과 상관없이 이 둘을 열어 둔다
+export function openPath(map, id) {
+  const c = id ? map.clusters.find((x) => x.id === id) : null
+  return c ? { style: c.style, parent: c.parent } : null
+}
+
+// 단계와 고른 경로로 정해지는 층: 열린 하위 묶음(open), 닫힌 영역 안에 흐리게 비칠 하위(closed), 닫힌 영역(regions, inside는 안의 하위 id),
+// 상위 단계에서 옅게 남길 스타일 테두리(frames). 화면 위치와 무관해 지도를 끌 때마다 다시 계산하지 않는다
+export function mapLayers(map, level, path) {
+  const styleOpen = (id) => !id || level !== 'style' || path?.style === id
+  const opened = new Set(map.parents.filter((p) => styleOpen(p.style) && (level === 'child' || path?.parent === p.id)).map((p) => p.id))
+  return {
+    open: map.clusters.filter((c) => opened.has(c.parent)),
+    closed: map.clusters.filter((c) => !opened.has(c.parent)),
+    regions: [
+      ...map.styles.filter((s) => !styleOpen(s.id))
+        .map((s) => ({ ...s, kind: 'style', kids: s.parents, inside: map.clusters.filter((c) => c.style === s.id).map((c) => c.id) })),
+      ...map.parents.filter((p) => styleOpen(p.style) && !opened.has(p.id)).map((p) => ({ ...p, kind: 'parent', kids: p.children, inside: p.children })),
+    ],
+    frames: level === 'parent' ? map.styles.filter((s) => styleOpen(s.id)) : [],
+  }
+}
+
+// 원 여러 개를 하나의 영역으로 놓는다: 가장 큰 원이 영역의 원점이고(placeClusters), 반지름은 안쪽 원의 가장 먼 끝 + 여백
+function placeGroup(items, sim) {
+  const corrs = []
+  items.forEach((a, i) => items.forEach((b, j) => { if (i < j && sim(i, j) > 0) corrs.push(sim(i, j)) }))
+  const placed = placeClusters(items.map((x, i) => ({ i, r: x.r })), sim, corrs.length ? gapOf(sim, corrs) : () => GAP_MIN + GAP_SPAN)
+  const r = Math.max(...placed.map((q) => Math.hypot(q.x, q.y) + q.r)) + REGION_PAD
+  return { placed, r }
+}
+
+// 묶음 지도: 하위 원을 상위마다, 상위를 스타일마다, 스타일을 판 위에 놓는다(3단 확대, 명세서 5.2).
+// 같은 상위 안 하위끼리와, 상위·스타일끼리는 near 상관(묶음 쌍의 최대값)이 높을수록 가깝다
 export function clusterMap(tree) {
   const children = tree.parents.flatMap((p) => p.children)
   if (!children.length) return null
@@ -151,16 +195,57 @@ export function clusterMap(tree) {
     }
   })
   const sim = (i, j) => simTable.get(i < j ? `${i}-${j}` : `${j}-${i}`) ?? 0
-  const placed = placeClusters(children.map((c, i) => ({ i, r: Math.sqrt(c.size) })), sim, gapOf(sim, [...simTable.values()]))
-  const clusters = placed.map(({ i, x, y, r }) => {
-    const c = children[i]
-    return { id: c.id, name: c.name, size: c.size, score: c.score, grade: gradeOf(c.score), hubName: c.hub?.name ?? null,
-      x, y, r, links: c.links ?? [], members: c.members }
+  const gap = gapOf(sim, [...simTable.values()])
+  // 묶음 쌍의 비슷함 = 안쪽 하위 원 쌍의 최대값
+  const between = (a, b) => Math.max(0, ...a.flatMap((i) => b.map((j) => sim(i, j))))
+
+  const parents = tree.parents.filter((p) => p.children.length).map((p) => {
+    const idx = p.children.map((c) => index.get(c.id))
+    // placeClusters는 items의 자리 번호로 sim을 부르므로 상위 안 번호를 전체 하위 번호로 바꿔 준다
+    const local = (a, b) => sim(idx[a], idx[b])
+    const placed = placeClusters(idx.map((g, k) => ({ i: k, r: Math.sqrt(children[g].size) })), local, (a, b) => gap(idx[a], idx[b]))
+      .map((q) => ({ ...q, i: idx[q.i] }))
+    return { p, idx, placed, r: Math.max(...placed.map((q) => Math.hypot(q.x, q.y) + q.r)) + REGION_PAD }
   })
+  // 스타일 행이 없는 옛 트리는 상위를 한 무리로 놓고 스타일 단계를 그리지 않는다
+  const styleIds = (tree.styles ?? []).map((s) => s.id)
+  const groupOf = (p) => (styleIds.includes(p.style) ? p.style : null)
+  const keys = [...new Set(parents.map((g) => groupOf(g.p)))]
+  const groups = keys.map((key) => {
+    const members = parents.filter((g) => groupOf(g.p) === key)
+    const { placed, r } = placeGroup(members, (i, j) => between(members[i].idx, members[j].idx))
+    return { key, members, placed, r, idx: members.flatMap((g) => g.idx) }
+  })
+  const top = groups.length > 1
+    ? placeGroup(groups, (i, j) => between(groups[i].idx, groups[j].idx)).placed
+    : [{ i: 0, x: 0, y: 0, r: groups[0].r }]
+
+  const clusters = []
+  const parentOut = []
+  const styleOut = []
+  for (const t of top) {
+    const g = groups[t.i]
+    if (g.key) {
+      const s = tree.styles.find((x) => x.id === g.key)
+      styleOut.push({ id: s.id, name: s.name, size: s.size, x: t.x, y: t.y, r: g.r, parents: g.members.map((m) => m.p.id) })
+    }
+    for (const q of g.placed) {
+      const m = g.members[q.i]
+      const [px, py] = [t.x + q.x, t.y + q.y]
+      parentOut.push({ id: m.p.id, name: m.p.name, size: m.p.size, style: g.key, x: px, y: py, r: m.r, children: m.p.children.map((c) => c.id) })
+      for (const c of m.placed) {
+        const k = children[c.i]
+        clusters.push({ id: k.id, name: k.name, size: k.size, score: k.score, grade: gradeOf(k.score), hubName: k.hub?.name ?? null,
+          parent: m.p.id, style: g.key, x: px + c.x, y: py + c.y, r: c.r, links: k.links ?? [], members: k.members })
+      }
+    }
+  }
+  // 판의 범위는 가장 바깥 영역으로 잰다('전체'가 스타일 영역을 다 담게)
+  const outer = styleOut.length ? styleOut : parentOut
   return {
-    clusters,
-    minX: Math.min(...clusters.map((c) => c.x - c.r)), maxX: Math.max(...clusters.map((c) => c.x + c.r)),
-    minY: Math.min(...clusters.map((c) => c.y - c.r)), maxY: Math.max(...clusters.map((c) => c.y + c.r)),
+    clusters, parents: parentOut, styles: styleOut,
+    minX: Math.min(...outer.map((c) => c.x - c.r)), maxX: Math.max(...outer.map((c) => c.x + c.r)),
+    minY: Math.min(...outer.map((c) => c.y - c.r)), maxY: Math.max(...outer.map((c) => c.y + c.r)),
   }
 }
 

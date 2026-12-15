@@ -464,3 +464,125 @@ def test_etf_residuals_drops_short_history():
     etf.iloc[:22, 1] = np.nan  # 수익률 82주
     cols, E = cluster_tree.etf_residuals(etf, close, pd.Series({"A": 1.0, "B": 1.0, "C": 1.0}))
     assert list(cols) == ["OLD"] and E.shape == (1, 104)
+
+
+# ---- 묶음 이름(JMC-91) ----
+
+def test_cap_sectors_by_cap_sum_not_count():
+    # 산업재 5종목(합 5)보다 금융 2종목(합 30)이 앞이고, 산업재는 30의 절반 미만이라 빠진다
+    assert cluster_tree.cap_sectors(["산업재"] * 5 + ["금융"] * 2, [1.0] * 5 + [10.0, 20.0]) == ["금융"]
+
+
+def test_cap_sectors_second_when_half_and_count_fallback():
+    assert cluster_tree.cap_sectors(["A", "A", "B"], [10.0, 0.0, 6.0]) == ["A", "B"]
+    # 시가총액을 모르면 종목 수로 센다. 업종 None은 세지 않는다
+    assert cluster_tree.cap_sectors(["A", "B", "B", "B", None], [np.nan] * 5) == ["B"]
+
+
+def _big_finance_block(monkeypatch, kr_sector):
+    """국내 블록 25: 큰 금융 3종목 + 작은 산업재 22종목(kr_sector로 바꿀 수 있다). 무관한 국내 40, 미국 블록 25."""
+    monkeypatch.setattr(cluster_tree, "K", 3)
+    rng = np.random.default_rng(5)
+    E = np.vstack(_block(rng, 25, .6) + _block(rng, 25, .6) + list(rng.standard_normal((40, 104))))
+    E = np.vstack([E[:25], E[50:], E[25:50]])
+    u = _universe(65, 25, sector=kr_sector + ["반도체"] * 40 + ["소프트웨어"] * 25,
+                  code3=["261"] * 25 + [f"{i:03d}" for i in range(40)] + ["367"] * 25,
+                  cap=[100.0, 90.0, 80.0] + list(np.arange(22, 0, -1.0)) + [np.nan] * 40 + list(np.arange(25, 0, -1.0)))
+    p = cluster_tree.MeaningParams(l_ind=3.0, c_ind=0.15, c_theme=0.2, n_big=2, top_big=200)
+    m = cluster_tree.build_tree(E, u, {}, {}, p).members
+    kr = m[m.symbol.isin([f"K{i:03d}" for i in range(25)])]
+    return kr.cluster_name.iloc[0], kr[kr.role == "hub"].symbol.iloc[0]
+
+
+def test_child_name_uses_cap_weighted_sector(monkeypatch):
+    name, hub = _big_finance_block(monkeypatch, ["금융"] * 3 + ["산업재"] * 22)
+    finance = {"K000": "종목0", "K001": "종목1", "K002": "종목2"}
+    assert name.startswith("금융 · ")
+    assert hub in finance and set(name.split(" · ")[1].split(", ")) == set(finance.values())
+
+
+def test_child_name_without_sectors(monkeypatch):
+    name, hub = _big_finance_block(monkeypatch, [None] * 25)
+    assert name and " · " not in name and hub in {f"K{i:03d}" for i in range(5)}
+
+
+def test_short_name_strips_adr_tail():
+    assert cluster_tree.short_name("Banco Santander, S.A. Sponsored ADR (Spain)") == "Banco Santander"
+
+
+def test_annual_vol_weekly_std_times_sqrt52():
+    r = np.tile([0.02, -0.01], 52)
+    close = pd.DataFrame({"A": np.exp(np.concatenate([[0], np.cumsum(r)])), "B": np.linspace(1, 2, 105)}, index=WEEKS)
+    v = cluster_tree.annual_vol(close, pd.Index(["B", "A"]))
+    assert v[1] == pytest.approx(np.std(r, ddof=1) * math.sqrt(52))
+    assert v[0] == pytest.approx(np.std(np.diff(np.log(np.linspace(1, 2, 105))), ddof=1) * math.sqrt(52))
+
+
+def _traits(market, sector, cap, vol=None):
+    n = len(market)
+    return cluster_tree.Universe(symbol=np.array([f"S{i}" for i in range(n)]), market=np.array(market),
+                                 name=np.array([f"종목{i}" for i in range(n)], dtype=object),
+                                 sector=np.array(sector, dtype=object), code3=np.array([None] * n, dtype=object),
+                                 cap_krw=np.array(cap, dtype=float), vol=None if vol is None else np.array(vol, dtype=float))
+
+
+def test_parent_label_words():
+    u = _traits(["kr"] * 3, ["반도체"] * 3, [3.0, 2.0, 1.0], [0.5] * 3)
+    assert cluster_tree.parent_label(np.arange(3), u, np.ones(3, bool), (0.2, 0.4)) == "고변동 국내 반도체 대형주"
+    u = _traits(["us"] * 3, ["금융"] * 3, [3.0, 2.0, 1.0], [0.1] * 3)
+    assert cluster_tree.parent_label(np.arange(3), u, np.zeros(3, bool), (0.2, 0.4)) == "저변동 미국 금융 중소형주"
+
+
+def test_parent_label_mixed_market_two_sectors():
+    u = _traits(["kr", "kr", "us", "us", "us"], ["반도체·전자", "반도체·전자", "IT·소프트웨어", "IT·소프트웨어", "반도체·전자"],
+                [10.0, 10.0, 8.0, 8.0, 0.1], [0.3] * 5)
+    big = np.array([True, False, False, False, False])
+    assert cluster_tree.parent_label(np.arange(5), u, big, (0.2, 0.4)) == "반도체·전자/IT·소프트웨어"
+
+
+def test_parent_label_never_empty():
+    u = _traits(["kr", "kr", "us", "us"], [None] * 4, [1.0] * 4)
+    assert cluster_tree.parent_label(np.arange(4), u, np.array([True, False, False, False]), None) == "여러 업종"
+
+
+def test_unique_names_adds_sector_then_number():
+    out = cluster_tree.unique_names({1: "금융", 2: "금융", 3: "x" * 100, 4: "운송", 5: "운송", 6: "y" * 100, 7: "y" * 100},
+                                    {1: "금융/산업재", 2: "금융/산업재", 3: "x" * 100, 4: "운송/건설", 5: "운송/금융",
+                                     6: "y" * 100, 7: "y" * 100}, [2, 1, 3, 4, 5, 6, 7])
+    assert out[2] == "금융/산업재 1" and out[1] == "금융/산업재 2" and out[3] == "x" * 100
+    assert out[4] == "운송/건설" and out[5] == "운송/금융"
+    assert out[6] == "y" * 98 + " 1" and len(out[7]) == cluster_tree.NAME_MAX
+
+
+def test_build_tree_parent_name_has_no_stock_name(monkeypatch):
+    E, u = _two_blocks_and_noise(monkeypatch)
+    m = cluster_tree.build_tree(E, u, {}, {}).members
+    assert m.parent_name.notna().all() and not m.parent_name.str.contains("종목").any()
+
+
+def test_style_names_distinct_by_lift():
+    u = _traits(["us"] * 6, ["반도체·전자", "IT·소프트웨어", "금융", "에너지", "헬스케어", "필수소비재"], [1.0] * 6, [0.3] * 6)
+    groups = {1: np.array([0, 1]), 2: np.array([2, 3]), 3: np.array([4, 5])}
+    assert cluster_tree.style_names(groups, u, None) == {1: "성장·기술", 2: "경기 민감", 3: "경기 방어"}
+    assert cluster_tree.style_names(groups, u, (0.1, 0.2))[1] == "고변동 성장·기술"
+
+
+def test_style_names_two_words_and_collision():
+    # 2026-12-04 실데이터 모양: 방어·금리형, 경기 민감, 성장·기술, 반도체+에너지(성장과 경기가 반반)
+    u = _traits(["us"] * 14, ["필수소비재", "유틸리티", "금융", "금융", "금융", "반도체·전자", "반도체·전자", "에너지", "에너지",
+                              "금융", "금융", "반도체·전자", "반도체·전자", "반도체·전자"],
+                [1.0, 1.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 2.0, 1.0])
+    groups = {1: np.array([0, 1, 2]), 2: np.array([3, 4]), 3: np.array([11, 12, 13]), 4: np.array([5, 6, 7, 8])}
+    assert cluster_tree.style_names(groups, u, None) == {
+        1: "경기 방어·금리 민감", 2: "경기 민감", 3: "성장·기술", 4: "성장·기술 + 경기 민감"}
+
+
+def test_build_tree_style_nodes(monkeypatch):
+    E, u = _two_blocks_and_noise(monkeypatch)
+    t = cluster_tree.build_tree(E, u, {}, {})
+    styles = t.nodes[t.nodes.kind == "style"]
+    parents = t.nodes[t.nodes.kind == "parent"]
+    assert 1 <= len(styles) <= cluster_tree.K_STYLE and styles.node_id.str.startswith("gs-").all()
+    assert parents.parent_id.isin(styles.node_id).all() and styles.parent_id.isna().all()
+    assert styles.name.str.len().gt(0).all() and (styles.size_kr + styles.size_us).sum() == len(t.members)
+    assert not t.members.parent_id.str.startswith("gs-").any()
