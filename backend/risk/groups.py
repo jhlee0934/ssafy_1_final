@@ -5,7 +5,7 @@ from operator import or_
 
 from django.db.models import Q
 
-from market.models import Cluster, ClusterCandidate
+from market.models import Cluster, ClusterCandidate, ClusterMeta
 from market.tree import cluster_as_of
 from risk.data import latest_as_of
 
@@ -73,32 +73,56 @@ class Candidate:
     parent_id: str | None
     parent_name: str | None
     method: str
+    style_id: str | None = None
+    style_name: str | None = None
+    cap_krw: float | None = None
+    held: bool = False
 
+    # 설계 2026-12-15 4.1: 스타일 묶음이 가지다. 스타일이 없는 기준일(옛 군집 자료)은 상위 군집, 그것도 없으면 하위 군집
     @property
     def branch(self) -> str:
-        # 설계 6.3 고르기 7번: 상위 군집이 가지다. 상위가 없으면 하위 군집이 곧 가지다(views의 보유 가지와 같은 규칙)
-        return self.parent_id or self.cluster_id
+        return self.style_id or self.parent_id or self.cluster_id
+
+    @property
+    def branch_name(self) -> str | None:
+        return self.style_name or self.parent_name or self.cluster_name
 
 
 def curation_candidates(held_groups: set[str], held_assets: set[tuple[str, str]]) -> list[Candidate]:
     """명세서 3.5 큐레이션 1번의 후보. 묶음 읽기와 같은 기준일을 써야 보유 묶음을 같은 cluster_id로 가려낸다.
-    줄 세우기는 추천 점수를 읽는 risk.candidates가 한다."""
+    보유 종목은 held로 표시해 남긴다: 대표 종목을 정할 때 넣고 봐야 한다(설계 2026-12-15 4.1). 줄 세우기는 risk.candidates."""
     latest = cluster_as_of()
     # 예측이 없는 시장의 후보를 넣으면 load_assets가 요청 전체를 503으로 막는다. 그 시장 후보만 뺀다
     markets = latest.keys() & latest_as_of().keys()
     if not markets:
         return []
     at_latest = reduce(or_, (Q(instrument__market=m, as_of=latest[m]) for m in markets))
-    rows = (ClusterCandidate.objects.filter(at_latest)
-            .values_list("instrument__market", "instrument__symbol", "instrument_id", "cluster_id"))
+    fields = ("instrument__market", "instrument__symbol", "instrument_id", "cluster_id")
+    rows = list(ClusterCandidate.objects.filter(at_latest).values_list(*fields))
+    # 후보 표는 핵심 소속·거래대금·거래정지로 걸러 담는다(cluster_candidates.py). 카드로 산 대표가 다음 군집에서
+    # 약한 소속이 되면 거기서 빠져 칸이 다시 열렸다(MR 95 리뷰). 보유 종목은 군집 행에서 읽어 대표 판정에 남긴다
+    missing = held_assets - {(m, sym) for m, sym, *_ in rows}
+    if missing:
+        rows += [r for r in Cluster.objects.filter(at_latest, instrument__symbol__in={s for _, s in missing})
+                 .values_list(*fields) if r[:2] in missing]
     # 후보 표에는 이름·method·상위 군집이 없어 같은 기준일 군집 행에서 찾는다
     meta = {(m, c): (name, pid, pname, method) for m, c, name, pid, pname, method in Cluster.objects.filter(at_latest)
             .values_list("instrument__market", "cluster_id", "cluster_name", "parent_id", "parent_name", "method")
             .distinct()}
+    caps = dict(Cluster.objects.filter(at_latest, instrument_id__in=[i for *_, i, _ in rows])
+                .values_list("instrument_id", "cap_krw"))
+    nodes = ClusterMeta.objects.filter(as_of__in={latest[m] for m in markets}, kind__in=("parent", "style")) \
+        .values_list("node_id", "kind", "parent_id", "name")
+    style_of = {nid: pid for nid, kind, pid, _ in nodes if kind == "parent"}
+    style_names = {nid: name for nid, kind, _, name in nodes if kind == "style"}
     out = []
     for m, sym, inst_id, c in rows:
-        if c in held_groups or (m, sym) in held_assets or (m, c) not in meta:
+        held = (m, sym) in held_assets
+        # 보유 위험 기여가 큰 하위 군집(명세서 3.5 큐레이션 5번)의 후보는 빼되, 보유 종목은 대표 판정에 남긴다(계획 '정한 것' 3번)
+        if (c in held_groups and not held) or (m, c) not in meta:
             continue
         name, pid, pname, method = meta[(m, c)]
-        out.append(Candidate(m, sym, inst_id, c, name, pid, pname, method))
+        style = style_of.get(pid)
+        out.append(Candidate(m, sym, inst_id, c, name, pid, pname, method, style, style_names.get(style),
+                             caps.get(inst_id), held))
     return out

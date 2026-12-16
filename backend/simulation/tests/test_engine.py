@@ -8,7 +8,7 @@ from django.test import TestCase, override_settings
 from market.models import PriceDaily
 from market.test_sentiment import make_sentiment
 from risk.tests.fixtures import AS_OF, make_candidate, make_cluster, make_fx, make_index_etfs, make_instrument, make_recommend
-from simulation.engine import State, apply, due, run_check, states
+from simulation.engine import State, apply, due, record, run_check, states
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 
@@ -63,6 +63,17 @@ class ApplyTests(TestCase):
         got = states(["neutral"], [3_000_000], variants=("index",))
         assert [(s.check_months, s.variant) for s in got] == [(2, "index"), (6, "index"), (12, "index")]
         assert [due(got[1], k) for k in range(4)] == [1, 0, 0, 1]
+
+
+class RecordTests(TestCase):
+    def test_record_keeps_top_stock_weight(self):
+        def row(symbol, w, **kw):
+            return {"market": "kr", "symbol": symbol, "asset_class": "equity", "is_etf": False, "weight_after": w,
+                    "diff_krw": 0, **kw}
+        cash = {"cash_currency": "KRW", "currency": "KRW", "weight_after": 0.58, "diff_krw": 0}
+        assets = [row("A", 0.12), row("B", 0.30), cash]
+        assert record(date(2020, 1, 2), {"assets": assets}, None, True, [])["top_weight"] == 0.30
+        assert record(date(2020, 1, 2), {"assets": [cash]}, None, True, [])["top_weight"] is None
 
 
 class IndexVariantTests(TestCase):
@@ -136,7 +147,9 @@ class RunCheckTests(TestCase):
         assert c["holdings"] == s.holdings
         assert s.prev is not None and abs(sum(s.prev.values()) - 1) < 1e-9
         # 중립형 템플릿 55/30/15(심리 50이라 그대로)를 카드와 기준 채권 ETF로 채운다
-        assert abs(c["allocation"]["after"]["stock"] - 0.55) < 0.02 and c["unplaced"] == []
+        # 카드끼리 고르게 나눈 뒤 누적 한도에 걸려 덜 담긴 몫은 늘릴 보유 주식이 없어 남는다(JMC-89 계획 '정한 것' 10번)
+        assert abs(c["allocation"]["after"]["stock"] - 0.55) < 0.02
+        assert sum(u["amount_krw"] for u in c["unplaced"]) < 0.02 * 10_000_000, c["unplaced"]
 
     def test_index_variant_fills_stock_with_index_etfs_only(self):
         # RESULT.md '카드 vs 지수'의 전제: cards=[]면 카드가 붙지 않고, 주식 몫은 가진 지수 ETF가 채운다

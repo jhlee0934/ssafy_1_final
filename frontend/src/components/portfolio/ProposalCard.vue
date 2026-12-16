@@ -31,7 +31,7 @@ function swap(alt) {
       <span v-if="card.recommend" class="chip">추천 점수 {{ Math.round(card.recommend.total) }}</span>
       <span v-if="card.score != null" class="chip">종목 위험 점수 {{ displayScore(card.score) }} · <GradeLabel :grade="gradeOf(card.score)" /></span>
     </p>
-    <!-- 카드 5장의 근거를 다 펼치면 채우기 칸만 길어져 영수증 두 칸을 나란히 읽기 어렵다. 처음엔 접어 둔다 -->
+    <!-- 카드 최대 8장의 근거를 다 펼치면 채우기 칸만 길어져 영수증 두 칸을 나란히 읽기 어렵다. 처음엔 접어 둔다 -->
     <details v-if="card.recommend?.situations?.length" class="why">
       <summary>근거 보기</summary>
       <RecommendReasons :recommend="card.recommend" :seed="`${key}:${card.recommend.as_of}`" :note="false" />

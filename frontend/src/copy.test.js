@@ -234,10 +234,12 @@ test('점검 카드 문장', () => {
 test('위험 종목·카드 관계·하락 전환 문장은 판정어 없이', () => {
   const texts = [
     riskyText({ name: 'X', reasons: ['rec_risk_over_cap', 'suspended'] }),
-    cardRelation({ branch: 'new', cluster_name: '유틸리티 · ED' }), cardRelation({ branch: 'held', cluster_name: '통신' }),
+    cardRelation({ market: 'kr', style_name: '성장·기술' }), cardRelation({ market: 'us', style_name: '경기 방어' }),
     trendDownText({ name: '삼성전자', trend_down: { ema: false } }), KEEP_CASH_NOTE, NOTHING_TO_DO, PROPOSAL_TO_CURATION_NOTE]
   for (const t of texts) for (const w of BANNED_WORDS) assert.ok(!t.includes(w), `${t} / ${w}`)
   assert.match(riskyText({ name: 'X', reasons: ['rec_risk_over_cap'] }), /하락·재무 점수가 높아/)
+  assert.equal(cardRelation({ market: 'kr', style_name: '성장·기술' }), "'성장·기술' 묶음의 국내 후보 중 시가총액 상위 종목")
+  assert.equal(cardRelation({ market: 'us', style_name: '경기 방어' }), "'경기 방어' 묶음의 미국 후보 중 시가총액 상위 종목")
   assert.match(riskyText({ name: 'X', reasons: ['suspended'] }), /수량은 그대로 두었습니다$/)
   // 덜었거나 늘렸으면 '그대로'라고 쓰지 않는다(MR !78 리뷰)
   const grown = riskyText({ name: 'X', reasons: ['suspended'] }, 'grow')

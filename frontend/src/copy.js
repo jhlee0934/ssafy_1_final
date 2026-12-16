@@ -466,8 +466,9 @@ export function riskyText(r, change = null) {
   return `${r.name}: ${r.reasons.map((x) => RISKY_REASONS[x] ?? x).join(', ')} 투자성향 기준을 넘는 종목으로 봅니다. ${tail}`
 }
 
+// 설계 2026-12-15 4.1: 카드는 (시장, 스타일 묶음)마다 원화 시가총액이 가장 큰 후보다. '상위'는 순위 판정이 아니라 고른 기준을 밝힌다
 export function cardRelation(card) {
-  return card.branch === 'held' ? `보유 종목과 같은 상위 묶음의 '${card.cluster_name}'` : `보유 종목이 없는 상위 묶음의 '${card.cluster_name}'`
+  return `'${card.style_name}' 묶음의 ${card.market === 'us' ? '미국' : '국내'} 후보 중 시가총액 상위 종목`
 }
 
 // 설계 6.6: evaluate assets[].trend_down은 추천 상황 키 ma_breakdown이다. 사실 문장만 쓰고 해석은 붙이지 않는다

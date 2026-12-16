@@ -101,6 +101,9 @@ def record(day: date, result: dict | None, error: str | None, applied: bool, hol
         "cards": [{k: c.get(k) for k in ("market", "symbol", "name")} for c in r.get("cards", [])],
         "remaining": [w["type"] for w in r.get("remaining", [])],
         "unplaced": r.get("unplaced", []),
+        # 카드 규칙(JMC-89)이 한 종목에 쏠리는지 본다. 지수 ETF는 그릇이라 개별 주식만 센다
+        "top_weight": max((x["weight_after"] for x in r.get("assets", [])
+                           if "market" in x and not x.get("is_etf") and asset_group(x) == "stock"), default=None),
         "holdings": holdings,
     })
 

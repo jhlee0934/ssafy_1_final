@@ -1,5 +1,5 @@
-"""큐레이션 후보의 거르기와 줄 세우기(설계 6.3 거르기 1~4번, 고르기 6번). 수익률은 읽지 않는다:
-수익률은 views가 고르는 순서대로 조금씩 읽는다(고르기 9번)."""
+"""큐레이션 후보의 거르기와 줄 세우기(설계 6.3 거르기 1~4번, 설계 2026-12-15 4.1). 수익률은 읽지 않는다:
+수익률은 views가 줄 선 후보를 한 번에 읽는다."""
 from dataclasses import dataclass
 from functools import reduce
 from operator import or_
@@ -8,7 +8,7 @@ from django.db.models import Q
 
 from market.models import RiskScore
 from market.recommend import current_weights, latest, payload
-from risk.curation import rec_risk_score
+from risk.curation import rec_risk_score, slots
 from risk.data import latest_as_of
 from risk.groups import Candidate, curation_candidates
 from risk.profiles import Profile
@@ -21,10 +21,26 @@ class Ranked:
     grade: int | None
     recommend: dict
 
-    # select(설계 6.3 고르기 7·8번)가 후보의 가지·하위 군집을 읽는다
+    # slots·select(설계 2026-12-15 4.1)가 후보의 시장·가지·시가총액·보유 여부를 읽는다
+    @property
+    def market(self) -> str:
+        return self.cand.market
+
+    @property
+    def symbol(self) -> str:
+        return self.cand.symbol
+
     @property
     def branch(self) -> str:
         return self.cand.branch
+
+    @property
+    def cap_krw(self) -> float | None:
+        return self.cand.cap_krw
+
+    @property
+    def held(self) -> bool:
+        return self.cand.held
 
     @property
     def cluster_id(self) -> str:
@@ -43,11 +59,16 @@ def ranked_candidates(held_groups: set[str], held_assets: set[tuple[str, str]], 
     # 위험 점수는 예측과 같은 as_of를 읽는다(load_assets와 같은 기준). 시장마다 한 번씩만 읽는다
     risks = {r.instrument_id: r for r in RiskScore.objects.filter(_at(latest_as_of()), instrument_id__in=ids)}
     recs = latest(ids)
-    # 설계 6.5: 시장 심리 지수로 갈래 비중을 바꾼 총점으로 줄 세운다
+    # 설계 6.5: 시장 심리 지수로 갈래 비중을 바꾼 총점은 카드에 보이는 점수에만 쓴다(설계 2026-12-15 4.4)
     weights = current_weights()
     out = []
     for c in cands:
         r, rec = risks.get(c.instrument_id), recs.get(c.instrument_id)
+        # 보유 종목은 카드가 되지 않고 대표 판정(slots)에만 쓴다. 거르기에 걸린 보유 대표를 빼면 그날 같은 칸의
+        # 2등이 카드로 나온다(리뷰 지적, 계획 '정한 것' 3번)
+        if c.held:
+            out.append(Ranked(c, r.total if r else None, r.grade if r else None, {}))
+            continue
         # 설계 6.3 거르기 2·3번: 거래정지·이력 부족과 점수를 모르는 후보는 상한을 지키는지 알 수 없어 뺀다
         if r is None or rec is None or rec.total is None or r.total is None or r.suspended or r.insufficient:
             continue
@@ -59,8 +80,7 @@ def ranked_candidates(held_groups: set[str], held_assets: set[tuple[str, str]], 
         if rr is None or rr > profile.rec_risk_cap:
             continue
         out.append(Ranked(c, r.total, r.grade, rec_payload))
-    # 같은 요청은 늘 같은 카드가 나오도록 시장·종목코드로 동점을 가른다
-    return sorted(out, key=lambda x: (-x.recommend["total"], x.cand.market, x.cand.symbol))
+    return slots(out)
 
 
 def risky_holdings(instrument_ids: list[int], profile: Profile) -> dict[int, dict]:

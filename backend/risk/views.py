@@ -17,7 +17,7 @@ from risk.allocation import (allocation_off, applied_allocation, asset_group, bl
 from risk.base import base_allocation
 from risk.calc import TOL, PortfolioRisk, correlation, group_risk_share, portfolio_risk, warnings
 from risk.candidates import Ranked, ranked_candidates, risky_holdings
-from risk.curation import LIMIT, TARGET_MARGIN, bundle_card, held_exclusions, joint_corr, select, size_card
+from risk.curation import LIMIT, TARGET_MARGIN, bundle_card, held_exclusions, joint_corr, select, size_card, split
 from risk.data import Unavailable, index_sigmas, load_assets, previous_stock_weights, us_calm_ratio
 from risk.groups import Groups, fallback_group, group_assets
 from risk.profiles import BOND_ETF, GROUPS, PROFILES, TEMPLATES, Profile
@@ -26,11 +26,6 @@ from risk.serializers import AllocationQuerySerializer, EvaluateSerializer, Prop
 
 STOCK_FIELDS = ("market", "symbol", "name", "currency", "asset_class", "risk_bucket", "price", "quantity")
 CASH_FIELDS = ("cash_currency", "currency", "asset_class", "risk_bucket", "quantity")
-# 큐레이션 후보의 수익률을 한 번에 읽는 개수(설계 6.3 고르기 9번)
-CHUNK = 10
-# 계산해 보는 후보 수(명세서 3.5 큐레이션 6번. 이미 고른 가지라 건너뛴 후보는 세지 않는다). 카드가 나오지 않는
-# 포트폴리오(목표를 넘었는데 현금이 많아 사면 σ가 오르기만 하는 등)에서 후보 전부를 읽으면 실제 데이터로 31초·쿼리 2천 개가 걸렸다(JMC-57 최종 리뷰). 100개면 묶음 10번 남짓, 약 1~2초다
-MAX_TRIES = 100
 
 
 class EvaluateThrottle(IpThrottle):
@@ -40,7 +35,7 @@ class EvaluateThrottle(IpThrottle):
 
 
 class CurationThrottle(IpThrottle):
-    # 후보를 최대 100개(MAX_TRIES) 읽어 수량을 탐색해 한 번에 1초 안팎 든다. 버튼으로만 부르므로 evaluate 한도를 같이 쓰면 IP 하나가 서버를 붙잡는다(MR 리뷰)
+    # 후보를 최대 24개 읽어 수량을 탐색해 한 번에 1초 안팎 든다. 버튼으로만 부르므로 evaluate 한도를 같이 쓰면 IP 하나가 서버를 붙잡는다(MR 리뷰)
     scope = "curation"
 
 
@@ -293,7 +288,6 @@ def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None =
     t = trim(values, groups, cash, alloc.applied, prev_cells, before.risk_share)
 
     held = {(a["market"], a["symbol"]) for a in p.assets if "market" in a}
-    held_branches = {p.groups.parents[g][0] or g for g in p.groups.ids}
     ranked = []
     if "stock" in t.fill or cards:
         ranked = ranked_candidates(held_exclusions(p.groups.ids, before.risk_share, profile.cluster_limit), held,
@@ -306,7 +300,7 @@ def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None =
         if any(errors):
             raise ValidationError({"cards": errors})
         chosen = [index[(c["market"], c["symbol"])] for c in cards]
-    loader = _Candidates(ranked, held_branches)
+    loader = _Candidates(ranked)
 
     def build(check_assets: bool) -> _Plan:
         book = _Book(t.values.copy(), sigmas, corr, list(ids), list(groups), returns, list(assets), cash)
@@ -315,26 +309,8 @@ def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None =
         unplaced = [{"group": g, "amount_krw": round(x), "reason": "no_krw_cash"} for g, x in t.short.items() if x > 0.5]
         left = t.fill.get("stock", 0.0)
 
-        def try_card(r: Ranked) -> dict | None:
-            nonlocal left
-            got = loader.get(r)
-            if got is None or left <= TOL:
-                return None
-            a, rets = got
-            jc = joint_corr(book.corr, book.returns, rets)
-            if jc is None:
-                return None
-            sized = bundle_card(book.values, cash, np.append(book.sigmas, a["sigma"]), jc, [*book.ids, r.cluster_id],
-                                a["value_krw"], profile, check_assets, left)
-            if sized is None:
-                return None
-            left -= sized.amount
-            return {**_card_info(r, a, held_branches),
-                    "_cell": book.add(a, rets, jc, r.cluster_id, "stock", sized.amount)}
-
         if left > TOL:
-            picked = (select(ranked, held_branches, try_card, max_tries=MAX_TRIES) if chosen is None
-                      else [x for x in map(try_card, chosen) if x is not None])
+            picked, left = _bundle_cards(book, ranked, chosen, loader, left, profile, check_assets)
         if left > TOL:
             # 설계 4.4 1번: 카드로 다 못 채운 금액은 가진 주식을 같은 비율로 늘린다. 위험 종목은 늘리지 않는다
             grown = grow(book.values, [n for n in growable if n < n0 and groups[n] == "stock"], left, cash)
@@ -442,7 +418,7 @@ def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None =
         "target_sigma": alloc.target_sigma,
         "fill": fill,
         "cards": picked_cards,
-        "alternatives": [{k: v for k, v in _card_info(r, None, held_branches).items() if not k.startswith("_")}
+        "alternatives": [{k: v for k, v in _card_info(r, None).items() if not k.startswith("_")}
                          for r in ranked if (r.cand.market, r.cand.symbol) not in picked_keys][:LIMIT],
         "unplaced": plan.unplaced,
         "risky": risky_rows,
@@ -450,6 +426,62 @@ def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None =
         "after": _summary(after, book.ids),
         "assets": rows,
     }
+
+
+def _bundle_cards(book: _Book, ranked: list[Ranked], chosen: list[Ranked] | None, loader: "_Candidates", left: float,
+                  profile, check_assets: bool) -> tuple[list[dict], float]:
+    """조정안 1단계의 카드 묶음(설계 2026-12-15 4.2): 고른 카드에 left를 예측 σ의 역수 비례로 먼저 나누고(split)
+    고른 순서대로 담는다. 담은 카드와 남은 금액을 돌려준다."""
+    seen = {}
+
+    def feasible(r: Ranked):
+        # 카드를 넣기 전 장부로 본다. 아무 카드도 넣지 않은 장부에서 담을 수 없는 후보는 고르지 않는다
+        if id(r) not in seen:
+            got = loader.get(r)
+            ok = None
+            if got is not None and got[0]["sigma"] > 0:
+                a, rets = got
+                jc = joint_corr(book.corr, book.returns, rets)
+                if jc is not None and bundle_card(book.values, book.cash, np.append(book.sigmas, a["sigma"]), jc,
+                                                  [*book.ids, r.cluster_id], a["value_krw"], profile, check_assets,
+                                                  left) is not None:
+                    ok = (r, a, rets)
+            seen[id(r)] = ok
+        return seen[id(r)]
+
+    cap = profile.card_cap * float(book.values.sum())
+    room = left
+
+    def fits(r: Ranked):
+        # 앞 칸 카드의 한 주 값을 떼고 남은 돈으로 한 주를 못 사면 그 칸의 다음 후보를 본다(설계 4.1 '담을 수 없을 때').
+        # 고른 카드마다 한 주는 살 수 있어 split이 0주를 내지 않는다. 0주가 나면 다시 고르던 반복은 앞서 담긴
+        # 대표까지 탈락시켰다(리뷰 지적)
+        nonlocal room
+        got = feasible(r)
+        if got is None or got[1]["value_krw"] > min(room, cap):
+            return None
+        room -= got[1]["value_krw"]
+        return got
+
+    # 사용자가 고른 카드는 다시 고르지 않는다. 한 주씩 다 살 돈이 없으면 split이 0주를 내고 그 카드는 빠진다
+    cards = select(ranked, fits) if chosen is None else [x for x in map(feasible, chosen) if x is not None]
+    q = split(left, [1 / a["sigma"] for _, a, _ in cards], [a["value_krw"] for _, a, _ in cards], [cap] * len(cards))
+
+    picked = []
+    for (r, a, rets), n in zip(cards, q):
+        if n == 0:
+            continue
+        jc = joint_corr(book.corr, book.returns, rets)
+        if jc is None:
+            continue
+        # 누적 한도 검사는 앞서 담은 카드를 넣은 장부로 한다. 걸리면 덜 담고, 덜 담긴 금액은 가진 주식 늘리기로 간다(정한 것 10번)
+        got = bundle_card(book.values, book.cash, np.append(book.sigmas, a["sigma"]), jc, [*book.ids, r.cluster_id],
+                          a["value_krw"], profile, check_assets, n * a["value_krw"])
+        if got is None:
+            continue
+        left -= got.amount
+        picked.append({**_card_info(r, a), "_cell": book.add(a, rets, jc, r.cluster_id, "stock", got.amount)})
+    return picked, left
 
 
 def _add_benchmark_bonds(book: _Book, need: float, shares: dict) -> float:
@@ -507,35 +539,29 @@ def _load_candidates(rows: list[dict]) -> tuple[list[dict], dict, list[int]]:
 
 
 class _Candidates:
-    """후보를 고르는 순서대로 조금씩 읽는다. 큐레이션과 조정안 카드 묶음이 같이 쓴다."""
+    """줄 선 후보의 (자산, 주간 수익률). 큐레이션과 조정안 카드 묶음이 같이 쓴다."""
 
-    def __init__(self, ranked: list[Ranked], held_branches: set[str]):
-        self.ranked, self.held_branches = ranked, held_branches
-        self.loaded: dict[int, tuple[dict, object] | None] = {}
-        self.position = {id(r): k for k, r in enumerate(ranked)}
+    def __init__(self, ranked: list[Ranked]):
+        self.ranked = ranked
+        self.loaded: dict[int, tuple[dict, object] | None] | None = None
 
     def get(self, r: Ranked) -> tuple[dict, object] | None:
-        """후보의 (자산, 주간 수익률). 시세가 없어 못 읽은 후보는 None."""
-        k = self.position[id(r)]
-        if k not in self.loaded:
-            ranked, held = self.ranked, self.held_branches
-            # 설계 6.3 고르기 9번: 전 후보의 수익률을 읽지 않는다. 카드 5장에 보통 한두 묶음이면 찬다.
-            # select는 회차마다 보유 가지 후보만 또는 그 밖 후보만 시도하므로 같은 쪽 후보로 묶는다. 위치대로 묶으면
-            # 시도가 수백 위치에 흩어져 묶음 읽기가 70번(7초)을 넘었다(4단계 최종 리뷰)
-            side = ranked[k].branch in held
-            idx = [j for j in range(k, len(ranked)) if j not in self.loaded and (ranked[j].branch in held) == side][:CHUNK]
+        """시세가 없어 못 읽은 후보는 None."""
+        if self.loaded is None:
+            # 줄 선 후보는 많아야 24개(2시장 × 4칸 × 3개, 설계 2026-12-15 4.1)라 처음 부를 때 한 번에 읽는다
+            ranked = self.ranked
             assets, meta, keep = _load_candidates(
-                [{"market": ranked[j].cand.market, "symbol": ranked[j].cand.symbol, "quantity": 1} for j in idx])
-            self.loaded.update({j: None for j in idx})
-            self.loaded.update({idx[n]: (assets[col], meta["returns"][col]) for col, n in enumerate(keep)})
-        return self.loaded[k]
+                [{"market": x.cand.market, "symbol": x.cand.symbol, "quantity": 1} for x in ranked])
+            self.loaded = {id(x): None for x in ranked}
+            self.loaded.update({id(ranked[k]): (assets[col], meta["returns"][col]) for col, k in enumerate(keep)})
+        return self.loaded[id(r)]
 
 
-def _card_info(r: Ranked, asset: dict | None, held_branches: set[str]) -> dict:
+def _card_info(r: Ranked, asset: dict | None) -> dict:
     """카드·대체 후보의 공통 칸. asset이 없으면(읽지 않은 대체 후보) 이름·가격을 뺀다."""
     c = r.cand
     info = {"market": c.market, "symbol": c.symbol, "cluster_id": c.cluster_id, "cluster_name": c.cluster_name,
-            "branch": "held" if r.branch in held_branches else "new", "score": r.score, "grade": r.grade,
+            "style_name": c.branch_name, "score": r.score, "grade": r.grade,
             "recommend": r.recommend, "_method": c.method, "_rec": r.recommend["method"]}
     if asset is not None:
         info.update(name=asset["name"], price=asset["price"])
@@ -552,12 +578,11 @@ def curate_holdings(holdings: list[dict], profile_key: str, base: dict | None = 
     values = p.weights * p.total
     cash = next((n for n, a in enumerate(p.assets) if a.get("cash_currency") == "KRW"), None)
     held = {(a["market"], a["symbol"]) for a in p.assets if "market" in a}
-    held_branches = {p.groups.parents[g][0] or g for g in p.groups.ids}
     ranked = ranked_candidates(held_exclusions(p.groups.ids, risk_before.risk_share, profile.cluster_limit), held,
                                profile)
     # 자산 한도의 '5개'(명세서 3.6)는 후보를 넣은 뒤의 행 수로 센다
     check_assets = len(holdings) + 1 >= 5
-    loader = _Candidates(ranked, held_branches)
+    loader = _Candidates(ranked)
 
     def try_card(r: Ranked) -> dict | None:
         got = loader.get(r)
@@ -572,13 +597,13 @@ def curate_holdings(holdings: list[dict], profile_key: str, base: dict | None = 
         if sized is None:
             return None
         return {
-            **_card_info(r, a, held_branches), "currency": a["currency"], "parent_id": r.cand.parent_id,
+            **_card_info(r, a), "currency": a["currency"], "parent_id": r.cand.parent_id,
             "parent_name": r.cand.parent_name, "quantity": sized.quantity, "amount_krw": round(sized.amount), "cash_used_krw": round(sized.cash_used),
             "new_money_krw": round(sized.amount) - round(sized.cash_used), "weight": sized.weight,
             "sigma_after": sized.sigma_after, "_forecast": a["forecast_method"],
         }
 
-    chosen = select(ranked, held_branches, try_card, max_tries=MAX_TRIES)
+    chosen = select(ranked, try_card)
     over_target = sigma_before > target * TARGET_MARGIN + TOL
     # 설계 4.5: '현금을 먼저'(cash_first)가 가리키던 같은 비율 줄이기가 없어졌다. 남은 현금은 조정안의 비율 맞추기가 정한다
     empty_reason = None if chosen else "none_found"

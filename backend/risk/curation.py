@@ -1,7 +1,7 @@
 """큐레이션 계산(명세서 3.5 큐레이션, 설계 6.3). 비중·σ·수익률만 받아 DB 없이 시험한다.
 후보 읽기는 risk.candidates, 응답 조립은 risk.views."""
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -10,8 +10,11 @@ import pandas as pd
 from risk.calc import TOL, correlation, group_risk_share, portfolio_risk
 from risk.profiles import Profile
 
-# 설계 6.3 고르기 8번: 카드는 5장까지
-LIMIT = 5
+# 설계 2026-12-15 4.1: 칸은 (시장, 스타일 묶음)이고 시장마다 4칸이라 카드는 8장까지다
+PER_MARKET = 4
+LIMIT = 8
+# 설계 2026-12-15 4.1: 대표를 담을 수 없으면 그 칸의 다음으로 큰 종목을 본다. 칸마다 3개까지
+SLOT_TRIES = 3
 # 설계 6.3 수량 1번: 목표 변동성에 예측 오차 여유를 둔다
 TARGET_MARGIN = 0.95
 # 설계 6.1: 가격 변동은 포트폴리오 σ_p에 이미 들어 있어 빼고 하락·유동성·재무만 본다
@@ -170,29 +173,72 @@ def held_exclusions(ids: list[str], contributions: np.ndarray, cluster_limit: fl
     return {g for g, s in share.items() if s >= 0.5 * cluster_limit}
 
 
-def select(ordered: list, held_branches: set[str], try_card: Callable[[object], dict | None],
-           limit: int = LIMIT, max_tries: int | None = None) -> list[dict]:
-    """설계 6.3 고르기 7·8번. 보유하지 않은 가지에서 가지마다 하나, 모자라면 보유한 가지에서 하위 군집마다 하나.
-    limit장이 차거나 try_card를 max_tries번 불렀으면 남은 후보는 계산하지 않는다(고르기 9번)."""
-    out, tries = [], 0
-    for held in (False, True):
-        taken = set()
-        for c in ordered:
-            if len(out) == limit:
-                return out
-            if (c.branch in held_branches) != held:
-                continue
-            key = c.cluster_id if held else c.branch
-            if key in taken:
-                continue
-            if tries == max_tries:
-                return out
-            tries += 1
-            card = try_card(c)
-            if card is not None:
-                taken.add(key)
-                out.append(card)
+def slots(pool: list, per_market: int = PER_MARKET, tries: int = SLOT_TRIES) -> list:
+    """설계 2026-12-15 4.1: (시장, 가지) 칸마다 시가총액이 큰 순서로 tries개, 시장마다 대표가 큰 per_market칸.
+    pool은 보유 종목(held)까지 든 후보다. 대표가 보유 종목이면 그 칸을 닫는다."""
+    by_slot = {}
+    for x in pool:
+        if x.cap_krw is not None:
+            by_slot.setdefault((x.market, x.branch), []).append(x)
+    by_market = {}
+    for (market, _), xs in by_slot.items():
+        # 같은 요청은 늘 같은 카드가 나오도록 종목 코드로 동점을 가른다
+        xs.sort(key=lambda x: (-x.cap_krw, x.symbol))
+        # 보유 대표를 빼고 2등을 대표로 올리면 그 칸에서 점검마다 2등, 3등이 차례로 카드가 된다(설계 4.1)
+        if not xs[0].held:
+            by_market.setdefault(market, []).append([x for x in xs[:tries] if not x.held])
+    ranked = {m: sorted(v, key=lambda xs: (-xs[0].cap_krw, xs[0].symbol))[:per_market] for m, v in by_market.items()}
+    # 국내 1등, 미국 1등, 국내 2등 순으로 번갈아 내 한 시장으로 쏠리지 않게 한다
+    return [x for k in range(per_market) for m in sorted(ranked) if k < len(ranked[m]) for x in ranked[m][k]]
+
+
+def select(ordered: list, try_card: Callable[[object], object | None], limit: int = LIMIT) -> list:
+    """slots 순서대로 try_card를 불러 (시장, 가지) 칸마다 처음 담긴 하나를 모은다. limit장이 차면 멈춘다."""
+    out, closed = [], set()
+    for x in ordered:
+        if len(out) == limit:
+            break
+        if (x.market, x.branch) in closed:
+            continue
+        card = try_card(x)
+        if card is not None:
+            closed.add((x.market, x.branch))
+            out.append(card)
     return out
+
+
+def split(budget: float, inv: Sequence[float], prices: Sequence[float], caps: Sequence[float]) -> list[int]:
+    """설계 2026-12-15 4.2: 카드에 budget을 1/σ(inv) 비례로 나눈 주식 수. 카드 상한(caps)에 걸린 몫은 나머지에 다시
+    나누고, 한 주씩 먼저 준 뒤 정수 주로 맞추고 남은 돈은 목표에 가장 모자란 카드에 한 주씩 더한다. Σ 수량 × 값 ≤ budget."""
+    n = len(inv)
+    target, free, rest = [0.0] * n, set(range(n)), budget
+    while free:
+        weight = sum(inv[i] for i in free)
+        over = {i for i in free if rest * inv[i] / weight > caps[i]}
+        if not over:
+            for i in free:
+                target[i] = rest * inv[i] / weight
+            break
+        for i in over:
+            target[i] = caps[i]
+            rest -= caps[i]
+        free -= over
+    # 살 수 있으면 카드마다 한 주를 먼저 준다. 몫보다 비싼 대표도 담겨야 칸의 대표가 2등으로 밀리지 않는다(리뷰 지적).
+    # 그 뒤는 내림이다: 반올림하면 앞 카드가 목표보다 올려 잡아 뒤 카드의 한 주 값을 써 버린다
+    ok = [i for i in range(n) if prices[i] <= caps[i] + 1e-9]
+    q = [1 if i in ok and sum(prices[j] for j in ok) <= budget + 1e-9 else 0 for i in range(n)]
+    left = budget - sum(q[i] * prices[i] for i in range(n))
+    for i in sorted(range(n), key=lambda i: (-prices[i], i)):
+        extra = math.floor(max(0.0, min(target[i], caps[i], q[i] * prices[i] + left) - q[i] * prices[i]) / prices[i] + 1e-9)
+        q[i] += extra
+        left -= extra * prices[i]
+    while True:
+        room = [i for i in range(n) if prices[i] <= left + 1e-9 and (q[i] + 1) * prices[i] <= caps[i] + 1e-9]
+        if not room:
+            return q
+        i = max(room, key=lambda i: (target[i] - q[i] * prices[i], -i))
+        q[i] += 1
+        left -= prices[i]
 
 
 def bundle_card(values: np.ndarray, cash: int, sigmas: np.ndarray, corr: np.ndarray, ids: list[str], price_krw: float,

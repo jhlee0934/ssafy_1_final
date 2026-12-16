@@ -8,7 +8,7 @@ from django.test import SimpleTestCase
 
 from risk.calc import correlation, group_risk_share, portfolio_risk
 from risk.curation import (amount_for_weight, bundle_card, held_exclusions, joint_corr, limits_ok, max_weight,
-                           min_sigma_weight, mix, rec_risk_score, select, size_card)
+                           min_sigma_weight, mix, rec_risk_score, select, size_card, slots, split)
 from risk.profiles import PROFILES, Profile
 
 NEUTRAL = PROFILES["neutral"]
@@ -205,32 +205,49 @@ class JointCorrTests(SimpleTestCase):
         assert joint_corr(corr_held, held, weekly(2).iloc[-30:]) is None
 
 
-def cand(name, branch, cluster_id):
-    return SimpleNamespace(name=name, branch=branch, cluster_id=cluster_id)
+def c(symbol, market, branch, cap, held=False):
+    return SimpleNamespace(symbol=symbol, market=market, branch=branch, cap_krw=cap, held=held)
+
+
+def names(items):
+    return [x.symbol for x in items]
+
+
+class SlotsTests(SimpleTestCase):
+    def test_slots_biggest_per_slot_interleaved(self):
+        pool = [c("B", "kr", "gs-1", 200), c("A", "kr", "gs-1", 300), c("C", "kr", "gs-2", 250),
+                c("Y", "us", "gs-2", 100), c("X", "us", "gs-1", 900)]
+        assert names(slots(pool)) == ["A", "B", "X", "C", "Y"]
+
+    def test_slots_skips_slot_when_biggest_is_held(self):
+        pool = [c("A", "kr", "gs-1", 300, held=True), c("B", "kr", "gs-1", 200), c("C", "kr", "gs-2", 100)]
+        assert names(slots(pool)) == ["C"]
+
+    def test_slots_drops_held_runner_up_within_three(self):
+        pool = [c(s, "kr", "gs-1", cap, held=(s == "B")) for s, cap in zip("ABCDE", (500, 400, 300, 200, 100))]
+        assert names(slots(pool)) == ["A", "C"]
+
+    def test_slots_four_per_market(self):
+        pool = [c(str(k), "kr", f"gp-{k}", 10 - k) for k in range(6)]
+        assert names(slots(pool)) == ["0", "1", "2", "3"]
+
+    def test_slots_ignores_missing_cap(self):
+        pool = [c("A", "kr", "gs-1", None), c("B", "kr", "gs-1", 10), c("Z", "us", "gs-1", None)]
+        assert names(slots(pool)) == ["B"]
 
 
 class SelectTests(SimpleTestCase):
-    def test_select_new_branches_first_one_each(self):
-        ordered = [cand("A", "gp-1", "g-1"), cand("D", "gp-9", "g-9b"), cand("B", "gp-1", "g-2"),
-                   cand("C", "gp-2", "g-3")]
-        got = select(ordered, {"gp-9"}, lambda c: {"name": c.name})
-        assert [x["name"] for x in got] == ["A", "C", "D"]
+    ORDERED = [c("A", "kr", "gs-1", 3), c("B", "kr", "gs-1", 2), c("X", "us", "gs-1", 9)]
 
-    def test_select_falls_back_within_branch(self):
-        ordered = [cand("A", "gp-1", "g-1"), cand("B", "gp-1", "g-2")]
-        got = select(ordered, set(), lambda c: None if c.name == "A" else {"name": c.name})
-        assert [x["name"] for x in got] == ["B"]
+    def test_select_one_per_market_slot(self):
+        assert select(self.ORDERED, lambda x: x.symbol) == ["A", "X"]
 
-    def test_select_held_branch_one_per_cluster(self):
-        ordered = [cand("A", "gp-9", "g-1"), cand("B", "gp-9", "g-1"), cand("C", "gp-9", "g-2")]
-        got = select(ordered, {"gp-9"}, lambda c: {"name": c.name})
-        assert [x["name"] for x in got] == ["A", "C"]
+    def test_select_falls_back_within_slot(self):
+        assert select(self.ORDERED, lambda x: None if x.symbol == "A" else x.symbol) == ["B", "X"]
 
     def test_select_stops_at_limit(self):
         calls = []
-        ordered = [cand(str(k), f"gp-{k}", f"g-{k}") for k in range(7)]
-        got = select(ordered, set(), lambda c: calls.append(c.name) or {"name": c.name})
-        assert len(got) == 5 and calls == ["0", "1", "2", "3", "4"]
+        assert select(self.ORDERED, lambda x: calls.append(x.symbol) or x.symbol, limit=1) == ["A"] and calls == ["A"]
 
 
 class HeldExclusionTests(SimpleTestCase):
@@ -241,15 +258,40 @@ class HeldExclusionTests(SimpleTestCase):
         assert held_exclusions(ids, np.array([0.30, 0.70, 0.0]), 0.5) == {"g-1", "g-2"}
 
 
-class SelectTriesTests(SimpleTestCase):
-    def test_select_counts_try_card_calls(self):
-        # 명세서 3.5 6번: 100개는 계산해 본 후보 수다. 같은 가지라 건너뛴 후보는 세지 않는다
-        calls = []
-        ordered = [cand(f"A{k}", "gp-1", f"g-{k}") for k in range(120)] + [cand("B", "gp-2", "g-200")]
-        got = select(ordered, set(), lambda c: calls.append(c.name) or {"name": c.name})
-        assert [x["name"] for x in got][:2] == ["A0", "B"] and len(calls) <= 100
+INF = float("inf")
 
-    def test_select_stops_at_max_tries(self):
-        calls = []
-        ordered = [cand(str(k), f"gp-{k}", f"g-{k}") for k in range(10)]
-        assert select(ordered, set(), lambda c: calls.append(c.name), max_tries=3) == [] and len(calls) == 3
+
+class SplitTests(SimpleTestCase):
+    def test_equal_sigma_equal_amounts(self):
+        assert split(1000, [1, 1], [100, 100], [INF, INF]) == [5, 5]
+
+    def test_inverse_sigma_ratio(self):
+        # σ 0.2와 0.4 → 몫 2 : 1
+        assert split(300, [1 / 0.2, 1 / 0.4], [10, 10], [INF, INF]) == [20, 10]
+
+    def test_card_cap_overflow_goes_to_others(self):
+        assert split(300, [1, 1], [10, 10], [50, INF]) == [5, 25]
+
+    def test_expensive_card_is_sized_first(self):
+        # 목표 200씩. 싼 카드부터 채우면 250짜리 한 주를 살 돈이 남지 않는다
+        assert split(400, [1, 1], [250, 50], [INF, INF]) == [1, 3]
+
+    def test_rounds_down_when_closer(self):
+        assert split(250, [1, 1], [100, 100], [INF, INF]) == [1, 1]
+
+    def test_leftover_goes_one_share_at_a_time(self):
+        assert split(280, [1, 1], [100, 10], [INF, INF]) == [1, 18]
+
+    def test_every_card_gets_a_share_when_budget_allows(self):
+        # 리뷰 재현: 반올림으로 비싼 카드부터 정하면 앞 카드가 목표보다 올려 잡아 5.5만 원 대표가 0주가 됐다
+        prices = [55_000, 450_000, 200_000, 330_000, 250_000, 80_000]
+        q = split(1_500_000, [1 / s for s in (.30, .30, .45, .28, .30, .28)], prices, [INF] * 6)
+        assert min(q) >= 1 and sum(n * p for n, p in zip(q, prices)) <= 1_500_000, q
+
+    def test_nothing_affordable(self):
+        assert split(90, [1, 1], [100, 200], [INF, INF]) == [0, 0]
+
+    def test_never_exceeds_budget_or_cap(self):
+        q = split(1_000_000, [5, 3, 2], [70_000, 33_000, 410_000], [400_000, 400_000, 400_000])
+        spent = [n * p for n, p in zip(q, (70_000, 33_000, 410_000))]
+        assert sum(spent) <= 1_000_000 and all(x <= 400_000 for x in spent) and q[2] == 0

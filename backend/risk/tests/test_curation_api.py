@@ -1,17 +1,14 @@
 """POST /api/portfolio/curation (명세서 3.5 큐레이션, 4.3, 설계 6.3)."""
-from unittest.mock import patch
-
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 
-from market.models import FxDaily, PriceDaily
-from risk import views
+from market.models import FxDaily, PriceDaily, RiskScore
 from risk.tests.fixtures import AS_OF, make_candidate, make_cluster, make_fx, make_index_etfs, make_instrument, make_recommend
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 TOP_KEYS = {"as_of", "method", "sigma_before", "over_target", "items", "empty_reason"}
 ITEM_KEYS = {"market", "symbol", "name", "currency", "cluster_id", "cluster_name", "parent_id", "parent_name",
-             "branch", "score", "grade", "recommend", "price", "quantity", "amount_krw", "cash_used_krw",
+             "style_name", "score", "grade", "recommend", "price", "quantity", "amount_krw", "cash_used_krw",
              "new_money_krw", "weight", "sigma_after"}
 KRW = {"cash_currency": "KRW", "quantity": 1_000_000}
 
@@ -36,12 +33,12 @@ class CurationApiTests(TestCase):
         make_index_etfs(("kr",), sigma=0.14)
 
     def candidate(self, symbol, cluster_id, *, parent="gp-2", rec=60.0, sigma=0.2, market="kr",
-                  risk=(20.0, 20.0, 20.0), price=None):
+                  risk=(20.0, 20.0, 20.0), price=None, cap=1e12):
         self.seed += 1
         inst = make_instrument(market, symbol, sigma=sigma, seed=self.seed, s_drawdown=risk[0], s_liquidity=risk[1],
                                s_financial=risk[2])
         make_cluster(inst, cluster_id, f"묶음 {cluster_id}", method="cluster@2", parent_id=parent,
-                     parent_name=f"가지 {parent}")
+                     parent_name=f"가지 {parent}", cap_krw=cap)
         make_candidate(inst, cluster_id, 1)
         make_recommend(inst, as_of=AS_OF, total=rec, situations="ma_breakout")
         if price:
@@ -67,7 +64,8 @@ class CurationApiTests(TestCase):
         assert set(body) == TOP_KEYS and len(body["items"]) == 1 and body["over_target"] is False
         it = body["items"][0]
         assert set(it) == ITEM_KEYS
-        assert (it["cluster_id"], it["parent_id"], it["branch"]) == ("g-2", "gp-2", "new")
+        # 스타일 행이 없는 기준일은 상위 군집 이름이 가지 이름이다(설계 2026-12-15 4.1)
+        assert (it["cluster_id"], it["parent_id"], it["style_name"]) == ("g-2", "gp-2", "가지 gp-2")
         assert it["recommend"]["total"] == 60.0 and it["recommend"]["situations"] == ["ma_breakout"]
         assert isinstance(it["quantity"], int) and it["amount_krw"] == it["quantity"] * 1000
         assert it["cash_used_krw"] + it["new_money_krw"] == it["amount_krw"]
@@ -75,17 +73,24 @@ class CurationApiTests(TestCase):
         evaluated = self.post(self.held_rows(), url="/api/portfolio/evaluate").json()
         assert body["sigma_before"] == evaluated["sigma_p"]
 
-    def test_sorted_by_recommend_score(self):
-        self.candidate("C1", "g-2", parent="gp-2", rec=50.0)
-        self.candidate("C2", "g-3", parent="gp-3", rec=80.0)
-        self.candidate("C3", "g-4", parent="gp-4", rec=65.0)
-        assert [x["symbol"] for x in self.items()] == ["C2", "C3", "C1"]
+    def test_items_are_biggest_per_market_slot(self):
+        # 설계 2026-12-15 4.1: 칸마다 시가총액이 가장 큰 종목. 추천 점수가 높아도 작은 종목은 대표가 아니다
+        make_fx()
+        self.candidate("A", "g-2", parent="gp-2", rec=50.0, cap=2e12)
+        self.candidate("B", "g-3", parent="gp-2", rec=90.0, cap=1e12)
+        self.candidate("X", "g-4", parent="gp-2", rec=60.0, market="us", cap=3e12)
+        items = self.items()
+        assert [x["symbol"] for x in items] == ["A", "X"]
+        assert all("style_name" in x and "branch" not in x for x in items)
 
-    def test_new_branch_before_held_branch(self):
-        # g-2는 보유한 가지(gp-1)의 다른 하위 군집이라 점수가 높아도 뒤로 간다
-        self.candidate("SAME", "g-2", parent="gp-1", rec=90.0)
-        self.candidate("OTHER", "g-3", parent="gp-2", rec=60.0)
-        assert [(x["symbol"], x["branch"]) for x in self.items()] == [("OTHER", "new"), ("SAME", "held")]
+    def test_held_leader_gives_no_card_for_its_slot(self):
+        # 보유한 H1이 그 칸에서 가장 크면 2등을 대표로 올리지 않는다(설계 2026-12-15 4.1)
+        RiskScore.objects.filter(instrument=self.held).update(s_drawdown=20.0, s_liquidity=20.0, s_financial=20.0)
+        make_candidate(self.held, "g-1", 1)
+        make_recommend(self.held, as_of=AS_OF, total=60.0)
+        self.candidate("NEXT", "g-5", parent="gp-1", cap=5e11)
+        self.candidate("OTHER", "g-2", parent="gp-2", cap=5e11)
+        assert [x["symbol"] for x in self.items()] == ["OTHER"]
 
     def test_one_card_per_new_branch(self):
         self.candidate("A", "g-2", parent="gp-2", rec=90.0)
@@ -163,33 +168,12 @@ class CurationApiTests(TestCase):
         FxDaily.objects.all().delete()
         assert [x["symbol"] for x in self.items()] == ["C3"]
 
-    def test_tries_are_capped(self):
-        # 카드가 하나도 안 되는 포트폴리오에서 후보 전부의 수익률을 읽으면 실제 데이터로 31초가 걸렸다(최종 리뷰)
-        for k in range(12):
-            self.candidate(f"X{k:02d}", f"g-{k + 2}", parent=f"gp-{k + 2}", price=100_000_000)
-        with patch.object(views, "MAX_TRIES", 10),                 patch.object(views, "_load_candidates", wraps=views._load_candidates) as load:
-            assert self.items() == []
-        assert sum(len(c.args[0]) for c in load.call_args_list) == 10
-
-    def test_chunks_skip_candidates_of_the_other_pass(self):
-        # 1회차에 건너뛸 보유 가지 후보까지 묶음에 넣으면 시도 100번이 수백 위치에 흩어져 묶음 읽기가 70번을 넘었다(4단계 최종 리뷰)
-        for k in range(8):
-            self.candidate(f"N{k}", f"g-{k + 2}", parent=f"gp-{k + 2}", rec=90.0 - 2 * k, price=100_000_000)
-            self.candidate(f"B{k}", f"g-{k + 20}", parent="gp-1", rec=89.0 - 2 * k)
-        with patch.object(views, "MAX_TRIES", 4), patch.object(views, "CHUNK", 2), \
-                patch.object(views, "_load_candidates", wraps=views._load_candidates) as load:
-            assert self.items() == []
-        assert [[r["symbol"] for r in c.args[0]] for c in load.call_args_list] == [["N0", "N1"], ["N2", "N3"]]
-
-    def test_dropped_row_keeps_positions_of_the_same_side(self):
-        # 같은 쪽 묶음은 위치가 떨어져 있다(0, 2). 시세 없는 앞 후보가 빠져도 뒤 후보의 시세가 제 위치에 붙어야 한다
-        gone = self.candidate("N0", "g-2", parent="gp-2", rec=90.0)
-        self.candidate("B0", "g-20", parent="gp-1", rec=89.0)
-        self.candidate("N1", "g-3", parent="gp-3", rec=88.0, price=1000)
+    def test_dropped_row_keeps_positions(self):
+        # 후보를 한 번에 읽을 때 시세 없는 앞 후보가 빠져도 뒤 후보의 시세가 제 위치에 붙어야 한다
+        gone = self.candidate("N0", "g-2", parent="gp-2")
+        self.candidate("N1", "g-3", parent="gp-3", price=1000)
         PriceDaily.objects.filter(instrument=gone).delete()
-        items = self.items()
-        # N1은 1회차, B0는 보유 가지라 2회차 카드다
-        assert [(x["symbol"], x["price"]) for x in items][0] == ("N1", 1000) and "N0" not in {x["symbol"] for x in items}
+        assert [(x["symbol"], x["price"]) for x in self.items()] == [("N1", 1000)]
 
     def test_empty_cluster_table(self):
         make_instrument("kr", "C1", seed=5)

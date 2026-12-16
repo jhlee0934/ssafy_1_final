@@ -7,7 +7,7 @@ from django.test import TestCase, override_settings
 from market.models import RecommendScore, RiskScore
 from risk.candidates import ranked_candidates
 from risk.profiles import PROFILES
-from risk.tests.fixtures import AS_OF, make_candidate, make_cluster, make_instrument, make_recommend
+from risk.tests.fixtures import AS_OF, make_candidate, make_cluster, make_instrument, make_recommend, make_style
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 NEUTRAL = PROFILES["neutral"]
@@ -19,11 +19,12 @@ class RankedCandidateTests(TestCase):
         cache.clear()
         self.seed = 0
 
-    def cand(self, symbol, cluster_id, *, market="kr", rec=60.0, risk=(20.0, 20.0, 20.0), **score_cols):
+    def cand(self, symbol, cluster_id, *, market="kr", rec=60.0, risk=(20.0, 20.0, 20.0), cap=1e12, parent=None,
+             **score_cols):
         self.seed += 1
         inst = make_instrument(market, symbol, seed=self.seed, s_drawdown=risk[0], s_liquidity=risk[1],
                                s_financial=risk[2], **score_cols)
-        make_cluster(inst, cluster_id, f"묶음 {cluster_id}", method="cluster@2")
+        make_cluster(inst, cluster_id, f"묶음 {cluster_id}", method="cluster@2", cap_krw=cap, parent_id=parent)
         make_candidate(inst, cluster_id, 1)
         make_recommend(inst, as_of=AS_OF, total=rec)
         return inst
@@ -31,12 +32,25 @@ class RankedCandidateTests(TestCase):
     def symbols(self, profile=NEUTRAL):
         return [r.cand.symbol for r in ranked_candidates(set(), set(), profile)]
 
-    def test_orders_by_recommend_total_then_market_symbol(self):
-        self.cand("B", "g-1", rec=70.0)
-        self.cand("A", "g-2", rec=70.0)
-        self.cand("MU", "g-3", market="us", rec=70.0)
-        self.cand("C", "g-4", rec=90.0)
-        assert self.symbols() == ["C", "A", "B", "MU"]
+    def test_order_is_biggest_cap_not_recommend_score(self):
+        # 설계 2026-12-15 4.4: 추천 점수는 카드 순서를 정하지 않는다
+        self.cand("A", "g-1", rec=40.0, cap=1e12, parent="gp-1")
+        self.cand("B", "g-2", rec=90.0, cap=5e11, parent="gp-1")
+        assert self.symbols() == ["A", "B"]
+
+    def test_held_leader_in_excluded_cluster_closes_slot(self):
+        self.cand("A", "g-1", cap=1e12, parent="gp-1")
+        self.cand("B", "g-2", cap=5e11, parent="gp-2")
+        make_style("gp-1", "gs-1")
+        make_style("gp-2", "gs-1")
+        assert ranked_candidates({"g-1"}, {("kr", "A")}, NEUTRAL) == []
+
+    def test_held_leader_failing_filters_still_closes_slot(self):
+        # 보유 대표가 하락 전환으로 걸러져도 그 칸은 닫힌다. 아니면 그날만 같은 칸의 2등이 카드로 나온다(리뷰 지적)
+        a = self.cand("A", "g-1", cap=1e12, parent="gp-1")
+        RecommendScore.objects.filter(instrument=a).update(situations="ma_breakdown")
+        self.cand("B", "g-2", cap=5e11, parent="gp-1")
+        assert ranked_candidates(set(), {("kr", "A")}, NEUTRAL) == []
 
     def test_excludes_suspended_insufficient_and_missing_scores(self):
         self.cand("OK", "g-1")
@@ -69,17 +83,6 @@ class RankedCandidateTests(TestCase):
         assert [(r.cand.symbol, r.recommend["total"]) for r in got] == [("A", 40.0)]
 
     def test_ranked_exposes_branch_for_select(self):
-        self.cand("A", "g-1")
+        self.cand("A", "g-1", cap=7e11)
         r = ranked_candidates(set(), set(), NEUTRAL)[0]
-        assert r.branch == "g-1" and r.cluster_id == "g-1"
-
-    def test_order_uses_sentiment_weighted_total(self):
-        # 설계 6.5: 극단적 공포(F = 0)면 실적 비중이 2배가 되어, 균등이면 앞서던 모멘텀 종목을 실적 종목이 앞선다
-        from market.test_sentiment import make_sentiment
-        RecommendScore.objects.filter(instrument=self.cand("MOM", "g-1", rec=70.0)).update(
-            s_trend=60.0, s_momentum=100.0, s_earnings=50.0)
-        RecommendScore.objects.filter(instrument=self.cand("EARN", "g-2", rec=66.7)).update(
-            s_trend=60.0, s_momentum=40.0, s_earnings=100.0)
-        assert self.symbols() == ["MOM", "EARN"]
-        make_sentiment("kr", score_5d=0.0)
-        assert self.symbols() == ["EARN", "MOM"]
+        assert (r.market, r.branch, r.cluster_id, r.cap_krw, r.held) == ("kr", "g-1", "g-1", 7e11, False)
