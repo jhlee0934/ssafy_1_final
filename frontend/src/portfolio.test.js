@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   changeRows, editedKeys, nestedSquarify, quantityFor, resizeBox, scalePatch, scaledWeight, squarify, swapPatch,
   CSV_TEMPLATE, applyProposalRows, assetKey, clusterBars, debounce, evaluatePayload, latest, parseAmount,
-  cellColors, contrast, mix, receipt, sameHoldings, savePayload, toHolding, toRow, withoutExcluded, zoneOf,
+  cellColors, contrast, mix, receipt, rowChanges, sameHoldings, savePayload, toHolding, toRow, withoutExcluded, zoneOf,
 } from './portfolio.js'
 
 const SAMSUNG = { market: 'kr', symbol: '005930', name: '삼성전자', currency: 'KRW', is_etf: false, asset_class: 'equity' }
@@ -309,4 +309,19 @@ test('cellColors: 흰 윤기(lift)를 얹어도 흰 글자 대비 4.5:1 이상',
     assert.equal(fg, '#ffffff')
     assert.ok(contrast(fg, mix(bg, '#ffffff', 0.12)) >= 4.5, c)
   }
+})
+
+test('rowChanges: 바뀐 칸은 저장값, 새 행·뺀 행은 따로', () => {
+  const saved = [toRow({ market: 'kr', symbol: 'A', quantity: 10, avg_price: 100 }), toRow({ market: 'kr', symbol: 'B', quantity: 5 }), toRow({ cash_currency: 'KRW', quantity: 1000 })]
+  const rows = [{ ...saved[0], quantity: '10.0', avg_price: '120' }, { ...saved[2] }, toRow({ market: 'us', symbol: 'C' })]
+  const c = rowChanges(rows, saved)
+  // '10'과 '10.0'은 같은 값이라 바뀐 칸이 아니다
+  assert.deepEqual(c.fields, { 'kr:A': { avg_price: 100 } })
+  assert.deepEqual([...c.added], ['us:C'])
+  assert.deepEqual(c.removed.map((r) => r.key), ['kr:B'])
+  assert.deepEqual(rowChanges(saved, saved), { added: new Set(), fields: {}, removed: [] })
+  // 빈 평균단가에 못 읽는 값을 넣으면 서랍 표시와 '저장하지 않은 변경' 판정이 같이 바뀜으로 본다
+  const bad = [{ ...saved[1], avg_price: 'abc' }, saved[0], saved[2]]
+  assert.deepEqual(rowChanges(bad, saved).fields, { 'kr:B': { avg_price: '' } })
+  assert.equal(sameHoldings(bad, saved), false)
 })

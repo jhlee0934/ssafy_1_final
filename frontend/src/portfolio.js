@@ -84,9 +84,15 @@ export function savePayload(rows) {
   return out
 }
 
+// 단가 칸 비교값: 빈칸은 null, 못 읽는 값('abc', '-5')은 원문. 못 읽는 값도 '바뀜'으로 봐야 나가기 확인이 뜬다
+const priceKey = (v) => {
+  const n = price(v)
+  return n === undefined ? String(v) : n
+}
+
 function normalized(rows) {
   return rows
-    .map((r) => [r.key, parseAmount(r.quantity), price(r.avg_price) ?? null, price(r.stop_price) ?? null, String(r.quantity)])
+    .map((r) => [r.key, parseAmount(r.quantity), priceKey(r.avg_price), priceKey(r.stop_price), String(r.quantity)])
     .map(([key, q, a, s, raw]) => JSON.stringify([key, q ?? raw, a, s]))
     .sort()
 }
@@ -97,6 +103,25 @@ export function sameHoldings(a, b) {
   const x = normalized(a)
   const y = normalized(b)
   return x.every((v, i) => v === y[i])
+}
+
+// 서랍의 '저장값 → 지금값'(명세서 5.3 1번). 바뀜 판정은 sameHoldings와 같은 정규화로 해 '10'과 '10.0'을 같게 본다
+const EDIT_FIELDS = { quantity: (v) => parseAmount(v) ?? String(v), avg_price: priceKey, stop_price: priceKey }
+export function rowChanges(rows, saved) {
+  const before = new Map(saved.map((r) => [r.key, r]))
+  const now = new Set(rows.map((r) => r.key))
+  const added = new Set()
+  const fields = {}
+  for (const r of rows) {
+    const s = before.get(r.key)
+    if (!s) {
+      added.add(r.key)
+      continue
+    }
+    const diff = Object.entries(EDIT_FIELDS).filter(([f, norm]) => f in s && norm(r[f]) !== norm(s[f])).map(([f]) => f)
+    if (diff.length) fields[r.key] = Object.fromEntries(diff.map((f) => [f, s[f]]))
+  }
+  return { added, fields, removed: saved.filter((r) => !now.has(r.key)) }
 }
 
 // 늦게 온 이전 응답을 버린다(명세서 5.3)

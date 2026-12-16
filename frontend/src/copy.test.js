@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   BANNED_WORDS, DISCLAIMER, KEEP_CASH_NOTE, NOTHING_TO_DO, PROPOSAL_TO_CURATION_NOTE, US_BRANCHES_NOTE, FALLBACK_NOTE, GRADE_NAMES, GROUP_NAMES, PROFILES, SAFE_HIGH_VOL_NOTE, assetLabel, formatDiff, formatKrw, formatKrwKo, signedPct, splitUnit, LOADING, PORTFOLIO_EMPTY, MARKETING_WORDS,
   formatPct, formatQuantity, gradeName, gradeOf, groupName, monthlyLossText, proposalNote, proposalStepText, remainingText,
-  warningText, nextCheckText, previewText, sentimentText, riskyText, cardRelation, trendDownText,
+  warningText, nextCheckText, previewText, sentimentText, riskyText, cardRelation, trendDownText, riskyRowText, savedValueText, formatUsd, LEAVE_TITLE, LEAVE_BODY, SAVE_BLOCKED, ROW_ADDED, ROW_REMOVED,
 } from './copy.js'
 import {
   timeText, kstDate, HOME_TAGLINE, HOME_FEATURES, HOME_PRINCIPLES, FEED_FALLBACK_NOTE, FEED_EMPTY, ALERTS_EMPTY, ALERTS_TAB_EMPTY, PORTFOLIO_GONE,
@@ -414,4 +414,19 @@ test('뉴스·공시 요약 문장은 숫자를 옮긴 사실만 쓴다(명세�
   assert.equal(storyWhoText({ count: 9, symbols: [sym('a', 'A'), sym('b', 'B'), sym('c', null)] }), 'A·B 등 · 기사 9건')
   const all = [...lines, ...Object.values(EVENT_NAMES), newsDigestText({ count_24h: 1, count_7d: 1, ratio: 1 }), STORIES_TITLE, storyCountText(2), FEED_STORIES_TITLE].join(' ')
   for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
+})
+
+test('편집 서랍 문구: 위험 종목 경고, 저장값, 달러', () => {
+  assert.equal(riskyRowText(['suspended', 'rec_risk_over_cap']), '기준일에 체결이 없어, 하락·재무 점수가 높아 투자성향 기준을 넘는 위험 종목으로 봅니다. 조정안에서 빼고 계산해 볼 수 있습니다.')
+  // 모르는 이유 코드는 코드 이름을 내보이지 않고 기본 문구만 쓴다
+  assert.equal(riskyRowText(['new_reason']), '투자성향 기준을 넘는 위험 종목으로 봅니다. 조정안에서 빼고 계산해 볼 수 있습니다.')
+  assert.equal(savedValueText('10', '15'), '10 → 15')
+  assert.equal(savedValueText('', '70000'), '없음 → 70,000')
+  assert.equal(savedValueText(1500000, '2,000,000.5'), '1,500,000 → 2,000,000.5')
+  assert.equal(savedValueText('', 'abc'), '없음 → abc')
+  assert.equal(formatUsd(1234.5), '$1,234.5')
+  assert.equal(formatUsd(12345.678), '$12,345.68')
+  for (const t of [LEAVE_TITLE, LEAVE_BODY, SAVE_BLOCKED, ROW_ADDED, ROW_REMOVED, riskyRowText(['suspended'])]) {
+    for (const w of BANNED_WORDS) assert.ok(!t.includes(w), `${t}: ${w}`)
+  }
 })

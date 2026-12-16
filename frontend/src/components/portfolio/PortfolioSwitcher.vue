@@ -1,5 +1,6 @@
 <script setup>
 import { nextTick, ref } from 'vue'
+import { confirmLeave } from '../../leave.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
 
 const store = usePortfolioStore()
@@ -10,12 +11,12 @@ const nameError = ref('')
 const busy = ref(false)
 const nameInput = ref(null)
 
-// 표를 고친 채로 다른 포트폴리오를 열면 고친 내용이 사라진다
-const leaveOk = () => !store.dirty || window.confirm('저장하지 않은 변경이 있습니다. 버리고 옮길까요?')
+// 표를 고친 채로 다른 포트폴리오를 열면 고친 내용이 사라진다. 화면 이동과 같은 '저장 / 저장 안 함 / 취소' 창으로 묻는다
+const leaveOk = () => confirmLeave(store)
 
-function onSelect(e) {
+async function onSelect(e) {
   const id = Number(e.target.value)
-  if (!leaveOk()) {
+  if (!(await leaveOk())) {
     e.target.value = String(store.currentId)
     return
   }
@@ -23,7 +24,7 @@ function onSelect(e) {
 }
 
 async function open(next) {
-  if (next === 'create' && !leaveOk()) return
+  if (next === 'create' && !(await leaveOk())) return
   mode.value = next
   name.value = next === 'rename' ? store.current?.name ?? '' : ''
   nameError.value = ''

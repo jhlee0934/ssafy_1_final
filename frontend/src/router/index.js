@@ -32,8 +32,10 @@ router.beforeEach(async (to) => {
   return resolveRoute(to, auth.user)
 })
 
-// 창 제목: 첫 화면은 서비스 이름만, 나머지는 '화면 · 파고'
-router.afterEach((to) => {
+// 창 제목: 첫 화면은 서비스 이름만, 나머지는 '화면 · 파고'.
+// afterEach는 막힌 이동(저장하지 않고 나가기를 취소)에도 불리므로 그때는 제목을 그대로 둔다
+router.afterEach((to, _from, failure) => {
+  if (failure) return
   document.title = to.name === 'home' || !to.meta.title ? '파고 PAGO' : `${to.meta.title} · 파고`
 })
 

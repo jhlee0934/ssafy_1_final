@@ -93,8 +93,10 @@ export const usePortfolioStore = defineStore('portfolio', {
         this.currentId = this.portfolios.some((p) => p.id === id) ? id : this.portfolios[0]?.id ?? null
       }
     },
+    // '넣어 보기'로 담아 둔 종목을 더했으면 마지막 종목의 키를 돌려준다(이미 있던 종목이어도). 주 화면이 그 행을 서랍에서 연다
     async load(id = this.currentId ?? rememberedId()) {
       this.loading = true
+      let added = null
       try {
         let body
         try {
@@ -107,12 +109,13 @@ export const usePortfolioStore = defineStore('portfolio', {
         this.portfolios = await api('/portfolios')
         this.setCurrent(body.id)
         this.applySaved(body)
-        for (const item of this.pending.splice(0)) this.add(item)
+        for (const item of this.pending.splice(0)) added = this.add(item)
       } catch (e) {
         this.error = e.detail ?? '보유 자산을 불러오지 못했습니다.'
       } finally {
         this.loading = false
       }
+      return added
     },
     clearProposal() {
       proposalTurn.next()
