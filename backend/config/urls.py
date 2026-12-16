@@ -39,6 +39,7 @@ urlpatterns = [
     path("api/clusters/tree", market_views.clusters_tree),
     path("api/market/sentiment", market_views.market_sentiment),
     path("api/simulations", simulation_views.simulation_list),
+    path("api/simulations/dca", simulation_views.dca),
     path("api/simulations/<int:pk>", simulation_views.simulation_detail),
     path("api/alerts", alert_views.alerts),
     path("api/alerts/<int:pk>", alert_views.alert_detail),

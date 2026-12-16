@@ -77,3 +77,72 @@ class SimulationApiTests(TestCase):
     def test_detail_hold_is_404(self):
         assert self.client.get(f"/api/simulations/{self.hold.id}").status_code == 404
         assert self.client.get("/api/simulations/999999").status_code == 404
+
+
+DCA = "/api/simulations/dca"
+
+
+class DcaApiTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        make_fx()
+        make_instrument("kr", "005930", weeks=60, forecast=False, seed=1)
+        make_instrument("us", "AAPL", weeks=60, forecast=False, seed=4)
+        for m, s in (("kr", "069500"), ("us", "SPY")):
+            make_instrument(m, s, weeks=60, forecast=False, is_etf=True, sector=None)
+
+    def get(self, **q):
+        return self.client.get(DCA, {"market": "kr", "symbol": "005930", "start": "2026-01", "mode": "amount",
+                                     "amount": "300000", **q})
+
+    def test_shape_amount_mode(self):
+        r = self.get()
+        body = r.json()
+        assert r.status_code == 200, body
+        assert body["method"] == "dca@1" and body["mode"] == "amount" and body["amount_krw"] == 300000
+        assert body["start"] == "2026-01-01" and body["buys"] == 11  # 2026-01 ~ 2026-11
+        last = body["series"][-1]
+        assert last["paid_krw"] == 300000 * 11 == body["summary"]["portfolio"]["paid_krw"]
+        assert body["series"][0]["value_krw"] == body["series"][0]["benchmark_krw"] == 300000
+        p = body["summary"]["portfolio"]
+        assert abs(p["gain"] - (p["final_krw"] / p["paid_krw"] - 1)) < 1e-3
+        assert set(body["summary"]["benchmark"]) == {"final_krw", "paid_krw", "gain", "volatility", "max_drawdown"}
+
+    def test_share_mode_ignores_amount(self):
+        body = self.get(mode="share", amount="1").json()
+        assert body["amount_krw"] is None and body["summary"]["portfolio"]["shares"] == body["buys"]
+        assert body["summary"]["portfolio"]["cash_krw"] == 0
+
+    def test_us_stock_paid_in_krw(self):
+        body = self.get(market="us", symbol="AAPL", mode="share", benchmark="spy").json()
+        # 1주 값은 원화 환산이라 달러 종가(100 근처)보다 훨씬 크다
+        assert body["series"][0]["paid_krw"] > 10_000
+
+    def test_late_listing_reports_real_start(self):
+        body = self.get(start="2016-01").json()
+        assert body["start"] == body["series"][0]["date"] > "2016-01-31"
+
+    def test_start_without_prices_400(self):
+        r = self.get(start="2027-01")
+        assert r.status_code == 400 and "start" in r.json()["fields"]
+
+    def test_bad_inputs_400(self):
+        for q, field in (({"mode": "x"}, "mode"), ({"start": "2026-1-01"}, "start"), ({"amount": "9999"}, "amount"),
+                         ({"amount": "abc"}, "amount"), ({"symbol": ""}, "symbol")):
+            r = self.get(**q)
+            assert r.status_code == 400 and field in r.json()["fields"], (q, r.json())
+
+    def test_unknown_instrument_404(self):
+        assert self.get(symbol="999999").status_code == 404
+
+    def test_benchmark_missing_503(self):
+        PriceDaily.objects.filter(instrument__symbol="069500").delete()
+        assert self.get().status_code == 503
+
+    def test_benchmark_closed_on_first_buy_uses_previous_close(self):
+        # 미국 종목의 첫 매수일이 한국 휴장일이면 KODEX 200은 그 전 거래일 종가로 채워야 한다(503이 아니다)
+        PriceDaily.objects.filter(instrument__symbol="069500", date=date(2026, 1, 1)).delete()
+        r = self.get(market="us", symbol="AAPL", mode="share")
+        assert r.status_code == 200, r.json()
+        first = r.json()["series"][0]
+        assert first["date"] == "2026-01-01" and first["benchmark_krw"] == first["paid_krw"]

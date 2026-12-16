@@ -17,6 +17,7 @@ import StarButton from '../components/StarButton.vue'
 import { RouterLink } from 'vue-router'
 import { SCREEN_TEXT, LOADING, NOT_COMPUTED, STOCK_CLUSTER_LINK, disclosureDigestText, SUSPENDED_PRICE_NOTE, displayScore, formatKrw, formatPrice, gradeName, gradeOf, kstDate, priceRangeText, suspendedText, trendText } from '../copy.js'
 import { latest } from '../portfolio.js'
+import { dcaLink } from '../performance.js'
 import { lastCloseDate, shortName } from '../stocks.js'
 import { useAuthStore } from '../stores/auth.js'
 import { useFavoritesStore } from '../stores/favorites.js'
@@ -157,6 +158,7 @@ function tryInPortfolio() {
           </select>
         </template>
         <button type="button" class="button" @click="tryInPortfolio">포트폴리오에 넣어 보기</button>
+        <RouterLink class="button secondary" :to="dcaLink(inst)">매월 샀다면</RouterLink>
         <p v-if="fav.error" class="form-error" role="alert">{{ fav.error }}</p>
       </div>
     </header>

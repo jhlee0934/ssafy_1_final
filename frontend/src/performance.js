@@ -31,3 +31,43 @@ export function alignSentiment(dates, sentiment, market) {
   const byDate = new Map((sentiment ?? []).map((s) => [s.date, s]))
   return dates.map((d) => byDate.get(d)?.[market] ?? null)
 }
+
+// 적립식 시뮬레이션 요청(명세서 4.3 /simulations/dca). 1주 방식은 금액을 쓰지 않아 보내지 않는다
+export function dcaQuery({ market, symbol, start, mode, amount, benchmark }) {
+  const q = new URLSearchParams({ market, symbol, start, mode })
+  if (mode === 'amount') q.set('amount', amount)
+  q.set('benchmark', benchmark)
+  return q.toString()
+}
+
+// 시작 월 목록. 마지막 종가가 있는 달은 한 번밖에 못 사서 빼고, 최근 달을 앞에 둔다
+export function monthOptions(lastDate, first = '2016-01') {
+  const [y, m] = lastDate.split('-').map(Number)
+  const [fy, fm] = first.split('-').map(Number)
+  const out = []
+  for (let i = y * 12 + m - 2; i >= fy * 12 + fm - 1; i--) {
+    out.push(`${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`)
+  }
+  return out
+}
+
+// 시뮬레이션 드롭다운 선택지. 서버에 있는 시드·주기만 고를 수 있게 목록에서 뽑는다
+export function simChoices(sims) {
+  const uniq = (k) => [...new Set((sims ?? []).map((s) => s[k]))].sort((a, b) => a - b)
+  return { seeds: uniq('seed_krw'), months: uniq('check_months') }
+}
+
+export function pickSim(sims, seed, months) {
+  return (sims ?? []).find((s) => s.seed_krw === seed && s.check_months === months) ?? null
+}
+
+// 종목 화면의 '매월 샀다면' 바로가기. 주소에 실어야 로그인 화면을 거쳐도(?next=) 종목이 남는다
+export function dcaLink({ market, symbol }) {
+  return { path: '/portfolio/performance', query: { tab: 'dca', market, symbol } }
+}
+
+export function dcaFromQuery(query) {
+  const { tab, market, symbol } = query ?? {}
+  if (tab !== 'dca' || typeof market !== 'string' || typeof symbol !== 'string' || !market || !symbol) return null
+  return { market, symbol }
+}

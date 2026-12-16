@@ -502,6 +502,21 @@ export const NOT_AVAILABLE = '산출하지 않음'
 export const SIM_LIMIT_NOTE = '현재 상장 종목만으로 다시 계산한 결과라 그사이 상장폐지된 종목이 빠져 있고, 배당은 넣지 않았습니다. 앞으로의 수익을 뜻하지 않습니다.'
 export const SIM_TRADES_NOTE = '조정안을 그대로 따랐을 때의 수량 변화입니다.'
 
+// 적립식 시뮬레이션(명세서 3.8, JMC-90). 평가액이 주인공 숫자라 한계 문장을 결과 바로 아래 늘 둔다
+export const DCA_MODES = [
+  { value: 'share', label: '매월 1주' },
+  { value: 'amount', label: '매월 정액' },
+]
+export const DCA_AMOUNTS = [100000, 300000, 500000, 1000000]
+export const DCA_PICK = '종목을 고르면 매월 첫 거래일 종가로 샀다고 다시 계산합니다.'
+export const DCA_LIMIT_NOTE = '현재 상장 종목만으로 다시 계산한 결과라 그사이 상장폐지된 종목은 고를 수 없고, 배당·수수료·세금은 넣지 않았습니다. 과거 결과이며 앞으로의 수익을 뜻하지 않습니다.'
+// 정액이 한 주 값보다 적으면 평가액 대부분이 현금이다. 보유 주식 수와 현금을 밝혀 종목 결과로 읽히지 않게 한다
+export function dcaCaption({ paid_krw, gain, shares, cash_krw, start, as_of, buys }) {
+  const cash = cash_krw > 0 ? ` · 남은 현금 ${formatKrwKo(cash_krw)}` : ''
+  return `낸 돈 ${formatKrwKo(paid_krw)} · 낸 돈 대비 ${signedPct(gain)} · 보유 ${shares.toLocaleString('ko-KR')}주${cash} · ${start}부터 ${as_of}까지 ${buys}개월`
+}
+export const DCA_NO_SHARE = '매월 금액이 이 종목 한 주 값보다 적어 이 기간에 한 주도 살 수 없었습니다. 금액을 늘리거나 매월 1주 방식으로 계산해 보세요.'
+
 export function periodText(months) {
   return months === 12 ? '1년' : `${months}개월`
 }
@@ -541,7 +556,12 @@ export const NO_SIMULATION = '이 성향의 시뮬레이션 결과가 아직 없
 export const CHECK_STATUS = { error: '오류로 건너뜀', applied: '반영', none: '조정할 것 없음' }
 
 export function simIntro(profileName) {
-  return `${profileName} 기준 비율로 시작해 점검일마다 조정안을 그대로 따랐다고 다시 계산한 결과입니다. 행을 고르면 아래 차트가 바뀝니다.`
+  return `${profileName} 기준 비율로 시작해 점검일마다 조정안을 그대로 따랐다고 다시 계산한 결과입니다. 시작 금액과 점검 주기를 고르면 아래 결과가 바뀝니다.`
+}
+
+// 고른 시뮬레이션 하나의 요약. 표 대신 드롭다운 아래 한 줄로 보인다(JMC-90)
+export function simLine(s) {
+  return `마지막 평가액 ${formatKrwKo(s.final_krw)} · 수익률 ${signedPct(s.return)} · 실현 변동성 ${pctOrNa(s.volatility)} · 최대 낙폭 ${pctOrNa(s.max_drawdown)} · 조정안 반영 ${s.applied}/${s.checks}회`
 }
 
 // 첫 화면·피드·알림 내역(명세서 5.2, JMC-69). 시험은 copy.test.js
