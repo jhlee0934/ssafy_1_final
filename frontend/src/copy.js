@@ -610,32 +610,63 @@ export const FALLBACK_BRANCH_NOTE = '군집에 들지 못한 종목은 업종으
 // 핵심 소속(core)은 꼬리표를 달지 않는다
 export const ROLE_NAMES = { hub: '중심', weak: '약한 소속' }
 
-export function clusterScoreText(score, n) {
-  if (score === null || score === undefined) return '점수가 있는 소속 종목이 없음'
-  return `소속 종목 위험 점수 중앙값 ${displayScore(score)} · ${gradeName(score)} (점수 있는 ${n}종목)`
+// 묶음 색(명세서 5.2 /clusters): 소속 종목 예측 변동성(연율) 중앙값의 고정 5단계. 달이 바뀌어도 같은 색이 같은 변동성을 뜻하게
+// 상대 등분 대신 고정 경계를 쓴다(2026-12 하위 묶음 52개는 23~79%, 20·40·60·80% 지점 39·43·53·62%)
+export const VOL_STEPS = [0.3, 0.4, 0.5, 0.65]
+export const VOL_STEP_NAMES = ['30% 미만', '30~40%', '40~50%', '50~65%', '65% 이상']
+export function volStep(sigma) {
+  if (sigma === null || sigma === undefined || Number.isNaN(sigma)) return null
+  return VOL_STEPS.filter((x) => sigma >= x).length + 1
 }
+export const VOL_NONE = '변동성 없음'
+export const volStepName = (step) => (step ? `변동성 ${VOL_STEP_NAMES[step - 1]}` : VOL_NONE)
+
+// 어제 등락은 사실만 쓴다(부호와 수치). 색으로 오르내림을 칠하지 않는다
+export function signedChange(x) {
+  // 반올림한 값으로 부호를 정한다. 그러지 않으면 -0.04%가 '-0.0%'로 보인다
+  const v = Math.round(x * 1000) / 10 || 0
+  return `${v > 0 ? '+' : ''}${v.toFixed(1)}%`
+}
+export const CLUSTER_STATS_TITLE = '소속 종목 중앙값'
+// 고른 묶음 칸의 숫자 세 칸(명세서 5.2): 이름·값·근거. 값이 없으면 '-'와 이유
+export function clusterStats(c) {
+  const none = (x) => x === null || x === undefined
+  return [
+    { key: 'sigma', label: '예측 변동성(연)', value: none(c.sigma) ? '-' : formatPct(c.sigma),
+      note: none(c.sigma) ? '예측 있는 종목 없음' : `${VOL_STEP_NAMES[volStep(c.sigma) - 1]} · ${c.sigma_n}종목` },
+    { key: 'change', label: '어제 등락', value: none(c.change_1d) ? '-' : signedChange(c.change_1d),
+      note: none(c.change_1d) ? '종가 있는 종목 없음' : `${c.change_1d_n}종목` },
+    { key: 'score', label: '위험 점수', value: none(c.score) ? '-' : `${displayScore(c.score)}점`,
+      note: none(c.score) ? '점수 있는 종목 없음' : `${gradeName(c.score)} · ${c.score_n}종목` },
+  ]
+}
+// 위험 기여 띠에서 묶음 몫을 뺀 나머지(명세서 5.2): 채권·현금과 지도에 없는 종목의 몫
+export const OFF_MAP_SHARE = '이 지도에 없는 자산(채권·현금·묶음 밖 종목)'
+export const STOCK_CLUSTER_LINK = '종목 묶음 지도에서 보기'
 
 export function heldRiskText(riskShare) {
   return `내 포트폴리오 위험 기여 ${formatPct(riskShare)}`
 }
 
-export const CLUSTER_MAP_NOTE = '처음에는 같이 움직이는 상위 묶음을 다시 모은 스타일 묶음(성장·기술, 경기 민감 등)이 보이고, 누르거나 확대하면 그 안의 상위 묶음, 다시 그 안의 묶음이 열립니다. 원 하나가 종목 묶음입니다. 원 넓이는 소속 종목 수, 색은 소속 종목 위험 점수 중앙값의 등급이고, '
-  + '서로 비슷하게 움직이는 묶음일수록 가까이 놓았습니다. 확대하면 묶음 안 종목(시가총액 상위)이 보입니다. 점 넓이는 시가총액, '
+export const CLUSTER_MAP_NOTE = '처음에는 같이 움직이는 상위 묶음을 다시 모은 스타일 묶음(성장·기술, 경기 민감 등)이 보이고, 누르거나 확대하면 그 안의 상위 묶음, 다시 그 안의 묶음이 열립니다. 원 하나가 종목 묶음입니다. 원 넓이는 소속 종목 수, 색은 소속 종목 예측 변동성(연율) 중앙값의 단계이고, '
+  + '서로 비슷하게 움직이는 묶음일수록 가까이 놓았습니다. 확대하면 묶음 안 종목(시가총액 상위)이 보입니다. 가운데가 중심 종목이고 묶음을 잘 대표하는 종목일수록 가까이 놓았습니다. 점 넓이는 시가총액, '
   + '선은 시장 영향을 걷어 낸 뒤에도 특히 같이 움직인 종목끼리 이은 것입니다. 빛나는 테두리는 내 종목이 든 묶음(가운데 숫자는 그 묶음의 위험 기여), 점선 궤도는 고른 묶음, 흰 점은 내 종목입니다. '
   + '점 설명의 대표성은 그 종목이 같은 묶음 다른 종목과 평균적으로 얼마나 같이 움직였는지(상관, 1에 가까울수록 함께)입니다.'
 export const CLUSTER_ZOOM_HINT = '확대하면 스타일 → 상위 → 묶음 순으로 열림 · 끌어서 이동'
 // 종목 묶음 지도(2차 개편) 패널 문구
-export const CLUSTER_MAP_LEAD = '가까울수록 수익률이 비슷하게 움직인 묶음입니다. 원 크기는 종목 수, 색은 소속 종목 위험 점수 중앙값의 등급입니다.'
+export const CLUSTER_MAP_LEAD = '가까울수록 수익률이 비슷하게 움직인 묶음입니다. 원 크기는 종목 수, 색은 소속 종목 예측 변동성 중앙값입니다.'
 export const CLUSTER_PICK_HINT = '지도의 원을 누르거나 위 고르기 상자에서 묶음을 고르세요.'
 export const CLUSTER_MINE_LEGEND = '내 종목이 든 묶음'
+export const CLUSTER_COLOR_LEGEND = '색: 예측 변동성(연, 중앙값)'
 export const CLUSTER_PICKED_LEGEND = '고른 묶음'
 export const CLUSTER_CURATION_TITLE = '분산 후보 · 다른 묶음의 종목'
 export const CLUSTER_CURATION_NOTE = '조정안의 분산 후보와 같은 기준으로, 내 종목이 없는 묶음에서 고른 종목입니다.'
 
-const gradeOrNone = (grade) => (grade ? GRADE_NAMES[grade - 1] : '점수 없음')
 
 export function bubbleTitle(c) {
-  const lines = [c.name, `${c.size}종목 · 소속 종목 위험 점수 ${gradeOrNone(c.grade)}`]
+  // c.grade는 지도 원의 색 단계(변동성 단계, clusterMap)다
+  const lines = [c.name, `${c.size}종목 · ${volStepName(c.grade)}`]
+  if (c.change != null) lines.push(`어제 등락 중앙값 ${signedChange(c.change)}`)
   if (c.held) lines.push(`내 종목 ${c.held}개`)
   return lines.join('\n')
 }
@@ -649,7 +680,7 @@ export function regionTitle(kind, r) {
 }
 
 export function clusterOption(c) {
-  return `${c.name} (${c.size}종목 · ${gradeOrNone(gradeOf(c.score))})`
+  return `${c.name} (${c.size}종목 · ${volStepName(volStep(c.sigma))})`
 }
 
 export function memberTitle(m) {

@@ -9,7 +9,7 @@ import {
   SCREEN_TEXT,
   CLUSTER_CURATION_NOTE, CLUSTER_CURATION_TITLE, CLUSTER_INTRO, CLUSTER_LOGIN_HINT, CLUSTER_MAP_LEAD, CLUSTER_MAP_NOTE, CLUSTER_MINE_LEGEND,
   CLUSTER_PICK_HINT, CLUSTER_PICKED_LEGEND, CLUSTER_SCOPE_NOTE, CLUSTER_UNAVAILABLE, FALLBACK_BRANCH_NOTE, GRADE_NAMES, LOADING, MARKET_NAMES,
-  clusterOption, formatPct, timeText,
+  CLUSTER_COLOR_LEGEND, OFF_MAP_SHARE, VOL_NONE, VOL_STEP_NAMES, clusterOption, formatPct, timeText,
 } from '../copy.js'
 import { evaluatePayload } from '../portfolio.js'
 import { useAuthStore } from '../stores/auth.js'
@@ -97,6 +97,8 @@ onBeforeUnmount(() => {
 
 // 내 묶음별 위험 기여 띠. 위험 기여가 큰 묶음일수록 진한 빛 색
 const stripShade = (i) => ({ opacity: Math.max(0.25, 1 - i * 0.22) })
+// 띠는 실제 비율로 그린다(묶음 몫의 합이 100%가 아니다). 남는 자리는 채권·현금·지도에 없는 종목의 몫이다(명세서 5.2)
+const offMap = computed(() => Math.max(0, 1 - chips.value.reduce((s, c) => s + Math.max(c.riskShare ?? 0, 0), 0)))
 
 // 분산 후보(조정안과 같은 큐레이션, 명세서 4.3). 내 묶음을 고르면 한 번 받고, 보유가 바뀌기 전까지 다시 부르지 않는다(분당 10회 한도)
 const curation = ref(null)
@@ -164,7 +166,8 @@ const hubOf = (name) => name?.split(' · ')[1]?.split(',')[0]?.trim() ?? name
             <p v-else-if="status === 'none'" class="cap">{{ SCREEN_TEXT.clustersNoneHeld }}</p>
             <template v-else>
               <div class="strip" aria-hidden="true">
-                <span v-for="(c, i) in chips" :key="c.id" :style="{ flex: `${Math.max(c.riskShare ?? 0, 0.002)} 1 0`, ...stripShade(i) }"></span>
+                <span v-for="(c, i) in chips" :key="c.id" :style="{ width: `${Math.max(c.riskShare ?? 0, 0) * 100}%`, ...stripShade(i) }"></span>
+                <span v-if="offMap > 0.0005" class="off" :style="{ width: `${offMap * 100}%` }"></span>
               </div>
               <ul class="mine-list">
                 <li v-for="(c, i) in chips" :key="c.id">
@@ -172,13 +175,17 @@ const hubOf = (name) => name?.split(' · ')[1]?.split(',')[0]?.trim() ?? name
                     <span class="sq" :style="stripShade(i)"></span><span class="nm">{{ c.name }}</span><span class="n">{{ c.riskShare != null ? formatPct(c.riskShare) : '-' }}</span>
                   </button>
                 </li>
+                <li v-if="offMap > 0.0005" class="off-row">
+                  <span class="sq off"></span><span class="nm">{{ OFF_MAP_SHARE }}</span><span class="n">{{ formatPct(offMap) }}</span>
+                </li>
               </ul>
             </template>
           </div>
           <p v-else-if="!auth.user" class="cap">{{ CLUSTER_LOGIN_HINT }}</p>
           <ul class="legend" aria-label="색과 표시의 뜻">
-            <li v-for="(n, i) in GRADE_NAMES" :key="n"><span class="swatch dot" :style="{ background: `var(--grade-${i + 1})` }"></span>{{ n }}</li>
-            <li><span class="swatch dot" style="background: var(--map-none)"></span>점수 없음</li>
+            <li class="legend-title">{{ CLUSTER_COLOR_LEGEND }}</li>
+            <li v-for="(n, i) in VOL_STEP_NAMES" :key="n"><span class="swatch dot" :style="{ background: `var(--grade-${i + 1})` }"></span>{{ n }}</li>
+            <li><span class="swatch dot" style="background: var(--map-none)"></span>{{ VOL_NONE }}</li>
             <li><span class="ring mine-ring"></span>{{ CLUSTER_MINE_LEGEND }}</li>
             <li><span class="ring picked-ring"></span>{{ CLUSTER_PICKED_LEGEND }}</li>
           </ul>
@@ -270,11 +277,14 @@ const hubOf = (name) => name?.split(' · ')[1]?.split(',')[0]?.trim() ?? name
 .mine { display: flex; flex-direction: column; gap: var(--space-1); }
 .strip { display: flex; gap: 2px; height: 10px; margin: 0.25rem 0; }
 .strip span, .sq { background: var(--map-glow); }
+.strip .off, .sq.off { background: var(--map-muted); opacity: 0.35; }
+.legend-title { width: 100%; }
 .mine-list { list-style: none; margin: 0; padding: 0; font-size: var(--fs-sm); }
 .mine-list button { display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: 0.375rem 0; border: 0; border-top: 1px solid var(--map-line);
   background: none; color: var(--map-ink); font: inherit; text-align: left; cursor: pointer; }
 .mine-list button[aria-pressed='true'] { font-weight: 600; color: var(--map-glow); }
 .sq { flex: none; width: 8px; height: 8px; }
+.off-row { display: flex; align-items: center; gap: var(--space-2); padding: 0.375rem 0; border-top: 1px solid var(--map-line); color: var(--map-muted); }
 .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .legend { display: flex; flex-wrap: wrap; gap: 0.375rem var(--space-3); margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); color: var(--map-muted); }
 .legend li { display: inline-flex; align-items: center; gap: 0.375rem; }

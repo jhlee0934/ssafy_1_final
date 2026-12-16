@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { CLUSTER_ZOOM_HINT, GRADE_NAMES, bubbleTitle, formatPct, memberTitle, regionCount, regionTitle } from '../../copy.js'
+import { CLUSTER_ZOOM_HINT, bubbleTitle, formatPct, memberTitle, regionCount, regionTitle, signedChange, volStepName } from '../../copy.js'
 import { PARENT_ZOOM, STYLE_ZOOM, hazeSpots, heldKeys, mapLayers, mapLevel, memberSpots, openPath } from '../../clusters.js'
 import { mix } from '../../portfolio.js'
 import { shortName } from '../../stocks.js'
@@ -229,7 +229,7 @@ function wrap2(text, max) {
 }
 
 const LOOKS = [NO_SCORE, ...GRADE_COLORS].map((color, g) => ({
-  g, color, dot: mix(color, WHITE, 0.15), light: mix(color, WHITE, 0.55), gradeName: GRADE_NAMES[g - 1] ?? '점수 없음',
+  g, color, dot: mix(color, WHITE, 0.15), light: mix(color, WHITE, 0.55), gradeName: volStepName(g),
 }))
 const mine = computed(() => heldKeys(props.held))
 
@@ -276,13 +276,14 @@ const shown = computed(() => {
     const spots = detail ? memberSpots(c) : hazeSpots(c)
     const isMine = (m) => keys?.has(`${m.market}:${m.symbol}`) ?? false
     const names = detail && px >= NAME_CLUSTER_PX
-    // 등급 색만으로 전하지 않는다(명세서 5.5): 원이 넉넉하면 중심 종목과 등급 이름을 쓰고, 내 묶음은 위험 기여를 쓴다
+    // 색만으로 전하지 않는다(명세서 5.5): 원이 넉넉하면 중심 종목과 변동성 단계, 더 넉넉하면 어제 등락을 쓰고, 내 묶음은 위험 기여를 쓴다
+    const change = c.change != null ? `어제 ${signedChange(c.change)}` : null
     const lines = detail || px < 26 ? []
-      : held ? [riskShare != null ? formatPct(riskShare) : `내 종목 ${held}`, px >= 34 && c.hubName && clip(c.hubName, px * 1.7)].filter(Boolean)
-        : [px >= 30 && c.hubName && clip(c.hubName, px * 1.7), px >= 40 && clip(look.gradeName, px * 1.7)].filter(Boolean)
+      : held ? [riskShare != null ? formatPct(riskShare) : `내 종목 ${held}`, px >= 34 && c.hubName && clip(c.hubName, px * 1.7), px >= 50 && change].filter(Boolean)
+        : [px >= 30 && c.hubName && clip(c.hubName, px * 1.7), px >= 40 && clip(look.gradeName, px * 1.7), px >= 50 && change].filter(Boolean)
     return {
       ...c, ...look, detail, held, picked: c.id === props.selected, lines,
-      title: detail ? clip(`${c.name} · ${look.gradeName}`, Math.max(px * 1.6, 220)) : null,
+      title: detail ? clip([c.name, look.gradeName, change].filter(Boolean).join(' · '), Math.max(px * 1.6, 260)) : null,
       spots: placeNames(spots.map((m) => ({ ...m, held: isMine(m) })), names),
       segs: detail ? segsOf(c, spots) : [],
     }

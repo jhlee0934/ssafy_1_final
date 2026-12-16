@@ -4,7 +4,7 @@ from datetime import date
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 
-from market.models import Cluster, ClusterMeta, Instrument, RiskScore
+from market.models import Cluster, ClusterMeta, Instrument, PriceDaily, RiskScore, VolForecast
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 AS_OF = date(2026, 12, 4)
@@ -113,3 +113,24 @@ class ClusterTreeTests(TestCase):
     def test_tree_score_null_without_scores(self):
         c = self.tree()["parents"][0]["children"][1]
         assert (c["id"], c["score"], c["score_n"]) == ("g-5", None, 0)
+        assert (c["sigma"], c["sigma_n"], c["change_1d"], c["change_1d_n"]) == (None, 0, None, 0)
+
+    def test_tree_child_sigma_and_change_are_medians(self):
+        s, h, m, e = (Instrument.objects.get(symbol=x) for x in ("005930", "000660", "MU", "SOXX"))
+        # 예측은 점수와 같은 시장별 기준일(국내 12-04, 미국 12-03)만 읽고 ETF는 뺀다
+        for i, day, sigma in [(s, AS_OF, 0.3), (h, AS_OF, 0.5), (m, date(2026, 12, 3), 0.4), (e, date(2026, 12, 3), 0.9),
+                              (m, date(2026, 12, 1), 2.0)]:
+            VolForecast.objects.create(instrument=i, as_of=day, sigma_ann=sigma, method="har@1")
+        # 등락은 기준일과 그 시장의 앞 거래일 종가: 삼성 +10%, 하이닉스 -20%, MU +5%. 하이닉스 앞날은 국내 앞 거래일(12-03)이다
+        prices = [(s, date(2026, 12, 3), 100), (s, AS_OF, 110), (h, date(2026, 12, 2), 999), (h, date(2026, 12, 3), 50),
+                  (h, AS_OF, 40), (m, date(2026, 12, 2), 20), (m, date(2026, 12, 3), 21), (e, date(2026, 12, 2), 1),
+                  (e, date(2026, 12, 3), 3)]
+        PriceDaily.objects.bulk_create(PriceDaily(instrument=i, date=d, close=c) for i, d, c in prices)
+        # 거래정지(거래량 0 기준가 행)인 날은 등락에서 빠진다
+        k = Instrument.objects.get(symbol="035420")
+        Cluster.objects.create(instrument=k, as_of=AS_OF, cluster_id="g-3", method="cluster@2", role="core", parent_id="gp-1")
+        PriceDaily.objects.bulk_create([PriceDaily(instrument=k, date=date(2026, 12, 3), close=10, volume=0),
+                                        PriceDaily(instrument=k, date=AS_OF, close=10, volume=0)])
+        c = self.tree()["parents"][0]["children"][0]
+        assert (c["sigma"], c["sigma_n"], c["change_1d_n"]) == (0.4, 3, 3)
+        assert round(c["change_1d"], 6) == 0.05

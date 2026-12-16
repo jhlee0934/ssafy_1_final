@@ -14,7 +14,8 @@ import Num from '../components/Num.vue'
 import Term from '../components/Term.vue'
 import GradeScale from '../components/stocks/GradeScale.vue'
 import StarButton from '../components/StarButton.vue'
-import { SCREEN_TEXT, LOADING, NOT_COMPUTED, disclosureDigestText, SUSPENDED_PRICE_NOTE, displayScore, formatKrw, formatPrice, gradeName, gradeOf, kstDate, priceRangeText, suspendedText, trendText } from '../copy.js'
+import { RouterLink } from 'vue-router'
+import { SCREEN_TEXT, LOADING, NOT_COMPUTED, STOCK_CLUSTER_LINK, disclosureDigestText, SUSPENDED_PRICE_NOTE, displayScore, formatKrw, formatPrice, gradeName, gradeOf, kstDate, priceRangeText, suspendedText, trendText } from '../copy.js'
 import { latest } from '../portfolio.js'
 import { lastCloseDate, shortName } from '../stocks.js'
 import { useAuthStore } from '../stores/auth.js'
@@ -131,6 +132,12 @@ function tryInPortfolio() {
           </span>
         </div>
         <p v-if="title !== inst.name" class="caption">{{ inst.name }}</p>
+        <!-- 소속 묶음을 누르면 그 묶음을 고른 지도로 간다(명세서 5.4). 지도에서 고를 수 없는 종목은 숨긴다 -->
+        <p v-if="detail.cluster" class="cluster-link">
+          <RouterLink class="button secondary small" :to="{ path: '/clusters', query: { c: detail.cluster.id } }">
+            {{ STOCK_CLUSTER_LINK }}<span class="cluster-name">{{ detail.cluster.name }}</span>
+          </RouterLink>
+        </p>
         <p v-if="suspended" class="suspended">{{ suspendedText(detail.forecast.last_trade) }}</p>
         <div class="hero-row">
           <div>
@@ -214,6 +221,10 @@ function tryInPortfolio() {
 h1 { margin: 0; }
 .title-row { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-1); }
 .meta { font-size: var(--fs-sm); font-weight: 400; color: var(--text-muted); }
+.cluster-link { margin: var(--space-2) 0 0; }
+/* 단추처럼 보여 누를 수 있다는 것을 알린다(사용자 피드백 2026-12-15). 묶음 이름은 길어 한 줄을 넘으면 자른다 */
+.cluster-link .button { display: inline-flex; align-items: center; gap: var(--space-2); max-width: 100%; font-weight: 600; text-decoration: none; }
+.cluster-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--text-muted); }
 .suspended { margin: var(--space-1) 0 0; font-size: var(--fs-sm); font-weight: 600; }
 .hero-row { display: flex; align-items: flex-end; gap: var(--space-2) var(--space-4); flex-wrap: wrap; margin: var(--space-2) 0 var(--space-1); }
 .hero .unit { margin-left: var(--space-2); }
