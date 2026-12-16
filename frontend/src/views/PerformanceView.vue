@@ -1,8 +1,10 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { api } from '../api.js'
 import Disclaimer from '../components/Disclaimer.vue'
 import BenchmarkTable from '../components/performance/BenchmarkTable.vue'
+import DcaSection from '../components/performance/DcaSection.vue'
 import MetricsTable from '../components/performance/MetricsTable.vue'
 import SimulationSection from '../components/performance/SimulationSection.vue'
 import ValueChart from '../components/performance/ValueChart.vue'
@@ -10,12 +12,13 @@ import Num from '../components/Num.vue'
 import Term from '../components/Term.vue'
 import { SCREEN_TEXT, BENCHMARKS, LOADING, NO_SAVED_HOLDINGS, NO_SNAPSHOT, PERF_CHART_NOTE, PERF_INTRO, PERIODS, PROFILES, SHORT_HISTORY, benchmarkOf, formatKrwKo, signedPct } from '../copy.js'
 import { evaluatePayload, latest } from '../portfolio.js'
-import { periodFrom } from '../performance.js'
+import { dcaFromQuery, periodFrom } from '../performance.js'
 import { useAuthStore } from '../stores/auth.js'
 import { usePortfolioStore } from '../stores/portfolio.js'
 
 const store = usePortfolioStore()
 const auth = useAuthStore()
+const route = useRoute()
 const profile = computed(() => PROFILES.find((p) => p.value === auth.user?.risk_profile) ?? PROFILES[1])
 
 const benchmark = ref('kodex200')
@@ -102,8 +105,10 @@ const empty = computed(() => perf.value && !perf.value.series.length)
 const lastValue = computed(() => perf.value?.series.at(-1)?.value_krw)
 // 이틀치 이상이면 기간 수익률이 주인공 숫자, 하루치면 평가액(수익률이 0이라 뜻이 없다)
 const heroReturn = computed(() => (perf.value?.summary && perf.value.series.length >= 2 ? perf.value.summary.portfolio.return : null))
-// 화면 안 탭: 내 포트폴리오 | 이 방식대로 했다면(시뮬레이션). 둘을 한 화면에 쌓으면 차트 두 벌이 이어져 길다
-const tab = ref('mine')
+// 화면 안 탭: 내 포트폴리오 | 이 방식대로 했다면(시뮬레이션) | 매월 샀다면(적립식). 한 화면에 쌓으면 차트가 여러 벌 이어져 길다
+// 종목 화면 '매월 샀다면'으로 왔으면 적립식 탭을 그 종목으로 연다
+const dcaStart = dcaFromQuery(route.query)
+const tab = ref(dcaStart ? 'dca' : 'mine')
 // 한 달 뒤 가격 범위 막대: 범위 양끝에 5% 여백을 두고 지금 평가액을 점으로 놓는다
 const range = computed(() => {
   const r = perf.value?.price_range_krw
@@ -139,6 +144,7 @@ const range = computed(() => {
     <div v-if="auth.user" class="tabs" role="tablist" aria-label="성과 보기">
       <button id="tab-mine" type="button" role="tab" :aria-selected="tab === 'mine'" aria-controls="panel-mine" @click="tab = 'mine'">내 포트폴리오</button>
       <button id="tab-sim" type="button" role="tab" :aria-selected="tab === 'sim'" aria-controls="panel-sim" @click="tab = 'sim'">이 방식대로 했다면</button>
+      <button id="tab-dca" type="button" role="tab" :aria-selected="tab === 'dca'" aria-controls="panel-dca" @click="tab = 'dca'">매월 샀다면</button>
     </div>
 
     <p v-if="store.error" class="form-error" role="alert">{{ store.error }}</p>
@@ -203,6 +209,10 @@ const range = computed(() => {
 
     <div v-if="auth.user" v-show="tab === 'sim'" id="panel-sim" role="tabpanel" aria-labelledby="tab-sim">
       <SimulationSection :profile="profile.value" :profile-name="profile.name" :benchmark="benchmark" />
+    </div>
+
+    <div v-if="auth.user" v-show="tab === 'dca'" id="panel-dca" role="tabpanel" aria-labelledby="tab-dca">
+      <DcaSection :benchmark="benchmark" :initial="dcaStart" />
     </div>
 
     <Disclaimer />

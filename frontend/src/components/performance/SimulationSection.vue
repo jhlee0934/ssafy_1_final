@@ -1,9 +1,9 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { api } from '../../api.js'
-import { CHECK_STATUS, NO_SIMULATION, SIM_CHART_NOTE, SIM_LIMIT_NOTE, SIM_TRADES_NOTE, benchmarkOf, formatKrw, pctOrNa, periodText, ratioText, sentimentZoneText, simIntro, tradeText } from '../../copy.js'
+import { CHECK_STATUS, NO_SIMULATION, SIM_CHART_NOTE, SIM_LIMIT_NOTE, SIM_TRADES_NOTE, benchmarkOf, periodText, ratioText, sentimentZoneText, simIntro, simLine, tradeText } from '../../copy.js'
 import { latest } from '../../portfolio.js'
-import { appliedDates, profileSims } from '../../performance.js'
+import { appliedDates, pickSim, profileSims, simChoices } from '../../performance.js'
 import AllocationChart from './AllocationChart.vue'
 import MetricsTable from './MetricsTable.vue'
 import ValueChart from './ValueChart.vue'
@@ -17,7 +17,8 @@ const props = defineProps({
 const sims = ref([])
 const listed = ref(false)
 const listError = ref(null)
-const selected = ref(null)
+const seed = ref(null)
+const months = ref(null)
 const detail = ref(null)
 const detailError = ref(null)
 const loading = ref(false)
@@ -25,13 +26,19 @@ const turn = latest()
 
 const mine = computed(() => profileSims(sims.value, props.profile))
 const checks = computed(() => (detail.value?.checks ?? []).slice().reverse())
-const retMax = computed(() => Math.max(1e-9, ...mine.value.map((s) => s.summary.return ?? 0)))
+const choices = computed(() => simChoices(mine.value))
+const picked = computed(() => pickSim(mine.value, seed.value, months.value))
+// 상세 watch는 id만 본다. 드롭다운 두 값이 어느 행을 가리키는지는 picked가 정한다
+const selected = computed(() => picked.value?.id ?? null)
 
 onMounted(async () => {
   try {
     sims.value = (await api(`/simulations?risk_profile=${props.profile}`)).results
     listed.value = true
-    selected.value = mine.value.find((s) => s.seed_krw === 10000000 && s.check_months === 6)?.id ?? mine.value[0]?.id ?? null
+    // 기본은 1,000만 원·6개월. 그 행이 없으면 선택지의 첫 값
+    const { seeds, months: ms } = choices.value
+    seed.value = seeds.includes(10000000) ? 10000000 : seeds[0] ?? null
+    months.value = ms.includes(6) ? 6 : ms[0] ?? null
   } catch (e) {
     listError.value = e.detail ?? '시뮬레이션 목록을 받지 못했습니다.'
   }
@@ -39,7 +46,14 @@ onMounted(async () => {
 
 // 시뮬레이션이나 벤치마크를 빠르게 바꿀 때 늦게 온 응답이 새 선택을 덮지 않게 한다
 watch([selected, () => props.benchmark], async ([id, bench]) => {
-  if (!id) return
+  // 두 드롭다운이 없는 조합을 가리키면 이전 상세가 남아 고른 값과 어긋나므로 비운다
+  if (!id) {
+    // 앞선 요청이 늦게 와서 비운 상세를 다시 채우지 않게 차례를 넘긴다
+    turn.next()
+    loading.value = false
+    detail.value = null
+    return
+  }
   const t = turn.next()
   loading.value = true
   detailError.value = null
@@ -71,33 +85,21 @@ const seedText = (n) => `${Math.round(n / 10000).toLocaleString('ko-KR')}만 원
     <p v-if="listError" class="form-error" role="alert">{{ listError }}</p>
     <p v-else-if="listed && !mine.length" class="empty">{{ NO_SIMULATION }}</p>
 
-    <div v-if="mine.length" class="table-scroll">
-      <table class="data-table list">
-        <caption class="sr-only">{{ profileName }} 시뮬레이션 {{ mine.length }}개 비교</caption>
-        <thead>
-          <tr>
-            <th scope="col">시작 금액</th><th scope="col">점검 주기</th><th scope="col" class="num">마지막 평가액</th>
-            <th scope="col" class="num">수익률</th><th scope="col" class="bar-col"><span class="sr-only">수익률 막대</span></th>
-            <th scope="col" class="num">실현 변동성</th><th scope="col" class="num">최대 낙폭</th><th scope="col" class="num">반영 / 점검</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="s in mine" :key="s.id" :class="{ on: s.id === selected }" @click="selected = s.id">
-            <td>
-              <button type="button" class="pick" :aria-pressed="s.id === selected" @click.stop="selected = s.id">{{ seedText(s.seed_krw) }}</button>
-            </td>
-            <td>{{ periodText(s.check_months) }}</td>
-            <td class="num">{{ formatKrw(s.summary.final_krw) }}</td>
-            <td class="num">{{ pctOrNa(s.summary.return) }}</td>
-            <!-- 아홉 행의 수익률을 같은 눈금 막대로 놓아 시작 금액·주기에 따른 차이가 보이게 한다 -->
-            <td class="bar-col" aria-hidden="true"><span class="ret-track"><span v-if="s.summary.return > 0" class="ret-bar" :class="{ on: s.id === selected }" :style="{ width: `${(s.summary.return / retMax) * 100}%` }"></span></span></td>
-            <td class="num">{{ pctOrNa(s.summary.volatility) }}</td>
-            <td class="num">{{ pctOrNa(s.summary.max_drawdown) }}</td>
-            <td class="num">{{ s.summary.applied }} / {{ s.summary.checks }}</td>
-          </tr>
-        </tbody>
-      </table>
+    <div v-if="mine.length" class="pickers">
+      <label>
+        <span class="caption">시작 금액</span>
+        <select v-model.number="seed">
+          <option v-for="s in choices.seeds" :key="s" :value="s">{{ seedText(s) }}</option>
+        </select>
+      </label>
+      <label>
+        <span class="caption">점검 주기</span>
+        <select v-model.number="months">
+          <option v-for="m in choices.months" :key="m" :value="m">{{ periodText(m) }}</option>
+        </select>
+      </label>
     </div>
+    <p v-if="picked" class="line">{{ simLine(picked.summary) }}</p>
 
     <p v-if="detailError" class="form-error" role="alert">{{ detailError }}</p>
     <template v-if="detail">
@@ -143,15 +145,10 @@ const seedText = (n) => `${Math.round(n / 10000).toLocaleString('ko-KR')}만 원
 
 <style scoped>
 .sim > p { margin: 0; }
+.pickers { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.pickers label { display: flex; flex-direction: column; gap: var(--space-1); }
+.line { font-weight: 600; }
 h3 { margin: var(--space-3) 0 0; font-size: var(--fs-md); }
-.list tr { cursor: pointer; }
-.list tr.on { background: var(--background); }
-.bar-col { width: 18%; min-width: 5rem; }
-.ret-track { display: block; height: 0.5rem; background: var(--track); overflow: hidden; }
-.ret-bar { display: block; height: 100%; background: var(--compare); }
-.ret-bar.on { background: var(--accent); }
-.pick { all: unset; cursor: pointer; font-weight: 600; text-decoration: underline dotted; }
-.pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .detail { display: flex; flex-direction: column; gap: var(--space-2); }
 .detail[aria-busy='true'] { opacity: 0.6; }
 .checks summary { cursor: pointer; font-weight: 600; }

@@ -436,3 +436,29 @@ test('편집 서랍 문구: 위험 종목 경고, 저장값, 달러', () => {
     for (const w of BANNED_WORDS) assert.ok(!t.includes(w), `${t}: ${w}`)
   }
 })
+
+test('적립식 문구에 판정어가 없다', async () => {
+  const c = await import('./copy.js')
+  const all = [c.DCA_LIMIT_NOTE, c.DCA_PICK, ...c.DCA_MODES.map((m) => m.label),
+    c.dcaCaption({ paid_krw: 3000000, gain: 0.12, shares: 84, cash_krw: 0, start: '2020-01-02', as_of: '2026-12-15', buys: 84 }), c.DCA_NO_SHARE].join(' ')
+  for (const w of [...c.BANNED_WORDS, ...c.MARKETING_WORDS]) assert.ok(!all.includes(w), w)
+  assert.match(c.dcaCaption({ paid_krw: 3000000, gain: -0.05, shares: 84, cash_krw: 0, start: '2020-01-02', as_of: '2026-12-15', buys: 84 }), /−5\.0%/)
+})
+
+test('적립식 캡션은 보유 주식 수와 남은 현금을 밝히고 매수 달 수를 센다', async () => {
+  const c = await import('./copy.js')
+  // 정액이 한 주 값에 못 미치면 평가액 대부분이 현금이라, 숫자가 종목 결과처럼 읽히지 않게 함께 쓴다
+  assert.equal(c.dcaCaption({ paid_krw: 39600000, gain: 2.3412, shares: 1180, cash_krw: 52300, start: '2016-01-04', as_of: '2026-12-07', buys: 132 }),
+    '낸 돈 39,600,000원 · 낸 돈 대비 +234.1% · 보유 1,180주 · 남은 현금 52,300원 · 2016-01-04부터 2026-12-07까지 132개월')
+  // 1주 방식은 현금이 0이라 빼고 쓴다
+  assert.equal(c.dcaCaption({ paid_krw: 3000000, gain: 0.12, shares: 84, cash_krw: 0, start: '2020-01-02', as_of: '2026-12-15', buys: 84 }),
+    '낸 돈 3,000,000원 · 낸 돈 대비 +12.0% · 보유 84주 · 2020-01-02부터 2026-12-15까지 84개월')
+  assert.ok(!/[살사][세라]|매수하/.test(c.DCA_NO_SHARE))
+  for (const w of [...c.BANNED_WORDS, ...c.MARKETING_WORDS]) assert.ok(!c.DCA_NO_SHARE.includes(w), w)
+})
+
+test('시뮬레이션 결과 한 줄', async () => {
+  const c = await import('./copy.js')
+  const s = { final_krw: 15460300, return: 0.546, volatility: 0.1566, max_drawdown: -0.2362, applied: 21, checks: 42 }
+  assert.equal(c.simLine(s), '마지막 평가액 15,460,300원 · 수익률 +54.6% · 실현 변동성 15.7% · 최대 낙폭 -23.6% · 조정안 반영 21/42회')
+})
