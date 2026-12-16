@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import Disclaimer from '../components/Disclaimer.vue'
 import AllocationCheck from '../components/portfolio/AllocationCheck.vue'
@@ -8,6 +8,8 @@ import HoldingsDrawer from '../components/portfolio/HoldingsDrawer.vue'
 import HoldingsTreemap from '../components/portfolio/HoldingsTreemap.vue'
 import SentimentStrip from '../components/SentimentStrip.vue'
 import PortfolioSwitcher from '../components/portfolio/PortfolioSwitcher.vue'
+import LeaveDialog from '../components/portfolio/LeaveDialog.vue'
+import { confirmLeave } from '../leave.js'
 import ProposalPanel from '../components/portfolio/ProposalPanel.vue'
 import SummaryBand from '../components/portfolio/SummaryBand.vue'
 import WarningList from '../components/portfolio/WarningList.vue'
@@ -22,13 +24,31 @@ const profileName = computed(() => (PROFILES.find((p) => p.value === auth.user?.
 const csvErrors = ref([])
 const csvInput = ref(null)
 const drawer = ref(null)
-const hasRowErrors = computed(() => Object.keys(store.rowErrors).length > 0)
+const errorKeys = computed(() => Object.keys(store.rowErrors))
+// 오류 행이 새로 생기면 서랍을 열어 그 행의 수량 칸으로 옮긴다(사용자 피드백 2026-12-15). evaluateNow는 평가마다
+// rowErrors를 새 객체로 넣으므로 이전에 없던 키만 본다. 같은 오류로 서랍을 닫았으면 아래 안내 줄로 남기고 다시 열지 않는다.
+// 서랍에서 입력하는 중에는 초점을 빼앗지 않도록 닫혀 있을 때만 연다
+watch(() => store.rowErrors, (errors, prev) => {
+  const key = Object.keys(errors).find((k) => !(k in (prev ?? {})))
+  if (key && drawer.value && !drawer.value.opened) drawer.value.open(key)
+}, { flush: 'post' })
 
-onMounted(() => store.load())
-
-onBeforeRouteLeave(() => {
-  if (store.dirty && !window.confirm('저장하지 않은 변경이 있습니다. 나갈까요?')) return false
+onMounted(async () => {
+  // 종목 화면 '넣어 보기'로 왔으면 그 행의 수량 칸을 연다. 이미 있던 종목은 행 오류가 나지 않아 아래 watch로는 열리지 않는다
+  const key = await store.load()
+  if (key) drawer.value?.open(key)
 })
+
+onBeforeRouteLeave(() => confirmLeave(store))
+// 새로고침·탭 닫기는 브라우저가 정한 문구의 확인 창만 띄울 수 있다
+const onUnload = (e) => {
+  if (!store.dirty) return
+  e.preventDefault()
+  // 옛 Chrome·Safari는 preventDefault만으로는 창을 띄우지 않는다
+  e.returnValue = ''
+}
+onMounted(() => window.addEventListener('beforeunload', onUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', onUnload))
 
 async function onCsv(e) {
   const file = e.target.files?.[0]
@@ -79,8 +99,9 @@ function downloadTemplate() {
     <ul v-if="csvErrors.length" class="csv-errors" role="alert">
       <li v-for="m in csvErrors" :key="m">{{ m }}</li>
     </ul>
-    <p v-if="hasRowErrors" class="form-error" role="alert">
-      {{ HOLDINGS_ERROR_NOTE }} <button type="button" class="link inline" @click="drawer.open()">편집 열기</button>
+    <!-- 서랍을 오류가 남은 채 닫으면 저장 단추가 꺼진 이유를 여기서 밝힌다 -->
+    <p v-if="errorKeys.length && !drawer?.opened" class="form-error" role="alert">
+      {{ HOLDINGS_ERROR_NOTE }} <button type="button" class="link inline" @click="drawer.open(errorKeys[0])">편집 열기</button>
     </p>
 
     <!-- 불러오는 동안 주인공 숫자와 지표 자리를 그대로 잡아 둔다 -->
@@ -109,6 +130,7 @@ function downloadTemplate() {
       </template>
     </template>
     <HoldingsDrawer ref="drawer" />
+    <LeaveDialog />
   </section>
 </template>
 

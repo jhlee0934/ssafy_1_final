@@ -19,7 +19,7 @@ TOP_KEYS = {"as_of", "method", "total_krw", "sigma_p", "monthly_loss_krw", "pric
             "diversification", "profile", "warnings", "assets", "clusters", "allocation"}
 STOCK_KEYS = {"market", "symbol", "name", "currency", "asset_class", "risk_bucket", "price", "quantity", "value_krw",
               "weight", "sigma", "risk_share", "color_ratio", "cluster_id", "score", "fallback", "role",
-              "trend_down"}
+              "trend_down", "risky"}
 CASH_KEYS = {"cash_currency", "currency", "asset_class", "risk_bucket", "quantity", "value_krw", "weight", "sigma",
              "risk_share", "color_ratio", "cluster_id", "fallback", "role"}
 
@@ -165,6 +165,14 @@ class EvaluateTests(TestCase):
         assets = self.post({"holdings": [stock("kr", "A"), stock("kr", "B"), KRW]}).json()["assets"]
         assert assets[0]["trend_down"] == {"ema": True} and assets[1]["trend_down"] is None
         assert "trend_down" not in assets[2]
+
+    def test_risky_reasons_on_held_stock(self):
+        # 조정안의 위험 종목과 같은 기준이다. 점수를 모르면 위험으로 보지 않는다
+        make_instrument("kr", "A", s_drawdown=84.0, s_liquidity=84.0, s_financial=84.0)
+        make_instrument("kr", "B", seed=2, suspended=True)
+        make_instrument("kr", "C", seed=3)
+        assets = self.post({"holdings": [stock("kr", "A"), stock("kr", "B"), stock("kr", "C"), KRW]}).json()["assets"]
+        assert [a.get("risky", "-") for a in assets] == [["rec_risk_over_cap"], ["suspended"], None, "-"]
 
     def test_risk_profile_param_overrides(self):
         make_instrument("kr", "005930")

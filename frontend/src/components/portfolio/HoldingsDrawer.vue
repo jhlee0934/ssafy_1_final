@@ -1,7 +1,7 @@
 <script setup>
-import { computed, ref } from 'vue'
-import { FALLBACK_NOTE, SAFE_HIGH_VOL_NOTE, assetLabel, formatKrw, formatPct } from '../../copy.js'
-import { assetKey } from '../../portfolio.js'
+import { computed, nextTick, ref } from 'vue'
+import { FALLBACK_NOTE, RESTORE_LABEL, ROW_ADDED, ROW_REMOVED, SAFE_HIGH_VOL_NOTE, UNDO_LABEL, assetLabel, formatKrw, formatPct, formatUsd, riskyRowText, savedValueText } from '../../copy.js'
+import { assetKey, rowChanges } from '../../portfolio.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
 import SearchBox from '../SearchBox.vue'
 
@@ -30,14 +30,39 @@ const rowError = (key) => {
   return e.symbol?.[0] ?? e.cash_currency?.[0] ?? e.non_field_errors?.[0] ?? null
 }
 const notes = (a) => [a?.fallback && FALLBACK_NOTE, a?.risk_bucket === 'safe' && a.sigma > 0.1 && SAFE_HIGH_VOL_NOTE].filter(Boolean)
+// 저장 전까지 무엇이 바뀌었는지(명세서 5.3 1번). 뺀 행은 구역 안에 남겨 되살릴 수 있게 한다
+const changes = computed(() => rowChanges(store.rows, store.saved))
+const removedIn = (zone) => changes.value.removed.filter((r) => r.zone === zone)
+const before = (key, field) => changes.value.fields[key]?.[field]
+// '저장값 → 지금값' 옆 되돌리기: 그 칸만 저장값으로 돌린다(서랍 전체 되돌리기는 주 화면 '바뀐 값'에 있다)
+const undo = (key, field) => store.update(key, { [field]: before(key, field) })
+// 미국 종목은 평가 응답의 종가(달러)×수량을 함께 적는다
+const usd = (a) => (a?.currency === 'USD' && a.price != null ? formatUsd(a.price * a.quantity) : null)
 
-defineExpose({ open: () => dialog.value?.showModal() })
+// 종목을 더하면 그 행의 수량 칸으로 옮겨 바로 수량을 넣게 한다(이미 있는 종목이면 그 행)
+async function focusRow(key) {
+  await nextTick()
+  dialog.value?.querySelector(`input[data-qty="${CSS.escape(key)}"]`)?.focus()
+}
+const onAdd = (item) => focusRow(store.add(item))
+const onAddCash = (currency) => focusRow(store.addCash(currency))
+
+// 주 화면이 열림 여부로 안내 줄을 감추므로 반응형으로 둔다(dialog.open은 반응형이 아니다). Esc·바깥 누르기도 close 이벤트로 끝난다
+const opened = ref(false)
+// key를 주면 그 행의 수량 칸으로 옮긴다. 이미 열려 있으면 showModal이 오류를 내므로 다시 열지 않는다
+function open(key) {
+  if (!dialog.value) return
+  if (!dialog.value.open) dialog.value.showModal()
+  opened.value = true
+  if (key) focusRow(key)
+}
+defineExpose({ open, opened })
 // 바깥(뒤 화면 막) 누르면 닫는다. 서랍 안을 누른 것은 target이 dialog가 아니다
 const onBackdrop = (e) => { if (e.target === dialog.value) dialog.value.close() }
 </script>
 
 <template>
-  <dialog ref="dialog" class="drawer" aria-labelledby="drawer-title" @click="onBackdrop">
+  <dialog ref="dialog" class="drawer" aria-labelledby="drawer-title" @click="onBackdrop" @close="opened = false">
     <div class="panel">
       <header class="top">
         <div>
@@ -54,38 +79,53 @@ const onBackdrop = (e) => { if (e.target === dialog.value) dialog.value.close() 
             <header class="zone-head">
               <h3 :id="`zone-${z.zone}`">{{ z.title }} <span class="count">{{ byZone[z.zone].length }}</span></h3>
             </header>
-            <SearchBox v-if="z.zone !== 'cash'" :zone="z.zone" :placeholder="z.placeholder" :label="`${z.title} 구역에 종목 추가`" @select="store.add" />
+            <SearchBox v-if="z.zone !== 'cash'" :zone="z.zone" :placeholder="z.placeholder" :label="`${z.title} 구역에 종목 추가`" @select="onAdd" />
             <div v-else class="cash-buttons">
               <button v-for="c in CASH" v-show="!hasCash(c.currency)" :key="c.currency" type="button" class="button secondary small"
-                @click="store.addCash(c.currency)">{{ c.label }} 추가</button>
+                @click="onAddCash(c.currency)">{{ c.label }} 추가</button>
             </div>
-            <ul v-if="byZone[z.zone].length" class="rows">
+            <ul v-if="byZone[z.zone].length || removedIn(z.zone).length" class="rows">
               <li v-for="r in byZone[z.zone]" :key="r.key" class="row">
                 <div class="row-head">
                   <span class="asset"><span class="asset-name">{{ assetLabel(r) }}</span><span v-if="!r.cash_currency" class="code">{{ r.symbol }}</span></span>
                   <span class="value caption">
-                    <template v-if="evaluated[r.key]">{{ formatKrw(evaluated[r.key].value_krw) }} · {{ formatPct(evaluated[r.key].weight) }}</template>
+                    <template v-if="evaluated[r.key]">{{ formatKrw(evaluated[r.key].value_krw) }}<template v-if="usd(evaluated[r.key])"> ({{ usd(evaluated[r.key]) }})</template> · {{ formatPct(evaluated[r.key].weight) }}</template>
                   </span>
                   <button type="button" class="remove" :aria-label="`${assetLabel(r)} 빼기`" @click="store.remove(r.key)">빼기</button>
                 </div>
+                <span v-if="changes.added.has(r.key)" class="tag">{{ ROW_ADDED }}</span>
+                <span v-if="evaluated[r.key]?.risky" class="risky">{{ riskyRowText(evaluated[r.key].risky) }}</span>
                 <span v-for="n in notes(evaluated[r.key])" :key="n" class="note">{{ n }}</span>
                 <span v-if="rowError(r.key)" class="error" role="alert">{{ rowError(r.key) }}</span>
                 <div class="fields">
                   <label>{{ r.cash_currency ? '금액' : '수량' }}
-                    <input :value="r.quantity" inputmode="decimal" :aria-invalid="!!err(r.key, 'quantity')"
+                    <input :value="r.quantity" :data-qty="r.key" :aria-label="r.cash_currency ? '금액' : '수량'" inputmode="decimal" :aria-invalid="!!err(r.key, 'quantity')"
                       @input="store.update(r.key, { quantity: $event.target.value })" />
+                    <span v-if="before(r.key, 'quantity') !== undefined" class="was">{{ savedValueText(before(r.key, 'quantity'), r.quantity) }}
+                      <button type="button" class="undo" :aria-label="`${assetLabel(r)} ${(r.cash_currency ? '금액' : '수량')} 되돌리기`" @click="undo(r.key, 'quantity')">{{ UNDO_LABEL }}</button></span>
                     <span v-if="err(r.key, 'quantity')" class="error">{{ err(r.key, 'quantity') }}</span>
                   </label>
                   <template v-if="!r.cash_currency">
                     <label>평균단가
-                      <input :value="r.avg_price" inputmode="decimal" @input="store.update(r.key, { avg_price: $event.target.value })" />
+                      <input :value="r.avg_price" aria-label="평균단가" inputmode="decimal" @input="store.update(r.key, { avg_price: $event.target.value })" />
+                      <span v-if="before(r.key, 'avg_price') !== undefined" class="was">{{ savedValueText(before(r.key, 'avg_price'), r.avg_price) }}
+                      <button type="button" class="undo" :aria-label="`${assetLabel(r)} 평균단가 되돌리기`" @click="undo(r.key, 'avg_price')">{{ UNDO_LABEL }}</button></span>
                       <span v-if="err(r.key, 'avg_price')" class="error">{{ err(r.key, 'avg_price') }}</span>
                     </label>
                     <label>손절선
-                      <input :value="r.stop_price" inputmode="decimal" @input="store.update(r.key, { stop_price: $event.target.value })" />
+                      <input :value="r.stop_price" aria-label="손절선" inputmode="decimal" @input="store.update(r.key, { stop_price: $event.target.value })" />
+                      <span v-if="before(r.key, 'stop_price') !== undefined" class="was">{{ savedValueText(before(r.key, 'stop_price'), r.stop_price) }}
+                      <button type="button" class="undo" :aria-label="`${assetLabel(r)} 손절선 되돌리기`" @click="undo(r.key, 'stop_price')">{{ UNDO_LABEL }}</button></span>
                       <span v-if="err(r.key, 'stop_price')" class="error">{{ err(r.key, 'stop_price') }}</span>
                     </label>
                   </template>
+                </div>
+              </li>
+              <li v-for="r in removedIn(z.zone)" :key="`removed-${r.key}`" class="row removed">
+                <div class="row-head">
+                  <span class="asset"><span class="asset-name">{{ assetLabel(r) }}</span><span class="tag">{{ ROW_REMOVED }}</span></span>
+                  <span></span>
+                  <button type="button" class="remove restore" :aria-label="`${assetLabel(r)} ${RESTORE_LABEL}`" @click="focusRow(store.add(r))">{{ RESTORE_LABEL }}</button>
                 </div>
               </li>
             </ul>
@@ -136,10 +176,18 @@ const onBackdrop = (e) => { if (e.target === dialog.value) dialog.value.close() 
 }
 .fields input:focus { border-color: var(--ink); }
 .fields input[aria-invalid='true'] { border-color: var(--danger); }
-.note { font-size: var(--fs-sm); color: var(--text-muted); }
+.note, .was { font-size: var(--fs-sm); color: var(--text-muted); }
+.was { display: flex; flex-wrap: wrap; gap: 0 var(--space-1); align-items: baseline; }
+.undo { border: 0; padding: 0; background: transparent; color: var(--text-muted); font: inherit; text-decoration: underline; cursor: pointer; }
+.undo:hover { color: var(--text); }
+.risky { font-size: var(--fs-sm); color: var(--danger); }
+.tag { font-size: var(--fs-sm); color: var(--text-muted); font-weight: 400; }
+.removed .asset-name { color: var(--text-muted); text-decoration: line-through; }
 .error { display: block; font-size: var(--fs-sm); color: var(--danger); }
 .remove { min-height: 2rem; border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; padding: 0 var(--space-1); transition: color 150ms; }
 .remove:hover { color: var(--danger); }
+/* 되살리기는 빼기와 반대 뜻이라 빨강으로 바꾸지 않는다 */
+.restore:hover { color: var(--text); }
 .foot { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: 0.875rem 1.375rem; border-top: 1px solid var(--ink); }
 @media (max-width: 48rem) {
   .fields input { min-height: 2.75rem; }

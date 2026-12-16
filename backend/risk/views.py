@@ -128,7 +128,10 @@ def evaluate_holdings(holdings: list[dict], profile_key: str, base: dict | None 
     cluster_weight = group_risk_share(weights, ids)
     methods = sorted({a["forecast_method"] for a in assets if a["forecast_method"]})
     # 설계 6.6: 편집 표가 이 응답으로 그려지므로 보유 종목의 하락 전환을 여기 싣는다(쿼리 하나)
-    down = trend_down([a["instrument_id"] for a in assets if "instrument_id" in a])
+    held = [a["instrument_id"] for a in assets if "instrument_id" in a]
+    down = trend_down(held)
+    # 서랍에서 조정안 전에 경고하려고 싣는다. 기준을 베끼지 않고 조정안과 같은 함수를 부른다(명세서 3.6 3번)
+    risky = risky_holdings(held, profile)
 
     rows = []
     for n, a in enumerate(assets):
@@ -141,6 +144,8 @@ def evaluate_holdings(holdings: list[dict], profile_key: str, base: dict | None 
             row["score"] = a["score"]
             ema = down.get(a["instrument_id"])
             row["trend_down"] = None if ema is None else {"ema": ema}
+            hit = risky.get(a["instrument_id"])
+            row["risky"] = hit["reasons"] if hit else None
         rows.append(row)
 
     return {

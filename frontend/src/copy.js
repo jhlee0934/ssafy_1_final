@@ -31,6 +31,37 @@ export function formatKrw(n) {
   return `${Math.round(n).toLocaleString('ko-KR')}원`
 }
 
+// 편집 서랍에서 미국 종목 평가액 옆에 함께 쓴다(원화 환산만 보면 산 금액과 맞춰 보기 어렵다)
+export function formatUsd(n) {
+  return `$${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`
+}
+
+// 편집 서랍 행 경고(evaluate assets[].risky). 조정안과 같은 기준이고, 새 이유 코드가 와도 코드 이름을 내보이지 않는다
+export function riskyRowText(reasons) {
+  const known = reasons.map((x) => RISKY_REASONS[x]).filter(Boolean)
+  return `${known.length ? `${known.join(', ')} ` : ''}투자성향 기준을 넘는 위험 종목으로 봅니다. 조정안에서 빼고 계산해 볼 수 있습니다.`
+}
+
+// 저장 전 바뀐 칸의 '저장값 → 지금값'(명세서 5.3 1번). 빈칸은 '없음'
+export function savedValueText(before, now) {
+  const v = (x) => {
+    if (x === '' || x == null) return '없음'
+    // 입력 원문이 숫자면 천 단위 쉼표를 붙인다(현금 금액·단가는 자릿수가 길다). 못 읽는 값은 원문 그대로
+    const n = Number(String(x).replaceAll(',', ''))
+    return Number.isFinite(n) && String(x).trim() !== '' ? n.toLocaleString('ko-KR', { maximumFractionDigits: 6 }) : x
+  }
+  return `${v(before)} → ${v(now)}`
+}
+export const ROW_ADDED = '새로 추가'
+export const ROW_REMOVED = '저장하면 빠짐'
+// 저장하지 않고 나갈 때(명세서 5.3). 저장이 실패하면 화면에 남는다
+export const LEAVE_TITLE = '저장하지 않은 변경이 있습니다'
+export const LEAVE_BODY = '보유 종목 편집에서 바꾼 내용을 저장할까요?'
+export const LEAVE_ACTIONS = { cancel: '취소', discard: '저장 안 함', save: '저장' }
+export const SAVE_BLOCKED = '저장할 수 없는 칸이 있습니다. 보유 종목 편집을 확인해 주세요.'
+export const UNDO_LABEL = '되돌리기'
+export const RESTORE_LABEL = '되살리기'
+
 // 비율(0.152)을 받아 소수 첫째 자리 퍼센트로 쓴다
 export function formatPct(ratio) {
   return `${(ratio * 100).toFixed(1)}%`
