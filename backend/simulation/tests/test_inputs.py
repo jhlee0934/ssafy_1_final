@@ -2,11 +2,12 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
+import pandas as pd
 from django.db import IntegrityError
 from django.test import TestCase
 
 from market.asof import pinned
-from market.models import Cluster, Instrument, RecommendScore, RiskScore, VolForecast
+from market.models import Cluster, ClusterMeta, Instrument, RecommendScore, RiskScore, VolForecast
 from market.tree import cluster_as_of
 from risk.data import latest_as_of
 from simulation.inputs import load_day, read_manifest
@@ -36,7 +37,7 @@ class LoadDayTests(TestCase):
         folder = self.write()
         counts = load_day(folder)
         self.assertEqual(counts, {"vol_forecast": 2, "risk_score": 2, "recommend_score": 2, "cluster": 2,
-                                  "cluster_candidate": 2})
+                                  "cluster_candidate": 2, "cluster_meta": 4})
         with pinned(read_manifest(folder)["day"]):
             self.assertEqual(latest_as_of(), {"kr": KR, "us": US})
             self.assertEqual(cluster_as_of(), {"kr": FRIDAY, "us": FRIDAY})
@@ -57,6 +58,30 @@ class LoadDayTests(TestCase):
         counts = load_day(self.write())
         assert counts["vol_forecast"] == 2 and counts["cluster"] == 2
         assert VolForecast.objects.get(instrument=kr, as_of=KR).sigma_ann == 0.3
+
+    def test_load_day_fills_cap_and_cluster_meta(self):
+        counts = load_day(self.write())
+        self.assertEqual(counts["cluster_meta"], 4)  # 종목 2개: 상위 2행 + 스타일 2행
+        self.assertEqual(Cluster.objects.get(instrument__symbol="005930").cap_krw, 1e12)
+        self.assertEqual(ClusterMeta.objects.get(as_of=FRIDAY, node_id="gp-1").parent_id, "gs-1")
+
+    def test_same_day_service_meta_replaced(self):
+        ClusterMeta.objects.create(as_of=FRIDAY, node_id="gp-1", kind="parent", parent_id="gs-9", name="옛", size_kr=1,
+                                   size_us=0, top="")
+        load_day(self.write())
+        self.assertEqual(ClusterMeta.objects.get(as_of=FRIDAY, node_id="gp-1").parent_id, "gs-1")
+
+    def test_old_folder_without_cap_and_meta_stops(self):
+        # JMC-89 전 inputs.py로 만든 폴더는 시가총액이 없어 카드가 한 장도 안 나온다. 조용히 돌지 않고 멈춘다
+        folder = self.write()
+        cl = pd.read_csv(folder / "cluster.csv", dtype={"symbol": str}, keep_default_na=False, na_values=[""])
+        cl.drop(columns="cap_krw").to_csv(folder / "cluster.csv", index=False)
+        with self.assertRaisesRegex(ValueError, "--refresh-cluster"):
+            load_day(folder)
+        cl.to_csv(folder / "cluster.csv", index=False)
+        (folder / "cluster_meta.csv").unlink()
+        with self.assertRaisesRegex(ValueError, "--refresh-cluster"):
+            load_day(folder)
 
     def test_unknown_symbol_skipped(self):
         counts = load_day(self.write([*STOCKS, ("us", "GONE")]))

@@ -1,6 +1,8 @@
 from datetime import date
 
-from inputs import check_days, on_or_before
+import pandas as pd
+
+from inputs import check_days, compare_members, on_or_before
 
 
 def test_check_days_grid_and_weekend():
@@ -25,3 +27,18 @@ def test_on_or_before():
     assert on_or_before(ds, date(2020, 1, 5)) == date(2020, 1, 3)
     assert on_or_before(ds, date(2020, 1, 6)) == date(2020, 1, 6)
     assert on_or_before(ds, date(2020, 1, 1)) is None
+
+
+def test_compare_members_same_partition_with_renumbered_ids():
+    old = pd.DataFrame({"market": "kr", "symbol": list("ABCD"), "cluster_id": ["g-1", "g-1", "g-2", "g-2"],
+                        "parent_id": ["gp-1"] * 4})
+    new = old.assign(cluster_id=["g-7", "g-7", "g-3", "g-3"])
+    assert compare_members(old, new) == {"ari_child": 1.0, "ari_parent": 1.0}
+
+
+def test_compare_members_detects_moved_symbol():
+    old = pd.DataFrame({"market": "kr", "symbol": list("ABCD"), "cluster_id": ["g-1", "g-1", "g-2", "g-2"],
+                        "parent_id": ["gp-1", "gp-1", "gp-2", "gp-2"]})
+    new = old.assign(cluster_id=["g-1", "g-2", "g-2", "g-2"])
+    got = compare_members(old, new)
+    assert got["ari_child"] < 1.0 and got["ari_parent"] == 1.0

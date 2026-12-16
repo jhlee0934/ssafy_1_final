@@ -16,7 +16,7 @@ ROW_KEYS = {"market", "symbol", "name", "currency", "is_etf", "asset_class", "we
             "quantity_after", "diff_krw"}
 CASH_KEYS = {"cash_currency", "currency", "weight_before", "weight_after", "quantity_before", "quantity_after",
              "diff_krw"}
-CARD_KEYS = {"market", "symbol", "name", "cluster_id", "cluster_name", "branch", "score", "grade", "recommend", "price",
+CARD_KEYS = {"market", "symbol", "name", "cluster_id", "cluster_name", "style_name", "score", "grade", "recommend", "price",
              "quantity", "amount_krw"}
 # 직전 from_proposal 스냅숏 날짜. 픽스처 일봉(영업일)에 있는 날이다
 SNAP_DAY = date(2026, 5, 19)
@@ -63,9 +63,9 @@ class ProposalApiTests(TestCase):
         set_close(inst, price)
         return inst
 
-    def candidate(self, symbol, cluster_id, parent, rec=60.0):
-        inst = self.kr(symbol, sigma=0.2, s_drawdown=20.0, s_liquidity=20.0, s_financial=20.0)
-        make_cluster(inst, cluster_id, f"묶음 {cluster_id}", parent_id=parent, parent_name=f"가지 {parent}")
+    def candidate(self, symbol, cluster_id, parent, rec=60.0, *, sigma=0.2, price=1_000, cap=1e12):
+        inst = self.kr(symbol, price, sigma=sigma, s_drawdown=20.0, s_liquidity=20.0, s_financial=20.0)
+        make_cluster(inst, cluster_id, f"묶음 {cluster_id}", parent_id=parent, parent_name=f"가지 {parent}", cap_krw=cap)
         make_candidate(inst, cluster_id, 1)
         make_recommend(inst, as_of=AS_OF, total=rec, situations="ma_breakout")
         return inst
@@ -174,6 +174,52 @@ class ProposalApiTests(TestCase):
         # 나머지 40만 원은 늘릴 보유 주식이 없어 원화 현금에 남는다
         assert b["unplaced"] == [{"group": "stock", "amount_krw": 400_000, "reason": "no_growable"}]
 
+    def small_fill_rows(self):
+        # 주식 45 / 채권 30 / 현금 25 → 주식 10만 원을 채운다. 카드 상한(15만 원)에 걸리지 않는 크기다
+        self.kr("A")
+        self.kr("B")
+        return [stock("A", 225), stock("B", 225), bond(300_000), krw(250_000)]
+
+    def test_cards_sized_by_inverse_sigma(self):
+        # 설계 2026-12-15 4.2: σ 0.2와 0.4 → 금액 2 : 1
+        rows = self.small_fill_rows()
+        self.candidate("C1", "g-2", "gp-2", sigma=0.2)
+        self.candidate("C2", "g-3", "gp-3", sigma=0.4)
+        cards = {c["symbol"]: c["amount_krw"] for c in self.body(rows)["cards"]}
+        assert 1.8 <= cards["C1"] / cards["C2"] <= 2.2, cards
+
+    def test_chosen_cards_are_also_sized_by_inverse_sigma(self):
+        rows = self.small_fill_rows()
+        self.candidate("C1", "g-2", "gp-2", sigma=0.2)
+        self.candidate("C2", "g-3", "gp-3", sigma=0.4)
+        chosen = [{"market": "kr", "symbol": "C2"}, {"market": "kr", "symbol": "C1"}]
+        cards = {c["symbol"]: c["amount_krw"] for c in self.body(rows, cards=chosen)["cards"]}
+        assert 1.8 <= cards["C1"] / cards["C2"] <= 2.2, cards
+
+    def test_leader_gets_a_share_when_fill_allows(self):
+        # 몫은 3.3만 원씩이라 8만 원 대표는 몫보다 비싸지만, 채울 10만 원으로 셋 다 한 주씩 살 수 있으면 대표를 담는다(리뷰 지적)
+        rows = self.small_fill_rows()
+        self.candidate("BIG", "g-2", "gp-2", price=80_000, cap=2e12)
+        self.candidate("SMALL", "g-3", "gp-2")
+        self.candidate("O1", "g-4", "gp-3")
+        self.candidate("O2", "g-5", "gp-4")
+        assert sorted(c["symbol"] for c in self.body(rows)["cards"]) == ["BIG", "O1", "O2"]
+
+    def test_leader_beyond_left_money_falls_back_to_next_in_slot(self):
+        # 더 큰 칸의 대표(3만 원)가 먼저 한 주 값을 잡으면 남은 7만 원으로 8만 원 대표를 못 사서 그 칸의 2등으로 간다
+        rows = self.small_fill_rows()
+        self.candidate("TOP", "g-4", "gp-3", price=30_000, cap=3e12)
+        self.candidate("BIG", "g-2", "gp-2", price=80_000, cap=2e12)
+        self.candidate("SMALL", "g-3", "gp-2")
+        got = sorted(c["symbol"] for c in self.body(rows)["cards"])
+        assert got == ["SMALL", "TOP"], got
+
+    def test_fill_smaller_than_any_share_gives_no_cards(self):
+        self.candidate("C1", "g-2", "gp-2", price=600_000)
+        b = self.body([bond(300_000), krw(700_000)])
+        assert b["cards"] == []
+        assert any(u["group"] == "stock" and u["reason"] == "no_growable" for u in b["unplaced"]), b["unplaced"]
+
     def test_chosen_cards_replace_auto(self):
         self.candidate("C1", "g-2", "gp-2", rec=80.0)
         self.candidate("C2", "g-3", "gp-3", rec=60.0)
@@ -204,7 +250,7 @@ class ProposalApiTests(TestCase):
         assert r.status_code == 400 and "symbol" in r.json()["fields"]["cards"][0]
 
     def test_too_many_cards_is_400(self):
-        r = self.post([krw(1_000)], cards=[{"market": "kr", "symbol": f"C{k}"} for k in range(6)])
+        r = self.post([krw(1_000)], cards=[{"market": "kr", "symbol": f"C{k}"} for k in range(9)])
         assert r.status_code == 400 and "cards" in r.json()["fields"]
 
     def test_unplaced_when_no_growable_stock(self):

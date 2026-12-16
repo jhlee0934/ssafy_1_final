@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 
 from market.fixtures import make_recommend  # noqa: F401  risk 테스트도 같은 픽스처를 쓴다
-from market.models import Cluster, ClusterCandidate, FxDaily, Instrument, PriceDaily, RiskScore, VolForecast
+from market.models import Cluster, ClusterCandidate, ClusterMeta, FxDaily, Instrument, PriceDaily, RiskScore, VolForecast
 
 AS_OF = date(2026, 11, 17)
 
@@ -34,7 +34,7 @@ def make_fx(last=AS_OF, days=1100, rate=1400.0, seed=99):
 
 
 def make_cluster(inst, cluster_id, name="군집", *, as_of=AS_OF, method="cluster@2", role="core", parent_id=None,
-                 parent_name=None, anchor=True):
+                 parent_name=None, anchor=True, cap_krw=1e12):
     # 명세서 3.5의 6번: 묶음 읽기는 두 시장에 다 있는 군집 기준일만 쓴다(배치는 두 시장을 함께 적재한다).
     # 한 시장만 다루는 테스트도 그 날을 쓰게, 다른 시장에 표식 행이 없으면 하나 둔다
     other = "us" if inst.market == "kr" else "kr"
@@ -43,7 +43,15 @@ def make_cluster(inst, cluster_id, name="군집", *, as_of=AS_OF, method="cluste
                                                    defaults={"currency": "USD" if other == "us" else "KRW"})
         Cluster.objects.create(instrument=mark, as_of=as_of, cluster_id="g-0", method="cluster@2", role="weak")
     return Cluster.objects.create(instrument=inst, as_of=as_of, cluster_id=cluster_id, cluster_name=name, method=method,
-                                  role=role, parent_id=parent_id, parent_name=parent_name)
+                                  role=role, parent_id=parent_id, parent_name=parent_name, cap_krw=cap_krw)
+
+
+def make_style(parent_id, style_id, name="스타일", *, as_of=AS_OF):
+    """군집 트리의 상위 행(스타일을 가리킴)과 스타일 행. 고르기의 가지가 스타일 묶음이다(설계 2026-12-15 4.1)."""
+    ClusterMeta.objects.create(as_of=as_of, node_id=parent_id, kind="parent", parent_id=style_id, name=f"상위 {parent_id}",
+                               size_kr=1, size_us=0)
+    ClusterMeta.objects.get_or_create(as_of=as_of, node_id=style_id,
+                                      defaults={"kind": "style", "name": name, "size_kr": 1, "size_us": 0})
 
 
 def make_candidate(inst, cluster_id, rank, *, as_of=AS_OF):

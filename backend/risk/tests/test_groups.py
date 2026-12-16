@@ -6,7 +6,7 @@ from django.test import TestCase, override_settings
 from market.models import ClusterMeta
 from market.tree import cluster_tree
 from risk.groups import curation_candidates, group_assets
-from risk.tests.fixtures import AS_OF, make_candidate, make_cluster, make_instrument
+from risk.tests.fixtures import AS_OF, make_candidate, make_cluster, make_instrument, make_style
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 CASH = {"cash_currency": "KRW", "asset_class": "cash", "is_etf": False, "sector": None}
@@ -137,10 +137,11 @@ class CurationCandidateTests(TestCase):
     def setUp(self):
         cache.clear()
 
-    def joint(self, symbol, cluster_id, name, *, market="kr", rank=1, forecast=True, as_of=AS_OF, seed=0, parent=None):
+    def joint(self, symbol, cluster_id, name, *, market="kr", rank=1, forecast=True, as_of=AS_OF, seed=0, parent=None,
+              cap=1e12):
         inst = make_instrument(market, symbol, forecast=forecast, seed=seed)
         make_cluster(inst, cluster_id, name, method="cluster@2", as_of=as_of, parent_id=parent,
-                     parent_name=f"가지 {parent}" if parent else None)
+                     parent_name=f"가지 {parent}" if parent else None, cap_krw=cap)
         make_candidate(inst, cluster_id, rank, as_of=as_of)
         return inst
 
@@ -168,10 +169,40 @@ class CurationCandidateTests(TestCase):
         make_candidate(old, "g-3", 1, as_of=AS_OF - timedelta(days=28))
         assert [c.symbol for c in curation_candidates(set(), set())] == ["C"]
 
-    def test_excludes_held_assets(self):
+    def test_held_assets_stay_marked(self):
+        # 대표를 정할 때 보유 종목도 넣고 본다(설계 2026-12-15 4.1)
         self.joint("C", "g-2", "통신 · C")
         self.joint("D", "g-2", "통신 · C", rank=2)
-        assert [c.symbol for c in curation_candidates(set(), {("kr", "C")})] == ["D"]
+        assert [(c.symbol, c.held) for c in curation_candidates(set(), {("kr", "C")})] == [("C", True), ("D", False)]
+
+    def test_candidates_carry_style_cap_and_held(self):
+        self.joint("A", "g-1", "반도체 · A", parent="gp-1", cap=5e11)
+        make_style("gp-1", "gs-2", "경기 방어")
+        a = curation_candidates(set(), {("kr", "A")})[0]
+        assert (a.style_id, a.branch, a.branch_name, a.cap_krw, a.held) == ("gs-2", "gs-2", "경기 방어", 5e11, True)
+
+    def test_candidates_without_style_fall_back_to_parent(self):
+        self.joint("A", "g-1", "반도체 · A", parent="gp-1")
+        a = curation_candidates(set(), set())[0]
+        assert a.style_id is None and a.branch == "gp-1" and a.branch_name == "가지 gp-1"
+
+    def test_held_asset_stays_when_its_cluster_is_excluded(self):
+        self.joint("A", "g-1", "반도체 · A")
+        self.joint("B", "g-1", "반도체 · A", rank=2)
+        assert [c.symbol for c in curation_candidates({"g-1"}, {("kr", "A")})] == ["A"]
+
+    def test_held_asset_outside_candidate_table_is_added(self):
+        # 카드로 산 대표가 다음 군집에서 약한 소속이 되면 후보 표에서 빠진다. 그래도 대표 판정에는 남아야 한다
+        a = make_instrument("kr", "A", seed=1)
+        make_cluster(a, "g-1", "반도체 · B", role="weak", parent_id="gp-1", cap_krw=9e12)
+        self.joint("B", "g-1", "반도체 · B", parent="gp-1", seed=2)
+        make_style("gp-1", "gs-2", "경기 방어")
+        found = {c.symbol: c for c in curation_candidates(set(), {("kr", "A")})}
+        assert (found["A"].held, found["A"].branch, found["A"].cap_krw, found["A"].instrument_id) == \
+            (True, "gs-2", 9e12, a.id)
+        assert not found["B"].held
+        # 가지지 않은 약한 소속은 여전히 후보가 아니다
+        assert [c.symbol for c in curation_candidates(set(), set())] == ["B"]
 
     def test_skips_markets_without_forecast(self):
         self.joint("C", "g-2", "통신 · C")
