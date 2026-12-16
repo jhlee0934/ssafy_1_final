@@ -1,4 +1,4 @@
-import { gradeOf } from './copy.js'
+import { volStep } from './copy.js'
 
 // 군집 탐색 화면(명세서 5.2 /clusters)의 계산. 문장은 copy.js에 둔다
 
@@ -81,6 +81,8 @@ function placeClusters(items, sim, gap) {
 // 확대했을 때의 종목 점: 넓이는 묶음 안 최대 시가총액 대비 비율(최소 크기는 둔다), 위치는 선으로 이은 종목끼리
 // 맞닿게 당기고, 모든 종목끼리는 멀수록 약하게 밀어내 원 안에 고루 퍼지게 하는 몇 번의 계산으로 잡는다.
 // 밀어내는 힘이 없으면 선이 많은 묶음(중앙값 28쌍)이 가운데 한 덩어리로 뭉친다. 같은 입력이면 언제나 같은 자리다
+// 한 번에 가운데로 당기는 비율 ÷ 대표성(fit). fit 0.5면 한 번에 1.5%
+const PULL = 0.03
 function placeMembers(members, links, r) {
   const n = members.length
   const maxCap = Math.max(0, ...members.map((m) => m.cap ?? 0))
@@ -88,7 +90,14 @@ function placeMembers(members, links, r) {
   const rs = members.map((m) => big * Math.max(0.3, maxCap && m.cap ? Math.sqrt(m.cap / maxCap) : 0))
   const golden = Math.PI * (3 - Math.sqrt(5))
   const step = (0.6 * r) / Math.sqrt(Math.max(n, 1))
-  const pos = members.map((_, i) => ({ x: step * Math.sqrt(i) * Math.cos(i * golden), y: step * Math.sqrt(i) * Math.sin(i * golden) }))
+  // 중심 종목(role hub)은 가운데에 고정하고, 나머지는 대표성(fit)이 높은 순으로 해바라기 안쪽 자리부터 받는다(명세서 5.2)
+  const hub = members.findIndex((m) => m.role === 'hub')
+  const order = members.map((_, i) => i).filter((i) => i !== hub).sort((a, b) => (members[b].fit ?? -1) - (members[a].fit ?? -1))
+  if (hub >= 0) order.unshift(hub)
+  const pos = Array(n)
+  order.forEach((i, k) => { pos[i] = { x: step * Math.sqrt(k) * Math.cos(k * golden), y: step * Math.sqrt(k) * Math.sin(k * golden) } })
+  // 두 점을 밀고 당길 때 나눠 갖는 몫. 중심 종목은 움직이지 않고 상대가 다 움직인다
+  const share = (i, j) => (i === hub ? [0, 1] : j === hub ? [1, 0] : [0.5, 0.5])
   const pad = 0.03 * r
   const separate = () => {
     for (let i = 0; i < n; i++) {
@@ -98,8 +107,9 @@ function placeMembers(members, links, r) {
         const over = rs[i] + rs[j] + pad - d
         if (over > 0) {
           const [ux, uy] = [dx / d, dy / d]
-          pos[i].x -= (ux * over) / 2; pos[i].y -= (uy * over) / 2
-          pos[j].x += (ux * over) / 2; pos[j].y += (uy * over) / 2
+          const [si, sj] = share(i, j)
+          pos[i].x -= ux * over * si; pos[i].y -= uy * over * si
+          pos[j].x += ux * over * sj; pos[j].y += uy * over * sj
         }
       }
     }
@@ -116,19 +126,27 @@ function placeMembers(members, links, r) {
       for (let j = i + 1; j < n; j++) {
         const [dx, dy] = [pos[j].x - pos[i].x, pos[j].y - pos[i].y]
         const d = Math.max(Math.hypot(dx, dy), 0.05 * r)
-        const f = Math.min((charge * r * r) / (d * d), 0.05 * r) / d / 2
-        pos[i].x -= dx * f; pos[i].y -= dy * f
-        pos[j].x += dx * f; pos[j].y += dy * f
+        const f = Math.min((charge * r * r) / (d * d), 0.05 * r) / d
+        const [si, sj] = share(i, j)
+        pos[i].x -= dx * f * si; pos[i].y -= dy * f * si
+        pos[j].x += dx * f * sj; pos[j].y += dy * f * sj
       }
     }
     for (const { a, b, corr } of links) {
       if (a >= n || b >= n) continue
       const [dx, dy] = [pos[b].x - pos[a].x, pos[b].y - pos[a].y]
       const d = Math.hypot(dx, dy) || 1e-9
-      const f = ((d - (rs[a] + rs[b] + pad)) * 0.25 * corr) / d
-      pos[a].x += dx * f; pos[a].y += dy * f
-      pos[b].x -= dx * f; pos[b].y -= dy * f
+      const f = ((d - (rs[a] + rs[b] + pad)) * 0.5 * corr) / d
+      const [sa, sb] = share(a, b)
+      pos[a].x += dx * f * sa; pos[a].y += dy * f * sa
+      pos[b].x -= dx * f * sb; pos[b].y -= dy * f * sb
     }
+    // 서로 미는 힘만 있으면 300번 뒤 처음 순서가 지워진다. 대표성만큼 가운데(중심 종목)로 약하게 당겨 그 순서를 남긴다
+    pos.forEach((p, i) => {
+      if (i === hub) return
+      const k = PULL * Math.max(members[i].fit ?? 0, 0)
+      p.x -= p.x * k; p.y -= p.y * k
+    })
     separate()
   }
   for (let it = 0; it < 100; it++) separate()
@@ -235,7 +253,7 @@ export function clusterMap(tree) {
       parentOut.push({ id: m.p.id, name: m.p.name, size: m.p.size, style: g.key, x: px, y: py, r: m.r, children: m.p.children.map((c) => c.id) })
       for (const c of m.placed) {
         const k = children[c.i]
-        clusters.push({ id: k.id, name: k.name, size: k.size, score: k.score, grade: gradeOf(k.score), hubName: k.hub?.name ?? null,
+        clusters.push({ id: k.id, name: k.name, size: k.size, score: k.score, grade: volStep(k.sigma), change: k.change_1d ?? null, hubName: k.hub?.name ?? null,
           parent: m.p.id, style: g.key, x: px + c.x, y: py + c.y, r: c.r, links: k.links ?? [], members: k.members })
       }
     }

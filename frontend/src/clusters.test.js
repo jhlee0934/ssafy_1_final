@@ -32,7 +32,7 @@ test('heldByCluster groups stock assets and skips cash', () => {
   assert.deepEqual(h.get('g-3').assets, [{ market: 'kr', symbol: '005930', name: '삼성전자' }])
 })
 
-const child = (id, size, extra = {}) => ({ id, name: id, size, score: 50, hub: null, members: [], links: [], near: [], ...extra })
+const child = (id, size, extra = {}) => ({ id, name: id, size, score: 50, sigma: 0.45, change_1d: 0.01, hub: null, members: [], links: [], near: [], ...extra })
 const flat = (...children) => ({ parents: [{ id: 'gp-1', name: '상위', size: 0, children }], fallback: [] })
 const byId = (map) => Object.fromEntries(map.clusters.map((c) => [c.id, c]))
 
@@ -177,7 +177,20 @@ test('memberSpots sizes member dots by market cap and keeps them inside the circ
     for (let j = i + 1; j < 6; j++) assert.ok(dist(spots[i], spots[j]) >= spots[i].r + spots[j].r - 1e-6, `${i}-${j}`)
   }
   assert.deepEqual(a.links, [{ a: 0, b: 3, corr: 0.6 }])
+  // 원 색 단계는 변동성 중앙값의 고정 5단계(0.45는 40~50%), 어제 등락은 그대로 싣는다
   assert.equal(a.grade, 3)
+  assert.equal(a.change, 0.01)
+})
+
+test('memberSpots pins the hub at the center and puts high-fit members nearer', () => {
+  // 중심 종목이 목록 가운데에 있어도 가운데에 놓인다. 선이 없으면 대표성(fit) 순으로 해바라기 안쪽부터 자리를 받는다
+  const fits = [0.1, 0.9, 0.2, 0.8, 0.3, 0.7, 0.15, 0.85, 0.25, 0.75]
+  const members = fits.map((fit, i) => ({ market: 'kr', symbol: `F${i}`, name: `F${i}`, role: i === 4 ? 'hub' : 'core', fit, cap: 1e12 }))
+  const a = byId(clusterMap(flat(child('a', 50, { members })))).a
+  const spots = memberSpots(a)
+  assert.deepEqual([spots[4].x, spots[4].y], [a.x, a.y])
+  const near = (list) => list.reduce((s, i) => s + dist(spots[i], a), 0) / list.length
+  assert.ok(near([1, 7, 3]) < near([0, 6, 2]))
 })
 
 test('memberSpots puts a lone member at the center', () => {

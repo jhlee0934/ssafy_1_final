@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
-import { ROLE_NAMES, clusterScoreText, formatPct, gradeOf, membersNote } from '../../copy.js'
+import { CLUSTER_STATS_TITLE, ROLE_NAMES, clusterStats, formatPct, membersNote, volStep } from '../../copy.js'
 import { memberRows } from '../../clusters.js'
 import { shortName } from '../../stocks.js'
 
@@ -27,10 +27,17 @@ const label = (s) => shortName(s.name, s.market) || s.symbol
         <div v-if="found.child.hub"><dt>중심 종목</dt><dd><RouterLink :to="to(found.child.hub)">{{ label(found.child.hub) }}</RouterLink></dd></div>
         <div><dt>종목 수</dt><dd>국내 {{ found.child.markets.kr }} · 미국 {{ found.child.markets.us }}</dd></div>
       </dl>
-      <p class="score">
-        <span v-if="found.child.score !== null" class="dot swatch" :class="`grade-${gradeOf(found.child.score)}`" :style="{ background: `var(--grade-${gradeOf(found.child.score)})` }" />
-        {{ clusterScoreText(found.child.score, found.child.score_n) }}
-      </p>
+      <!-- 묶음 숫자 세 칸(명세서 5.2). 지도 원의 색은 변동성 단계라 그 칸에만 색 견본을 단다 -->
+      <h3>{{ CLUSTER_STATS_TITLE }}</h3>
+      <dl class="stats">
+        <div v-for="s in clusterStats(found.child)" :key="s.key" class="stat">
+          <dt>{{ s.label }}</dt>
+          <dd class="value">
+            <span v-if="s.key === 'sigma' && volStep(found.child.sigma)" class="dot swatch" :class="`grade-${volStep(found.child.sigma)}`" :style="{ background: `var(--grade-${volStep(found.child.sigma)})` }" />{{ s.value }}
+          </dd>
+          <dd class="note">{{ s.note }}</dd>
+        </div>
+      </dl>
       <!-- 내 종목이 든 묶음이면 내 위험에서 이 묶음이 차지하는 몫이 이 칸의 주인공 숫자다 -->
       <div v-if="held?.riskShare != null" class="mine">
         <p class="hero-label">내 포트폴리오 위험 기여</p>
@@ -66,7 +73,12 @@ const label = (s) => shortName(s.name, s.market) || s.symbol
 .facts div { display: flex; gap: var(--space-1); }
 .facts dt { color: var(--text-muted); white-space: nowrap; }
 .facts dd { margin: 0; }
-.score { margin: var(--space-2) 0 0; font-size: var(--fs-sm); }
+.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); margin: 0; }
+.stat { display: flex; flex-direction: column; gap: 0.125rem; padding: var(--space-2); border: 1px solid var(--border); min-width: 0; }
+.stat dt { font-size: var(--fs-sm); color: var(--text-muted); white-space: nowrap; }
+.stat dd { margin: 0; }
+.stat .value { font-size: var(--fs-md); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stat .note { font-size: var(--fs-sm); color: var(--text-muted); }
 .mine { margin-top: var(--space-3); }
 .mine p { margin: 0; }
 .dot { display: inline-block; width: 0.625rem; height: 0.625rem; border-radius: 50%; margin-right: var(--space-1); }

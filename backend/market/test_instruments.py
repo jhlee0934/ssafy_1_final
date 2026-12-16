@@ -6,7 +6,7 @@ from django.test import TestCase, override_settings
 
 from market import queries
 from market.fixtures import AS_OF, make_recommend, make_stock
-from market.models import Disclosure, Fundamentals, FxDaily, RiskScore, VolForecast
+from market.models import Cluster, ClusterMeta, Disclosure, Fundamentals, FxDaily, RiskScore, VolForecast
 from risk.calc import price_range
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
@@ -192,7 +192,8 @@ class InstrumentDetailTests(TestCase):
         assert r.status_code == 200, r.content
         body = r.json()
         assert set(body) == {"instrument", "score", "forecast", "fundamentals", "fx", "as_of", "method", "recommend",
-                             "sector_stats"}
+                             "sector_stats", "cluster"}
+        assert body["cluster"] is None
         assert body["recommend"] is None
         assert body["as_of"] == "2026-12-01" and body["method"] == "pct4+dil@2"
         assert body["instrument"]["symbol"] == "005930" and body["instrument"]["currency"] == "KRW"
@@ -303,6 +304,18 @@ class InstrumentDetailTests(TestCase):
         self.get("kr", insts[0].symbol)
         with self.assertNumQueries(0):
             queries.sector_stats("kr", AS_OF, None)
+
+    def test_cluster_is_map_child_node(self):
+        # 지도가 쓰는 두 시장 공통 군집 기준일의 하위 묶음만 준다. 업종 묶음(군집에 못 든 종목)은 지도에서 고를 수 없어 null
+        day = date(2026, 11, 27)
+        s, n, u = make_stock("kr", "005930"), make_stock("kr", "035720"), make_stock("us", "MU")
+        for inst, cid in [(s, "g-3"), (n, "kr-sector-IT"), (u, "g-3")]:
+            Cluster.objects.create(instrument=inst, as_of=day, cluster_id=cid, method="cluster@2", role="core")
+        ClusterMeta.objects.create(as_of=day, node_id="g-3", kind="industry", parent_id="gp-1", name="반도체 · 삼성전자",
+                                   size_kr=1, size_us=1)
+        ClusterMeta.objects.create(as_of=day, node_id="kr-sector-IT", kind="sector", name="IT", size_kr=1, size_us=0)
+        assert self.get("kr", "005930").json()["cluster"] == {"id": "g-3", "name": "반도체 · 삼성전자"}
+        assert self.get("kr", "035720").json()["cluster"] is None
 
     def test_unknown_inactive_bad_market_are_404(self):
         make_stock("kr", "000660", active=False)

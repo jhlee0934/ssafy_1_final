@@ -1,14 +1,14 @@
 """군집 트리(설계 합동 군집 5.5·5.6). batch_cluster_meta의 노드를 상위 → 하위 → 종목으로 엮는다."""
-from datetime import date
+from datetime import date, timedelta
 from functools import reduce
 from operator import or_
 from statistics import median
 
 from django.core.cache import cache
-from django.db.models import Q
+from django.db.models import Max, Q
 
 from market.asof import pinned_day
-from market.models import Cluster, ClusterMeta, Instrument, RiskScore
+from market.models import Cluster, ClusterMeta, Instrument, PriceDaily, RiskScore, VolForecast
 from market.queries import Unavailable, score_as_of
 
 METHOD = "cluster@2"
@@ -40,24 +40,54 @@ def _near(text: str | None) -> list[dict]:
     return [{"id": i, "corr": float(c)} for i, c in (p.rsplit(":", 1) for p in text.split(","))] if text else []
 
 
-def _scores(as_of: date) -> dict[str, tuple[float | None, int]]:
-    """하위 군집 → (소속 종목 위험 점수 중앙값, 점수 있는 종목 수). 화면이 묶음 원을 등급 색으로 칠한다."""
+def _medians(pairs, values: dict) -> dict[str, tuple[float | None, int]]:
+    """(cluster_id, instrument_id) 목록과 종목 → 값에서 하위 군집 → (중앙값, 값 있는 종목 수)."""
+    by_cluster: dict[str, list[float]] = {}
+    for cid, iid in pairs:
+        if iid in values:
+            by_cluster.setdefault(cid, []).append(values[iid])
+    return {cid: (median(v), len(v)) for cid, v in by_cluster.items()}
+
+
+def _changes(ids, days: dict) -> dict[int, float]:
+    """종목 → 직전 거래일 대비 등락률. 시장마다 점수 기준일과 그 앞 거래일 종가를 비교하고, 두 날 중 하나라도 체결이 없으면 뺀다."""
+    out = {}
+    for m, d in days.items():
+        # 시장 전체 일봉을 훑으면 2초가 걸린다. 소속 종목의 2주 창만 보면 (instrument, date) 인덱스로 끝난다(연휴도 2주 안)
+        prev = PriceDaily.objects.filter(instrument__market=m, instrument_id__in=ids, date__lt=d,
+                                         date__gte=d - timedelta(days=14)).aggregate(x=Max("date"))["x"]
+        if prev is None:
+            continue
+        closes: dict[int, dict] = {}
+        # 거래정지 종목도 KIS가 거래량 0인 기준가 행을 매일 줘서 0%로 섞인다. 체결 없는 날은 뺀다(거래량이 빈 옛 행은 둔다)
+        rows = (PriceDaily.objects.filter(instrument__market=m, instrument_id__in=ids, date__in=(prev, d), close__gt=0)
+                .exclude(volume=0).values_list("instrument_id", "date", "close"))
+        for iid, day, close in rows:
+            closes.setdefault(iid, {})[day] = close
+        out.update({iid: c[d] / c[prev] - 1 for iid, c in closes.items() if len(c) == 2})
+    return out
+
+
+def _stats(as_of: date) -> dict[str, dict]:
+    """하위 군집 → 소속 종목 위험 점수·예측 변동성·어제 등락의 중앙값과 그 수(명세서 4.3). 화면은 변동성 단계로 원을 칠한다."""
     try:
         days = score_as_of()
     except Unavailable:
         return {}
     # ETF는 뺀다: 트리의 size가 핵심·약한 소속만 세는 것과 맞춘다(명세서 4.3)
-    members = Cluster.objects.filter(as_of=as_of, role__in=("hub", "core", "weak"))
-    # 트리 캐시가 10분이라 일간 점수 갱신도 10분 안에 반영된다
+    pairs = list(Cluster.objects.filter(as_of=as_of, role__in=("hub", "core", "weak")).values_list("cluster_id", "instrument_id"))
+    ids = [iid for _, iid in pairs]
+    # 트리 캐시가 10분이라 일간 점수 갱신도 10분 안에 반영된다. 예측·종가도 점수와 같은 시장별 기준일을 읽는다
     at_day = reduce(or_, (Q(instrument__market=m, as_of=d) for m, d in days.items()))
-    totals = dict(RiskScore.objects.filter(at_day, total__isnull=False,
-                                           instrument_id__in=members.values("instrument_id"))
-                  .values_list("instrument_id", "total"))
-    by_cluster: dict[str, list[float]] = {}
-    for cid, iid in members.values_list("cluster_id", "instrument_id"):
-        if iid in totals:
-            by_cluster.setdefault(cid, []).append(totals[iid])
-    return {cid: (median(v), len(v)) for cid, v in by_cluster.items()}
+    totals = dict(RiskScore.objects.filter(at_day, total__isnull=False, instrument_id__in=ids).values_list("instrument_id", "total"))
+    sigmas = dict(VolForecast.objects.filter(at_day, instrument_id__in=ids).values_list("instrument_id", "sigma_ann"))
+    cols = {"score": _medians(pairs, totals), "sigma": _medians(pairs, sigmas), "change_1d": _medians(pairs, _changes(ids, days))}
+    out: dict[str, dict] = {}
+    for name, by in cols.items():
+        for cid, (value, n) in by.items():
+            out.setdefault(cid, {})[name] = value
+            out[cid][f"{name}_n"] = n
+    return out
 
 
 def _build(as_of) -> dict:
@@ -83,17 +113,17 @@ def _build(as_of) -> dict:
     def hub(n):
         return stock(_keys(n.hub)[0]) if n.hub else None
 
-    scores = _scores(as_of)
+    stats = _stats(as_of)
+    empty = {"score": None, "score_n": 0, "sigma": None, "sigma_n": 0, "change_1d": None, "change_1d_n": 0}
     children = {}
     for n in nodes:
         if n.kind in ("industry", "theme"):
-            score, score_n = scores.get(n.node_id, (None, 0))
             members = [{**stock(k), **(rows.get(insts[k]["id"], missing) if k in insts else missing)}
                        for k in _keys(n.top)]
             children.setdefault(n.parent_id, []).append({
                 "id": n.node_id, "name": n.name, "hub": hub(n), "size": _size(n), "cohesion": n.cohesion,
                 "kind": n.kind, "markets": {"kr": n.size_kr, "us": n.size_us}, "members": members,
-                "score": score, "score_n": score_n, "links": _links(n.links), "near": _near(n.near)})
+                **empty, **stats.get(n.node_id, {}), "links": _links(n.links), "near": _near(n.near)})
     parents = _by_size([{"id": n.node_id, "name": n.name, "hub": hub(n), "size": _size(n), "style": n.parent_id,
                          "children": _by_size(children.get(n.node_id, []))}
                         for n in nodes if n.kind == "parent"])
@@ -130,6 +160,17 @@ def cluster_as_of() -> dict:
             # 군집 표 전체를 훑는 집계다. 군집은 월 1회라 10분 늦어도 된다
             cache.set("cluster:as_of", as_of, 600)
     return as_of
+
+
+def instrument_cluster(inst: Instrument) -> dict | None:
+    """종목이 든 하위 묶음 {id, name}. 종목 화면에서 지도로 가는 단추용이라 이름은 지도와 같은 트리 노드 이름이다.
+    업종 묶음(군집에 못 든 종목)·군집 밖 종목은 지도에서 고를 수 없어 None이다."""
+    as_of = cluster_as_of().get(inst.market)
+    if as_of is None:
+        return None
+    cid = Cluster.objects.filter(instrument=inst, as_of=as_of, method=METHOD).values_list("cluster_id", flat=True).first()
+    node = ClusterMeta.objects.filter(as_of=as_of, node_id=cid, kind__in=("industry", "theme")).values("node_id", "name").first() if cid else None
+    return {"id": node["node_id"], "name": node["name"]} if node else None
 
 
 def cluster_tree() -> dict | None:

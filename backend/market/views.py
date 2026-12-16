@@ -13,7 +13,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from market import recommend, search, sentiment
-from market.tree import cluster_tree
+from market.tree import cluster_tree, instrument_cluster
 from market.models import (Disclosure, Fundamentals, FxDaily, Instrument, PriceDaily, RiskScore, VolForecast,
                            Watchlist)
 from market.queries import (Unavailable, fundamentals_as_of, get_instrument, last_trade_date, latest_close,
@@ -254,6 +254,8 @@ def instrument_detail(request, market, symbol):
         # ETF·상장 60거래일 미만은 추천 점수 대상이 아니라 null이다(명세서 3.9)
         "recommend": recommend.payload(rec, recommend.current_weights().get(inst.market)) if rec else None,
         "sector_stats": {"sector": inst.sector, **stats, "as_of": as_of.isoformat()} if stats else None,
+        # 종목 화면의 '종목 묶음 지도에서 보기'(명세서 5.4). 지도에서 고를 수 있는 하위 묶음만
+        "cluster": instrument_cluster(inst),
     })
 
 

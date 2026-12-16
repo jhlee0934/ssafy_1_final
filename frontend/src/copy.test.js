@@ -313,22 +313,26 @@ test('첫 화면·피드·알림 문장에 판정어가 없다', () => {
 
 test('군집 화면 문장', async () => {
   const c = await import('./copy.js')
-  assert.equal(c.clusterScoreText(41.9, 38), '소속 종목 위험 점수 중앙값 41 · 보통 (점수 있는 38종목)')
-  assert.equal(c.clusterScoreText(null, 0), '점수가 있는 소속 종목이 없음')
   assert.equal(c.heldRiskText(0.58), '내 포트폴리오 위험 기여 58.0%')
   // members는 핵심 소속만이라(약한 소속 제외) '시가총액 상위 n개'로 쓰면 빠진 까닭이 틀린다
   assert.equal(c.membersNote(12, 25), '소속 25종목 중 핵심 소속 12개를 시가총액 순으로 보여 줍니다')
   assert.equal(c.membersNote(3, 3), null)
   // 색만으로 전하지 않는다(명세서 5.5): 원 설명·고르기 상자에 등급 이름을 글자로 둔다
-  assert.equal(c.bubbleTitle({ name: '반도체 · 삼성전자', size: 40, grade: 3, held: 2 }),
-    '반도체 · 삼성전자\n40종목 · 소속 종목 위험 점수 보통\n내 종목 2개')
-  assert.equal(c.bubbleTitle({ name: '은행', size: 30, grade: null, held: 0 }), '은행\n30종목 · 소속 종목 위험 점수 점수 없음')
-  assert.equal(c.clusterOption({ name: '은행', size: 30, score: 81 }), '은행 (30종목 · 매우 높음)')
-  assert.equal(c.clusterOption({ name: '은행', size: 30, score: null }), '은행 (30종목 · 점수 없음)')
+  assert.equal(c.bubbleTitle({ name: '반도체 · 삼성전자', size: 40, grade: 3, change: -0.0123, held: 2 }),
+    '반도체 · 삼성전자\n40종목 · 변동성 40~50%\n어제 등락 중앙값 -1.2%\n내 종목 2개')
+  assert.equal(c.bubbleTitle({ name: '은행', size: 30, grade: null, change: null, held: 0 }), '은행\n30종목 · 변동성 없음')
+  assert.equal(c.clusterOption({ name: '은행', size: 30, sigma: 0.7 }), '은행 (30종목 · 변동성 65% 이상)')
+  assert.equal(c.clusterOption({ name: '은행', size: 30, sigma: null }), '은행 (30종목 · 변동성 없음)')
+  // 고정 5단계: 경계값은 위 단계(0.3은 30~40%)
+  assert.deepEqual([0.29, 0.3, 0.4, 0.5, 0.649, 0.65, null].map(c.volStep), [1, 2, 3, 4, 4, 5, null])
+  assert.deepEqual(c.clusterStats({ sigma: 0.452, sigma_n: 38, change_1d: 0.0123, change_1d_n: 37, score: 41.5, score_n: 36 }).map((x) => [x.value, x.note]),
+    [['45.2%', '40~50% · 38종목'], ['+1.2%', '37종목'], ['41점', '보통 · 36종목']])
+  assert.deepEqual(c.clusterStats({ sigma: null, sigma_n: 0, change_1d: null, change_1d_n: 0, score: null, score_n: 0 }).map((x) => x.value), ['-', '-', '-'])
+  assert.deepEqual([0, -0.0004, 0.0004, -0.0006].map(c.signedChange), ['0.0%', '0.0%', '0.0%', '-0.1%'])
   assert.equal(c.memberTitle({ name: '삼성전자', role: 'hub', held: true, cap: 4.12e14, fit: 0.414 }), '삼성전자 · 시가총액 412조 원 · 대표성 0.41 · 중심 · 보유')
   assert.equal(c.memberTitle({ name: 'Micron', role: 'core', held: false, cap: null }), 'Micron')
   const all = [c.CLUSTER_INTRO, c.CLUSTER_SCOPE_NOTE, c.CLUSTER_UNAVAILABLE, c.CLUSTER_LOGIN_HINT, c.FALLBACK_BRANCH_NOTE,
-    c.CLUSTER_MAP_NOTE, c.CLUSTER_ZOOM_HINT, c.clusterScoreText(50, 1), c.heldRiskText(0.1), c.membersNote(1, 2), ...Object.values(c.ROLE_NAMES)].join(' ')
+    c.CLUSTER_MAP_NOTE, c.CLUSTER_ZOOM_HINT, ...c.clusterStats({ sigma: 0.5, sigma_n: 1, change_1d: 0, change_1d_n: 1, score: 50, score_n: 1 }).flatMap((x) => [x.label, x.note]), c.heldRiskText(0.1), c.membersNote(1, 2), ...Object.values(c.ROLE_NAMES)].join(' ')
   for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
 })
 
