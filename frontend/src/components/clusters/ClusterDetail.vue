@@ -20,7 +20,7 @@ const label = (s) => shortName(s.name, s.market) || s.symbol
     <!-- 묶음을 고를 때마다 소속 종목 목록까지 읽어 주지 않게 이름 줄만 알린다 -->
     <div aria-live="polite">
       <h2 id="cluster-detail-title">{{ found ? found.child.name : '묶음 정보' }}</h2>
-      <p class="sub">{{ found ? `상위 묶음 ${found.parent.name}` : '지도의 원이나 위 고르기 상자에서 묶음을 고르세요.' }}</p>
+      <p class="sub">{{ found ? `상위 묶음 ${found.parent.name}` : '지도의 원이나 묶음 고르기 상자에서 묶음을 고르세요.' }}</p>
     </div>
     <template v-if="found">
       <dl class="facts">

@@ -347,7 +347,8 @@ function open(c) {
       <li><span class="swatch" style="background: var(--track)"></span>현금</li>
     </ul>
     <p class="caption">
-      {{ HOLDINGS_MAP_NOTE[basis] }}<template v-if="grouped && frames.length"> {{ TREEMAP_GROUPING.note }}</template><template v-if="hidden"> {{ TREEMAP_HIDDEN[basis](hidden) }}</template>
+      <!-- 템플릿 안 맨 앞 공백은 Vue가 지워 앞 문장과 붙으므로 공백을 식 안에 넣는다 -->
+      {{ HOLDINGS_MAP_NOTE[basis] }}<template v-if="grouped && frames.length">{{ ' ' + TREEMAP_GROUPING.note }}</template><template v-if="hidden">{{ ' ' + TREEMAP_HIDDEN[basis](hidden) }}</template>
       {{ TREEMAP_DRAG_NOTE }}
     </p>
     <ChangeTable />

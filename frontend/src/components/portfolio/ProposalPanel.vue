@@ -135,17 +135,19 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
         <div v-if="r" class="receipt">
           <div class="side">
             <h3>덜기</h3>
-            <table class="data-table">
-              <tbody>
-                <tr v-for="x in r.take" :key="x.key">
-                  <th scope="row">{{ x.label }}<span v-if="store.excluded.includes(x.key)" class="chip">빼고 다시 보기</span></th>
-                  <td class="num">{{ x.key === 'cash:KRW' ? '' : `${formatQuantity(x.before)} → ${formatQuantity(x.after)}` }}</td>
-                  <td class="move" aria-hidden="true"><span class="move-bar take" :style="{ width: w(x.krw) }"></span></td>
-                  <td class="num">−{{ formatKrw(x.krw) }}</td>
-                </tr>
-              </tbody>
-              <tfoot><tr><th scope="row">합계</th><td></td><td></td><td class="num">−{{ formatKrw(r.takeTotal) }}</td></tr></tfoot>
-            </table>
+            <div class="table-scroll">
+              <table class="data-table">
+                <tbody>
+                  <tr v-for="x in r.take" :key="x.key">
+                    <th scope="row">{{ x.label }}<span v-if="store.excluded.includes(x.key)" class="chip">빼고 다시 보기</span></th>
+                    <td class="num">{{ x.key === 'cash:KRW' ? '' : `${formatQuantity(x.before)} → ${formatQuantity(x.after)}` }}</td>
+                    <td class="move" aria-hidden="true"><span class="move-bar take" :style="{ width: w(x.krw) }"></span></td>
+                    <td class="num">−{{ formatKrw(x.krw) }}</td>
+                  </tr>
+                </tbody>
+                <tfoot><tr><th scope="row">합계</th><td></td><td></td><td class="num">−{{ formatKrw(r.takeTotal) }}</td></tr></tfoot>
+              </table>
+            </div>
           </div>
           <div class="side">
             <h3>채우기</h3>
@@ -154,22 +156,24 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
               <ProposalCard v-for="c in cardRows" :key="assetKey(c)" :card="c" :alternatives="p.alternatives" />
               <p class="muted">{{ RATIONALE_NOTE }}</p>
             </div>
-            <table class="data-table">
-              <tbody>
-                <tr v-for="x in r.grow" :key="x.key">
-                  <th scope="row">{{ x.label }}<span v-if="riskyKeys.has(x.key)" class="chip danger">위험 종목</span></th>
-                  <td class="num">{{ formatQuantity(x.before) }} → {{ formatQuantity(x.after) }}</td>
-                  <td class="move" aria-hidden="true"><span class="move-bar grow" :style="{ width: w(x.krw) }"></span></td>
-                  <td class="num">+{{ formatKrw(x.krw) }}</td>
-                </tr>
-                <tr v-if="r.keepCash > 0">
-                  <th scope="row">현금으로 두기</th><td></td>
-                  <td class="move" aria-hidden="true"><span class="move-bar grow" :style="{ width: w(r.keepCash) }"></span></td>
-                  <td class="num">+{{ formatKrw(r.keepCash) }}</td>
-                </tr>
-              </tbody>
-              <tfoot><tr><th scope="row">합계</th><td></td><td></td><td class="num">+{{ formatKrw(r.fillTotal) }}</td></tr></tfoot>
-            </table>
+            <div class="table-scroll">
+              <table class="data-table">
+                <tbody>
+                  <tr v-for="x in r.grow" :key="x.key">
+                    <th scope="row">{{ x.label }}<span v-if="riskyKeys.has(x.key)" class="chip danger">위험 종목</span></th>
+                    <td class="num">{{ formatQuantity(x.before) }} → {{ formatQuantity(x.after) }}</td>
+                    <td class="move" aria-hidden="true"><span class="move-bar grow" :style="{ width: w(x.krw) }"></span></td>
+                    <td class="num">+{{ formatKrw(x.krw) }}</td>
+                  </tr>
+                  <tr v-if="r.keepCash > 0">
+                    <th scope="row">현금으로 두기</th><td></td>
+                    <td class="move" aria-hidden="true"><span class="move-bar grow" :style="{ width: w(r.keepCash) }"></span></td>
+                    <td class="num">+{{ formatKrw(r.keepCash) }}</td>
+                  </tr>
+                </tbody>
+                <tfoot><tr><th scope="row">합계</th><td></td><td></td><td class="num">+{{ formatKrw(r.fillTotal) }}</td></tr></tfoot>
+              </table>
+            </div>
             <p v-if="keepNote" class="muted">{{ KEEP_CASH_NOTE }}</p>
           </div>
         </div>
@@ -234,7 +238,8 @@ h3 { margin: 0 0 0.375rem; }
 .ink { color: var(--text); }
 .steps, .remaining { margin: 0; padding-left: 1.1rem; font-size: var(--fs-sm); display: flex; flex-direction: column; gap: 0.2rem; }
 .note { font-size: var(--fs-sm); font-weight: 600; }
-.receipt { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--space-4); }
+/* min(): 300px보다 좁은 화면에서 칸이 화면 밖으로 넘치지 않게 한다 */
+.receipt { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: var(--space-4); }
 .move { width: 22%; min-width: 3rem; }
 .move-bar { display: block; height: 0.5rem; }
 .move-bar.take { background: var(--compare); margin-left: auto; }

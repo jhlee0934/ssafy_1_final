@@ -27,7 +27,7 @@ const items = computed(() => [
 h2 { margin: 0; }
 .n { color: var(--danger); font-variant-numeric: tabular-nums; }
 ol { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--text); }
-li { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); padding: 0.5625rem 0; border-bottom: 1px solid var(--border); text-wrap: pretty; word-break: keep-all; }
+li { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); padding: 0.5625rem 0; border-bottom: 1px solid var(--border); text-wrap: pretty; }
 .i { color: var(--text-muted); font-variant-numeric: tabular-nums; font-size: var(--fs-sm); padding-top: 0.125rem; }
 @media (max-width: 48rem) { .warnings { grid-template-columns: minmax(0, 1fr); } }
 </style>

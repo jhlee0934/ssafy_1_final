@@ -2,7 +2,7 @@
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import FieldError from '../components/FieldError.vue'
-import { PROFILES, formatPct } from '../copy.js'
+import { PASSWORD_RULE, PROFILES, formatPct } from '../copy.js'
 import { useAuthStore } from '../stores/auth.js'
 
 const auth = useAuthStore()
@@ -42,6 +42,7 @@ async function submit() {
       </label>
       <label>비밀번호
         <input v-model="form.password" type="password" autocomplete="new-password" required />
+        <span class="caption">{{ PASSWORD_RULE }}</span>
         <FieldError :error="error" name="password" />
       </label>
       <label>비밀번호 확인

@@ -104,7 +104,7 @@ input {
 input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .list {
   position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 0.25rem;
-  list-style: none; background: var(--surface); border: 1px solid var(--border);
+  list-style: none; color: var(--text); background: var(--surface); border: 1px solid var(--border);
   box-shadow: var(--shadow-pop); max-height: 20rem; overflow-y: auto;
 }
 li { display: flex; gap: 0.5rem; align-items: baseline; padding: 0.45rem 0.6rem; cursor: pointer; }
