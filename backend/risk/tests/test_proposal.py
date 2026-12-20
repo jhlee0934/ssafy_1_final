@@ -2,8 +2,8 @@ import numpy as np
 from django.test import SimpleTestCase
 
 from risk.calc import TOL, group_risk_share, portfolio_risk
-from risk.profiles import PROFILES
-from risk.proposal import concentrate, grow, to_quantities, trim
+from risk.profiles import BAND, PROFILES
+from risk.proposal import ROUND_MARGIN, concentrate, grow, to_quantities, trim
 
 NEUTRAL, STABLE = PROFILES["neutral"], PROFILES["stable"]
 
@@ -228,13 +228,14 @@ class ConcentrateTests(SimpleTestCase):
         assert not step.ran and np.allclose(step.weights, W)
 
     def test_concentration_can_push_sigma_over_target(self):
-        # 묶음 A(σ 0.08, 서로 상관 0.9)가 위험을 거의 다 만들고, 받는 B는 σ 1.0이라 받을수록 σ_p가 커진다
-        w = np.array([0.3, 0.3, 0.3, 0.005, 0.095])
-        s = np.array([0.08, 0.08, 0.08, 1.0, 0.0])
-        c = corr_matrix(5, rho=0.0, blocks={(0, 1): 0.9, (0, 2): 0.9, (1, 2): 0.9})
-        ids = ["A", "A", "A", "B", "asset-cash"]
+        # 묶음 A(σ 0.08, 서로 상관 0.9)가 위험을 거의 다 만들고, 받는 B·C는 σ 1.0이라 받을수록 σ_p가 커진다.
+        # 받는 칸이 하나면 그 칸이 한도의 90%에 닿은 뒤 현금이 받아 σ_p가 오르지 않으므로 둘로 둔다
+        w = np.array([0.3, 0.3, 0.3, 0.005, 0.005, 0.09])
+        s = np.array([0.08, 0.08, 0.08, 1.0, 1.0, 0.0])
+        c = corr_matrix(6, rho=0.0, blocks={(0, 1): 0.9, (0, 2): 0.9, (1, 2): 0.9})
+        ids = ["A", "A", "A", "B", "C", "asset-cash"]
         assert portfolio_risk(w, s, c, 1.0).sigma_p <= 0.08
-        step = concentrate(w, s, c, ids, cash=4, profile=STABLE, check_assets=False, groups=ALL_STOCK(5))
+        step = concentrate(w, s, c, ids, cash=5, profile=STABLE, check_assets=False, groups=ALL_STOCK(6))
         assert step.ran and portfolio_risk(step.weights, s, c, 1.0).sigma_p > 0.08 + TOL
 
     def test_no_asset_limit_under_five(self):
@@ -272,3 +273,74 @@ class ConcentrateTests(SimpleTestCase):
         _, g1 = shares(step.weights, s, c, ids)
         assert step.ran and step.weights[3] > 0.1 and np.isclose(step.weights[2], 0.1)
         assert g1["A"] < g0["A"]
+
+    def test_concentrate_skips_risky_receiver(self):
+        # 묶음 A를 줄인 몫은 B·C가 받는데, B가 위험 종목이면 C만 받는다(3번이 경고하는 종목을 늘리지 않게)
+        w, s, c = np.array([0.3, 0.3, 0.15, 0.15, 0.1]), np.array([0.4, 0.4, 0.1, 0.1, 0.0]), corr_matrix(5)
+        ids = ["A", "A", "B", "C", "asset-cash"]
+        step = concentrate(w, s, c, ids, cash=4, profile=NEUTRAL, check_assets=False, groups=ALL_STOCK(5), risky={2})
+        assert step.ran and np.isclose(step.weights[2], 0.15) and step.weights[3] > 0.15
+
+    def test_concentrate_skips_receiver_in_cluster_near_limit(self):
+        # 묶음 A(0.54)가 군집 한도 0.5를 넘고, 묶음 B(0.46)는 한도 안이지만 90%(0.45)에 닿았다. 자산 한도를 안 봐도 B는 받지 않는다
+        w, s = np.array([0.3, 0.3, 0.25, 0.05, 0.1]), np.array([0.3, 0.3, 0.47, 0.02, 0.0])
+        c, ids = corr_matrix(5, rho=0.0), ["A", "A", "B", "C", "asset-cash"]
+        _, g = shares(w, s, c, ids)
+        assert g["A"] > NEUTRAL.cluster_limit and 0.9 * NEUTRAL.cluster_limit <= g["B"] < NEUTRAL.cluster_limit
+        step = concentrate(w, s, c, ids, cash=4, profile=NEUTRAL, check_assets=False, groups=ALL_STOCK(5))
+        assert step.ran and np.isclose(step.weights[2], 0.25) and step.weights[3] > 0.05
+
+    def test_concentrate_bounds_cash_when_all_receivers_excluded(self):
+        # 주식 A를 줄인 몫을 받을 주식이 위험 종목 B와 비중 0인 C뿐이다. 원화 현금이 받되 주식은 55%에서 허용 폭(5%p)까지만
+        # 줄고(끝까지 보내면 31%), B는 늘지 않는다
+        w, s = np.array([0.40, 0.15, 0.0, 0.30, 0.15]), np.array([0.30, 0.30, 0.30, 0.06, 0.0])
+        c, ids = corr_matrix(5, rho=0.0, blocks={(0, 1): 0.3}), ["cA", "cB", "cC", "asset-bond", "asset-cash"]
+        groups = ["stock", "stock", "stock", "bond", "cash"]
+        assert shares(w, s, c, ids)[1]["cA"] > NEUTRAL.cluster_limit
+        step = concentrate(w, s, c, ids, cash=4, profile=NEUTRAL, check_assets=False, groups=groups, risky={1})
+        stock = step.weights[:3].sum()
+        assert step.ran and 0.55 - BAND + ROUND_MARGIN - TOL <= stock < 0.55 - 0.03 and np.isclose(step.weights[1], 0.15)
+        assert step.weights[2] == 0 and np.isclose(step.weights[3], 0.30)
+
+    def test_concentrate_band_follows_applied_not_start(self):
+        # 1단계가 폭 안이라 손대지 않은 주식 51% / 원화 19%(적용 55 / 15). 시작 기준이면 4%p를 더 보내 둘 다 폭 밖이
+        # 되지만, 적용 기준으로 현금은 이미 상한(15 + 5 − 1%p 여유)이라 보내지 않는다
+        w, s = np.array([0.36, 0.15, 0.30, 0.19]), np.array([0.30, 0.30, 0.06, 0.0])
+        c, ids = corr_matrix(4, rho=0.0, blocks={(0, 1): 0.3}), ["cA", "cB", "asset-bond", "asset-cash"]
+        step = concentrate(w, s, c, ids, cash=3, profile=NEUTRAL, check_assets=False, groups=["stock", "stock", "bond", "cash"],
+                           risky={1}, applied={"stock": 0.55, "bond": 0.30, "cash": 0.15})
+        assert not step.ran and np.allclose(step.weights, w)
+
+    def test_concentrate_cash_route_respects_cash_cap_and_margin(self):
+        # 주식은 적용 비율 55%라 4%p를 내줄 수 있지만, 채권이 26%로 덜 채워져 원화가 이미 19%(상한)라 보내지 않는다
+        s, c = np.array([0.30, 0.30, 0.06, 0.0]), corr_matrix(4, rho=0.0, blocks={(0, 1): 0.3})
+        ids = ["cA", "cB", "asset-bond", "asset-cash"]
+        kw = dict(cash=3, profile=NEUTRAL, check_assets=False, groups=["stock", "stock", "bond", "cash"], risky={1},
+                  applied={"stock": 0.55, "bond": 0.30, "cash": 0.15})
+        w = np.array([0.40, 0.15, 0.26, 0.19])
+        step = concentrate(w, s, c, ids, **kw)
+        assert not step.ran and np.allclose(step.weights, w)
+        # 여유 없이 경계(50%)까지 보내면 정수 주로 맞출 때 폭 밖으로 밀린다. 주식은 경계 + 1%p 위에 멈춘다
+        step = concentrate(np.array([0.348, 0.202, 0.30, 0.15]), s, c, ids, **kw)
+        assert step.ran and step.weights[:2].sum() >= 0.51 - TOL
+
+    def test_concentrate_uses_cash_within_band_when_receiver_reaches_headroom(self):
+        # 위험 종목 없이 cB가 받다가 군집 한도의 90%에 닿는다. 남은 초과는 원화 현금으로 1~2%p만 옮겨 둘 다 한도 안에 든다
+        w, s = np.array([0.30, 0.40, 0.10, 0.05, 0.15]), np.array([0.06, 0.35, 0.30, 0.30, 0.0])
+        c = corr_matrix(5, rho=0.2, blocks={(0, 1): 0.0, (0, 2): 0.0, (0, 3): 0.0, (2, 3): 0.7})
+        ids = ["asset-bond", "cA", "cB", "cB", "asset-cash"]
+        step = concentrate(w, s, c, ids, cash=4, profile=NEUTRAL, check_assets=False,
+                           groups=["bond", "stock", "stock", "stock", "cash"])
+        _, g = shares(step.weights, s, c, ids)
+        assert step.ran and g["cA"] <= NEUTRAL.cluster_limit and g["cB"] <= NEUTRAL.cluster_limit
+        assert 0.55 - BAND <= step.weights[1:4].sum() < 0.55
+
+    def test_concentrate_skips_receiver_near_limit(self):
+        # 자산 a(0.53)가 자산 한도 0.3을 넘고, b(0.29)는 한도 안이지만 90%(0.27)에 닿았다. b는 받지 않는다
+        w = np.array([0.18, 0.18, 0.18, 0.18, 0.18, 0.1])
+        s, c = np.array([0.15, 0.11, 0.05, 0.05, 0.05, 0.0]), corr_matrix(6, rho=0.0)
+        ids = ["a", "b", "c", "d", "e", "asset-cash"]
+        r, _ = shares(w, s, c, ids)
+        assert 0.9 * NEUTRAL.asset_limit <= r.risk_share[1] < NEUTRAL.asset_limit
+        step = concentrate(w, s, c, ids, cash=5, profile=NEUTRAL, check_assets=True, groups=ALL_STOCK(6))
+        assert step.ran and step.weights[1] <= 0.18 + TOL and step.weights[2] > 0.18

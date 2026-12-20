@@ -1,5 +1,7 @@
 from datetime import date, datetime
 
+import numpy as np
+
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase, override_settings
@@ -28,6 +30,21 @@ def set_close(inst, value, day=None):
     row = rows.get(date=day) if day else rows.order_by("-date").first()
     row.close = value
     row.save()
+
+
+def set_path(inst, seed, like=None, noise=0.005):
+    """종가 경로를 통째로 다시 쓴다. 마지막 종가는 1,000원. like가 있으면 그 종목 경로에 작은 잡음만 더해 상관이 높다.
+    set_close로 마지막 날만 바꾸면 모든 후보가 같은 주에 크게 뛰어, 카드끼리 상관이 그 한 주로 정해진다"""
+    rows = list(PriceDaily.objects.filter(instrument=inst).order_by("date"))
+    rng = np.random.default_rng(seed)
+    if like is None:
+        path = np.exp(np.cumsum(rng.normal(0, 0.02, len(rows))))
+    else:
+        base = [p.close for p in PriceDaily.objects.filter(instrument=like).order_by("date")]
+        path = np.array(base) * np.exp(np.cumsum(rng.normal(0, noise, len(rows))))
+    for r, c in zip(rows, path / path[-1] * 1_000):
+        r.close = float(c)
+    PriceDaily.objects.bulk_update(rows, ["close"])
 
 
 def stock(symbol, quantity, market="kr"):
@@ -171,6 +188,7 @@ class ProposalApiTests(TestCase):
         last = b["assets"][-1]
         assert last["symbol"] == "C1" and last["quantity_before"] == 0 and last["quantity_after"] == 150, b
         assert sum(c["amount_krw"] for c in b["cards"]) <= b["fill"]["stock"]
+        assert b["method"].split("+")[-1] == "erc@1"
         # 나머지 40만 원은 늘릴 보유 주식이 없어 원화 현금에 남는다
         assert b["unplaced"] == [{"group": "stock", "amount_krw": 400_000, "reason": "no_growable"}]
 
@@ -195,6 +213,21 @@ class ProposalApiTests(TestCase):
         chosen = [{"market": "kr", "symbol": "C2"}, {"market": "kr", "symbol": "C1"}]
         cards = {c["symbol"]: c["amount_krw"] for c in self.body(rows, cards=chosen)["cards"]}
         assert 1.8 <= cards["C1"] / cards["C2"] <= 2.2, cards
+
+
+    def test_cards_sized_by_erc_with_correlated_pair(self):
+        # σ가 같은 세 장 중 C1·C2가 서로 닮았다(상관 ≈ 0.9). 1/σ면 1 : 1 : 1이지만 ERC는 따로 노는 C3에 더 준다
+        # (두 장이면 ERC와 1/σ가 늘 같아 위 두 테스트로는 차이가 드러나지 않는다)
+        rows = self.small_fill_rows()
+        c1 = self.candidate("C1", "g-2", "gp-2")
+        c2 = self.candidate("C2", "g-3", "gp-3")
+        c3 = self.candidate("C3", "g-4", "gp-4")
+        set_path(c1, seed=11)
+        set_path(c2, seed=12, like=c1)
+        set_path(c3, seed=13)
+        cards = {c["symbol"]: c["amount_krw"] for c in self.body(rows)["cards"]}
+        assert set(cards) == {"C1", "C2", "C3"}, cards
+        assert cards["C3"] >= 1.2 * max(cards["C1"], cards["C2"]), cards
 
     def test_leader_gets_a_share_when_fill_allows(self):
         # 몫은 3.3만 원씩이라 8만 원 대표는 몫보다 비싸지만, 채울 10만 원으로 셋 다 한 주씩 살 수 있으면 대표를 담는다(리뷰 지적)
@@ -236,6 +269,7 @@ class ProposalApiTests(TestCase):
         b = self.body([stock("A", 100), stock("B", 100), bond(300_000), krw(500_000)], cards=[])
         rows = self.rows(b)
         assert b["cards"] == [] and rows["A"]["quantity_after"] == rows["B"]["quantity_after"] == 275, b
+        assert "erc@1" not in b["method"].split("+")
 
     def test_two_risky_groups_skip_concentration(self):
         # 주식 하나 + 채권이면 묶음 한도를 같은 자산군 안에서 맞출 수 없다. 비율 맞추기 결과를 현금으로 되돌리지 않는다
@@ -329,6 +363,27 @@ class ProposalApiTests(TestCase):
         assert b["steps"] == ["concentration"], b
         assert b["after"]["max_risk_share"] < b["before"]["max_risk_share"]
         assert rows["A"]["diff_krw"] < 0 < rows["B"]["diff_krw"] and rows["114260"]["diff_krw"] == 0
+
+
+    def test_concentration_skips_risky_receiver(self):
+        # A(σ 0.4)를 줄인 몫을 받을 주식은 B·C인데, B는 위험 종목이라 C만 받는다(명세서 3.6 2번)
+        self.kr("A", sigma=0.4)
+        self.kr("B", sigma=0.05, s_drawdown=84.0, s_liquidity=84.0, s_financial=84.0)
+        self.kr("C", sigma=0.05)
+        b = self.body([stock("A", 400), stock("B", 75), stock("C", 75), bond(300_000), krw(150_000)])
+        rows = self.rows(b)
+        assert "concentration" in b["steps"] and [x["symbol"] for x in b["risky"]] == ["B"], b
+        assert rows["A"]["diff_krw"] < 0 and rows["B"]["diff_krw"] == 0 < rows["C"]["diff_krw"], b
+
+    def test_concentration_keeps_stocks_within_band_when_only_risky_can_receive(self):
+        # 건전 A + 위험 B + 채권: A를 줄인 몫을 받을 주식이 없다. 원화 현금이 받되 주식 비율이 허용 폭 안에 남는 데까지만
+        self.kr("A", sigma=0.4)
+        self.kr("B", sigma=0.3, s_drawdown=84.0, s_liquidity=84.0, s_financial=84.0)
+        b = self.body([stock("A", 400), stock("B", 150), bond(300_000), krw(150_000)])
+        rows = self.rows(b)
+        assert "concentration" in b["steps"] and rows["A"]["diff_krw"] < 0 and rows["B"]["diff_krw"] == 0, b
+        assert "allocation_off" not in {r["type"] for r in b["remaining"]}, b["remaining"]
+        assert {"type": "cluster_over_limit", "cluster_id": "kr-sector-A"} in b["remaining"], b["remaining"]
 
     def test_new_cash_row_appended(self):
         # 원화 현금 행이 없어도 덜어낸 돈은 새 원화 현금 행으로 나간다

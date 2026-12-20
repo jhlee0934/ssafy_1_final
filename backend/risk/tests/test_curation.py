@@ -1,13 +1,14 @@
 """큐레이션 계산(설계 6.3). 손으로 풀 수 있는 자산 1~3개 예제로 시험한다."""
 import math
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
 from django.test import SimpleTestCase
 
 from risk.calc import correlation, group_risk_share, portfolio_risk
-from risk.curation import (amount_for_weight, bundle_card, held_exclusions, joint_corr, limits_ok, max_weight,
+from risk.curation import (amount_for_weight, bundle_card, erc_weights, held_exclusions, joint_corr, limits_ok, max_weight,
                            min_sigma_weight, mix, rec_risk_score, select, size_card, slots, split)
 from risk.profiles import PROFILES, Profile
 
@@ -295,3 +296,40 @@ class SplitTests(SimpleTestCase):
         q = split(1_000_000, [5, 3, 2], [70_000, 33_000, 410_000], [400_000, 400_000, 400_000])
         spent = [n * p for n, p in zip(q, (70_000, 33_000, 410_000))]
         assert sum(spent) <= 1_000_000 and all(x <= 400_000 for x in spent) and q[2] == 0
+
+
+class ErcWeightsTests(SimpleTestCase):
+    def contributions(self, w, s, c):
+        cov = np.outer(s, s) * c
+        rc = w * (cov @ w)
+        return rc / rc.sum()
+
+    def test_equal_risk_contributions(self):
+        # 두 카드가 서로 닮고(상관 0.8) 셋째가 따로 놀면 1/σ는 닮은 둘에 위험을 몰아준다. ERC는 셋을 같게 맞춘다
+        s = np.array([0.2, 0.2, 0.2])
+        c = np.array([[1.0, 0.8, 0.0], [0.8, 1.0, 0.0], [0.0, 0.0, 1.0]])
+        w = erc_weights(s, c)
+        assert np.isclose(w.sum(), 1.0) and np.allclose(self.contributions(w, s, c), 1 / 3, atol=1e-6)
+        assert w[2] > w[0] and np.isclose(w[0], w[1])
+
+    def test_uncorrelated_matches_inverse_sigma(self):
+        # 상관이 0이면 ERC 비중은 1/σ 비중과 같다
+        s = np.array([0.1, 0.2, 0.4])
+        w = erc_weights(s, np.eye(3))
+        assert np.allclose(w, (1 / s) / (1 / s).sum(), atol=1e-6)
+
+    def test_falls_back_to_inverse_sigma(self):
+        # 카드가 하나이거나 공분산이 양정치가 아니면(상관 1인 두 카드) 1/σ 비중을 쓴다
+        assert np.allclose(erc_weights([0.3], np.eye(1)), [1.0])
+        s = np.array([0.1, 0.3])
+        assert np.allclose(erc_weights(s, np.ones((2, 2))), [0.75, 0.25])
+
+    def test_judges_solution_not_success_flag(self):
+        # 선 탐색이 ABNORMAL(success=False)로 끝나도 위험 기여가 고르면 그 해를 쓰고, 고르지 않으면 1/σ로 돌아간다
+        s, c = np.array([0.1, 0.2, 0.4]), np.array([[1.0, 0.8, 0.0], [0.8, 1.0, 0.0], [0.0, 0.0, 1.0]])
+        good = erc_weights(s, c)
+        assert not np.allclose(good, [4 / 7, 2 / 7, 1 / 7])
+        with patch("risk.curation.minimize", return_value=SimpleNamespace(x=good * 7, success=False)):
+            assert np.allclose(erc_weights(s, c), good)
+        with patch("risk.curation.minimize", return_value=SimpleNamespace(x=np.ones(3), success=True)):
+            assert np.allclose(erc_weights(s, c), [4 / 7, 2 / 7, 1 / 7])

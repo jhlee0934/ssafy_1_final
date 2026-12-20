@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+from scipy.optimize import minimize
 
 from risk.calc import TOL, correlation, group_risk_share, portfolio_risk
 from risk.profiles import Profile
@@ -22,6 +23,8 @@ REC_RISK_WEIGHTS = (0.25, 0.25, 0.5)
 # 목표를 넘은 포트폴리오의 카드가 낮춰야 하는 최소 σ_p. 화면은 위험도를 소수 첫째 자리(0.1%p)로 써서 이보다 작게
 # 줄면 '38.3% → 38.3%'로 보이고, 실제 데이터에서 1~2주짜리 그런 카드가 더 나은 후보의 자리를 차지했다(JMC-57)
 MIN_DROP = 0.001
+# ERC 해를 받아들이는 위험 기여 비율 편차. 카드 금액은 정수 주로 내려 이보다 훨씬 큰 오차가 나므로 넉넉하다
+ERC_TOL = 1e-6
 
 
 def rec_risk_score(s_drawdown, s_liquidity, s_financial, s_event) -> float | None:
@@ -207,8 +210,37 @@ def select(ordered: list, try_card: Callable[[object], object | None], limit: in
     return out
 
 
+def erc_weights(sigmas: Sequence[float], corr: np.ndarray) -> np.ndarray:
+    """카드끼리 위험 기여 w_i (Σw)_i가 같아지는 비중(합 1). 1/σ는 상관을 보지 않아 서로 닮은 카드에 위험이 몰린다
+    (JMC-93 2차 실험 V2: 9셀 중 8셀에서 변동성 또는 MDD 개선). 풀 수 없으면 1/σ 비중을 쓴다."""
+    s = np.asarray(sigmas, dtype=float)
+    inv = 1.0 / s
+    fallback = inv / inv.sum()
+    if len(s) < 2:
+        return fallback
+    cov = np.outer(s, s) * corr
+    if np.linalg.eigvalsh(cov).min() <= 1e-12:
+        return fallback
+    n = len(s)
+
+    # Spinu(2013): min_{x>0} ½xᵀΣx − (1/n)Σ ln x_i의 해는 x_i (Σx)_i = 1/n이라, 정규화하면 위험 기여가 같다
+    def f(x):
+        sx = cov @ x
+        return 0.5 * x @ sx - np.log(x).sum() / n, sx - 1.0 / (n * x)
+
+    res = minimize(f, fallback, jac=True, method="L-BFGS-B", bounds=[(1e-10, None)] * n,
+                   options={"ftol": 1e-14, "gtol": 1e-12, "maxiter": 500})
+    w = res.x / res.x.sum()
+    rc = w * (cov @ w)
+    # res.success는 보지 않는다. 허용 오차가 빡빡해 이미 수렴한 해(위험 기여 편차 1e-8)도 약 0.5%가 선 탐색
+    # 실패(ABNORMAL)로 끝나서다. 위험 기여가 실제로 고른지로 판정한다
+    if not np.all(np.isfinite(rc)) or np.abs(rc / rc.sum() - 1.0 / n).max() > ERC_TOL:
+        return fallback
+    return w
+
+
 def split(budget: float, inv: Sequence[float], prices: Sequence[float], caps: Sequence[float]) -> list[int]:
-    """설계 2026-12-15 4.2: 카드에 budget을 1/σ(inv) 비례로 나눈 주식 수. 카드 상한(caps)에 걸린 몫은 나머지에 다시
+    """설계 2026-12-15 4.2: 카드에 budget을 비중(inv, 합이 1이 아니어도 된다) 비례로 나눈 주식 수. 카드 상한(caps)에 걸린 몫은 나머지에 다시
     나누고, 한 주씩 먼저 준 뒤 정수 주로 맞추고 남은 돈은 목표에 가장 모자란 카드에 한 주씩 더한다. Σ 수량 × 값 ≤ budget."""
     n = len(inv)
     target, free, rest = [0.0] * n, set(range(n)), budget

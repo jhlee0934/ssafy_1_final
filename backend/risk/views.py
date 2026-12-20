@@ -17,7 +17,8 @@ from risk.allocation import (allocation_off, applied_allocation, asset_group, bl
 from risk.base import base_allocation
 from risk.calc import TOL, PortfolioRisk, correlation, group_risk_share, portfolio_risk, warnings
 from risk.candidates import Ranked, ranked_candidates, risky_holdings
-from risk.curation import LIMIT, TARGET_MARGIN, bundle_card, held_exclusions, joint_corr, select, size_card, split
+from risk.curation import (LIMIT, TARGET_MARGIN, bundle_card, erc_weights, held_exclusions, joint_corr, select, size_card,
+                           split)
 from risk.data import Unavailable, index_sigmas, load_assets, previous_stock_weights, us_calm_ratio
 from risk.groups import Groups, fallback_group, group_assets
 from risk.profiles import BOND_ETF, GROUPS, PROFILES, TEMPLATES, Profile
@@ -340,8 +341,9 @@ def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None =
         # 원화 현금으로 가 방금 맞춘 비율만 되돌린다. 큐레이션과 같은 이유로(명세서 3.5 큐레이션 8번) 2단계를 건너뛰고
         # 묶음 경고는 remaining에 남긴다
         risky_groups = {g for g, x in zip(book.ids, book.values) if x > 0 and g != "asset-cash"}
+        risky_cells = {n for n, a in enumerate(book.assets) if a.get("instrument_id") in risky}
         step = (concentrate(book.values / total, book.sigmas, book.corr, book.ids, cash, profile, check_assets,
-                            book.groups) if len(risky_groups) > 2 else Step(book.values / total, False))
+                            book.groups, risky_cells, alloc.applied) if len(risky_groups) > 2 else Step(book.values / total, False))
         if step.ran:
             steps.append("concentration")
         unit = np.array([1.0 if n == cash else a["value_krw"] / a["quantity"] for n, a in enumerate(book.assets)])
@@ -401,6 +403,9 @@ def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None =
     methods = sorted({a["forecast_method"] for a in book.assets if a.get("forecast_method")})
     group_methods = list(p.groups.methods)
     card_methods = sorted({c["_method"] for c in plan.cards} | {c["_rec"] for c in plan.cards})
+    # 명세서 1절 방법 기록: 카드 묶음 비중을 1/σ에서 ERC로 바꿨으므로 카드를 담은 응답에 표시한다(3.5)
+    if plan.cards:
+        card_methods.append("erc@1")
     # 명세서 4.3: 새로 생긴 현금 행과 기준 채권 ETF도 대체 묶음이라 sector_fallback이 붙는다
     if (show_new_cash or plan.benchmark) and "sector_fallback" not in group_methods:
         group_methods.append("sector_fallback")
@@ -430,7 +435,7 @@ def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None =
 
 def _bundle_cards(book: _Book, ranked: list[Ranked], chosen: list[Ranked] | None, loader: "_Candidates", left: float,
                   profile, check_assets: bool) -> tuple[list[dict], float]:
-    """조정안 1단계의 카드 묶음(설계 2026-12-15 4.2): 고른 카드에 left를 예측 σ의 역수 비례로 먼저 나누고(split)
+    """조정안 1단계의 카드 묶음(설계 2026-12-15 4.2): 고른 카드에 left를 위험 기여가 같아지는 비중(ERC)으로 먼저 나누고(split)
     고른 순서대로 담는다. 담은 카드와 남은 금액을 돌려준다."""
     seen = {}
 
@@ -465,7 +470,12 @@ def _bundle_cards(book: _Book, ranked: list[Ranked], chosen: list[Ranked] | None
 
     # 사용자가 고른 카드는 다시 고르지 않는다. 한 주씩 다 살 돈이 없으면 split이 0주를 내고 그 카드는 빠진다
     cards = select(ranked, fits) if chosen is None else [x for x in map(feasible, chosen) if x is not None]
-    q = split(left, [1 / a["sigma"] for _, a, _ in cards], [a["value_krw"] for _, a, _ in cards], [cap] * len(cards))
+    weights = []
+    if cards:
+        # 카드끼리 상관은 보유 자산과 같은 읽기(156주 Ledoit-Wolf)로 낸다. 짧은 이력 카드는 0.3으로 채워진다
+        corr = correlation(pd.concat([rets.rename(k) for k, (_, _, rets) in enumerate(cards)], axis=1))
+        weights = erc_weights([a["sigma"] for _, a, _ in cards], corr)
+    q = split(left, weights, [a["value_krw"] for _, a, _ in cards], [cap] * len(cards))
 
     picked = []
     for (r, a, rets), n in zip(cards, q):
