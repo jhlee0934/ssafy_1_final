@@ -2,8 +2,8 @@
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '../api.js'
-import { SCREEN_TEXT, FEED_EMPTY, FEED_FALLBACK_NOTE, FEED_TOPIC_NOTE, FEED_TOPICS_LABEL, FEED_TYPE_LABEL, FEED_STORIES_TITLE, LOADING, feedSummaryLines, storyWhoText, timeText } from '../copy.js'
-import { UNSORTED, groupByTopic } from '../feed.js'
+import { SCREEN_TEXT, FEED_BRIEF_TITLE, FEED_EMPTY, FEED_FALLBACK_NOTE, FEED_LIST_TITLE, FEED_LIST_ORDER, FEED_TOPICS_LABEL, FEED_TYPE_LABEL, FEED_STORIES_TITLE, LOADING, feedQuietText, feedSummaryLines, storyWhoText, timeText } from '../copy.js'
+import { groupByTopic, hasTopic } from '../feed.js'
 import { logOpen } from '../events.js'
 import { useNow } from '../now.js'
 import { newsError, shortName } from '../stocks.js'
@@ -22,7 +22,10 @@ const shown = computed(() => (feed.value?.results ?? []).filter((r) => tab.value
 // 2차 개편: 주제 묶음. 주제 안의 순서는 서버가 준 순서(관련도) 그대로다
 const groups = computed(() => groupByTopic(shown.value))
 const summaryLines = computed(() => feedSummaryLines(feed.value?.summary))
-const allUnsorted = computed(() => shown.value.length > 0 && groups.value.every((g) => g.key === UNSORTED || !g.items.length))
+const stories = computed(() => feed.value?.summary?.stories ?? [])
+// 응답에 topic이 하나도 없으면(지금은 늘 그렇다) 0건 주제 목록이 소음이라, 주제 목록 없이 한 목록으로 둔다
+const sorted = computed(() => hasTopic(feed.value?.results ?? []))
+const sections = computed(() => (sorted.value ? groups.value.filter((g) => g.items.length) : [{ key: 'all', items: shown.value }]))
 
 // 누른 기록이 다음 피드 순서에 쓰인다(4.4). 링크는 새 창으로 바로 열리고 기록은 기다리지 않는다
 const open = (r) => logOpen(true, r.type === 'news'
@@ -37,9 +40,6 @@ const open = (r) => logOpen(true, r.type === 'news'
         <h1>뉴스·공시</h1>
         <p class="caption">{{ SCREEN_TEXT.feedLead }}</p>
       </div>
-      <div class="seg" role="group" aria-label="종류">
-        <button v-for="t in TABS" :key="t.key" type="button" :aria-pressed="tab === t.key" @click="tab = t.key">{{ t.label }}</button>
-      </div>
     </header>
 
     <p v-if="error" class="form-error">{{ error }}</p>
@@ -49,50 +49,62 @@ const open = (r) => logOpen(true, r.type === 'news'
     </div>
     <template v-else>
       <p v-if="feed.fallback" class="notice">{{ FEED_FALLBACK_NOTE }}</p>
-      <!-- 명세서 4.4 summary: 내 종목 중 기사가 몰린 종목·주의 공시를 목록 위에 먼저 -->
-      <ul v-if="summaryLines.length" class="summary">
-        <li v-for="line in summaryLines" :key="line">{{ line }}</li>
-      </ul>
-      <!-- 명세서 4.4 summary.stories: 내 종목 기사를 비슷한 제목끼리 묶은 이야기. 제목은 원문 그대로 -->
-      <div v-if="feed.summary?.stories?.length" class="stories">
-        <h2>{{ FEED_STORIES_TITLE }}</h2>
-        <ul>
-          <li v-for="st in feed.summary.stories" :key="st.doc_id">
-            <a :href="st.url" target="_blank" rel="noopener noreferrer" @click="open({ type: 'news', ...st })">{{ st.title }}</a>
-            <span class="who">{{ storyWhoText(st) }}</span>
-          </li>
+      <!-- 명세서 5.2 /feed: 내 종목 요약(4.4 summary)을 목록보다 먼저 크게. 대체 목록이면 summary가 null이라 칸째 없다 -->
+      <section v-if="feed.summary" class="brief" aria-labelledby="brief-title">
+        <h2 id="brief-title">{{ FEED_BRIEF_TITLE }}</h2>
+        <ul v-if="summaryLines.length" class="summary">
+          <li v-for="line in summaryLines" :key="line">{{ line }}</li>
         </ul>
-      </div>
-      <p v-if="!shown.length" class="empty">{{ FEED_EMPTY }}</p>
-      <div v-else class="topics">
-        <nav class="index" aria-label="주제">
-          <ol>
-            <li v-for="g in groups" :key="g.key">
-              <a v-if="g.items.length" :href="`#topic-${g.key}`">{{ FEED_TOPICS_LABEL[g.key] }}<span class="n">{{ g.items.length }}</span></a>
-              <span v-else class="off">{{ FEED_TOPICS_LABEL[g.key] }}<span class="n">0</span></span>
+        <!-- 명세서 4.4 summary.stories: 내 종목 기사를 비슷한 제목끼리 묶은 이야기. 제목은 원문 그대로 -->
+        <div v-if="stories.length" class="stories">
+          <h3>{{ FEED_STORIES_TITLE }}</h3>
+          <ul>
+            <li v-for="st in stories" :key="st.doc_id">
+              <a :href="st.url" target="_blank" rel="noopener noreferrer" @click="open({ type: 'news', ...st })">{{ st.title }}</a>
+              <span class="who">{{ storyWhoText(st) }}</span>
             </li>
-          </ol>
-          <p v-if="allUnsorted" class="caption">{{ FEED_TOPIC_NOTE }}</p>
-        </nav>
-        <div class="sections">
-          <section v-for="g in groups.filter((x) => x.items.length)" :id="`topic-${g.key}`" :key="g.key" :aria-labelledby="`topic-${g.key}-title`">
-            <h2 :id="`topic-${g.key}-title`" class="topic-title">{{ FEED_TOPICS_LABEL[g.key] }} <span class="n">{{ g.items.length }}</span></h2>
-            <ul class="list">
-              <li v-for="r in g.items" :key="`${r.type}:${r.market}:${r.symbol}:${r.doc_id ?? r.url}`">
-                <div class="meta">
-                  <span class="chip">{{ FEED_TYPE_LABEL[r.type] ?? r.type }}</span>
-                  <RouterLink :to="`/stocks/${r.market}/${r.symbol}`" class="stock">{{ shortName(r.name, r.market) ?? r.symbol }}</RouterLink>
-                  <time :datetime="r.published_at">{{ timeText(r.published_at, { now, dateOnly: r.type === 'disclosure' }) }}</time>
-                </div>
-                <a v-if="r.url" :href="r.url" target="_blank" rel="noopener noreferrer" class="title" @click="open(r)">{{ r.title }}</a>
-                <!-- 원문 문서가 없는 미국 공시는 url이 null이다(silver primary_doc). 열리지 않는 링크와 열람 기록 대신 종목 화면으로 보낸다 -->
-                <RouterLink v-else :to="`/stocks/${r.market}/${r.symbol}`" class="title">{{ r.title }}</RouterLink>
-                <p v-if="r.type === 'news' && r.description" class="desc">{{ r.description }}</p>
-              </li>
-            </ul>
-          </section>
+          </ul>
         </div>
-      </div>
+        <p v-if="!summaryLines.length && !stories.length" class="quiet">{{ feedQuietText(feed.summary.event_days) }}</p>
+      </section>
+
+      <section class="originals" aria-labelledby="list-title">
+        <div class="list-head">
+          <h2 id="list-title">{{ FEED_LIST_TITLE }} <span class="order">{{ FEED_LIST_ORDER }}</span></h2>
+          <div class="seg" role="group" aria-label="종류">
+            <button v-for="t in TABS" :key="t.key" type="button" :aria-pressed="tab === t.key" @click="tab = t.key">{{ t.label }}</button>
+          </div>
+        </div>
+        <p v-if="!shown.length" class="empty">{{ FEED_EMPTY }}</p>
+        <div v-else :class="{ topics: sorted }">
+          <nav v-if="sorted" class="index" aria-label="주제">
+            <ol>
+              <li v-for="g in groups" :key="g.key">
+                <a v-if="g.items.length" :href="`#topic-${g.key}`">{{ FEED_TOPICS_LABEL[g.key] }}<span class="n">{{ g.items.length }}</span></a>
+                <span v-else class="off">{{ FEED_TOPICS_LABEL[g.key] }}<span class="n">0</span></span>
+              </li>
+            </ol>
+          </nav>
+          <div class="sections">
+            <section v-for="g in sections" :id="`topic-${g.key}`" :key="g.key" :aria-labelledby="sorted ? `topic-${g.key}-title` : undefined">
+              <h3 v-if="sorted" :id="`topic-${g.key}-title`" class="topic-title">{{ FEED_TOPICS_LABEL[g.key] }} <span class="n">{{ g.items.length }}</span></h3>
+              <ul class="list">
+                <li v-for="r in g.items" :key="`${r.type}:${r.market}:${r.symbol}:${r.doc_id ?? r.url}`">
+                  <div class="meta">
+                    <span class="chip">{{ FEED_TYPE_LABEL[r.type] ?? r.type }}</span>
+                    <RouterLink :to="`/stocks/${r.market}/${r.symbol}`" class="stock">{{ shortName(r.name, r.market) ?? r.symbol }}</RouterLink>
+                    <time :datetime="r.published_at">{{ timeText(r.published_at, { now, dateOnly: r.type === 'disclosure' }) }}</time>
+                  </div>
+                  <a v-if="r.url" :href="r.url" target="_blank" rel="noopener noreferrer" class="title" @click="open(r)">{{ r.title }}</a>
+                  <!-- 원문 문서가 없는 미국 공시는 url이 null이다(silver primary_doc). 열리지 않는 링크와 열람 기록 대신 종목 화면으로 보낸다 -->
+                  <RouterLink v-else :to="`/stocks/${r.market}/${r.symbol}`" class="title">{{ r.title }}</RouterLink>
+                  <p v-if="r.type === 'news' && r.description" class="desc">{{ r.description }}</p>
+                </li>
+              </ul>
+            </section>
+          </div>
+        </div>
+      </section>
     </template>
   </section>
 </template>
@@ -109,6 +121,7 @@ const open = (r) => logOpen(true, r.type === 'news'
 .sections { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
 .sections section { scroll-margin-top: var(--space-4); }
 .topic-title { margin: 0 0 var(--space-2); font-size: var(--fs-md); }
+.sections, .list { max-width: 48rem; }
 /* 휴대폰은 주제 목록을 위에 한 줄로 */
 @media (max-width: 48rem) {
   .topics { grid-template-columns: minmax(0, 1fr); }
@@ -126,12 +139,18 @@ const open = (r) => logOpen(true, r.type === 'news'
 .title { font-weight: 600; color: var(--text); text-wrap: pretty; overflow-wrap: anywhere; }
 .title:hover { color: var(--accent); }
 .desc { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.stories { margin: 0 0 var(--space-3); font-size: var(--fs-sm); }
-.stories h2 { margin: 0 0 var(--space-1); font-size: var(--fs-sm); font-weight: 600; color: var(--text-muted); }
-.stories ul { margin: 0; padding-left: 1.1rem; }
+.brief { display: grid; gap: var(--space-3); max-width: 48rem; margin: 0 0 var(--space-4); padding: var(--space-3) 0; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--border); }
+.brief h2 { margin: 0; font-size: var(--fs-md); }
+.quiet { margin: 0; color: var(--text-muted); }
+.stories h3 { margin: 0 0 var(--space-1); font-size: var(--fs-sm); font-weight: 600; color: var(--text-muted); }
+.stories ul { margin: 0; padding-left: 1.1rem; font-size: var(--fs-sm); }
 .stories li { padding: 0.125rem 0; }
 .stories a { color: var(--text); overflow-wrap: anywhere; }
 .stories a:hover { color: var(--accent); }
 .who { margin-left: 0.375rem; color: var(--text-muted); white-space: nowrap; }
-.summary { margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); list-style: none; border: 1px solid var(--border); font-size: var(--fs-sm); display: grid; gap: var(--space-1); }
+.summary { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-2); font-weight: 600; text-wrap: pretty; }
+/* 요약보다 무게를 낮춘 보조 칸. 종류 탭은 이 목록만 거르므로 목록 제목 옆에 둔다 */
+.list-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); max-width: 48rem; margin-bottom: var(--space-2); }
+.list-head h2 { margin: 0; font-size: var(--fs-sm); font-weight: 600; color: var(--text-muted); }
+.order { margin-left: 0.375rem; font-weight: 400; }
 </style>

@@ -421,7 +421,10 @@ test('뉴스·공시 요약 문장은 숫자를 옮긴 사실만 쓴다(명세�
   const sym = (symbol, name) => ({ market: 'kr', symbol, name })
   assert.equal(storyWhoText({ count: 4, symbols: [sym('005930', '삼성전자')] }), '삼성전자 · 기사 4건')
   assert.equal(storyWhoText({ count: 9, symbols: [sym('a', 'A'), sym('b', 'B'), sym('c', null)] }), 'A·B 등 · 기사 9건')
-  const all = [...lines, ...Object.values(EVENT_NAMES), newsDigestText({ count_24h: 1, count_7d: 1, ratio: 1 }), STORIES_TITLE, storyCountText(2), FEED_STORIES_TITLE].join(' ')
+  const { FEED_BRIEF_TITLE, FEED_LIST_TITLE, FEED_LIST_ORDER, feedQuietText } = await import('./copy.js')
+  assert.equal(feedQuietText(7), '보유·즐겨찾기 종목에 기사가 평소보다 몰리거나 최근 7일 주의 공시가 난 곳이 없습니다.')
+  const all = [...lines, ...Object.values(EVENT_NAMES), newsDigestText({ count_24h: 1, count_7d: 1, ratio: 1 }), STORIES_TITLE, storyCountText(2), FEED_STORIES_TITLE,
+    FEED_BRIEF_TITLE, FEED_LIST_TITLE, FEED_LIST_ORDER, feedQuietText(7)].join(' ')
   for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
 })
 

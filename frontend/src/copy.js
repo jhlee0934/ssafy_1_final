@@ -628,7 +628,12 @@ export const FEED_TYPE_LABEL = { news: '뉴스', disclosure: '공시' }
 export const FEED_TOPICS_LABEL = {
   earnings: '실적·재무', financing: '증자·자금 조달', governance: '지배구조·경영', industry: '업황·시장', other: '기타', unsorted: '분류 전',
 }
-export const FEED_TOPIC_NOTE = '주제 분류는 아직 준비 중이라 모든 소식이 분류 전에 있습니다.'
+// 피드 맨 위 요약 칸(명세서 5.2 /feed). 비었다는 문장은 summary가 보는 범위(기사 급증·최근 7일 주의 공시·24시간 이야기)만 말한다
+export const FEED_BRIEF_TITLE = '오늘 내 종목 요약'
+export const feedQuietText = (eventDays) => `보유·즐겨찾기 종목에 기사가 평소보다 몰리거나 최근 ${eventDays}일 주의 공시가 난 곳이 없습니다.`
+export const FEED_LIST_TITLE = '원문 기사·공시'
+// 서버가 관련도(4.4 function_score) 순으로 주므로 날짜가 섞여 보인다. 그 이유를 제목 옆에 밝힌다
+export const FEED_LIST_ORDER = '관련도 순'
 // 알림 종류는 명세서 4.5(급변·손절선·공시)와 daily_alerts(점검일·확인이 필요한 변화·시장 심리 전환)
 export const ALERTS_EMPTY = '아직 받은 알림이 없습니다. 보유 종목의 장중 급변·손절선 도달, 보유·관심 종목의 새 공시, 점검일, 확인이 필요한 변화, 시장 심리 전환이 있으면 여기에 쌓입니다.'
 export const ALERTS_LOAD_FAILED = '알림을 불러오지 못했습니다. 다시 시도하고 있습니다.'

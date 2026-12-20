@@ -17,14 +17,19 @@ const route = useRoute()
 const openStock = (item) => router.push(`/stocks/${item.market}/${item.symbol}`)
 const serverUp = ref(null)
 
-const menu = [
-  // '/portfolio'는 성과(/portfolio/performance)의 앞부분이라 정확히 같을 때만 고른 것으로 본다
-  { to: '/portfolio', label: '포트폴리오', exact: true },
-  { to: '/portfolio/performance', label: '성과' },
-  { to: '/stocks', label: '종목' },
-  { to: '/clusters', label: '종목 묶음' },
-  { to: '/feed', label: '뉴스·공시' },
-  { to: '/alerts', label: '알림' },
+// 명세서 5.2 공통: 맡겨 두는 사람이 매번 보는 관리 메뉴와, 직접 찾아볼 때 쓰는 둘러보기 메뉴를 나눈다
+const menuGroups = [
+  { label: '관리', items: [
+    // '/portfolio'는 성과(/portfolio/performance)의 앞부분이라 정확히 같을 때만 고른 것으로 본다
+    { to: '/portfolio', label: '포트폴리오', exact: true },
+    { to: '/portfolio/performance', label: '성과' },
+    { to: '/alerts', label: '알림' },
+  ] },
+  { label: '둘러보기', items: [
+    { to: '/stocks', label: '종목' },
+    { to: '/clusters', label: '종목 묶음' },
+    { to: '/feed', label: '뉴스·공시' },
+  ] },
 ]
 
 // 알림은 로그인한 사람에게만 온다(명세서 4.5). 로그인·로그아웃·탈퇴 모두 auth.user가 바뀌는 것으로 잡는다
@@ -50,12 +55,14 @@ onMounted(async () => {
         <span class="ko">파고</span><span class="en" aria-hidden="true">PAGO</span>
       </RouterLink>
       <nav class="menu" aria-label="주 메뉴">
-        <RouterLink v-for="m in menu" :key="m.to" :to="m.to" :class="{ on: m.exact ? route.path === m.to : route.path.startsWith(m.to) }">
-          {{ m.label }}
-          <span v-if="m.to === '/alerts' && alerts.unread" class="badge">
-            {{ alerts.unread > 99 ? '99+' : alerts.unread }}<span class="sr-only">개 읽지 않음</span>
-          </span>
-        </RouterLink>
+        <div v-for="g in menuGroups" :key="g.label" class="group" role="group" :aria-label="g.label">
+          <RouterLink v-for="m in g.items" :key="m.to" :to="m.to" :class="{ on: m.exact ? route.path === m.to : route.path.startsWith(m.to) }">
+            {{ m.label }}
+            <span v-if="m.to === '/alerts' && alerts.unread" class="badge">
+              {{ alerts.unread > 99 ? '99+' : alerts.unread }}<span class="sr-only">개 읽지 않음</span>
+            </span>
+          </RouterLink>
+        </div>
       </nav>
       <SearchBox class="search" label="종목 검색" @select="openStock" />
       <!-- 보이는 글자가 누르면 바뀔 모드라, 눌림 상태나 따로 붙인 이름 없이 그 글자로 읽힌다(WCAG 2.5.3) -->
@@ -83,7 +90,11 @@ onMounted(async () => {
 .brand .ko { font-weight: 700; letter-spacing: -0.02em; }
 .brand .en { font-size: var(--fs-sm); font-weight: 600; letter-spacing: 0.2em; color: var(--header-muted); }
 /* relative: 알림 개수의 화면 읽기용 숨김 글(absolute)을 가로 스크롤 메뉴 안에 가둔다. 없으면 좁은 화면에서 페이지가 옆으로 는다 */
-.menu { position: relative; display: flex; gap: 1.25rem; }
+.menu { position: relative; display: flex; align-items: center; }
+.group { display: flex; gap: 1.25rem; }
+/* 두 묶음 사이 세로 구분선. 둘러보기 쪽 글자를 흐리게 하면 대비가 모자라 선과 여백으로만 나눈다.
+   --header-line은 밝은 테마에서 헤더 배경과 같은 색이라, 테마 버튼 테두리와 같은 반투명 흰색을 쓴다 */
+.group + .group { margin-left: 1.25rem; padding-left: 1.25rem; border-left: 1px solid rgb(255 255 255 / 0.28); }
 .menu a { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--header-muted); white-space: nowrap; padding: 0.4rem 0; border-bottom: 2px solid transparent; transition: color 150ms; }
 .menu a:hover { color: var(--header-text); }
 .menu a.on { color: var(--header-text); font-weight: 600; border-bottom-color: var(--accent); }

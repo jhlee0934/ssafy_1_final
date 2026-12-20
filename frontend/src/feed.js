@@ -3,6 +3,12 @@
 export const FEED_TOPICS = ['earnings', 'financing', 'governance', 'industry', 'other']
 export const UNSORTED = 'unsorted'
 
+// 아는 주제가 붙은 행이 하나라도 있는가. 화면은 이것이 거짓이면 주제 목록 없이 한 목록으로 둔다(명세서 5.2 /feed).
+// 탭으로 거르기 전 전체 목록으로 판단해야, 주제가 뉴스에만 붙었을 때 탭을 바꿔도 주제 목록이 생겼다 사라지지 않는다
+export function hasTopic(items) {
+  return items.some((it) => FEED_TOPICS.includes(it.topic))
+}
+
 // 주제 순서대로 [{key, items}]. 빈 주제도 남겨 몇 건인지(0건 포함) 보이게 한다. 분류 전은 있을 때만 맨 뒤에
 export function groupByTopic(items) {
   const known = new Set(FEED_TOPICS)
