@@ -8,6 +8,12 @@ from risk.calc import TOL, group_risk_share, portfolio_risk
 from risk.profiles import BAND, Profile
 
 CUT = 0.95
+# 명세서 3.6 2번: 자산·묶음 한도의 90%에 이미 닿은 칸은 줄인 몫을 받지 않는다. 받으면 그 칸이 새로 한도를 넘어
+# 다음 회차에 다시 깎인다(JMC-93 2차 실험 V1: 편중 시작 한도 위반 −24%, 평균 MDD +1.4%p)
+HEADROOM = 0.90
+# 2단계가 원화 현금으로 보낼 때 허용 폭 경계에서 남겨 두는 여유. 그 뒤 수량을 정수 주로 맞추면 한 행이 반 주까지
+# 움직여, 경계에 붙여 두면 비율 경고가 새로 생긴다(1천만 원에 14만 원 주식이면 반 주 0.7%p)
+ROUND_MARGIN = 0.01
 
 
 @dataclass
@@ -111,24 +117,48 @@ def _worst(weights, sigmas, corr, ids, profile: Profile, check_assets: bool) -> 
 
 
 def concentrate(weights: np.ndarray, sigmas: np.ndarray, corr: np.ndarray, ids: list[str], cash: int,
-                profile: Profile, check_assets: bool, groups: list[str], max_iter: int = 50) -> Step:
+                profile: Profile, check_assets: bool, groups: list[str], risky: set[int] = frozenset(),
+                applied: dict[str, float] | None = None, max_iter: int = 50) -> Step:
     """2단계: 가장 크게 넘는 대상을 5%(상대)씩 줄여 같은 자산군의 다른 칸(원화 현금 제외)에 비중 비례로 나눈다.
-    같은 자산군에 받을 칸이 없으면 원화 현금 칸이 받는다(설계 4.4 2번: 1단계에서 맞춘 비율을 틀지 않게)."""
+    위험 종목(risky, 칸 번호)과 한도의 90%에 닿은 칸은 받지 않는다. 그래서 받을 칸이 모두 빠지면 원화 현금 칸이
+    받되, 자산군 비율이 적용 비율(applied, 없으면 시작 비율)에서 허용 폭 안에 남는 데까지만 받는다. 같은 자산군에
+    다른 칸이 아예 없으면 원화 현금 칸이 받는다(설계 4.4 2번: 1단계에서 맞춘 비율을 틀지 않게)."""
     w, ran = weights.copy(), False
+
+    def share(x, g):
+        return x[[n for n in range(len(x)) if groups[n] == g]].sum()
+
+    start = {g: share(weights, g) for g in set(groups)}
+    applied = applied or start
+    # 1단계가 폭 안으로 못 맞춘 자산군은 시작보다 더 밀지 않는다(바닥은 시작 이하, 현금 상한은 시작 이상)
+    floor = {g: min(v, applied[g] - BAND + ROUND_MARGIN) for g, v in start.items()}
+    cash_cap = max(start.get("cash", 0.0), applied.get("cash", 0.0) + BAND - ROUND_MARGIN)
     target, excess = _worst(w, sigmas, corr, ids, profile, check_assets)
     for _ in range(max_iter):
         if target is None:
             break
         # 현금군은 줄이지 않는다. 원화 현금은 σ가 0이고, 달러 현금·머니마켓 ETF를 줄여 원화로 보내면 환전 제안이 된다(설계 4.4)
         target = [n for n in target if groups[n] != "cash"]
+        shares = portfolio_risk(w, sigmas, corr, 1.0).risk_share
+        near = group_risk_share(shares, ids)
         cut = w.copy()
         for g in {groups[n] for n in target}:
             mine = [n for n in target if groups[n] == g]
-            others = [n for n in range(len(w)) if groups[n] == g and n != cash and n not in target]
+            peers = [n for n in range(len(w)) if groups[n] == g and n != cash and n not in target]
+            # 위험 종목은 3번이 경고만 하는 종목이라, 2단계가 늘리면 같은 화면의 경고와 엇갈린다
+            others = [n for n in peers if n not in risky
+                      and not (check_assets and shares[n] >= HEADROOM * profile.asset_limit)
+                      and near[ids[n]] < HEADROOM * profile.cluster_limit]
             freed = cut[mine].sum() * (1 - CUT)
-            cut[mine] *= CUT
             pool = w[others].sum()
-            if pool > 0:
+            # 같은 자산군에 칸은 있는데 위 규칙으로 모두 빠지면(비중 0인 칸만 남아도 같다) 현금으로 보내되 허용 폭 안에서만.
+            # 끝까지 보내면 건전 1 + 위험 1 + 채권 보유에서 중립형 주식 55%가 31%가 되어 1에서 맞춘 비율을 되돌리고,
+            # 막기만 하면 폭 안의 작은 이동(1~2%p)으로 풀리던 초과까지 남는다. 못 푼 초과는 remaining에 남는다
+            if peers and pool <= TOL and (share(cut, g) - freed < floor[g] - TOL
+                                          or share(cut, "cash") + freed > cash_cap + TOL):
+                continue
+            cut[mine] *= CUT
+            if pool > TOL:
                 cut[others] += freed * w[others] / pool
             else:
                 cut[cash] += freed
