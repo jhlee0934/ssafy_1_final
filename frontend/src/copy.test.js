@@ -465,3 +465,19 @@ test('시뮬레이션 결과 한 줄', async () => {
   const s = { final_krw: 15460300, return: 0.546, volatility: 0.1566, max_drawdown: -0.2362, applied: 21, checks: 42 }
   assert.equal(c.simLine(s), '마지막 평가액 15,460,300원 · 수익률 +54.6% · 실현 변동성 15.7% · 최대 낙폭 -23.6% · 조정안 반영 21/42회')
 })
+
+test('주 화면 상태 줄과 조정안 손실 변화', async () => {
+  const { statusCountText, statusLineParts, lossChangeText, checkItems, nextCheckLine } = await import('./copy.js')
+  assert.equal(statusCountText(4), '점검 항목 4개')
+  assert.equal(statusCountText(0), '점검 항목 없음')
+  assert.deepEqual(statusLineParts(0, null, 6), ['점검 항목 없음'])
+  assert.deepEqual(statusLineParts(2, '2027-06-15', 6), ['점검 항목 2개', nextCheckLine('2027-06-15', 6)])
+  assert.match(lossChangeText(8081430, 6700000), / → .*\(−/)
+  assert.match(lossChangeText(100, 200), /\(\+/)
+  assert.ok(!lossChangeText(1, 2).includes('월간'), '용어는 화면의 Term이 붙인다')
+  assert.match(lossChangeText(100, 100), /변화 없음/)
+  const result = { warnings: [], assets: [{ name: '삼성전자', trend_down: { ema: false } }, { name: 'Apple', trend_down: null }] }
+  assert.deepEqual(checkItems(result, '중립형'), [trendDownText(result.assets[0])])
+  const all = [statusCountText(3), lossChangeText(1, 2), lossChangeText(2, 1)].join(' ')
+  for (const w of [...BANNED_WORDS, ...MARKETING_WORDS]) assert.ok(!all.includes(w), w)
+})

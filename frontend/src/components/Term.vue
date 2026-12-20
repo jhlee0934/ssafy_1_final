@@ -2,8 +2,9 @@
 import { computed, ref, useId } from 'vue'
 import { GLOSSARY } from '../glossary.js'
 
-const props = defineProps({ k: { type: String, required: true } })
-const entry = computed(() => GLOSSARY[props.k])
+// text: 용어집에 없는 이 화면만의 풀이(예: 자산 배분 기준의 출처)를 같은 툴팁으로 보인다
+const props = defineProps({ k: { type: String, default: '' }, text: { type: String, default: '' } })
+const entry = computed(() => (props.text ? { desc: props.text } : GLOSSARY[props.k]))
 const open = ref(false)
 const id = useId()
 </script>
