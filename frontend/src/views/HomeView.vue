@@ -60,14 +60,14 @@ api('/ranking/attention').then((r) => { ranking.value = r }, () => {})
 .intro h1 { margin: 0; }
 .brand img { display: block; height: 3rem; width: auto; }
 /* 첫 화면에는 숫자가 없어 한 줄 소개를 굵게 둔다. 크기는 세 단계 안에서(명세서 5.5) */
-.tagline { margin: 0; font-size: var(--fs-md); font-weight: 600; text-wrap: pretty; word-break: keep-all; max-width: 40ch; }
+.tagline { margin: 0; font-size: var(--fs-md); font-weight: 600; text-wrap: pretty; max-width: 40ch; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
 .actions .search { flex: 1 1 18rem; max-width: 26rem; }
 .features { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
 .features li { display: grid; grid-template-columns: 1.5rem 7rem minmax(0, 1fr); gap: var(--space-1) 0.75rem; align-items: baseline; padding: 0.75rem 0; border-bottom: 1px solid var(--border); }
 .features .n { font-size: var(--fs-sm); font-weight: 600; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .features h3 { margin: 0; font-size: var(--fs-md); }
-.features p { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); text-wrap: pretty; word-break: keep-all; }
+.features p { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); text-wrap: pretty; }
 @media (max-width: 48rem) { .features li { grid-template-columns: 1.5rem minmax(0, 1fr); } .features p { grid-column: 2; } }
 .principles { margin: 0; border-top: 1px solid var(--border); }
 .principles div { padding: 0.75rem 0; border-bottom: 1px solid var(--border); }

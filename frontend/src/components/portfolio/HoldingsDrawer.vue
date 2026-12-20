@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue'
-import { FALLBACK_NOTE, RESTORE_LABEL, ROW_ADDED, ROW_REMOVED, SAFE_HIGH_VOL_NOTE, UNDO_LABEL, assetLabel, formatKrw, formatPct, formatUsd, riskyRowText, savedValueText } from '../../copy.js'
+import { FALLBACK_NOTE, RESTORE_LABEL, ROW_ADDED, ROW_REMOVED, SAFE_HIGH_VOL_NOTE, UNDO_LABEL, assetLabel, formatKrw, formatPct, formatUsd, priceFieldLabel, riskyRowText, savedValueText } from '../../copy.js'
 import { assetKey, rowChanges } from '../../portfolio.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
 import SearchBox from '../SearchBox.vue'
@@ -106,14 +106,14 @@ const onBackdrop = (e) => { if (e.target === dialog.value) dialog.value.close() 
                     <span v-if="err(r.key, 'quantity')" class="error">{{ err(r.key, 'quantity') }}</span>
                   </label>
                   <template v-if="!r.cash_currency">
-                    <label>평균단가
-                      <input :value="r.avg_price" aria-label="평균단가" inputmode="decimal" @input="store.update(r.key, { avg_price: $event.target.value })" />
+                    <label>{{ priceFieldLabel('평균단가', r) }}
+                      <input :value="r.avg_price" :aria-label="priceFieldLabel('평균단가', r)" inputmode="decimal" @input="store.update(r.key, { avg_price: $event.target.value })" />
                       <span v-if="before(r.key, 'avg_price') !== undefined" class="was">{{ savedValueText(before(r.key, 'avg_price'), r.avg_price) }}
                       <button type="button" class="undo" :aria-label="`${assetLabel(r)} 평균단가 되돌리기`" @click="undo(r.key, 'avg_price')">{{ UNDO_LABEL }}</button></span>
                       <span v-if="err(r.key, 'avg_price')" class="error">{{ err(r.key, 'avg_price') }}</span>
                     </label>
-                    <label>손절선
-                      <input :value="r.stop_price" aria-label="손절선" inputmode="decimal" @input="store.update(r.key, { stop_price: $event.target.value })" />
+                    <label>{{ priceFieldLabel('손절선', r) }}
+                      <input :value="r.stop_price" :aria-label="priceFieldLabel('손절선', r)" inputmode="decimal" @input="store.update(r.key, { stop_price: $event.target.value })" />
                       <span v-if="before(r.key, 'stop_price') !== undefined" class="was">{{ savedValueText(before(r.key, 'stop_price'), r.stop_price) }}
                       <button type="button" class="undo" :aria-label="`${assetLabel(r)} 손절선 되돌리기`" @click="undo(r.key, 'stop_price')">{{ UNDO_LABEL }}</button></span>
                       <span v-if="err(r.key, 'stop_price')" class="error">{{ err(r.key, 'stop_price') }}</span>

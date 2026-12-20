@@ -31,7 +31,7 @@ const menu = [
 watch(() => auth.user?.email, (email) => (email ? alerts.start() : alerts.stop()), { immediate: true })
 
 onMounted(async () => {
-  // 개발 중 프록시·backend가 살아 있는지 바로 보이게 한다
+  // 개발 중 프록시·backend가 끊겼을 때만 알린다. 연결됨은 사용자에게 뜻이 없어 보이지 않는다
   try {
     await api('/health')
     serverUp.value = true
@@ -67,10 +67,7 @@ onMounted(async () => {
     <main class="main" :class="{ bleed: route.meta.bleed }">
       <slot />
     </main>
-    <footer class="footer">
-      <span v-if="serverUp === true">서버 연결됨</span>
-      <span v-else-if="serverUp === false" class="down">서버 연결 안 됨</span>
-    </footer>
+    <footer v-if="serverUp === false" class="footer down">서버 연결 안 됨</footer>
     <AlertToasts />
   </div>
 </template>

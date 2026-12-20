@@ -66,7 +66,11 @@ function onSelect(item) {
   <section class="section dca" aria-labelledby="dca-title">
     <h2 id="dca-title">그때부터 매월 샀다면</h2>
     <div class="controls">
-      <SearchBox label="적립식으로 계산할 종목" @select="onSelect" />
+      <!-- 검색창은 SearchBox 안의 input이라 <label>로 감싸지 않고, 이름은 aria-label이 맡는다. 보이는 글은 옆 칸과 줄을 맞추려는 것이다 -->
+      <div class="field">
+        <span class="caption" aria-hidden="true">종목</span>
+        <SearchBox label="적립식으로 계산할 종목" @select="onSelect" />
+      </div>
       <label>
         <span class="caption">시작 월</span>
         <select v-model="start">
@@ -93,7 +97,7 @@ function onSelect(item) {
         <h3 class="hero-label">평가액 · {{ name }}</h3>
         <p class="hero"><Num :text="formatKrwKo(result.summary.portfolio.final_krw)" /></p>
         <p class="caption">{{ dcaCaption({ ...result.summary.portfolio, start: result.start, as_of: result.as_of, buys: result.buys }) }}</p>
-        <ValueChart :series="result.series" :drawdowns="result.drawdowns" :benchmark-label="`${bench.label}(같은 날 같은 금액)`"
+        <ValueChart :series="result.series" :drawdowns="result.drawdowns" :benchmark-label="`${bench.label} · 같은 날 같은 금액`"
           :label="`${name} 적립식 평가액과 ${bench.label} 비교 차트, ${result.start}부터 ${result.as_of}까지`" />
         <MetricsTable :summary="summary" :benchmark-label="bench.label" :mine-label="name" return-label="낸 돈 대비"
           :caption="`${name} 적립식과 ${bench.label}의 낸 돈 대비 비율·변동성·낙폭`" />
@@ -110,7 +114,7 @@ function onSelect(item) {
 <style scoped>
 .dca > p { margin: 0; }
 .controls { display: flex; gap: var(--space-2); align-items: flex-end; flex-wrap: wrap; margin-bottom: var(--space-2); }
-.controls label { display: flex; flex-direction: column; gap: var(--space-1); }
+.controls :is(label, .field) { display: flex; flex-direction: column; gap: var(--space-1); }
 .result { display: flex; flex-direction: column; gap: var(--space-2); }
 .result p { margin: 0; }
 .busy { opacity: 0.6; transition: opacity 150ms; }

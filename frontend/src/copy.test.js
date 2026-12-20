@@ -25,6 +25,9 @@ test('금액·비율 형식', () => {
   assert.equal(formatKrw(1234.6), '1,235원')
   assert.equal(formatPct(0.152), '15.2%')
   assert.equal(formatPct(0.15), '15.0%')
+  assert.equal(formatPct(-0.0004), '0.0%')
+  assert.equal(formatPct(-0.012), '-1.2%')
+  assert.equal(formatPct(undefined), 'NaN%')
 })
 
 test('문구에 판정어가 없다', () => {
@@ -286,7 +289,7 @@ test('성과 화면 추가 문구: 판정어 없음, 벤치마크별 조사', as
   const all = [c.PERF_INTRO, c.PERF_CHART_NOTE, c.SIM_CHART_NOTE, c.NO_SAVED_HOLDINGS, c.NO_SIMULATION, c.simIntro('중립형'),
     ...Object.values(c.CHECK_STATUS), ...c.BENCHMARKS.map((b) => b.only)].join(' ')
   for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
-  assert.equal(c.benchmarkOf('spy').only, 'SPY만 보유')
+  assert.equal(c.benchmarkOf('spy').only, 'S&P 500 (SPY)만 보유')
   assert.equal(c.benchmarkOf(undefined).label, 'KODEX 200')
 })
 

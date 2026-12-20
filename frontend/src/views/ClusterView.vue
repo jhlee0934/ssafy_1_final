@@ -254,6 +254,8 @@ const hubOf = (name) => name?.split(' · ')[1]?.split(',')[0]?.trim() ?? name
 .glass {
   position: absolute; z-index: 4; margin: 0; background: var(--map-panel); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--map-line); color: var(--map-ink);
+  /* 라이트 모드에서도 어두운 패널이라 스크롤바·고르기 상자를 어두운 모양으로 그리게 한다 */
+  color-scheme: dark;
   --text: var(--map-ink); --text-muted: var(--map-muted); --border: var(--map-line); --surface: var(--map-bg);
   --background: rgb(255 255 255 / 0.06); --accent: var(--map-glow); --track: rgb(255 255 255 / 0.12);
 }

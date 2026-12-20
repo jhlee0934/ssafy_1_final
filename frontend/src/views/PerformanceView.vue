@@ -171,7 +171,7 @@ const range = computed(() => {
             </div>
             <!-- 점 하나로는 선이 그려지지 않고 기간 지표도 모두 0이라, 이틀째부터 차트와 표를 보인다 -->
             <template v-if="perf.series.length >= 2">
-              <ValueChart :series="perf.series" :drawdowns="perf.drawdowns" :benchmark-label="`${perfBench}(같은 입출금)`" :price-range="perf.price_range_krw"
+              <ValueChart :series="perf.series" :drawdowns="perf.drawdowns" :benchmark-label="`${perfBench} · 같은 입출금`" :price-range="perf.price_range_krw"
                 :label="`평가액과 ${perfBench} 비교 차트, ${perf.from}부터 ${perf.as_of}까지`" />
               <p class="caption">{{ perf.from }} ~ {{ perf.as_of }} · {{ PERF_CHART_NOTE }}</p>
             </template>

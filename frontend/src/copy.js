@@ -64,7 +64,20 @@ export const RESTORE_LABEL = '되살리기'
 
 // 비율(0.152)을 받아 소수 첫째 자리 퍼센트로 쓴다
 export function formatPct(ratio) {
-  return `${(ratio * 100).toFixed(1)}%`
+  // 반올림한 값으로 부호를 정한다. 그러지 않으면 아주 작은 음수가 '-0.0%'로 보인다.
+  // -0만 0으로 바꾼다(|| 0은 NaN도 0으로 만들어 값이 빠진 것을 0%처럼 가린다)
+  const r = Math.round(ratio * 1000) / 10
+  return `${(Object.is(r, -0) ? 0 : r).toFixed(1)}%`
+}
+
+// 가입 비밀번호 규칙. backend AUTH_PASSWORD_VALIDATORS(Django 기본 검증기 넷)와 같은 내용이다
+export const PASSWORD_RULE = '8자 이상. 숫자로만 된 비밀번호, 흔한 비밀번호, 이메일과 비슷한 비밀번호는 쓸 수 없습니다.'
+
+// 보유 편집 서랍의 평균단가·손절선 라벨. 값은 그 종목의 거래 통화로 받는다(국내 원, 미국 달러).
+// 예전 행에는 currency가 없을 수 있어 market으로 가른다
+export function priceFieldLabel(name, row) {
+  const usd = row.currency ? row.currency === 'USD' : row.market === 'us'
+  return `${name}(${usd ? '달러' : '원'}, 선택)`
 }
 
 // 추천 카드 목록(명세서 5.3 8번). 근거 문장은 '사실 → 이론의 해석' 순서로만 나오고, 목록 아래에 이 한 줄을 둔다(지환 12/05)
@@ -488,7 +501,7 @@ export function previewText({ applied, target_sigma, sentiment }) {
 // only: 시뮬레이션 비교 선 이름
 export const BENCHMARKS = [
   { value: 'kodex200', label: 'KODEX 200', only: 'KODEX 200만 보유' },
-  { value: 'spy', label: 'SPY', only: 'SPY만 보유' },
+  { value: 'spy', label: 'S&P 500 (SPY)', only: 'S&P 500 (SPY)만 보유' },
 ]
 export const benchmarkOf = (value) => BENCHMARKS.find((b) => b.value === value) ?? BENCHMARKS[0]
 export const PERIODS = [
@@ -616,7 +629,8 @@ export const FEED_TOPICS_LABEL = {
   earnings: '실적·재무', financing: '증자·자금 조달', governance: '지배구조·경영', industry: '업황·시장', other: '기타', unsorted: '분류 전',
 }
 export const FEED_TOPIC_NOTE = '주제 분류는 아직 준비 중이라 모든 소식이 분류 전에 있습니다.'
-export const ALERTS_EMPTY = '아직 받은 알림이 없습니다.'
+// 알림 종류는 명세서 4.5(급변·손절선·공시)와 daily_alerts(점검일·확인이 필요한 변화·시장 심리 전환)
+export const ALERTS_EMPTY = '아직 받은 알림이 없습니다. 보유 종목의 장중 급변·손절선 도달, 보유·관심 종목의 새 공시, 점검일, 확인이 필요한 변화, 시장 심리 전환이 있으면 여기에 쌓입니다.'
 export const ALERTS_LOAD_FAILED = '알림을 불러오지 못했습니다. 다시 시도하고 있습니다.'
 export const ALERTS_TAB_EMPTY = '이 종류의 알림이 없습니다.'
 export const PORTFOLIO_GONE = '이 포트폴리오는 지워졌습니다.'
@@ -676,7 +690,7 @@ export const CLUSTER_MAP_NOTE = '처음에는 같이 움직이는 상위 묶음�
 export const CLUSTER_ZOOM_HINT = '확대하면 스타일 → 상위 → 묶음 순으로 열림 · 끌어서 이동'
 // 종목 묶음 지도(2차 개편) 패널 문구
 export const CLUSTER_MAP_LEAD = '가까울수록 수익률이 비슷하게 움직인 묶음입니다. 원 크기는 종목 수, 색은 소속 종목 예측 변동성 중앙값입니다.'
-export const CLUSTER_PICK_HINT = '지도의 원을 누르거나 위 고르기 상자에서 묶음을 고르세요.'
+export const CLUSTER_PICK_HINT = '지도의 원을 누르거나 묶음 고르기 상자에서 묶음을 고르세요.'
 export const CLUSTER_MINE_LEGEND = '내 종목이 든 묶음'
 export const CLUSTER_COLOR_LEGEND = '색: 예측 변동성(연, 중앙값)'
 export const CLUSTER_PICKED_LEGEND = '고른 묶음'
