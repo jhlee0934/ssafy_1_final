@@ -348,9 +348,13 @@ function open(c) {
     </ul>
     <p class="caption">
       <!-- 템플릿 안 맨 앞 공백은 Vue가 지워 앞 문장과 붙으므로 공백을 식 안에 넣는다 -->
-      {{ HOLDINGS_MAP_NOTE[basis] }}<template v-if="grouped && frames.length">{{ ' ' + TREEMAP_GROUPING.note }}</template><template v-if="hidden">{{ ' ' + TREEMAP_HIDDEN[basis](hidden) }}</template>
-      {{ TREEMAP_DRAG_NOTE }}
+      {{ HOLDINGS_MAP_NOTE[basis] }}<template v-if="hidden">{{ ' ' + TREEMAP_HIDDEN[basis](hidden) }}</template>
     </p>
+    <!-- 넓이·색의 뜻만 본문에 두고 조작 설명은 접는다(설계 2026-12-20) -->
+    <details class="how caption">
+      <summary>조작 방법</summary>
+      <template v-if="grouped && frames.length">{{ TREEMAP_GROUPING.note + ' ' }}</template>{{ TREEMAP_DRAG_NOTE }}
+    </details>
     <ChangeTable />
   </section>
 </template>
@@ -401,4 +405,5 @@ svg.animate rect { transition: width 450ms cubic-bezier(0.2, 0.8, 0.2, 1), heigh
 .val { font-size: var(--fs-sm); }
 text { pointer-events: none; font-variant-numeric: tabular-nums; }
 .legend { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; padding: 0; list-style: none; }
+.how > summary { cursor: pointer; font-weight: 600; }
 </style>

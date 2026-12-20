@@ -1,15 +1,15 @@
 <script setup>
 import { computed } from 'vue'
 import {
-  GROUP_NAME, KEEP_CASH_NOTE, MARKET_NAMES, RATIONALE_NOTE, assetLabel, NOTHING_TO_DO, PROPOSAL_TO_CURATION_NOTE, formatKrw, formatKrwKo, formatPct, formatQuantity,
-  proposalNote, proposalStepText, remainingText, riskyText,
+  GROUP_NAME, KEEP_CASH_NOTE, MARKET_NAMES, RATIONALE_NOTE, assetLabel, NOTHING_TO_DO, PROPOSAL_TO_CURATION_NOTE, formatKrw, formatPct, formatQuantity,
+  lossChangeText, proposalNote, proposalStepText, remainingText, riskyText,
 } from '../../copy.js'
 import { assetKey, receipt } from '../../portfolio.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
 import Term from '../Term.vue'
 import ProposalCard from './ProposalCard.vue'
 
-// 명세서 5.3의 7번과 설계 4.4·4.8: 결과는 덜기 → 채우기 영수증 한 장. 여는 버튼은 비율 점검의 '조정안 보기' 하나뿐이라(2차 개편)
+// 명세서 5.3의 7번과 설계 4.4·4.8: 결과는 덜기 → 채우기 영수증 한 장. 여는 버튼은 맨 위 상태 줄의 '조정안 보기' 하나뿐이라
 // 이 칸은 조정안을 부른 뒤에만 보인다.
 // 카드 묶음은 채우기 칸 안에만 둔다(설계 2026-12-10 주 화면, 같은 종목이 두 곳에 다른 수량으로 보이지 않게)
 const props = defineProps({ result: { type: Object, required: true }, profileName: { type: String, required: true } })
@@ -44,17 +44,6 @@ const allocRows = computed(() => {
   return [['이번 기준', applied], ['지금', before], ['조정 뒤', after]]
     .map(([label, x]) => ({ label, x, parts: GROUPS.map(([g, color]) => ({ g, color, v: x[g] })) }))
 })
-// 월간 예상 최대 손실: 지금(회색 비교 기준) → 조정 뒤(파랑). 막대 폭은 둘 중 큰 값 기준
-const lossRows = computed(() => {
-  if (!p.value) return []
-  const b = p.value.before.monthly_loss_krw
-  const a = p.value.after.monthly_loss_krw
-  const top = Math.max(a, b) || 1
-  return [
-    { label: '지금', v: b, w: b / top, color: 'var(--compare)' },
-    { label: '조정 뒤', v: a, w: a / top, color: 'var(--accent)' },
-  ]
-})
 const compare = computed(() => {
   if (!p.value) return []
   const { before: b, after: a } = p.value
@@ -67,6 +56,8 @@ const compare = computed(() => {
 const moveMax = computed(() => Math.max(1, ...(r.value?.take ?? []).map((x) => x.krw), ...(r.value?.grow ?? []).map((x) => x.krw), r.value?.keepCash ?? 0))
 const w = (krw) => `${Math.max(2, (krw / moveMax.value) * 100).toFixed(1)}%`
 const asOf = computed(() => Object.entries(p.value?.as_of ?? {}).map(([m, d]) => `${MARKET_NAMES[m]} ${d}`).join(' · '))
+// 수량에 단위를 붙인다. 현금 행(cash:통화)은 수량이 금액이라 '주'를 붙이지 않는다
+const qty = (x) => `${formatQuantity(x.before)} → ${formatQuantity(x.after)}${x.key.startsWith('cash:') ? '' : '주'}`
 const riskyKey = (x) => `${x.market}:${x.symbol}`
 const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.key, 'take']),
   ...(r.value?.grow ?? []).map((x) => [x.key, 'grow'])]))
@@ -90,47 +81,7 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
       <!-- 뺀 위험 종목은 서버가 보지 못해 nothing_to_do가 올 수 있다. 그때도 뺀 종목의 덜기·되돌리기·반영은 남긴다 -->
       <p v-if="p.nothing_to_do && !store.excluded.length" class="nothing">{{ NOTHING_TO_DO }}</p>
       <template v-else>
-        <div v-if="p.steps.length" class="block">
-          <h3><Term k="monthly_loss">월간 예상 최대 손실</Term></h3>
-          <div class="pairs">
-            <template v-for="x in lossRows" :key="x.label">
-              <span class="caption">{{ x.label }}</span>
-              <div class="loss-line">
-                <span class="loss-bar" :style="{ width: `calc((100% - 7.5rem) * ${x.w.toFixed(4)})`, background: x.color }"></span>
-                <span class="num" :class="{ strong: x.label === '조정 뒤' }">{{ formatKrwKo(x.v) }}</span>
-              </div>
-            </template>
-          </div>
-        </div>
-
-        <div class="block">
-          <h3>주식·채권·현금 비율</h3>
-          <div class="pairs">
-            <template v-for="row in allocRows" :key="row.label">
-              <span class="caption">{{ row.label }}</span>
-              <div class="alloc" role="img" :aria-label="`${row.label} ${pct(row.x)}`" :title="pct(row.x)">
-                <span v-for="s in row.parts" :key="s.g" class="alloc-part" :class="s.g" :style="{ flexGrow: s.v, background: s.color }">
-                  {{ s.g === 'stock' && s.v >= 0.2 ? `주식 ${Math.round(s.v * 100)}%` : '' }}
-                </span>
-              </div>
-            </template>
-          </div>
-          <ul class="caption alloc-legend">
-            <li v-for="[g, color] in GROUPS" :key="g">
-              <span class="swatch" :style="{ background: color }" aria-hidden="true"></span>{{ GROUP_NAME[g] }}
-              <span class="num ink">{{ Math.round(p.allocation.before[g] * 100) }} → {{ Math.round(p.allocation.after[g] * 100) }}%</span>
-            </li>
-          </ul>
-        </div>
-        <ul v-if="p.steps.length" class="steps">
-          <li v-for="s in p.steps" :key="s">{{ proposalStepText(s) }}</li>
-        </ul>
-        <p v-if="note" class="note">{{ note }}</p>
-        <ul v-if="remaining.length" class="remaining">
-          <li v-for="t in remaining" :key="t">{{ t }}</li>
-        </ul>
-        <p v-if="clusterLeft" class="muted">{{ PROPOSAL_TO_CURATION_NOTE }}</p>
-
+        <p v-if="p.steps.length" class="loss-change"><Term k="monthly_loss">월간 예상 최대 손실</Term> {{ lossChangeText(p.before.monthly_loss_krw, p.after.monthly_loss_krw) }}</p>
         <!-- 명세서 5.3의 7번: steps가 비면 바뀌는 수량이 없어 남은 초과만 보여 준다 -->
         <div v-if="r" class="receipt">
           <div class="side">
@@ -140,7 +91,7 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
                 <tbody>
                   <tr v-for="x in r.take" :key="x.key">
                     <th scope="row">{{ x.label }}<span v-if="store.excluded.includes(x.key)" class="chip">빼고 다시 보기</span></th>
-                    <td class="num">{{ x.key === 'cash:KRW' ? '' : `${formatQuantity(x.before)} → ${formatQuantity(x.after)}` }}</td>
+                    <td class="num">{{ x.key === 'cash:KRW' ? '' : qty(x) }}</td>
                     <td class="move" aria-hidden="true"><span class="move-bar take" :style="{ width: w(x.krw) }"></span></td>
                     <td class="num">−{{ formatKrw(x.krw) }}</td>
                   </tr>
@@ -161,7 +112,7 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
                 <tbody>
                   <tr v-for="x in r.grow" :key="x.key">
                     <th scope="row">{{ x.label }}<span v-if="riskyKeys.has(x.key)" class="chip danger">위험 종목</span></th>
-                    <td class="num">{{ formatQuantity(x.before) }} → {{ formatQuantity(x.after) }}</td>
+                    <td class="num">{{ qty(x) }}</td>
                     <td class="move" aria-hidden="true"><span class="move-bar grow" :style="{ width: w(x.krw) }"></span></td>
                     <td class="num">+{{ formatKrw(x.krw) }}</td>
                   </tr>
@@ -178,12 +129,12 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
           </div>
         </div>
 
-        <dl v-if="p.steps.length" class="compare">
-          <div v-for="c in compare" :key="c.label">
-            <dt><Term :k="c.k">{{ c.label }}</Term></dt>
-            <dd>{{ c.before }} → {{ c.after }}</dd>
-          </div>
-        </dl>
+        <p v-if="note" class="note">{{ note }}</p>
+        <!-- 메모가 가리키는 '아래 항목'이고 steps가 비면 이 칸의 유일한 내용이라 접지 않는다(명세서 5.3의 7번) -->
+        <ul v-if="remaining.length" class="remaining">
+          <li v-for="t in remaining" :key="t">{{ t }}</li>
+        </ul>
+        <p v-if="clusterLeft" class="muted">{{ PROPOSAL_TO_CURATION_NOTE }}</p>
 
         <div v-if="p.risky.length || excludedLines.length" class="risky">
           <h3>위험 종목</h3>
@@ -207,6 +158,41 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
           <button type="button" class="button" @click="store.applyProposal()">반영했어요</button>
           <span class="muted">실제로 거래한 수량과 다르면 표에서 고친 뒤 저장해 주세요. 저장하면 다음 점검일을 오늘부터 다시 셉니다.</span>
         </div>
+
+        <!-- 근거는 접어 둔다(설계 2026-12-20): 결과(손실 변화·덜기·채우기)를 먼저 보이고 왜 그런지는 궁금할 때만 -->
+        <details class="why">
+          <summary>왜 이렇게 제안했나요?</summary>
+          <div class="why-body">
+            <div class="block">
+              <h3>주식·채권·현금 비율</h3>
+              <div class="pairs">
+                <template v-for="row in allocRows" :key="row.label">
+                  <span class="caption">{{ row.label }}</span>
+                  <div class="alloc" role="img" :aria-label="`${row.label} ${pct(row.x)}`" :title="pct(row.x)">
+                    <span v-for="s in row.parts" :key="s.g" class="alloc-part" :class="s.g" :style="{ flexGrow: s.v, background: s.color }">
+                      {{ s.g === 'stock' && s.v >= 0.2 ? `주식 ${Math.round(s.v * 100)}%` : '' }}
+                    </span>
+                  </div>
+                </template>
+              </div>
+              <ul class="caption alloc-legend">
+                <li v-for="[g, color] in GROUPS" :key="g">
+                  <span class="swatch" :style="{ background: color }" aria-hidden="true"></span>{{ GROUP_NAME[g] }}
+                  <span class="num ink">{{ Math.round(p.allocation.before[g] * 100) }} → {{ Math.round(p.allocation.after[g] * 100) }}%</span>
+                </li>
+              </ul>
+            </div>
+            <ul v-if="p.steps.length" class="steps">
+              <li v-for="s in p.steps" :key="s">{{ proposalStepText(s) }}</li>
+            </ul>
+            <dl v-if="p.steps.length" class="compare">
+              <div v-for="c in compare" :key="c.label">
+                <dt><Term :k="c.k">{{ c.label }}</Term></dt>
+                <dd>{{ c.before }} → {{ c.after }}</dd>
+              </div>
+            </dl>
+          </div>
+        </details>
       </template>
 
       <!-- 면책 문구는 주 화면 아래 한 번만 둔다(명세서 5.5는 화면마다). 조정안은 결과가 있을 때만 생겨 늘 함께 보인다 -->
@@ -218,7 +204,7 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
 <style scoped>
 .head-actions { display: flex; gap: var(--space-2); }
 .proposal { display: flex; flex-direction: column; gap: var(--space-3); }
-/* 점검 카드의 '조정안 보기'가 이 칸으로 스크롤할 때 상단 고정 메뉴에 제목이 가리지 않게 */
+/* 상태 줄의 '조정안 보기'가 이 칸으로 스크롤할 때 상단 고정 메뉴에 제목이 가리지 않게 */
 .proposal { scroll-margin-top: 5rem; }
 .data-table th .chip { margin-left: var(--space-1); }
 .proposal .card-head { margin-bottom: 0; }
@@ -228,9 +214,10 @@ h3 { margin: 0 0 0.375rem; }
 .nothing { font-weight: 600; }
 .pairs { display: grid; grid-template-columns: 4rem minmax(0, 1fr); gap: var(--space-2) 0.75rem; align-items: center; }
 .pairs > .caption { white-space: nowrap; }
-.loss-line { display: flex; align-items: center; gap: var(--space-2); }
-.loss-bar { height: 1.25rem; min-width: 2px; }
-.strong { font-weight: 600; }
+.loss-change { margin: 0; font-weight: 600; }
+.why > summary { font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
+/* <details>를 flex로 두면 오래된 브라우저에서 gap이 사라져 안쪽 div에 준다 */
+.why-body { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-3); }
 .alloc { display: flex; gap: 2px; height: 1.75rem; }
 .alloc-part { flex: 0 1 0; min-width: 0; display: flex; align-items: center; padding: 0 var(--space-2); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; overflow: hidden; color: var(--on-fill-light); }
 .alloc-part:not(.stock) { padding: 0; }

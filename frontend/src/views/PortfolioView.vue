@@ -11,6 +11,8 @@ import PortfolioSwitcher from '../components/portfolio/PortfolioSwitcher.vue'
 import LeaveDialog from '../components/portfolio/LeaveDialog.vue'
 import { confirmLeave } from '../leave.js'
 import ProposalPanel from '../components/portfolio/ProposalPanel.vue'
+import RiskDetails from '../components/portfolio/RiskDetails.vue'
+import StatusLine from '../components/portfolio/StatusLine.vue'
 import SummaryBand from '../components/portfolio/SummaryBand.vue'
 import WarningList from '../components/portfolio/WarningList.vue'
 import { SCREEN_TEXT, HOLDINGS_ERROR_NOTE, LOADING, PORTFOLIO_EMPTY, PROFILES } from '../copy.js'
@@ -116,15 +118,21 @@ function downloadTemplate() {
       </p>
       <template v-if="store.result">
         <div class="board">
+          <StatusLine :result="store.result" :profile-name="profileName" />
           <SummaryBand :result="store.result" :saved="store.savedResult" :profile-name="profileName" />
-          <SentimentStrip class="sentiment" />
           <AllocationCheck :result="store.result" />
           <ProposalPanel :result="store.result" :profile-name="profileName" />
-          <div class="maps">
-            <HoldingsTreemap :result="store.result" />
-            <ClusterAllocation :result="store.result" :profile-name="profileName" />
-          </div>
           <WarningList :result="store.result" :profile-name="profileName" />
+          <div class="map"><HoldingsTreemap :result="store.result" /></div>
+          <!-- 보조 지표와 근거는 기본 접힘(설계 2026-12-20). 열림 상태는 저장하지 않는다 -->
+          <details class="more">
+            <summary>자세한 위험 분석</summary>
+            <SentimentStrip class="sentiment" />
+            <div class="more-grid">
+              <RiskDetails :result="store.result" :saved="store.savedResult" />
+              <ClusterAllocation :result="store.result" :profile-name="profileName" />
+            </div>
+          </details>
         </div>
         <Disclaimer />
       </template>
@@ -141,13 +149,15 @@ function downloadTemplate() {
 .inline { border: 0; background: none; padding: 0; font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .loading { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 3.5rem; }
 .board { display: flex; flex-direction: column; }
-/* 비율 점검의 기준이 이 지수로 움직이므로 그 바로 위에 둔다(명세서 3.6) */
-.board > .sentiment { padding-top: 1.25rem; }
 .board > .card { margin-top: 1.75rem; }
-/* 보유 종목 그림(넓게) | 군집별 배분. 둘 다 같은 보유를 다른 눈금으로 본다 */
-.maps { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: var(--space-4) 3.5rem; padding: 1.75rem 0; border-bottom: 1px solid var(--border); }
+.map { padding: 1.75rem 0; border-bottom: 1px solid var(--border); }
+.more { border-bottom: 1px solid var(--border); }
+.more > summary { padding: 1.25rem 0; font-weight: 600; cursor: pointer; }
+.more > .sentiment { padding-bottom: 1.25rem; }
+/* 평가액 범위·분산 지표 | 군집별 배분 */
+.more-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: var(--space-4) 3.5rem; padding-bottom: 1.75rem; }
 @media (max-width: 48rem) {
-  .loading, .maps { grid-template-columns: minmax(0, 1fr); }
+  .loading, .more-grid { grid-template-columns: minmax(0, 1fr); }
 }
 .csv-errors { margin: 0; padding: var(--space-2) 0.75rem var(--space-2) 2rem; background: var(--danger-bg); color: var(--danger); font-size: var(--fs-sm); }
 

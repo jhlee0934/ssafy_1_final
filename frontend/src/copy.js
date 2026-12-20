@@ -279,12 +279,32 @@ export function allocBasisText({ base, applied, sentiment }) {
   const r = (x) => ['stock', 'bond', 'cash'].map((g) => Math.round(x[g] * 100)).join(' · ')
   const same = ['stock', 'bond', 'cash'].every((g) => Math.abs(base[g] - applied[g]) < 5e-4)
   if (same || !sentiment?.zone) return `막대 위 세로선은 기준 경계입니다. 기준은 기본 비율 ${r(base)}입니다.`
-  // 위의 시장 심리 줄은 시장마다의 값이고 여기는 보유 시장 몫으로 섞은 값이라(명세서 3.6) 숫자가 다를 수 있음을 밝힌다
+  // '자세한 위험 분석'의 시장 심리 줄은 시장마다의 값이고 여기는 보유 시장 몫으로 섞은 값이라(명세서 3.6) 숫자가 다를 수 있음을 밝힌다
   return `막대 위 세로선은 기준 경계입니다. 기준은 기본 비율 ${r(base)}에 보유 시장 비중으로 섞은 ${sentimentText(sentiment)}를 반영한 값입니다.`
 }
 
 export function nextCheckLine(iso, months) {
   return `다음 점검 ${nextCheckText(iso)}${months ? ` · ${months}개월마다` : ''}`
+}
+// 주 화면 상태 줄(설계 2026-12-20). '괜찮다·조정이 필요하다' 같은 판정 대신 개수와 날짜만 쓴다
+export function statusCountText(n) {
+  return n > 0 ? `점검 항목 ${n}개` : '점검 항목 없음'
+}
+export function statusLineParts(n, nextIso, months) {
+  return nextIso ? [statusCountText(n), nextCheckLine(nextIso, months)] : [statusCountText(n)]
+}
+// 상태 줄 개수와 점검 항목 목록이 어긋나지 않게 한 곳에서 만든다(명세서 5.3의 5번)
+export function checkItems(result, profileName) {
+  return [
+    ...result.warnings.map((w) => warningText(w, result, profileName)),
+    ...result.assets.filter((a) => a.trend_down).map(trendDownText),
+  ]
+}
+export function lossChangeText(before, after) {
+  const d = after - before
+  const change = d === 0 ? '변화 없음' : `${d < 0 ? '−' : '+'}${formatKrwKo(Math.abs(d))}`
+  // 앞의 '월간 예상 최대 손실'은 화면에서 용어 풀이(Term)로 붙이므로 여기서는 값만 쓴다
+  return `${formatKrwKo(before)} → ${formatKrwKo(after)} (${change})`
 }
 // 금융 화면에 쓰지 않는 홍보 문구(사용자 요청 2026-12-11)
 export const MARKETING_WORDS = ['혁신', '스마트', '똑똑한', '손쉽게', '한눈에', '지금 바로', '놓치지 마세요', 'AI가 분석한']

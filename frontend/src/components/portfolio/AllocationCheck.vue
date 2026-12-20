@@ -1,17 +1,16 @@
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { SCREEN_TEXT, GROUP_NAME, allocBasisText, nextCheckLine } from '../../copy.js'
+import { SCREEN_TEXT, GROUP_NAME, allocBasisText } from '../../copy.js'
+import Term from '../Term.vue'
 import { ALLOCATION_BAND } from '../../portfolio.js'
 import { useAlertsStore } from '../../stores/alerts.js'
-import { useAuthStore } from '../../stores/auth.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
 
 // 비율 점검(설계 4.8, 2차 개편): 이번 기준 막대 아래 지금 막대를 두고, 지금 막대에 기준 경계선을 겹쳐 한 그림으로 본다.
-// 다음 점검일과 시장 심리는 보조 글자로 내리고, 조정안 버튼은 화면에 이것 하나다
+// 조정안 버튼과 다음 점검일은 맨 위 상태 줄(StatusLine)에, 기준의 출처 문장은 '기준' 풀이로 옮겼다(설계 2026-12-20)
 const props = defineProps({ result: { type: Object, required: true } })
 const store = usePortfolioStore()
-const auth = useAuthStore()
 const alerts = useAlertsStore()
 const route = useRoute()
 const router = useRouter()
@@ -27,7 +26,6 @@ const gaps = computed(() => GROUPS.map((g) => {
 }))
 const pctp = (d) => `${d > 0 ? '+' : d < 0 ? '−' : ''}${(Math.abs(d) * 100).toFixed(1)}`
 const ratio = (x) => GROUPS.map((g) => `${GROUP_NAME[g]} ${Math.round(x[g] * 100)}%`).join(', ')
-const next = computed(() => (auth.user?.next_check_date ? nextCheckLine(auth.user.next_check_date, auth.user.check_months) : ''))
 
 // 전환 알림이 난 동안 강조한다(설계 4.8). 알림 내역에서 그 알림을 눌러 오면 이미 읽음이라 주소(?from=sentiment&p=id)로도 켠다.
 // 주소의 값은 처음 한 번만 담고 주소에서 지운다: 남겨 두면 새로고침해도 강조가 다시 켜진다.
@@ -39,12 +37,6 @@ if (route.query.from !== undefined || route.query.p !== undefined) {
 }
 watch(() => store.currentId, (id) => { if (id !== fromAlert.value) fromAlert.value = null })
 const switched = computed(() => (fromAlert.value !== null && fromAlert.value === store.currentId) || alerts.items.some((a) => a.type === 'sentiment' && !a.read_at))
-
-async function openProposal() {
-  await store.propose()
-  await nextTick()
-  document.getElementById('proposal-title')?.closest('section')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-}
 </script>
 
 <template>
@@ -52,7 +44,7 @@ async function openProposal() {
     <div class="main">
       <div class="section-head">
         <h2 id="checkup-title">자산 배분</h2>
-        <span class="caption">기준 대비 현재</span>
+        <span class="caption"><Term :text="allocBasisText(alloc)">기준</Term> 대비 현재</span>
       </div>
       <p v-if="switched" class="switched" role="status">{{ SCREEN_TEXT.sentimentSwitched }}</p>
       <div class="bars">
@@ -66,7 +58,6 @@ async function openProposal() {
           <span v-for="(t, i) in ticks" :key="i" class="tick" :style="{ left: `${(t * 100).toFixed(2)}%` }" aria-hidden="true"></span>
         </div>
       </div>
-      <p class="caption basis">{{ allocBasisText(alloc) }}</p>
     </div>
 
     <div class="side">
@@ -79,10 +70,6 @@ async function openProposal() {
           </li>
         </ul>
       </div>
-      <button type="button" class="button" :disabled="store.proposing || store.evaluating" @click="openProposal">
-        {{ store.proposing ? '계산 중' : '조정안 보기' }}
-      </button>
-      <p v-if="next" class="caption">{{ next }}</p>
     </div>
   </section>
 </template>
@@ -105,14 +92,11 @@ async function openProposal() {
 .part.bond { background: var(--asset-bond); }
 .part.cash { background: var(--asset-cash); color: var(--on-fill-dark); }
 .tick { position: absolute; top: -0.375rem; bottom: -0.375rem; width: 2px; margin-left: -1px; background: var(--ink); }
-.basis { padding-left: 3.5rem; }
 .gaps { margin: var(--space-1) 0 0; padding: 0; list-style: none; }
 .gaps li { display: flex; justify-content: space-between; gap: var(--space-3); padding: 0.375rem 0; border-bottom: 1px solid var(--border); }
 .gaps .num { font-weight: 600; }
 .over { color: var(--danger); }
-.side .button { width: 100%; }
 @media (max-width: 48rem) {
   .check { grid-template-columns: minmax(0, 1fr); }
-  .basis { padding-left: 0; }
 }
 </style>
