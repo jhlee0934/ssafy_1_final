@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { api } from '../../api.js'
 import { logOpen } from '../../events.js'
 import { latest } from '../../portfolio.js'
-import { SCREEN_TEXT, LOADING, STORIES_TITLE, digestAsOfText, kstDate, newsDigestText, storyCountText } from '../../copy.js'
+import { SCREEN_TEXT, LOADING, NEWS_SUMMARY_LOADING, STORIES_TITLE, digestAsOfText, newsSummaryEmptyText, newsSummarySourceText, kstDate, newsDigestText, storyCountText } from '../../copy.js'
 import { newsError } from '../../stocks.js'
 import { useAuthStore } from '../../stores/auth.js'
 
@@ -13,6 +13,8 @@ const props = defineProps({
   symbol: { type: String, required: true },
   // 명세서 4.3 digest 응답(대시보드가 받는다). 없거나 늦으면 요약 줄만 빠진다
   digest: { type: Object, default: null },
+  // 명세서 4.3 news-summary(대시보드가 로그인했을 때만 받는다). 'loading' | 응답 | null(비로그인이면 칸이 없다)
+  newsSummary: { type: [Object, String], default: null },
 })
 const auth = useAuthStore()
 const items = ref(null)
@@ -44,6 +46,12 @@ const open = (n) => logOpen(!!auth.user, { event: 'open_news', market: props.mar
 <template>
   <section class="section ruled" aria-labelledby="news-title">
     <h2 id="news-title">최근 뉴스</h2>
+    <p v-if="newsSummary === 'loading'" class="ai-loading" role="status">{{ NEWS_SUMMARY_LOADING }}</p>
+    <div v-else-if="newsSummary?.summary" class="ai">
+      <p class="ai-text">{{ newsSummary.summary }}</p>
+      <p class="ai-source">{{ newsSummarySourceText(newsSummary) }}</p>
+    </div>
+    <p v-else-if="newsSummary" class="ai-loading">AI 요약: {{ newsSummaryEmptyText(newsSummary) }}</p>
     <p v-if="summary" class="digest">{{ summary }} <span class="asof">{{ digestAsOfText(digest.as_of) }}</span></p>
     <div v-if="stories.length" class="stories">
       <h3>{{ STORIES_TITLE }}</h3>
@@ -71,6 +79,10 @@ const open = (n) => logOpen(!!auth.user, { event: 'open_news', market: props.mar
 </template>
 
 <style scoped>
+.ai { margin: 0 0 var(--space-3); }
+.ai-text { margin: 0; line-height: 1.6; }
+.ai-source, .ai-loading { margin: var(--space-1) 0 0; font-size: var(--fs-sm); color: var(--text-muted); }
+.ai-loading { margin: 0 0 var(--space-2); }
 .digest { margin: 0 0 var(--space-2); font-size: var(--fs-sm); }
 .asof { color: var(--text-muted); white-space: nowrap; }
 .stories { margin: 0 0 var(--space-3); font-size: var(--fs-sm); }

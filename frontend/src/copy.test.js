@@ -423,7 +423,8 @@ test('뉴스·공시 요약 문장은 숫자를 옮긴 사실만 쓴다(명세�
   assert.equal(storyWhoText({ count: 4, symbols: [sym('005930', '삼성전자')] }), '삼성전자 · 기사 4건')
   assert.equal(storyWhoText({ count: 9, symbols: [sym('a', 'A'), sym('b', 'B'), sym('c', null)] }), 'A·B 등 · 기사 9건')
   const { FEED_BRIEF_TITLE, FEED_LIST_TITLE, FEED_LIST_ORDER, feedQuietText } = await import('./copy.js')
-  assert.equal(feedQuietText(7), '보유·즐겨찾기 종목에 기사가 평소보다 몰리거나 최근 7일 주의 공시가 난 곳이 없습니다.')
+  // 기사가 평소보다 많은 종목이 없다는 말은 AI 요약 칸이 쓰므로, 이 줄은 공시만 말한다(같은 말이 두 번 나오지 않게)
+  assert.equal(feedQuietText(7), '보유·즐겨찾기 종목에 최근 7일 주의 공시가 난 곳이 없습니다.')
   const all = [...lines, ...Object.values(EVENT_NAMES), newsDigestText({ count_24h: 1, count_7d: 1, ratio: 1 }), STORIES_TITLE, storyCountText(2), FEED_STORIES_TITLE,
     FEED_BRIEF_TITLE, FEED_LIST_TITLE, FEED_LIST_ORDER, feedQuietText(7)].join(' ')
   for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
@@ -484,4 +485,30 @@ test('주 화면 상태 줄과 조정안 손실 변화', async () => {
   assert.deepEqual(checkItems(result, '중립형'), [trendDownText(result.assets[0])])
   const all = [statusCountText(3), lossChangeText(1, 2), lossChangeText(2, 1)].join(' ')
   for (const w of [...BANNED_WORDS, ...MARKETING_WORDS]) assert.ok(!all.includes(w), w)
+})
+
+test('AI 뉴스 요약 출처 줄은 기사 수와 만든 시각(KST)을 적고 원문 확인을 권한다', async () => {
+  const { newsSummarySourceText, NEWS_SUMMARY_LOADING, BANNED_WORDS } = await import('./copy.js')
+  assert.equal(newsSummarySourceText({ count: 42, generated_at: '2026-12-21T00:05:00Z' }), '기사 42건 기준 · 12/21 09시 요약 · AI 요약, 원문을 확인하세요')
+  assert.equal(NEWS_SUMMARY_LOADING, '요약 만드는 중…')
+  for (const w of BANNED_WORDS) assert.ok(!newsSummarySourceText({ count: 1, generated_at: '2026-12-21T00:05:00Z' }).includes(w))
+})
+
+test('AI 뉴스 요약이 없을 때는 칸을 남기고 까닭을 적는다', async () => {
+  const { newsSummaryEmptyText, BANNED_WORDS } = await import('./copy.js')
+  // 기준 건수는 서버가 준다(min_count). 피드의 '평소보다 많음'(01시 기준)과 헷갈리지 않게 지금 기준임을 밝힌다
+  assert.equal(newsSummaryEmptyText({ reason: 'few_articles', count: 2, min_count: 7 }), '지금부터 거슬러 24시간 기사가 2건이라 요약하지 않았습니다. 7건 이상이면 요약합니다.')
+  assert.equal(newsSummaryEmptyText({ reason: 'daily_limit' }), '오늘 만들 수 있는 요약을 다 써서 요약하지 않았습니다. 다음 02시 뒤에 다시 만듭니다.')
+  assert.equal(newsSummaryEmptyText({ reason: 'unavailable' }), '지금은 요약을 만들 수 없습니다. 아래 기사 원문을 확인하세요.')
+  assert.equal(newsSummaryEmptyText(null), '지금은 요약을 만들 수 없습니다. 아래 기사 원문을 확인하세요.')
+  for (const r of ['few_articles', 'daily_limit', 'unavailable']) {
+    for (const w of BANNED_WORDS) assert.ok(!newsSummaryEmptyText({ reason: r, count: 0 }).includes(w))
+  }
+})
+
+test('피드 AI 요약 칸은 늘 두고, 평소보다 기사가 많은 종목이 없으면 그렇다고 쓴다', async () => {
+  const { FEED_AI_TITLE, FEED_AI_EMPTY, BANNED_WORDS } = await import('./copy.js')
+  assert.equal(FEED_AI_TITLE, 'AI 뉴스 요약 (기사가 평소보다 많은 내 종목)')
+  assert.equal(FEED_AI_EMPTY, '기사가 평소보다 많은 내 종목이 없어 요약하지 않았습니다.')
+  for (const w of BANNED_WORDS) assert.ok(!(FEED_AI_TITLE + FEED_AI_EMPTY).includes(w))
 })

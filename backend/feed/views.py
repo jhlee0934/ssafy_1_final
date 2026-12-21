@@ -4,10 +4,12 @@ from django.core.cache import cache
 from django.db.models import Count
 from rest_framework import serializers, status
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import Throttled
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 
-from feed import es
+from feed import es, summary
 from feed.models import UserEvent
 from feed.scoring import cap_per_symbol, dedupe, holding_weights, key, symbol_weights
 from market.models import Disclosure, Instrument, Watchlist
@@ -103,6 +105,27 @@ def instrument_digest(request, market, symbol):
         if news is not None:
             cache.set(cache_key, body, DIGEST_TTL)
     return Response(body)
+
+
+class NewsSummaryThrottle(UserRateThrottle):
+    # 하루 호출 상한은 모두가 나눠 쓴다. 한 계정이 종목을 돌며 다 쓰면 그날 다른 사람은 요약을 못 본다
+    scope = "news_summary"
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def instrument_news_summary(request, market, symbol):
+    # OpenAI 호출 비용이 들어 로그인한 사람만 부른다. 종목마다 하루 한 번만 만든다(feed/summary.py)
+    inst = get_instrument(market, symbol)
+    now = datetime.now(timezone.utc)
+    hit = summary.cached(inst.market, inst.symbol, now)
+    if hit is not None:
+        return Response(hit)
+    # 캐시 적중은 OpenAI를 부르지 않아 세지 않는다. @throttle_classes는 뷰에 들어오기 전에 세므로 직접 검사한다
+    throttle = NewsSummaryThrottle()
+    if not throttle.allow_request(request, None):
+        raise Throttled(throttle.wait())
+    return Response(summary.get_summary(inst.market, inst.symbol, inst.name, now))
 
 
 def feed_summary(pairs: list[tuple[str, str]]) -> dict:

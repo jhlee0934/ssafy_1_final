@@ -652,7 +652,8 @@ export const FEED_TOPICS_LABEL = {
 }
 // 피드 맨 위 요약 칸(명세서 5.2 /feed). 비었다는 문장은 summary가 보는 범위(기사 급증·최근 7일 주의 공시·24시간 이야기)만 말한다
 export const FEED_BRIEF_TITLE = '오늘 내 종목 요약'
-export const feedQuietText = (eventDays) => `보유·즐겨찾기 종목에 기사가 평소보다 몰리거나 최근 ${eventDays}일 주의 공시가 난 곳이 없습니다.`
+// 기사가 평소보다 많은 종목이 없다는 말은 AI 요약 칸(FEED_AI_EMPTY)이 하므로 이 줄은 공시만 말한다
+export const feedQuietText = (eventDays) => `보유·즐겨찾기 종목에 최근 ${eventDays}일 주의 공시가 난 곳이 없습니다.`
 export const FEED_LIST_TITLE = '원문 기사·공시'
 // 서버가 관련도(4.4 function_score) 순으로 주므로 날짜가 섞여 보인다. 그 이유를 제목 옆에 밝힌다
 export const FEED_LIST_ORDER = '관련도 순'
@@ -821,6 +822,24 @@ export const FEED_STORIES_TITLE = '내 종목 뉴스에서 많이 다뤄진 이�
 export function storyWhoText(st) {
   const names = st.symbols.slice(0, 2).map((x) => shortName(x.name ?? x.symbol, x.market)).join('·')
   return `${names}${st.symbols.length > 2 ? ' 등' : ''} · 기사 ${st.count}건`
+}
+
+// 명세서 4.3 news-summary. AI가 쓴 문장이라 기사 수·만든 시각과 함께 원문 확인을 적는다
+export const NEWS_SUMMARY_LOADING = '요약 만드는 중…'
+// 요약이 없을 때도 칸을 남겨, 기능이 고장 난 것인지 요약할 거리가 없는 것인지 알 수 있게 한다
+export function newsSummaryEmptyText(s) {
+  // 피드의 '평소보다 많음'은 01시 기준이라, 이 건수가 지금 기준임을 밝혀 서로 어긋나 보이지 않게 한다
+  if (s?.reason === 'few_articles') return `지금부터 거슬러 24시간 기사가 ${s.count}건이라 요약하지 않았습니다. ${s.min_count ?? 5}건 이상이면 요약합니다.`
+  // 하루는 02시 KST부터라 0~2시에 상한에 걸리면 같은 날 02시에 다시 만든다('내일'이 아니다)
+  if (s?.reason === 'daily_limit') return '오늘 만들 수 있는 요약을 다 써서 요약하지 않았습니다. 다음 02시 뒤에 다시 만듭니다.'
+  return '지금은 요약을 만들 수 없습니다. 아래 기사 원문을 확인하세요.'
+}
+// 피드 AI 요약 칸(명세서 5.2 /feed). 종목 대시보드처럼 칸을 늘 두고 요약이 없으면 까닭을 쓴다
+export const FEED_AI_TITLE = 'AI 뉴스 요약 (기사가 평소보다 많은 내 종목)'
+export const FEED_AI_EMPTY = '기사가 평소보다 많은 내 종목이 없어 요약하지 않았습니다.'
+export function newsSummarySourceText(s) {
+  const hour = String(new Date(new Date(s.generated_at).getTime() + KST_MS).getUTCHours()).padStart(2, '0')
+  return `기사 ${s.count}건 기준 · ${md(s.generated_at)} ${hour}시 요약 · AI 요약, 원문을 확인하세요`
 }
 
 // 요약의 기준 시각. 뉴스 건수는 관심도와 같은 01시 회차까지 센다(명세서 4.4)
