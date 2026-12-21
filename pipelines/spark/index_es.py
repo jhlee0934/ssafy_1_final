@@ -33,6 +33,7 @@ CORP_MARKERS = re.compile(r"\(주\)|㈜|주식회사")
 MIN_KEEP = 0.9
 DOC_FIELDS = ["market", "symbol", "name", "currency", "exchange", "is_etf", "asset_class"]
 NEWS_MAPPING = MAPPING_PATH.with_name("news.json")
+COLLECT = Path(__file__).resolve().parents[1] / "collect"
 DISCLOSURE_MAPPING = MAPPING_PATH.with_name("disclosure.json")
 # 랭킹은 8일, 종목 뉴스는 최근 20건이면 되므로 30일 지난 기사는 지운다(계획서 Decisions)
 NEWS_KEEP_DAYS = 30
@@ -125,10 +126,18 @@ def news_docs(paths: list[Path]) -> list[dict]:
     return docs
 
 
+def ensure_news_index(es: Elasticsearch, index: str = "news") -> None:
+    mapping = json.loads(NEWS_MAPPING.read_text(encoding="utf-8"))
+    if not es.indices.exists(index=index):
+        es.indices.create(index=index, **mapping)
+    else:
+        # 매시 덮어쓰는 색인이라 다시 만들지 않는다. 매핑에 칸이 늘면(title_hit) 기존 색인에 더한다(strict라 없으면 거부)
+        es.indices.put_mapping(index=index, properties=mapping["mappings"]["properties"])
+
+
 def upsert_news(es: Elasticsearch, docs: list[dict], index: str = "news", keep_days: int = NEWS_KEEP_DAYS) -> int:
     # 매시 쌓이는 기사라 instrument처럼 통째로 바꾸지 않고 한 색인에 덮어쓴다
-    if not es.indices.exists(index=index):
-        es.indices.create(index=index, **json.loads(NEWS_MAPPING.read_text(encoding="utf-8")))
+    ensure_news_index(es, index)
     # 한 기사가 두 종목 검색에 걸리면 종목마다 보여야 해서 _id에 종목을 넣는다(doc_id는 link의 SHA-1)
     ok, _ = helpers.bulk(es, ({"_index": index, "_id": f"{d['market']}:{d['symbol']}:{d['doc_id']}", "_source": d}
                               for d in docs), refresh=True)
@@ -163,13 +172,61 @@ def main_news(hours: int) -> None:
     # 고를 때의 시각을 남긴다. 색인 중 같은 이름으로 덮어쓴 파일이 있어도 다음 회차가 다시 넣게
     newest = max((p.stat().st_mtime for p in files), default=since)
     es = Elasticsearch(os.environ["ELASTICSEARCH_URL"], request_timeout=30)
-    n = upsert_news(es, news_docs(files)) if files else 0
+    names = instrument_names()
+    docs = news_docs(files)
+    # 색인은 문서를 통째로 바꾸므로 title_hit를 색인할 때 함께 넣는다. 뒤에 채우면 다시 받은 기사(01시 회차는 거의 전부)의
+    # 칸이 지워져, 채우기 전까지 브리핑에서 빠지고 매일 29만 건을 다시 갱신한다
+    hit = _title_hit_rule(names)
+    for d in docs:
+        d["title_hit"] = hit(d["market"], d["symbol"], d.get("title"))
+    n = upsert_news(es, docs) if files else 0
+    # 이 칸이 생기기 전에 넣은 기사를 첫 회차에 한 번 채운다. 그 뒤로는 0건이다
+    marked = mark_title_hit(es, names)
     # 색인이 끝난 뒤에만 옮겨, 실패한 회차의 파일은 다음 회차가 넣는다. 쓰다 죽어 깨진 마크가 남지 않게 바꿔치기한다
     if files:
         tmp = mark.with_name(mark.name + ".tmp")
         tmp.write_text(json.dumps({"mtime": newest}))
         os.replace(tmp, mark)
-    print(f"index_es news files={len(files)} docs={n}")
+    print(f"index_es news files={len(files)} docs={n} title_hit={marked}")
+
+
+def _title_hit_rule(names: dict[tuple[str, str], str]):
+    """(market, symbol, title) → 제목에 그 종목 이름이 있는지. 시장 브리핑(명세서 4.3)은 True인 기사만 쓴다.
+    수집은 설명까지 보고 받으므로(명세서 2.2) 설명에 엔비디아가 한 번 나온 국내 기사도 미국 종목 기사로 들어온다."""
+    import sys
+
+    # 거르기 규칙을 수집과 한 곳에 두려고 pipelines/collect/news_match.py를 그대로 쓴다
+    sys.path.append(str(COLLECT))
+    from news_match import load_alias, match_terms, relevant
+
+    # 이름 표가 비면 모든 기사가 False로 박히고, 표시된 기사는 다시 보지 않아 브리핑에서 영영 빠진다
+    if not names:
+        raise RuntimeError("batch_instrument 이름 표가 비어 title_hit를 채우지 않는다")
+    aliases, terms = load_alias(), {}
+
+    def hit(market: str, symbol: str, title: str) -> bool:
+        key = (market, symbol)
+        if key not in terms:
+            # 이름을 모르는 종목은 별칭이 없으면 비교할 이름이 없어 False다(브리핑에서 빠질 뿐이다)
+            terms[key] = match_terms(market, names.get(key), aliases.get(key))
+        return relevant({"title": title or "", "description": ""}, terms[key])
+    return hit
+
+
+def mark_title_hit(es: Elasticsearch, names: dict[tuple[str, str], str], index: str = "news") -> int:
+    """title_hit가 없는 옛 기사(칸이 생기기 전에 넣은 것)를 채운다. 새 기사는 main_news가 색인할 때 넣는다."""
+    # 새 파일이 없는 회차는 upsert_news를 거치지 않으므로 여기서도 칸을 더한다
+    ensure_news_index(es, index)
+    hit = _title_hit_rule(names)
+
+    def ops():
+        for h in helpers.scan(es, index=index, _source=["market", "symbol", "title"],
+                              query={"query": {"bool": {"must_not": {"exists": {"field": "title_hit"}}}}}):
+            s = h["_source"]
+            yield {"_op_type": "update", "_index": index, "_id": h["_id"],
+                   "doc": {"title_hit": hit(s["market"], s["symbol"], s.get("title"))}}
+    n, _ = helpers.bulk(es, ops(), refresh=True)
+    return n
 
 
 def prune_news(es: Elasticsearch, names: dict[tuple[str, str], str], index: str = "news", apply: bool = False) -> dict:
@@ -192,22 +249,25 @@ def prune_news(es: Elasticsearch, names: dict[tuple[str, str], str], index: str 
     return {"checked_symbols": len(terms), "irrelevant": len(drop), "deleted": len(drop) if apply else 0}
 
 
-def main_news_prune(apply: bool) -> None:
+def instrument_names() -> dict[tuple[str, str], str]:
     import sys
 
     from common import pg_connect
 
-    # 거르기 규칙을 수집과 한 곳에 두려고 pipelines/collect/news_match.py를 그대로 쓴다
-    sys.path.append(str(Path(__file__).resolve().parents[1] / "collect"))
+    # prune_news가 pipelines/collect/news_match.py를 쓴다
+    sys.path.append(str(COLLECT))
     conn = pg_connect()
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT market, symbol, name FROM batch_instrument")
-            names = {(m, s): n for m, s, n in cur.fetchall()}
+            return {(m, s): n for m, s, n in cur.fetchall()}
     finally:
         conn.close()
+
+
+def main_news_prune(apply: bool) -> None:
     es = Elasticsearch(os.environ["ELASTICSEARCH_URL"], request_timeout=60)
-    print(f"index_es news_prune {prune_news(es, names, apply=apply)}")
+    print(f"index_es news_prune {prune_news(es, instrument_names(), apply=apply)}")
 
 
 def main_disclosure() -> None:

@@ -1,4 +1,5 @@
 """종목 뉴스 요약(설계 docs/superpowers/specs/2026-12-21-news-llm-summary-design.md). OpenAI 호출과 ES 조회는 목으로 바꾼다."""
+import json
 from datetime import date, datetime, timedelta, timezone
 from unittest import mock
 
@@ -81,15 +82,19 @@ class GetSummaryTests(SimpleTestCase):
         assert r["min_count"] == es.MIN_24H
         assert self.call.call_count == 0
 
-    def test_same_day_calls_once(self):
-        a, b = self.get(), self.get(now=NOW + timedelta(hours=10))
+    def test_same_hour_calls_once(self):
+        a, b = self.get(), self.get(now=NOW + timedelta(minutes=19))
         assert self.call.call_count == 1
         assert a["summary"] == b["summary"] == "실적 발표 기사가 많았다."
         assert a["reason"] is None and a["count"] == 6 and a["method"] == "news-summary@1" and a["model"] == "m"
 
-    def test_next_day_calls_again(self):
-        self.get()
-        self.get(now=datetime(2026, 12, 22, 2, 0, tzinfo=KST))
+    def test_next_hour_calls_again(self):
+        # 09:00은 09시 회차 색인 전(HH:20 전)이라 08시까지 24시간, 09:20부터 09시까지 24시간으로 새로 만든다
+        a = self.get()
+        assert a["to"] == datetime(2026, 12, 21, 8, tzinfo=KST).isoformat()
+        assert self.rows.call_args.args == ("kr", "A", datetime(2026, 12, 21, 8, tzinfo=KST))
+        b = self.get(now=NOW + timedelta(minutes=20))
+        assert b["to"] == datetime(2026, 12, 21, 9, tzinfo=KST).isoformat()
         assert self.call.call_count == 2
 
     def test_banned_output_not_cached(self):
@@ -98,23 +103,23 @@ class GetSummaryTests(SimpleTestCase):
         assert self.get()["reason"] == "unavailable"
         assert self.call.call_count == 1
 
-    def test_rejected_output_not_retried_same_day(self):
+    def test_rejected_output_not_retried_same_hour(self):
         # 금지어 거절은 같은 기사로 다시 불러도 대개 또 걸린다. 10분마다 다시 부르면 하루 상한을 태운다
         self.call.return_value = "매수 의견이 많다."
         # 쉼(10분)은 실제 시계로 흐르므로 0으로 두어 쉼과 상관없이 그날 캐시로 막히는지 본다
         with mock.patch("feed.summary.BACKOFF_SECONDS", 0):
             self.get()
-            assert self.get(now=NOW + timedelta(hours=3))["reason"] == "unavailable"
+            assert self.get(now=NOW + timedelta(minutes=10))["reason"] == "unavailable"
         assert self.call.call_count == 1
 
-    def test_few_articles_rechecked_within_day(self):
+    def test_few_articles_rechecked_within_hour(self):
         # 기사 부족은 OpenAI를 안 부르므로 짧게만 캐시한다. 새벽에 연 종목이 그날 기사가 쌓여도 요약 없이 굳지 않게 한다
         self.rows.return_value = [row(i) for i in range(4)]
         # 캐시 만료는 실제 시계로 흐르므로 0으로 두어 하루 캐시가 아님을 본다
         with mock.patch("feed.summary.FEW_ARTICLES_TTL", 0):
             assert self.get()["reason"] == "few_articles"
         self.rows.return_value = [row(i) for i in range(6)]
-        assert self.get(now=NOW + timedelta(hours=2))["summary"] == "실적 발표 기사가 많았다."
+        assert self.get(now=NOW + timedelta(minutes=10))["summary"] == "실적 발표 기사가 많았다."
 
     def test_too_long_not_cached(self):
         self.call.return_value = "가" * (summary.MAX_CHARS + 1)
@@ -139,6 +144,17 @@ class GetSummaryTests(SimpleTestCase):
         with mock.patch("feed.summary.LOCK_WAIT", 0.1):
             assert self.get()["reason"] == "unavailable"
         assert self.call.call_count == 0
+        # 기다리는 쪽은 기사도 읽지 않는다(첫 화면 브리핑에 몰린 요청이 조회를 되풀이하지 않게)
+        self.rows.assert_not_called()
+
+    def test_failure_refunds_daily_limit(self):
+        # OpenAI가 꺼져 실패가 쌓여도, 살아난 뒤 그날 요약이 daily_limit으로 막히지 않는다(상한 2)
+        self.call.side_effect = summary.SummaryUnavailable("x")
+        with mock.patch("feed.summary.BACKOFF_SECONDS", 0):
+            for minute in (0, 1, 2):
+                assert self.get(now=NOW + timedelta(minutes=minute))["reason"] == "unavailable"
+        self.call.side_effect = None
+        assert [self.get(s, now=NOW + timedelta(minutes=5))["reason"] for s in ("B", "C")] == [None, None]
 
 
 @override_settings(OPENAI_API_KEY="k", OPENAI_MODEL="m")
@@ -211,3 +227,126 @@ class NewsSummaryViewTests(TestCase):
             r = self.client.get(self.URL)
         assert r.status_code == 200 and r.json() == body
         assert g.call_args.args[:3] == ("kr", "005930", "삼성전자")
+
+
+def mrow(i: int, title: str, symbol: str = "A") -> dict:
+    return {**row(i, title=title, doc=f"m{i}", symbol=symbol), "description": None}
+
+
+def market_day(n_story: int = 25, n_other: int = 0) -> list[dict]:
+    """같은 이야기 기사 n_story건 + 따로 노는 기사 n_other건. 이야기는 종목 여섯에 나눈다: 한 종목에 몰리면 그 낱말이
+    그 종목 '어디에나 있는 낱말'로 걸러져 묶이지 않는다(es.STORY_COMMON)."""
+    story = [mrow(i, "반도체 수출 호조 이어져 업황 회복", symbol="ABCDEF"[i % 6]) for i in range(n_story)]
+    return story + [mrow(100 + i, f"기사{i} 고유낱말{i} 다른낱말{i}") for i in range(n_other)]
+
+
+@override_settings(OPENAI_API_KEY="k", OPENAI_MODEL="m", NEWS_SUMMARY_DAILY_LIMIT=5)
+class GetBriefingTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        Instrument.objects.create(market="kr", symbol="A", currency="KRW", name="가나전자")
+        Instrument.objects.create(market="kr", symbol="B", currency="KRW", name="다라반도체")
+        self.rows = mock.patch("feed.es.market_rows", return_value=market_day()).start()
+        self.call = mock.patch("feed.summary.call_openai", return_value="반도체 수출 기사가 많았다.").start()
+        self.addCleanup(mock.patch.stopall)
+
+    def test_window_ends_at_full_run_and_names_stocks(self):
+        b = summary.get_briefing("kr", NOW)
+        assert b["summary"] == "반도체 수출 기사가 많았다." and b["market"] == "kr"
+        assert b["method"] == summary.BRIEFING_METHOD and b["min_count"] == summary.BRIEFING_MIN
+        # 09:00 요청은 아직 09시 회차 색인 전(HH:20 전)이라 창 끝이 08시다
+        assert b["to"] == datetime(2026, 12, 21, 8, tzinfo=KST).isoformat()
+        assert self.rows.call_args.args == ("kr", datetime(2026, 12, 21, 8, tzinfo=KST))
+        prompt, system, max_tokens = self.call.call_args.args
+        assert "가나전자" in prompt and "다라반도체" in prompt and "25건" in prompt
+        assert system == summary.BRIEFING_SYSTEM_PROMPT and max_tokens == summary.BRIEFING_MAX_TOKENS
+
+    def test_same_hour_calls_once_next_hour_again(self):
+        summary.get_briefing("kr", NOW)
+        summary.get_briefing("kr", NOW + timedelta(minutes=19))
+        assert self.call.call_count == 1
+        # 09:20부터는 09시까지 창으로 새로 만든다
+        assert summary.get_briefing("kr", NOW + timedelta(minutes=20))["to"] == datetime(2026, 12, 21, 9, tzinfo=KST).isoformat()
+        assert self.call.call_count == 2
+
+    def test_same_hour_cached_and_separate_from_stock_summary(self):
+        summary.get_briefing("kr", NOW)
+        summary.get_briefing("kr", NOW + timedelta(minutes=10))
+        assert self.call.call_count == 1
+        # 종목 'kr:A' 요약과 캐시 키가 겹치지 않는다
+        with mock.patch("feed.es.recent_rows", return_value=[row(i) for i in range(6)]):
+            summary.get_summary("kr", "A", "가나전자", NOW)
+        assert self.call.call_count == 2
+
+    def test_few_articles_no_call(self):
+        self.rows.return_value = market_day(n_story=5, n_other=10)
+        b = summary.get_briefing("kr", NOW)
+        assert b["reason"] == "few_articles" and b["count"] == 15 and b["summary"] is None
+        self.call.assert_not_called()
+
+    def test_no_story_no_call(self):
+        # 기사는 많아도 묶인 이야기가 없으면 보낼 것이 없다
+        self.rows.return_value = market_day(n_story=0, n_other=30)
+        assert summary.get_briefing("kr", NOW)["reason"] == "few_articles"
+        self.call.assert_not_called()
+
+    def test_openai_failure_backs_off(self):
+        self.call.side_effect = summary.SummaryUnavailable("x")
+        assert summary.get_briefing("kr", NOW)["reason"] == "unavailable"
+        assert summary.get_briefing("kr", NOW + timedelta(minutes=1))["reason"] == "unavailable"
+        assert self.call.call_count == 1
+
+    def test_capped_pool_is_flagged(self):
+        assert summary.get_briefing("kr", NOW)["capped"] is False
+        with mock.patch("feed.es.BRIEFING_POOL", 25):
+            assert summary.get_briefing("us", NOW)["capped"] is True
+
+    def test_banned_output_rejected(self):
+        self.call.return_value = "반도체주 매수 의견이 늘었다."
+        b = summary.get_briefing("kr", NOW)
+        assert b["summary"] is None and b["reason"] == "unavailable"
+
+
+class PureBriefingTests(SimpleTestCase):
+    def test_slot_crosses_day_and_year(self):
+        # 00:10 KST는 아직 00시 회차 전이라 전날 23시 창이고, 00:20에 끝난다
+        now = datetime(2027, 1, 1, 0, 10, tzinfo=KST)
+        assert summary.summary_slot(now) == datetime(2026, 12, 31, 23, tzinfo=KST)
+        assert summary._slot_expire(summary.summary_slot(now), now) == 600
+        # UTC로 들어와도 KST 정각으로 자른다
+        utc = datetime(2026, 12, 21, 15, 20, tzinfo=timezone.utc)
+        assert summary.summary_slot(utc) == datetime(2026, 12, 22, 0, tzinfo=KST)
+        assert summary._slot_expire(summary.summary_slot(utc), utc) == 3600
+
+    def test_banned_title_story_skipped(self):
+        # 금지어가 든 대표 제목(시황)은 빼고 다음 이야기로 채운다
+        rows = [mrow(i, "외국인 반도체주 순매수 행진 이어져", symbol="ABCDEF"[i % 6]) for i in range(30)]
+        rows += [mrow(100 + i, "전력망 투자 확대 계획 발표", symbol="ABCDEF"[i % 6]) for i in range(10)]
+        prompt, count, n = summary.build_briefing_input("kr", rows, {})
+        assert n == 1 and "전력망" in prompt and "순매수" not in prompt and count == 40
+
+    def test_market_rows_only_title_hits(self):
+        with mock.patch("feed.es.search", return_value={"hits": {"hits": []}}) as s:
+            es.market_rows("us", NOW)
+        assert '{"term": {"title_hit": true}}' in json.dumps(s.call_args.args[1]["query"])
+
+    def test_briefing_input_falls_back_to_symbol(self):
+        prompt, count, n = summary.build_briefing_input("kr", market_day(), {("kr", "A"): "가나전자"})
+        assert "가나전자" in prompt and "B" in prompt and count == 25 and n == 1
+
+    def test_story_groups_top(self):
+        rows = []
+        for k in range(5):
+            rows += [mrow(10 * k + i, f"주제{k} 핵심낱말{k} 공통어휘{k}") for i in range(3)]
+        assert len(es.story_groups(rows)) == es.STORY_TOP == 3
+        assert len(es.story_groups(rows, top=8)) == 5
+
+
+class NewsBriefingViewTests(TestCase):
+    def test_public_and_validates_market(self):
+        with mock.patch("feed.summary.get_briefing", return_value={"summary": "요약"}) as g:
+            r = self.client.get("/api/news/briefing?market=us")
+            assert r.status_code == 200 and r.json() == {"summary": "요약"}
+            assert g.call_args.args[0] == "us"
+            assert self.client.get("/api/news/briefing?market=jp").status_code == 400
+            assert self.client.get("/api/news/briefing").status_code == 400

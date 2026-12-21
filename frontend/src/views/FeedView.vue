@@ -2,9 +2,10 @@
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '../api.js'
-import { SCREEN_TEXT, FEED_BRIEF_TITLE, FEED_EMPTY, FEED_FALLBACK_NOTE, FEED_LIST_TITLE, FEED_LIST_ORDER, FEED_TOPICS_LABEL, FEED_TYPE_LABEL, FEED_STORIES_TITLE, FEED_AI_TITLE, FEED_AI_EMPTY, LOADING, NEWS_SUMMARY_LOADING, feedQuietText, newsSummaryEmptyText, newsSummarySourceText, feedSummaryLines, storyWhoText, timeText } from '../copy.js'
+import { SCREEN_TEXT, FEED_BRIEF_TITLE, FEED_EMPTY, FEED_FALLBACK_NOTE, FEED_LIST_TITLE, FEED_LIST_ORDER, FEED_TOPICS_LABEL, FEED_TYPE_LABEL, FEED_STORIES_TITLE, FEED_AI_TITLE, FEED_AI_EMPTY, LOADING, NEWS_SUMMARY_LOADING, feedQuietText, newsSummaryEmptyText, newsSummarySourceText, summaryItems, feedSummaryLines, storyWhoText, timeText } from '../copy.js'
 import { groupByTopic, hasTopic } from '../feed.js'
 import { logOpen } from '../events.js'
+import MarketBriefing from '../components/MarketBriefing.vue'
 import { useNow } from '../now.js'
 import { newsError, shortName } from '../stocks.js'
 
@@ -56,6 +57,9 @@ const open = (r) => logOpen(true, r.type === 'news'
       </div>
     </header>
 
+    <!-- 명세서 5.2 /feed: 시장 하루 브리핑을 내 종목 요약보다 먼저. 피드 응답과 따로 받아 피드가 실패해도 보인다 -->
+    <MarketBriefing class="market-brief" />
+
     <p v-if="error" class="form-error">{{ error }}</p>
     <div v-else-if="!feed" aria-busy="true">
       <p class="sr-only" role="status">{{ LOADING }}</p>
@@ -75,9 +79,11 @@ const open = (r) => logOpen(true, r.type === 'news'
           <div v-for="t in feed.summary.busy" :key="aiKey(t)" class="ai">
             <p class="ai-text">
               <RouterLink :to="`/stocks/${t.market}/${encodeURIComponent(t.symbol)}`">{{ shortName(t.name ?? t.symbol, t.market) }}</RouterLink>
-              <template v-if="aiSummaries[aiKey(t)]?.summary">{{ aiSummaries[aiKey(t)].summary }}</template>
-              <span v-else class="ai-source">{{ aiSummaries[aiKey(t)] === 'loading' || !aiSummaries[aiKey(t)] ? NEWS_SUMMARY_LOADING : newsSummaryEmptyText(aiSummaries[aiKey(t)]) }}</span>
+              <span v-if="!aiSummaries[aiKey(t)]?.summary" class="ai-source">{{ aiSummaries[aiKey(t)] === 'loading' || !aiSummaries[aiKey(t)] ? NEWS_SUMMARY_LOADING : newsSummaryEmptyText(aiSummaries[aiKey(t)]) }}</span>
             </p>
+            <ul v-if="aiSummaries[aiKey(t)]?.summary" class="ai-items">
+              <li v-for="(item, n) in summaryItems(aiSummaries[aiKey(t)].summary)" :key="n">{{ item }}</li>
+            </ul>
             <p v-if="aiSummaries[aiKey(t)]?.summary" class="ai-source">{{ newsSummarySourceText(aiSummaries[aiKey(t)]) }}</p>
           </div>
         </div>
@@ -165,6 +171,7 @@ const open = (r) => logOpen(true, r.type === 'news'
 .title { font-weight: 600; color: var(--text); text-wrap: pretty; overflow-wrap: anywhere; }
 .title:hover { color: var(--accent); }
 .desc { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.market-brief { max-width: 48rem; margin: 0 0 var(--space-3); }
 .brief { display: grid; gap: var(--space-3); max-width: 48rem; margin: 0 0 var(--space-4); padding: var(--space-3) 0; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--border); }
 .brief h2 { margin: 0; font-size: var(--fs-md); }
 .quiet { margin: 0; color: var(--text-muted); }
@@ -172,6 +179,8 @@ const open = (r) => logOpen(true, r.type === 'news'
 .ai + .ai { margin-top: var(--space-2); }
 .ai-text { margin: 0; line-height: 1.6; text-wrap: pretty; }
 .ai-text a { font-weight: 600; margin-right: 0.25rem; }
+.ai-items { margin: var(--space-1) 0 0; padding-left: 1.1rem; line-height: 1.6; }
+.ai-items li { text-wrap: pretty; }
 .ai-source { margin: var(--space-1) 0 0; font-size: var(--fs-sm); color: var(--text-muted); }
 .stories h3 { margin: 0 0 var(--space-1); font-size: var(--fs-sm); font-weight: 600; color: var(--text-muted); }
 .stories ul { margin: 0; padding-left: 1.1rem; font-size: var(--fs-sm); }

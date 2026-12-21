@@ -115,7 +115,7 @@ class NewsSummaryThrottle(UserRateThrottle):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def instrument_news_summary(request, market, symbol):
-    # OpenAI 호출 비용이 들어 로그인한 사람만 부른다. 종목마다 하루 한 번만 만든다(feed/summary.py)
+    # OpenAI 호출 비용이 들어 로그인한 사람만 부른다. 종목마다 한 시간에 한 번만 만든다(feed/summary.py)
     inst = get_instrument(market, symbol)
     now = datetime.now(timezone.utc)
     hit = summary.cached(inst.market, inst.symbol, now)
@@ -126,6 +126,17 @@ def instrument_news_summary(request, market, symbol):
     if not throttle.allow_request(request, None):
         raise Throttled(throttle.wait())
     return Response(summary.get_summary(inst.market, inst.symbol, inst.name, now))
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def news_briefing(request):
+    # 명세서 4.3 news-briefing: 시장마다 한 시간에 한 번만 만들어 호출이 하루 48번(성공 기준)으로 정해지므로
+    # 로그인 없이 연다(첫 화면에 보인다)
+    market = request.query_params.get("market")
+    if market not in summary.MARKET_NAME:
+        raise serializers.ValidationError({"market": ["kr 또는 us여야 합니다."]})
+    return Response(summary.get_briefing(market, datetime.now(timezone.utc)))
 
 
 def feed_summary(pairs: list[tuple[str, str]]) -> dict:

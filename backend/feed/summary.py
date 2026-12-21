@@ -1,5 +1,6 @@
-"""종목 뉴스 요약: 최근 24시간 기사를 OpenAI로 2~3문장 요약하고 종목마다 하루 한 번만 만든다.
-설계 docs/superpowers/specs/2026-12-21-news-llm-summary-design.md, 명세서 4.3 news-summary."""
+"""종목 뉴스 요약과 시장 브리핑: 기사를 OpenAI로 요약하고 종목·시장마다 한 시간에 한 번만 만든다.
+설계 docs/superpowers/specs/2026-12-21-news-llm-summary-design.md·2026-12-21-market-briefing-design.md,
+명세서 4.3 news-summary·news-briefing."""
 import html
 import logging
 import re
@@ -11,6 +12,7 @@ from django.conf import settings
 from django.core.cache import cache
 
 from feed import es
+from market.models import Instrument
 
 log = logging.getLogger(__name__)
 METHOD = "news-summary@1"
@@ -28,12 +30,12 @@ BACKOFF_SECONDS = 600
 FEW_ARTICLES_TTL = 3600
 SYSTEM_PROMPT = (
     "너는 한국어 금융 뉴스 요약 도우미다. 사용자가 주는 한 종목의 기사 제목·설명만 근거로 그 종목에 최근 무슨 일이 있었는지 "
-    "2~3문장 한국어로 요약한다. 기사에 없는 사실·숫자를 만들지 않는다. 매수·매도·보유 권유, 저평가·고평가 같은 판정, "
-    "목표가, 주가 전망·예측, 투자 조언을 쓰지 않는다. 문장만 쓰고 목록·제목·따옴표 인용은 쓰지 않는다."
+    "한국어로 요약한다. 많이 다뤄진 소식 세 개까지, 소식마다 '- '로 시작하는 한 줄에 한 문장(50자 안쪽)으로 쓴다. "
+    "기사에 없는 사실·숫자를 만들지 않는다. 매수·매도·보유 권유, 저평가·고평가 같은 판정, 목표가, 주가 전망·예측, "
+    "투자 조언을 쓰지 않는다. 그 줄들 말고 제목·머리말·따옴표 인용은 쓰지 않는다."
 )
 
-# 01시 전체 회차(약 2,900회 호출)가 받고 색인하는 데 시간이 걸린다. 정각 01시로 두면 01시 직후 연 종목이
-# 그날 기사 없이 하루 종일 고정되므로 한 시간 늦춘다
+# 하루 호출 상한을 세는 하루의 시작. 01시 전체 회차(약 2,900회 호출)가 받고 색인하는 시간을 둔다
 BOUNDARY_HOUR = 2
 # 묶음 대표 말고 따로 보낼 최근 기사 수. 같은 사건 기사를 중복으로 보내지 않아 입력이 약 1,000토큰이다
 MAX_EXTRA = 8
@@ -43,6 +45,23 @@ BANNED = ("매수", "매도", "저평가", "고평가", "목표가", "목표주�
           "하락 여력", "투자 의견", "투자의견", "비중 확대", "비중 축소", "주가 전망", "주가 예측", "반등할 것",
           "상승할 것", "하락할 것", "오를 것", "떨어질 것")
 _TAG = re.compile(r"<[^>]+>")
+
+BRIEFING_METHOD = "news-briefing@1"
+BRIEFING_SYSTEM_PROMPT = (
+    "너는 한국어 금융 뉴스 브리핑 도우미다. 사용자가 주는 한 시장의 최근 24시간 기사 묶음(대표 제목, 같은 이야기 기사 수, 관련 종목)만 "
+    "근거로 그 시장에서 무엇이 많이 다뤄졌는지 한국어로 요약한다. 기사가 가장 많은 이야기 세 개까지, 이야기마다 '- '로 시작하는 "
+    "한 줄에 한 문장(50자 안쪽)으로 쓰고 건수는 쓰지 않는다. 기사에 없는 사실·숫자를 만들지 않는다. 매수·매도·보유 권유, "
+    "저평가·고평가 같은 판정, 목표가, 주가·시장 전망·예측, 투자 조언을 쓰지 않는다. 그 줄들 말고 제목·머리말·따옴표 인용은 쓰지 않는다."
+)
+# 시장 전체라 종목 요약(5건)보다 기준을 높인다. 01시 전체 회차가 돌면 시장마다 수백 건이라 평소에는 넘는다
+BRIEFING_MIN = 20
+BRIEFING_STORIES = 8
+# 첫 화면·피드 맨 위에 두 시장이 나란히 놓여, 3~4문장(약 250자)이면 화면을 가린다. 소식마다 한 줄로 나눠 화면이 목록으로
+# 그린다(2026-12-21 사용자 요청)
+BRIEFING_MAX_TOKENS = 250
+BRIEFING_MAX_CHARS = 250
+# 묶음마다 보낼 관련 종목 이름 수. 시장 이야기는 여러 종목에 걸쳐 있어 대표 몇 개면 무슨 이야기인지 알 수 있다
+BRIEFING_NAMES = 3
 MARKET_NAME = {"kr": "국내", "us": "미국"}
 
 
@@ -91,14 +110,26 @@ class SummaryUnavailable(Exception):
     pass
 
 
-def call_openai(prompt: str) -> str:
+def build_briefing_input(market: str, rows: list[dict], names: dict[tuple[str, str], str]) -> tuple[str, int, int]:
+    """시장 최근 24시간 기사 행 → (사용자 프롬프트, 서로 다른 기사 수, 묶인 이야기 수)."""
+    # 대표 제목이 금지어에 걸리는 이야기(순매수·공매도 시황)는 뺀다. 모델이 제목을 옮겨 쓰면 결과가 버려져
+    # 그 이야기가 24시간 창에 남는 동안 회차마다 브리핑이 빠지고 호출만 쓴다
+    stories = [st for st in es.story_groups(rows, top=len(rows)) if not violates(st["title"])][:BRIEFING_STORIES]
+    lines = [f"시장: {MARKET_NAME.get(market, market)} 주식", "많이 다뤄진 이야기(대표 제목, 같은 이야기 기사 수, 관련 종목):"]
+    for st in stories:
+        who = ", ".join(names.get((x["market"], x["symbol"]), x["symbol"]) for x in st["symbols"][:BRIEFING_NAMES])
+        lines.append(f"- {_clean(st['title'])} ({st['count']}건, {who})")
+    return "\n".join(lines), len({r["doc_id"] for r in rows}), len(stories)
+
+
+def call_openai(prompt: str, system: str = SYSTEM_PROMPT, max_tokens: int = MAX_TOKENS) -> str:
     """Chat Completions를 한 번 부른다. 실패는 모두 SummaryUnavailable(메시지에 키를 넣지 않는다)."""
     try:
         r = requests.post(OPENAI_URL, timeout=TIMEOUT,
                           headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}"},
                           # max_tokens는 추론 계열 모델이 400으로 거절한다. max_completion_tokens는 지금 채팅 모델이 모두 받는다
-                          json={"model": settings.OPENAI_MODEL, "max_completion_tokens": MAX_TOKENS,
-                                "messages": [{"role": "system", "content": SYSTEM_PROMPT},
+                          json={"model": settings.OPENAI_MODEL, "max_completion_tokens": max_tokens,
+                                "messages": [{"role": "system", "content": system},
                                              {"role": "user", "content": prompt}]})
     except requests.RequestException as e:
         raise SummaryUnavailable(type(e).__name__) from None
@@ -119,8 +150,24 @@ def call_openai(prompt: str) -> str:
     return text.strip()
 
 
+# 종목 요약·브리핑은 매시 새로 만든다(2026-12-21 사용자 결정, 전에는 02시 경계로 하루 한 번). hourly_news가 매시 05분에
+# 돌고 색인까지 걸리므로 HH:20부터 그 시각 정각까지 24시간을 요약한다. 정각에 바로 만들면 직전 한 시간 기사가 빠진 채
+# 한 시간 동안 굳는다. 하루 호출 상한은 그대로 02시 경계로 센다(summary_day)
+SLOT_DELAY = timedelta(minutes=20)
+
+
+def summary_slot(now: datetime) -> datetime:
+    """지금 보일 요약의 창 끝(KST 정각)."""
+    return (now - SLOT_DELAY).astimezone(es.KST).replace(minute=0, second=0, microsecond=0)
+
+
+def _slot_expire(end: datetime, now: datetime) -> int:
+    """다음 회차(end 한 시간 뒤 HH:20)까지 남은 초."""
+    return max(int((end + timedelta(hours=1) + SLOT_DELAY - now).total_seconds()), 1)
+
+
 def _key(market: str, symbol: str, now: datetime) -> str:
-    return f"news-summary:{market}:{symbol}:{summary_day(now).isoformat()}"
+    return f"news-summary:{market}:{symbol}:{summary_slot(now):%Y-%m-%dT%H}"
 
 
 def _ttl(now: datetime) -> int:
@@ -131,29 +178,56 @@ def cached(market: str, symbol: str, now: datetime) -> dict | None:
     return cache.get(_key(market, symbol, now))
 
 
+def _base(start: datetime, end: datetime, method: str, min_count: int) -> dict:
+    return {"summary": None, "reason": None, "count": 0, "from": start.isoformat(), "to": end.isoformat(),
+            "generated_at": None, "model": settings.OPENAI_MODEL or None, "method": method,
+            # 화면이 '몇 건 이상이면 요약'을 쓸 때 쓴다(문구에 숫자를 박지 않는다)
+            "min_count": min_count}
+
+
 def get_summary(market: str, symbol: str, name: str, now: datetime) -> dict:
-    """그날(02시 경계) 그 종목 요약. 처음 부르면 만들고 다음 경계까지 캐시한다. 못 만들면 summary None과 reason."""
-    key = _key(market, symbol, now)
+    """그 종목 요약. 창은 summary_slot까지 24시간이고, 처음 부르면 만들어 다음 회차까지 캐시한다.
+    못 만들면 summary None과 reason."""
+    end = summary_slot(now)
+
+    def fetch():
+        prompt, count = build_input(name, market, es.recent_rows(market, symbol, end))
+        return prompt, count, count >= es.MIN_24H
+    return _generate(_key(market, symbol, now), now, _base(end - timedelta(hours=24), end, METHOD, es.MIN_24H), fetch,
+                     SYSTEM_PROMPT, MAX_TOKENS, MAX_CHARS, _slot_expire(end, now))
+
+
+def get_briefing(market: str, now: datetime) -> dict:
+    """그 시장 브리핑. 창은 summary_slot까지 24시간이고, 처음 부르면 만들어 다음 회차까지 캐시한다."""
+    end = summary_slot(now)
+
+    def fetch():
+        rows = es.market_rows(market, end)
+        names = {(i.market, i.symbol): i.name for i in Instrument.objects.filter(
+            market=market, symbol__in={r["symbol"] for r in rows})}
+        prompt, count, n_stories = build_briefing_input(market, rows, names)
+        # 최신 BRIEFING_POOL건에서 잘렸으면 24시간을 다 덮지 못한다. 화면이 '24시간'이라고 잘못 말하지 않게 알린다.
+        # _generate가 이 dict를 결과의 바탕으로 쓰므로 여기서 채운다
+        base["capped"] = len(rows) >= es.BRIEFING_POOL
+        # 묶인 이야기가 없으면 보낼 것이 없다(기사가 모두 따로 노는 날)
+        return prompt, count, count >= BRIEFING_MIN and n_stories > 0
+    base = {**_base(end - timedelta(hours=24), end, BRIEFING_METHOD, BRIEFING_MIN), "market": market, "capped": False}
+    return _generate(f"news-briefing:{market}:{end:%Y-%m-%dT%H}", now, base, fetch,
+                     BRIEFING_SYSTEM_PROMPT, BRIEFING_MAX_TOKENS, BRIEFING_MAX_CHARS, _slot_expire(end, now))
+
+
+def _generate(key: str, now: datetime, base: dict, fetch, system: str, max_tokens: int, max_chars: int,
+              expire: int) -> dict:
+    """캐시를 보고 없으면 fetch()가 준 (프롬프트, 기사 수, 요약할지)로 한 번 만들어 expire초(다음 회차까지) 둔다.
+    종목 요약과 브리핑이 잠금·쉼·하루 상한·금지어 처리를 함께 쓴다."""
     hit = cache.get(key)
     if hit is not None:
         return hit
-    base = {"summary": None, "reason": None, "count": 0, "from": (now - timedelta(hours=24)).isoformat(),
-            "to": now.isoformat(), "generated_at": None, "model": settings.OPENAI_MODEL or None, "method": METHOD,
-            # 화면이 '몇 건 이상이면 요약'을 쓸 때 쓴다(문구에 숫자를 박지 않는다)
-            "min_count": es.MIN_24H}
     unavailable = {**base, "reason": "unavailable"}
     if not (settings.OPENAI_API_KEY and settings.OPENAI_MODEL) or cache.get(key + ":backoff"):
         return unavailable
-    try:
-        rows = es.recent_rows(market, symbol, now)
-    except es.FeedUnavailable:
-        return unavailable
-    prompt, count = build_input(name, market, rows)
-    base["count"] = count
-    if count < es.MIN_24H:
-        result = {**base, "reason": "few_articles"}
-        cache.set(key, result, min(FEW_ARTICLES_TTL, _ttl(now)))
-        return result
+    # 잠금을 재료 조회보다 먼저 잡는다. 브리핑은 로그인 없는 첫 화면이 부르므로, 회차가 바뀐 직후 몰린 요청이
+    # 저마다 기사 3,000건 조회·묶기를 되풀이하지 않게 한다
     if not cache.add(key + ":lock", 1, LOCK_SECONDS):
         waited = 0.0
         while waited < LOCK_WAIT:
@@ -162,25 +236,40 @@ def get_summary(market: str, symbol: str, name: str, now: datetime) -> dict:
             hit = cache.get(key)
             if hit is not None:
                 return hit
-        return {**unavailable, "count": count}
+        return unavailable
+    count = 0
+    calls = f"news-summary:calls:{summary_day(now).isoformat()}"
+    counted = False
     try:
-        calls = f"news-summary:calls:{summary_day(now).isoformat()}"
+        prompt, count, enough = fetch()
+        base = {**base, "count": count}
+        if not enough:
+            result = {**base, "reason": "few_articles"}
+            cache.set(key, result, min(FEW_ARTICLES_TTL, expire))
+            return result
         cache.add(calls, 0, _ttl(now))
+        counted = True
         if cache.incr(calls) > settings.NEWS_SUMMARY_DAILY_LIMIT:
             result = {**base, "reason": "daily_limit"}
-            cache.set(key, result, _ttl(now))
+            cache.set(key, result, expire)
             return result
-        text = call_openai(prompt)
-        if violates(text) or len(text) > MAX_CHARS:
+        text = call_openai(prompt, system, max_tokens)
+        if violates(text) or len(text) > max_chars:
             # 같은 기사로 다시 불러도 대개 또 걸려(공개매수·자사주 매수 기사 등) 10분마다 부르면 하루 상한을 태운다.
-            # 그날은 요약 없이 둔다
+            # 그 회차는 요약 없이 둔다
             result = {**unavailable, "count": count}
-            cache.set(key, result, _ttl(now))
+            cache.set(key, result, expire)
             return result
         result = {**base, "summary": text, "generated_at": now.astimezone(es.KST).isoformat(timespec="seconds")}
-        cache.set(key, result, _ttl(now))
+        cache.set(key, result, expire)
         return result
+    except es.FeedUnavailable:
+        return unavailable
     except SummaryUnavailable:
+        # 실패는 하루 상한에서 되돌린다. OpenAI가 몇 시간 꺼지면 10분 쉼과 매시 새 회차로 재시도가 쌓여,
+        # 살아난 뒤에도 그날 02시까지 모든 요약이 daily_limit으로 막혔다
+        if counted:
+            cache.decr(calls)
         cache.set(key + ":backoff", 1, BACKOFF_SECONDS)
         return {**unavailable, "count": count}
     finally:

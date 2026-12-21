@@ -489,15 +489,15 @@ test('주 화면 상태 줄과 조정안 손실 변화', async () => {
 
 test('AI 뉴스 요약 출처 줄은 기사 수와 만든 시각(KST)을 적고 원문 확인을 권한다', async () => {
   const { newsSummarySourceText, NEWS_SUMMARY_LOADING, BANNED_WORDS } = await import('./copy.js')
-  assert.equal(newsSummarySourceText({ count: 42, generated_at: '2026-12-21T00:05:00Z' }), '기사 42건 기준 · 12/21 09시 요약 · AI 요약, 원문을 확인하세요')
+  assert.equal(newsSummarySourceText({ count: 42, to: '2026-12-21T09:00:00+09:00' }), '기사 42건 기준 · 12/21 09시까지 24시간 · AI 요약, 원문을 확인하세요')
   assert.equal(NEWS_SUMMARY_LOADING, '요약 만드는 중…')
-  for (const w of BANNED_WORDS) assert.ok(!newsSummarySourceText({ count: 1, generated_at: '2026-12-21T00:05:00Z' }).includes(w))
+  for (const w of BANNED_WORDS) assert.ok(!newsSummarySourceText({ count: 1, to: '2026-12-21T09:00:00+09:00' }).includes(w))
 })
 
 test('AI 뉴스 요약이 없을 때는 칸을 남기고 까닭을 적는다', async () => {
   const { newsSummaryEmptyText, BANNED_WORDS } = await import('./copy.js')
   // 기준 건수는 서버가 준다(min_count). 피드의 '평소보다 많음'(01시 기준)과 헷갈리지 않게 지금 기준임을 밝힌다
-  assert.equal(newsSummaryEmptyText({ reason: 'few_articles', count: 2, min_count: 7 }), '지금부터 거슬러 24시간 기사가 2건이라 요약하지 않았습니다. 7건 이상이면 요약합니다.')
+  assert.equal(newsSummaryEmptyText({ reason: 'few_articles', count: 2, min_count: 7, to: '2026-12-21T14:00:00+09:00' }), '12/21 14시까지 24시간 기사가 2건이라 요약하지 않았습니다. 7건 이상이면 요약합니다.')
   assert.equal(newsSummaryEmptyText({ reason: 'daily_limit' }), '오늘 만들 수 있는 요약을 다 써서 요약하지 않았습니다. 다음 02시 뒤에 다시 만듭니다.')
   assert.equal(newsSummaryEmptyText({ reason: 'unavailable' }), '지금은 요약을 만들 수 없습니다. 아래 기사 원문을 확인하세요.')
   assert.equal(newsSummaryEmptyText(null), '지금은 요약을 만들 수 없습니다. 아래 기사 원문을 확인하세요.')
@@ -511,4 +511,24 @@ test('피드 AI 요약 칸은 늘 두고, 평소보다 기사가 많은 종목�
   assert.equal(FEED_AI_TITLE, 'AI 뉴스 요약 (기사가 평소보다 많은 내 종목)')
   assert.equal(FEED_AI_EMPTY, '기사가 평소보다 많은 내 종목이 없어 요약하지 않았습니다.')
   for (const w of BANNED_WORDS) assert.ok(!(FEED_AI_TITLE + FEED_AI_EMPTY).includes(w))
+})
+
+test('시장 브리핑은 그 시각까지 24시간 기사로 만들고, 없으면 까닭을 적는다', async () => {
+  const { BRIEFING_TITLE, briefingEmptyText, briefingSourceText, BANNED_WORDS } = await import('./copy.js')
+  const to = '2026-12-21T14:00:00+09:00'
+  assert.equal(BRIEFING_TITLE, '시장 뉴스 브리핑')
+  assert.equal(briefingSourceText({ count: 467, to }), '기사 467건 기준 · 12/21 14시까지 24시간 · AI 요약, 원문을 확인하세요')
+  assert.equal(briefingSourceText({ count: 2980, to, capped: true }), '기사 2980건 기준 · 12/21 14시까지 최근 기사(24시간 중 일부) · AI 요약, 원문을 확인하세요')
+  assert.equal(briefingEmptyText({ reason: 'few_articles', count: 12, min_count: 20, to }), '12/21 14시까지 24시간 기사가 12건이라 요약하지 않았습니다. 20건 이상이면 요약합니다.')
+  assert.equal(briefingEmptyText({ reason: 'few_articles', count: 30, min_count: 20, to }), '많이 다뤄진 이야기가 없어 요약하지 않았습니다.')
+  assert.match(briefingEmptyText({ reason: 'daily_limit' }), /다음 02시/)
+  assert.equal(briefingEmptyText(null), '지금은 브리핑을 만들 수 없습니다.')
+  const { summaryItems } = await import('./copy.js')
+  assert.deepEqual(summaryItems('- 반도체 수출이 늘었다.\n\n• 은행 실적이 나왔다.\n3. 건설 수주가 이어졌다.'), ['반도체 수출이 늘었다.', '은행 실적이 나왔다.', '건설 수주가 이어졌다.'])
+  assert.deepEqual(summaryItems('한 문단만 왔다.'), ['한 문단만 왔다.'])
+  assert.deepEqual(summaryItems('2.5% 오른 반도체 수출\n**삼성전자** 실적\n* 별표 머리표'), ['2.5% 오른 반도체 수출', '**삼성전자** 실적', '별표 머리표'])
+  assert.deepEqual(summaryItems(null), [])
+  for (const t of [briefingSourceText({ count: 1, to }), briefingEmptyText({ reason: 'few_articles', count: 1, to }), briefingEmptyText(null)]) {
+    for (const w of BANNED_WORDS) assert.ok(!t.includes(w), w)
+  }
 })

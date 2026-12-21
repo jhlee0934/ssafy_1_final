@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { api } from '../../api.js'
 import { logOpen } from '../../events.js'
 import { latest } from '../../portfolio.js'
-import { SCREEN_TEXT, LOADING, NEWS_SUMMARY_LOADING, STORIES_TITLE, digestAsOfText, newsSummaryEmptyText, newsSummarySourceText, kstDate, newsDigestText, storyCountText } from '../../copy.js'
+import { SCREEN_TEXT, LOADING, NEWS_SUMMARY_LOADING, STORIES_TITLE, digestAsOfText, newsSummaryEmptyText, newsSummarySourceText, summaryItems, kstDate, newsDigestText, storyCountText } from '../../copy.js'
 import { newsError } from '../../stocks.js'
 import { useAuthStore } from '../../stores/auth.js'
 
@@ -48,7 +48,9 @@ const open = (n) => logOpen(!!auth.user, { event: 'open_news', market: props.mar
     <h2 id="news-title">최근 뉴스</h2>
     <p v-if="newsSummary === 'loading'" class="ai-loading" role="status">{{ NEWS_SUMMARY_LOADING }}</p>
     <div v-else-if="newsSummary?.summary" class="ai">
-      <p class="ai-text">{{ newsSummary.summary }}</p>
+      <ul class="ai-text">
+        <li v-for="(item, n) in summaryItems(newsSummary.summary)" :key="n">{{ item }}</li>
+      </ul>
       <p class="ai-source">{{ newsSummarySourceText(newsSummary) }}</p>
     </div>
     <p v-else-if="newsSummary" class="ai-loading">AI 요약: {{ newsSummaryEmptyText(newsSummary) }}</p>
@@ -80,7 +82,7 @@ const open = (n) => logOpen(!!auth.user, { event: 'open_news', market: props.mar
 
 <style scoped>
 .ai { margin: 0 0 var(--space-3); }
-.ai-text { margin: 0; line-height: 1.6; }
+.ai-text { margin: 0; padding-left: 1.1rem; line-height: 1.6; }
 .ai-source, .ai-loading { margin: var(--space-1) 0 0; font-size: var(--fs-sm); color: var(--text-muted); }
 .ai-loading { margin: 0 0 var(--space-2); }
 .digest { margin: 0 0 var(--space-2); font-size: var(--fs-sm); }

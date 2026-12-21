@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import AttentionStrip from '../components/stocks/AttentionStrip.vue'
+import MarketBriefing from '../components/MarketBriefing.vue'
 import SearchBox from '../components/SearchBox.vue'
 import logo from '../assets/pago-logo.svg'
 import { HOME_FEATURES, HOME_PRINCIPLES, HOME_TAGLINE } from '../copy.js'
@@ -27,6 +28,8 @@ api('/ranking/attention').then((r) => { ranking.value = r }, () => {})
         <RouterLink to="/login" class="button secondary">로그인</RouterLink>
       </div>
     </header>
+
+    <MarketBriefing />
 
     <div class="split">
       <section class="section" aria-labelledby="features-title">

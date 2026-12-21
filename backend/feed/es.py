@@ -150,7 +150,7 @@ def group_titles(rows: list[dict]) -> list[dict]:
     return [{k: v for k, v in g.items() if k != "members"} for g in story_groups(rows)]
 
 
-def story_groups(rows: list[dict]) -> list[dict]:
+def story_groups(rows: list[dict], top: int = STORY_TOP) -> list[dict]:
     """group_titles와 같고 묶음에 든 기사 doc_id 집합(members)을 더 준다. 뉴스 요약이 묶인 기사를
     '최근 기사'로 다시 보내지 않으려고 쓴다(응답에는 내보내지 않는다)."""
     # 한 기사가 두 종목 검색에 걸리면 종목마다 따로 색인된다(index_es.py). 기사 하나로 모으고 종목은 모두 남긴다
@@ -176,11 +176,11 @@ def story_groups(rows: list[dict]) -> list[dict]:
         else:
             groups.append({"row": x["row"], "words": ws, "count": 1, "keys": Counter(x["keys"]), "members": {d}})
     # 같은 수면 먼저 생긴(더 최근 기사로 시작한) 묶음이 앞이다
-    top = sorted((g for g in groups if g["count"] >= STORY_MIN), key=lambda g: -g["count"])[:STORY_TOP]
+    chosen = sorted((g for g in groups if g["count"] >= STORY_MIN), key=lambda g: -g["count"])[:top]
     return [{"title": g["row"]["title"], "url": g["row"]["url"], "doc_id": g["row"]["doc_id"],
              "market": g["row"]["market"], "symbol": g["row"]["symbol"], "count": g["count"],
              "symbols": [{"market": m, "symbol": sym} for (m, sym), _ in g["keys"].most_common()],
-             "members": g["members"]} for g in top]
+             "members": g["members"]} for g in chosen]
 
 
 # 묶기에 쓰는 칸만 받는다(피드는 1000건이라 본문 요약까지 받으면 응답이 커진다)
@@ -203,6 +203,18 @@ def recent_rows(market: str, symbol: str, now: datetime, pool: int = STORY_POOL,
     """뉴스 요약의 입력. top_stories와 같은 창·건수이고, 요약에 쓰도록 설명까지 받는다."""
     return _rows({"bool": {"filter": [{"term": {"market": market}}, {"term": {"symbol": symbol}}]}}, now, pool, index,
                  _STORY_SOURCE + ["description"])
+
+
+# 시장 전체 하루 기사. 01시 전체 회차는 종목마다 최근 기사를 받아, 최신순으로 자르면 일부 시간대만 남지 않게 넉넉히 읽는다
+BRIEFING_POOL = 3000
+
+
+def market_rows(market: str, end: datetime, pool: int = BRIEFING_POOL, index: str = NEWS) -> list[dict]:
+    """시장 브리핑의 입력: end까지 24시간 그 시장 기사 행(제목만, 최신순)."""
+    # 제목에 종목 이름이 있는 기사만 쓴다(index_es.mark_title_hit). 설명에만 이름이 스친 기사를 넣으면 미국 칸에
+    # 구광모 신년사·쿠팡 할인 같은 국내 소식이 올라왔다
+    return _rows({"bool": {"filter": [{"term": {"market": market}}, {"term": {"title_hit": True}}]}}, end, pool, index,
+                 _STORY_SOURCE)
 
 
 def top_stories(market: str, symbol: str, now: datetime, index: str = NEWS) -> list[dict]:
