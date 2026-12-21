@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from unittest.mock import patch
 
 import numpy as np
 
@@ -13,7 +14,7 @@ from risk.tests.fixtures import AS_OF, make_candidate, make_cluster, make_fx, ma
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 TOP_KEYS = {"as_of", "method", "steps", "nothing_to_do", "unresolved", "remaining", "allocation", "target_sigma",
-            "fill", "cards", "alternatives", "unplaced", "risky", "before", "after", "assets"}
+            "fill", "fill_mode", "cards", "alternatives", "unplaced", "risky", "before", "after", "assets"}
 ROW_KEYS = {"market", "symbol", "name", "currency", "is_etf", "asset_class", "weight_before", "weight_after", "quantity_before",
             "quantity_after", "diff_krw"}
 CASH_KEYS = {"cash_currency", "currency", "weight_before", "weight_after", "quantity_before", "quantity_after",
@@ -64,8 +65,7 @@ def ident(row):
     return row.get("symbol") or row["cash_currency"]
 
 
-@override_settings(CACHES=LOCMEM)
-class ProposalApiTests(TestCase):
+class ProposalApiBase(TestCase):
     def setUp(self):
         cache.clear()
         # 국내 지수 σ 0.3 × 중립형 배수 1.0 = 목표 30%. 심리 지수가 없으면 F 50이라 적용 비율 = 템플릿(55/30/15)
@@ -88,8 +88,9 @@ class ProposalApiTests(TestCase):
         return inst
 
     def post(self, holdings, profile="neutral", **extra):
-        return self.client.post("/api/portfolio/proposal", {"holdings": holdings, "risk_profile": profile, **extra},
-                                content_type="application/json")
+        # 이 클래스는 카드 채우기(stock) 동작을 본다. 다른 모드는 FillModeApiTests
+        body = {"holdings": holdings, "risk_profile": profile, "fill_mode": "stock", **extra}
+        return self.client.post("/api/portfolio/proposal", body, content_type="application/json")
 
     def body(self, holdings, profile="neutral", **extra):
         r = self.post(holdings, profile, **extra)
@@ -105,6 +106,9 @@ class ProposalApiTests(TestCase):
         self.kr("B")
         return [stock("A", 275), stock("B", 275), bond(300_000), krw(150_000)]
 
+
+@override_settings(CACHES=LOCMEM)
+class ProposalApiTests(ProposalApiBase):
     def test_response_shape(self):
         b = self.body(self.template_rows())
         assert set(b) == TOP_KEYS
@@ -413,3 +417,158 @@ class ProposalApiTests(TestCase):
         self.kr("A")
         VolForecast.objects.all().delete()
         assert self.post([stock("A", 1)]).status_code == 503
+
+
+@override_settings(CACHES=LOCMEM)
+class FillModeApiTests(ProposalApiBase):
+    """명세서 3.6 1번 채우기 모드."""
+
+    def setUp(self):
+        super().setUp()
+        self.index = Instrument.objects.get(market="kr", symbol="069500")
+        set_close(self.index, 10_000)
+
+    def post(self, holdings, profile="neutral", **extra):
+        return self.client.post("/api/portfolio/proposal", {"holdings": holdings, "risk_profile": profile, **extra},
+                                content_type="application/json")
+
+    def short_rows(self):
+        # 주식 0 / 채권 30 / 현금 70 → 주식 55만 원을 채운다
+        return [bond(300_000), krw(700_000)]
+
+    def four_candidates(self, price=1_000):
+        for k in range(4):
+            self.candidate(f"C{k}", f"g-{k + 2}", f"gp-{k + 2}", price=price)
+
+    def test_default_is_auto(self):
+        r = self.post(self.short_rows())
+        assert r.status_code == 200 and r.json()["fill_mode"] in ("core", "hybrid"), r.json()
+
+    def test_core_fills_with_index_etf(self):
+        self.four_candidates()
+        b = self.body(self.short_rows(), fill_mode="core")
+        rows = self.rows(b)
+        assert b["fill_mode"] == "core" and b["cards"] == [] and b["alternatives"] == []
+        assert rows["069500"]["quantity_before"] == 0 and abs(rows["069500"]["diff_krw"] - 550_000) <= 10_000, b
+        assert "allocation_off" not in {w["type"] for w in b["remaining"]}, b["remaining"]
+
+    def test_core_grows_held_index_row(self):
+        b = self.body([stock("069500", 10), bond(300_000), krw(600_000)], fill_mode="core")
+        index_rows = [a for a in b["assets"] if a.get("symbol") == "069500"]
+        assert len(index_rows) == 1 and index_rows[0]["quantity_after"] > index_rows[0]["quantity_before"] == 10, b
+
+    def test_core_ignores_invalid_cards(self):
+        b = self.body(self.short_rows(), fill_mode="core", cards=[{"market": "kr", "symbol": "ZZZ"}])
+        assert b["fill_mode"] == "core" and b["cards"] == []
+
+    def test_core_small_us_budget_uses_360750(self):
+        # 미국 몫(약 2할)이 SPY 한 주(2천 달러 = 280만 원)보다 작아 국내 상장 360750(2만 원)으로 채운다
+        make_fx()
+        make_index_etfs(("us",))
+        set_close(Instrument.objects.get(market="us", symbol="SPY"), 2_000)
+        set_close(make_instrument("kr", "360750", is_etf=True, sector=None, sigma=0.2, seed=70), 20_000)
+        self.kr("A")
+        us = make_instrument("us", "U1", sigma=0.2, sector="tech", seed=71)
+        set_close(us, 100)
+        b = self.body([stock("A", 100), stock("U1", 1, market="us"), bond(300_000), krw(600_000)], fill_mode="core")
+        symbols = {a.get("symbol") for a in b["assets"]}
+        assert "360750" in symbols and "SPY" not in symbols, b["assets"]
+        assert self.rows(b)["360750"]["quantity_after"] > 0
+
+    def test_core_spy_remainder_goes_to_360750(self):
+        # 미국 몫이 SPY 1.37주어치면 정수 주로 내릴 때 0.37주(약 26만 원)가 원화 현금에 남아 주식 비율이 13%p 모자랐다.
+        # SPY는 정수 주만 담고 자투리는 360750으로 채워, 남는 현금이 360750 한 주 값보다 작아야 한다
+        make_fx()
+        make_index_etfs(("us",))
+        set_close(Instrument.objects.get(market="us", symbol="SPY"), 500)
+        set_close(make_instrument("kr", "360750", is_etf=True, sector=None, sigma=0.2, seed=70), 20_000)
+        us = make_instrument("us", "U1", sigma=0.2, sector="tech", seed=71)
+        set_close(us, 100)
+        b = self.body([stock("U1", 1, market="us"), krw(1_860_000)], fill_mode="core")
+        rows = self.rows(b)
+        assert rows["SPY"]["quantity_after"] >= 1 and rows["360750"]["quantity_after"] > 0, b["assets"]
+        alloc = b["allocation"]
+        assert alloc["applied"]["stock"] - alloc["after"]["stock"] < 20_000 / 2_000_000 + 1e-9, alloc
+
+    def us_remainder_setup(self):
+        # 미국 지수 몫 약 96만 원 = SPY(400달러 = 56만 원) 1.7주어치. 자투리가 0.5주를 넘어야 SPY 행이 둘로 나뉠 때
+        # 두 번째 행도 반올림으로 1주가 되어 응답에 보인다
+        make_fx()
+        make_index_etfs(("us",))
+        set_close(Instrument.objects.get(market="us", symbol="SPY"), 400)
+        set_close(make_instrument("kr", "360750", is_etf=True, sector=None, sigma=0.2, seed=70), 20_000)
+        set_close(make_instrument("us", "AGG", is_etf=True, asset_class="bond", sector=None, sigma=0.05, seed=72), 100)
+        set_close(make_instrument("us", "U1", sigma=0.2, sector="tech", seed=71), 100)
+        return [stock("U1", 1, market="us"), krw(1_860_000)]
+
+    def test_spy_remainder_added_after_bond_etf(self):
+        # 360750은 SPY와 거의 같은 열이라 먼저 붙이면 뒤에 붙는 채권 ETF의 상관행렬이 양의 준정부호를 벗어나
+        # joint_corr에서 빠졌다(실데이터 5천만 원 hybrid에서 AGG 750만 원이 현금에 남음). 자투리는 채권 뒤에 붙인다
+        b = self.body(self.us_remainder_setup(), fill_mode="core")
+        order = [a.get("symbol") for a in b["assets"]]
+        assert "AGG" in order and "360750" in order and order.index("AGG") < order.index("360750"), order
+
+    def test_spy_remainder_to_spy_when_360750_unplaceable(self):
+        # 360750을 붙이지 못하면 자투리는 예전처럼 SPY에 두어 원화 현금 unplaced로 빠지지 않는다
+        from risk import views
+        real_load, real_jc, blocked = views._load_one, views.joint_corr, []
+
+        def load(market, symbol):
+            got = real_load(market, symbol)
+            if symbol == "360750" and got:
+                blocked.append(got[1])
+            return got
+
+        def jc(corr, returns, cand):
+            return None if any(cand is r for r in blocked) else real_jc(corr, returns, cand)
+
+        with patch.object(views, "_load_one", load), patch.object(views, "joint_corr", jc):
+            b = self.body(self.us_remainder_setup(), fill_mode="core")
+        assert "360750" not in self.rows(b) and self.rows(b)["SPY"]["quantity_after"] >= 1, b["assets"]
+        # rows()는 종목 코드로 합쳐 보여 주므로, 이번에 붙인 SPY 행을 늘리지 않고 SPY 행을 하나 더 만들어도 위 검사는 통과한다
+        assert [a.get("symbol") for a in b["assets"]].count("SPY") == 1, b["assets"]
+        assert [u for u in b["unplaced"] if u["group"] == "stock"] == [], b["unplaced"]
+
+    def test_hybrid_splits_70_30(self):
+        self.four_candidates()
+        b = self.body(self.short_rows(), fill_mode="hybrid")
+        cards = sum(c["amount_krw"] for c in b["cards"])
+        assert b["fill_mode"] == "hybrid" and len(b["cards"]) >= 2, b
+        assert cards <= 0.3 * b["fill"]["stock"] + 1_000, (cards, b["fill"])
+        assert self.rows(b)["069500"]["diff_krw"] >= 0.65 * b["fill"]["stock"], b
+        assert "erc@1" in b["method"].split("+")
+
+    def test_auto_picks_hybrid_when_two_cards_fit(self):
+        self.four_candidates()
+        b = self.body(self.short_rows())
+        assert b["fill_mode"] == "hybrid" and len(b["cards"]) >= 2, b
+
+    def test_auto_picks_core_when_cards_too_expensive(self):
+        # 카드 몫 16.5만 원으로 10만 원짜리 두 장을 한 주씩 살 수 없다
+        self.four_candidates(price=100_000)
+        b = self.body(self.short_rows())
+        assert b["fill_mode"] == "core" and b["cards"] == [], b
+
+    def test_auto_with_chosen_cards_stays_hybrid(self):
+        # 화면이 auto로 받은 hybrid에서 카드 하나를 빼면 남은 한 장을 cards로 다시 부른다. 2장 미만이라고 core로 바꾸면
+        # 사용자가 뺀 적 없는 카드까지 사라진다(리뷰 지적). cards를 보냈으면 사용자가 카드를 고른 것이라 hybrid다
+        self.four_candidates()
+        b = self.body(self.short_rows(), cards=[{"market": "kr", "symbol": "C0"}])
+        assert b["fill_mode"] == "hybrid" and [c["symbol"] for c in b["cards"]] == ["C0"], b
+
+    def test_fill_mode_null_without_stock_shortage(self):
+        assert self.body(self.template_rows())["fill_mode"] is None
+
+    def test_invalid_fill_mode(self):
+        r = self.post(self.short_rows(), fill_mode="all_in")
+        assert r.status_code == 400 and "fill_mode" in r.json()["fields"]
+
+    def test_concentration_sends_to_held_index_etf(self):
+        # 건전 A + 위험 B + 지수 ETF + 채권: A를 줄인 몫은 위험 종목 B가 아니라 지수 ETF가 받고, 원화 현금으로 가지 않는다
+        set_close(self.index, 1_000)
+        self.kr("A", sigma=0.4)
+        self.kr("B", sigma=0.3, s_drawdown=84.0, s_liquidity=84.0, s_financial=84.0)
+        b = self.body([stock("A", 400), stock("B", 75), stock("069500", 75), bond(300_000), krw(150_000)])
+        rows = self.rows(b)
+        assert "concentration" in b["steps"] and rows["A"]["diff_krw"] < 0 < rows["069500"]["diff_krw"], b
+        assert rows["B"]["diff_krw"] == 0 and abs(rows["KRW"]["diff_krw"]) < 2_000, b

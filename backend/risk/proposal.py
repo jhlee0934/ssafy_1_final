@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from risk.allocation import current_allocation
-from risk.calc import TOL, group_risk_share, portfolio_risk
+from risk.calc import TOL, limit_view, portfolio_risk
 from risk.profiles import BAND, Profile
 
 CUT = 0.95
@@ -103,14 +103,15 @@ class Step:
 
 
 def _worst(weights, sigmas, corr, ids, profile: Profile, check_assets: bool) -> tuple[list[int] | None, float]:
-    """한도를 가장 크게 넘는 자산 또는 묶음의 칸들과 그 초과량. 초과량이 같으면 자산이 먼저다(목록 순서)."""
-    shares = portfolio_risk(weights, sigmas, corr, 1.0).risk_share
+    """한도를 가장 크게 넘는 자산 또는 묶음의 칸들과 그 초과량. 초과량이 같으면 자산이 먼저다(목록 순서).
+    지수 ETF 칸·묶음은 한도 대상이 아니라 고르지 않는다(명세서 3.6)."""
+    shares, group_shares = limit_view(portfolio_risk(weights, sigmas, corr, 1.0).risk_share, ids)
     best, excess = None, TOL
     if check_assets:
         for n, s in enumerate(shares):
             if s - profile.asset_limit > excess:
                 best, excess = [n], s - profile.asset_limit
-    for g, s in group_risk_share(shares, ids).items():
+    for g, s in group_shares.items():
         if s - profile.cluster_limit > excess:
             best, excess = [n for n, i in enumerate(ids) if i == g], s - profile.cluster_limit
     return best, excess
@@ -139,8 +140,9 @@ def concentrate(weights: np.ndarray, sigmas: np.ndarray, corr: np.ndarray, ids: 
             break
         # 현금군은 줄이지 않는다. 원화 현금은 σ가 0이고, 달러 현금·머니마켓 ETF를 줄여 원화로 보내면 환전 제안이 된다(설계 4.4)
         target = [n for n in target if groups[n] != "cash"]
-        shares = portfolio_risk(w, sigmas, corr, 1.0).risk_share
-        near = group_risk_share(shares, ids)
+        # 지수 ETF 칸은 한도 대상이 아니라(명세서 3.6) 90% 규칙으로 빠지지 않는다. 그래서 다른 주식이 모두 빠져도 지수 칸이 받고,
+        # 원화 현금 경로는 같은 자산군에 지수 칸도 없을 때만 쓴다
+        shares, near = limit_view(portfolio_risk(w, sigmas, corr, 1.0).risk_share, ids)
         cut = w.copy()
         for g in {groups[n] for n in target}:
             mine = [n for n in target if groups[n] == g]
@@ -148,7 +150,7 @@ def concentrate(weights: np.ndarray, sigmas: np.ndarray, corr: np.ndarray, ids: 
             # 위험 종목은 3번이 경고만 하는 종목이라, 2단계가 늘리면 같은 화면의 경고와 엇갈린다
             others = [n for n in peers if n not in risky
                       and not (check_assets and shares[n] >= HEADROOM * profile.asset_limit)
-                      and near[ids[n]] < HEADROOM * profile.cluster_limit]
+                      and near.get(ids[n], 0.0) < HEADROOM * profile.cluster_limit]
             freed = cut[mine].sum() * (1 - CUT)
             pool = w[others].sum()
             # 같은 자산군에 칸은 있는데 위 규칙으로 모두 빠지면(비중 0인 칸만 남아도 같다) 현금으로 보내되 허용 폭 안에서만.

@@ -1,3 +1,4 @@
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -21,7 +22,8 @@ from risk.curation import (LIMIT, TARGET_MARGIN, bundle_card, erc_weights, held_
                            split)
 from risk.data import Unavailable, index_sigmas, load_assets, previous_stock_weights, us_calm_ratio
 from risk.groups import Groups, fallback_group, group_assets
-from risk.profiles import BOND_ETF, GROUPS, PROFILES, TEMPLATES, Profile
+from risk.profiles import (AUTO_MIN_CARDS, BOND_ETF, GROUPS, HYBRID_CARD_SHARE, INDEX_ETF, PROFILES, TEMPLATES,
+                           US_INDEX_FALLBACK, Profile)
 from risk.proposal import Step, concentrate, grow, to_quantities, trim
 from risk.serializers import AllocationQuerySerializer, EvaluateSerializer, ProposalSerializer
 
@@ -155,7 +157,7 @@ def evaluate_holdings(holdings: list[dict], profile_key: str, base: dict | None 
         "diversification": result.diversification,
         "profile": {"target_sigma": alloc.target_sigma, "asset_limit": profile.asset_limit,
                     "cluster_limit": profile.cluster_limit},
-        "warnings": [*warnings(result, assets, cluster_share, profile, alloc.target_sigma),
+        "warnings": [*warnings(result, assets, ids, profile, alloc.target_sigma),
                      *allocation_off(alloc.current, alloc.applied)],
         "allocation": alloc.payload(),
         "assets": rows,
@@ -178,7 +180,8 @@ def proposal(request):
                  if request.user.is_authenticated else None)
     try:
         return Response(propose_holdings(s.validated_data["holdings"], key, base_allocation(request.user, key),
-                                         previous_stock_weights(portfolio), s.validated_data.get("cards")))
+                                         previous_stock_weights(portfolio), s.validated_data.get("cards"),
+                                         s.validated_data["fill_mode"]))
     except Unavailable:
         return Response({"detail": "배치 결과가 아직 없습니다."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
@@ -246,6 +249,7 @@ class _Plan:
     cards: list
     unplaced: list
     benchmark: bool
+    fill_mode: str | None
 
 
 def _ident(asset: dict) -> dict:
@@ -254,9 +258,11 @@ def _ident(asset: dict) -> dict:
 
 
 def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None = None,
-                     prev: dict | None = None, cards: list[dict] | None = None) -> dict:
+                     prev: dict | None = None, cards: list[dict] | None = None, fill_mode: str = "stock") -> dict:
     """설계 2026-12-08 4.4의 조정안(비율 맞추기 → 같은 자산군 집중 완화 → 위험 종목 → 변동성 점검).
-    prev는 직전 조정 스냅숏의 주식 비중, cards는 사용자가 고른 카드. Unavailable·ValidationError는 부르는 쪽이 처리한다."""
+    prev는 직전 조정 스냅숏의 주식 비중, cards는 사용자가 고른 카드, fill_mode는 모자란 주식 몫을 채우는 방식(명세서 3.6 1번).
+    기본값 stock은 성과 시뮬레이션(simulation.engine)이 예전 결과를 그대로 내게 둔 것이고, API 기본은 auto다.
+    Unavailable·ValidationError는 부르는 쪽이 처리한다."""
     profile = PROFILES[profile_key]
     p = _prepare(holdings)
     alloc = _allocation(p, base or dict(TEMPLATES[profile_key]), profile)
@@ -290,11 +296,12 @@ def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None =
 
     held = {(a["market"], a["symbol"]) for a in p.assets if "market" in a}
     ranked = []
-    if "stock" in t.fill or cards:
+    # 명세서 3.6 1번: core는 카드를 쓰지 않으므로 후보를 읽지 않고, 보낸 cards도 검사하지 않는다
+    if fill_mode != "core" and ("stock" in t.fill or cards):
         ranked = ranked_candidates(held_exclusions(p.groups.ids, before.risk_share, profile.cluster_limit), held,
                                    profile)
     chosen = None
-    if cards is not None:
+    if cards is not None and fill_mode != "core":
         index = {(r.cand.market, r.cand.symbol): r for r in ranked}
         errors = [{} if (c["market"], c["symbol"]) in index else {"symbol": ["지금 고를 수 있는 후보가 아닙니다."]}
                   for c in cards]
@@ -303,22 +310,48 @@ def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None =
         chosen = [index[(c["market"], c["symbol"])] for c in cards]
     loader = _Candidates(ranked)
 
+    def fresh() -> _Book:
+        return _Book(t.values.copy(), sigmas, corr, list(ids), list(groups), returns, list(assets), cash)
+
     def build(check_assets: bool) -> _Plan:
-        book = _Book(t.values.copy(), sigmas, corr, list(ids), list(groups), returns, list(assets), cash)
+        book = fresh()
         # 설계 4.4 1번: 쓸 원화가 모자라 덜 채운 금액은 원화 현금에도 없으니 이유만 알린다(외화 현금은 환전을 제안하지 않는다)
         picked, benchmark = [], False
         unplaced = [{"group": g, "amount_krw": round(x), "reason": "no_krw_cash"} for g, x in t.short.items() if x > 0.5]
-        left = t.fill.get("stock", 0.0)
+        need = t.fill.get("stock", 0.0)
+        mode = fill_mode if need > TOL else None
+        cards_left = None
+        # cards를 보냈으면 사용자가 카드를 고른 것이라 hybrid다. 화면이 auto로 받은 hybrid에서 카드 하나를 빼고 다시 부르면
+        # 남은 한 장이 2장 미만이라 core가 되어, 빼지 않은 카드까지 사라졌다(리뷰 지적)
+        if mode == "auto" and chosen is not None:
+            mode = "hybrid"
+        if mode == "auto":
+            # hybrid와 같은 카드 묶음으로 판정해, auto가 hybrid를 고르면 카드가 반드시 2장 이상 담긴다
+            trial = fresh()
+            got, rest = _bundle_cards(trial, ranked, chosen, loader, HYBRID_CARD_SHARE * need, profile, check_assets)
+            mode = "hybrid" if len(got) >= AUTO_MIN_CARDS else "core"
+            if mode == "hybrid":
+                book, picked, cards_left = trial, got, rest
+        budget = {"core": 0.0, "hybrid": HYBRID_CARD_SHARE * need, "stock": need}.get(mode, 0.0)
+        if cards_left is None:
+            picked, cards_left = (_bundle_cards(book, ranked, chosen, loader, budget, profile, check_assets)
+                                  if budget > TOL else ([], budget))
+        left = need - budget + cards_left
+        us_rest = 0.0
 
-        if left > TOL:
-            picked, left = _bundle_cards(book, ranked, chosen, loader, left, profile, check_assets)
-        if left > TOL:
+        if left > TOL and mode == "stock":
             # 설계 4.4 1번: 카드로 다 못 채운 금액은 가진 주식을 같은 비율로 늘린다. 위험 종목은 늘리지 않는다
             grown = grow(book.values, [n for n in growable if n < n0 and groups[n] == "stock"], left, cash)
             if grown is None:
                 unplaced.append({"group": "stock", "amount_krw": round(left), "reason": "no_growable"})
             else:
                 book.values = grown
+        elif left > TOL:
+            # 명세서 3.6 1번: core·hybrid는 카드 몫 밖을 시장 몫대로 지수 ETF에 담는다
+            left, added, us_rest = _add_benchmark(book, left, alloc.shares, INDEX_ETF, "stock")
+            benchmark = benchmark or added
+            if left > TOL:
+                unplaced.append({"group": "stock", "amount_krw": round(left), "reason": "no_growable"})
         need = t.fill.get("bond", 0.0)
         if need > TOL:
             bonds = [n for n in range(n0) if groups[n] == "bond"]
@@ -329,10 +362,15 @@ def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None =
                 else:
                     book.values = grown
             else:
-                left_bond = _add_benchmark_bonds(book, need, alloc.shares)
-                benchmark = left_bond < need - TOL
+                left_bond, added, _ = _add_benchmark(book, need, alloc.shares, BOND_ETF, "bond")
+                benchmark = benchmark or added
                 if left_bond > TOL:
                     unplaced.append({"group": "bond", "amount_krw": round(left_bond), "reason": "no_growable"})
+        if us_rest > TOL:
+            us_rest, added = _add_us_remainder(book, us_rest)
+            benchmark = benchmark or added
+            if us_rest > TOL:
+                unplaced.append({"group": "stock", "amount_krw": round(us_rest), "reason": "no_growable"})
 
         total = p.total
         start = np.pad(values, (0, len(book.values) - len(values)))
@@ -349,11 +387,11 @@ def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None =
         unit = np.array([1.0 if n == cash else a["value_krw"] / a["quantity"] for n, a in enumerate(book.assets)])
         if not steps:
             q = np.array([a["quantity"] for a in book.assets], dtype=float)
-            return _Plan(book, steps, q, unit, before, picked, unplaced, benchmark)
+            return _Plan(book, steps, q, unit, before, picked, unplaced, benchmark, mode)
         q = to_quantities(unit, step.weights if step.ran else book.values / total, total, cash,
                           np.array([_trade_step(a) for a in book.assets]))
         after = portfolio_risk(q * unit / total, book.sigmas, book.corr, total)
-        return _Plan(book, steps, q, unit, after, picked, unplaced, benchmark)
+        return _Plan(book, steps, q, unit, after, picked, unplaced, benchmark, mode)
 
     # 자산 한도의 '5개'는 응답 행 수다(명세서 3.6). 붙인 카드·기준 채권과 새 원화 현금 행은 돈이 들어가 행으로
     # 나갈 때만 센다: 그 행까지 5개면 조정안을 그대로 evaluate에 넣었을 때 자산 한도를 보기 때문이다
@@ -383,8 +421,7 @@ def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None =
 
     after = plan.after
     after_alloc = current_allocation(values_after, book.groups)
-    remaining = warnings(after, book.assets, group_risk_share(after.risk_share, book.ids), profile, alloc.target_sigma,
-                         check_assets=check_assets)
+    remaining = warnings(after, book.assets, book.ids, profile, alloc.target_sigma, check_assets=check_assets)
     for item in remaining:
         if item["type"] == "sigma_over_target":
             # 설계 4.4 4번: 강제로 줄이지 않고 위험 기여가 큰 자산 3개를 짚는다
@@ -422,6 +459,7 @@ def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None =
                        "market_share": payload["market_share"]},
         "target_sigma": alloc.target_sigma,
         "fill": fill,
+        "fill_mode": plan.fill_mode,
         "cards": picked_cards,
         "alternatives": [{k: v for k, v in _card_info(r, None).items() if not k.startswith("_")}
                          for r in ranked if (r.cand.market, r.cand.symbol) not in picked_keys][:LIMIT],
@@ -494,25 +532,67 @@ def _bundle_cards(book: _Book, ranked: list[Ranked], chosen: list[Ranked] | None
     return picked, left
 
 
-def _add_benchmark_bonds(book: _Book, need: float, shares: dict) -> float:
-    """채권을 하나도 갖지 않았으면 기준 채권 ETF를 시장 몫대로 붙인다(설계 4.4 1번). 못 붙인 금액을 돌려준다."""
-    markets = [m for m in ("kr", "us") if shares.get(m, 0) > 0]
+def _load_one(market: str, symbol: str) -> tuple[dict, pd.Series] | None:
     try:
-        loaded, meta = load_assets([{"market": m, "symbol": BOND_ETF[m], "quantity": 1} for m in markets])
+        loaded, meta = load_assets([{"market": market, "symbol": symbol, "quantity": 1}])
     except (ValidationError, Unavailable):
-        # 기준 ETF 시세가 없으면 그 금액은 원화 현금에 남는다(unplaced)
-        return need
-    left = need
+        return None
+    return loaded[0], meta["returns"][0]
+
+
+def _add_benchmark(book: _Book, need: float, shares: dict, etfs: dict, group: str) -> tuple[float, bool, float]:
+    """기준 ETF(채권은 BOND_ETF, 주식은 지수 ETF INDEX_ETF)에 need를 시장 몫대로 담는다(명세서 3.6 1번).
+    못 담은 금액, 새 행을 붙였는지, 미국 지수 몫 중 SPY 정수 주 밖 자투리(_add_us_remainder가 담는다)를 돌려준다."""
+    markets = [m for m in ("kr", "us") if shares.get(m, 0) > 0]
     weight = sum(shares[m] for m in markets)
-    for col, a in enumerate(loaded):
-        rets = meta["returns"][col]
-        jc = joint_corr(book.corr, book.returns, rets)
-        if jc is None:
+    left, added, rest = need, False, 0.0
+    for m in markets:
+        amount = need * shares[m] / weight
+        got = _load_one(m, etfs[m])
+        if group == "stock" and m == "us":
+            # 명세서 3.6 1번: SPY는 정수 주만 담는다. 자투리를 그대로 두면 정수 주로 맞출 때 원화 현금에 남아
+            # 소액 포트폴리오의 주식 비율이 10%p 넘게 모자랐다(SPY 1.37주어치 → 1주)
+            whole = 0.0 if got is None else math.floor(amount / got[0]["value_krw"] + 1e-9) * got[0]["value_krw"]
+            rest, left, amount = amount - whole, left - (amount - whole), whole
+        if got is None or amount <= 0:
+            # 기준 ETF 시세가 없으면 그 금액은 원화 현금에 남는다(unplaced)
             continue
-        amount = need * shares[a["market"]] / weight
-        book.add(a, rets, jc, fallback_group(a)[0], "bond", amount)
-        left -= amount
-    return left
+        new = _place(book, got, amount, group)
+        if new is not None:
+            added |= new
+            left -= amount
+    return left, added, rest
+
+
+def _add_us_remainder(book: _Book, rest: float) -> tuple[float, bool]:
+    """SPY 정수 주 밖 자투리를 국내 상장 S&P 500 ETF(360750)에 담는다(명세서 3.6 1번). 360750 한 주보다 작거나 붙이지 못하면
+    SPY에 두어 반올림에 맡긴다. 채권 기준 ETF 뒤에 부른다: 360750은 SPY와 거의 같은 열이라 먼저 붙이면 뒤에 붙는 채권 ETF의
+    상관행렬이 양의 준정부호를 벗어나 빠졌다(실데이터 5천만 원 hybrid에서 AGG 750만 원이 현금에 남음)."""
+    for market, symbol in (US_INDEX_FALLBACK, ("us", INDEX_ETF["us"])):
+        got = _load_one(market, symbol)
+        if got is None or ((market, symbol) == US_INDEX_FALLBACK and got[0]["value_krw"] > rest):
+            continue
+        new = _place(book, got, rest, "stock")
+        if new is not None:
+            return 0.0, new
+    return rest, False
+
+
+def _place(book: _Book, got: tuple[dict, pd.Series], amount: float, group: str) -> bool | None:
+    """기준 ETF 한 칸에 amount를 담는다. 이미 있는 행(가진 행이나 이번에 붙인 행)이면 그 행을 늘린다(같은 자산이 두 행이면
+    편집 표에 반영할 때 겹친다). 새 행을 붙였으면 True, 있는 행을 늘렸으면 False, 상관을 못 구해 못 담았으면 None."""
+    a, rets = got
+    held = next((n for n, b in enumerate(book.assets) if (b.get("market"), b.get("symbol"))
+                 == (a["market"], a["symbol"])), None)
+    if held is not None:
+        book.values[held] += amount
+        book.values[book.cash] -= amount
+        return False
+    jc = joint_corr(book.corr, book.returns, rets)
+    if jc is None:
+        return None
+    book.add(a, rets, jc, fallback_group(a)[0], group, amount)
+    return True
 
 
 @api_view(["POST"])

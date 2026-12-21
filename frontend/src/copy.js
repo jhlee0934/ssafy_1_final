@@ -101,7 +101,9 @@ export const US_BRANCHES_NOTE = '미국 종목은 가치 갈래 없이 추세·�
 export const PROPOSAL_TO_CURATION_NOTE = '묶음 쏠림이 남으면 채우기 칸의 카드를 그 묶음 밖 후보로 바꿔 볼 수 있습니다.'
 
 // 명세서 3.5의 대체 묶음 asset-<asset_class>는 이름이 없어 화면이 붙인다
-export const GROUP_NAMES = { equity: '주식 ETF', bond: '채권', commodity: '원자재', cash: '현금', other: '기타' }
+export const GROUP_NAMES = { equity: '주식 ETF', index: '시장 지수 ETF', bond: '채권', commodity: '원자재', cash: '현금', other: '기타' }
+// 명세서 5.3의 7번: 조정안이 모자란 주식 몫을 채우는 방식(응답 fill_mode). 화면은 이 둘만 고른다
+export const FILL_MODE_TEXT = { core: '지수 ETF로 채우기', hybrid: '지수 ETF + 종목 카드' }
 
 export function groupName(cluster) {
   if (cluster.name) return cluster.name

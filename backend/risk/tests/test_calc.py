@@ -5,8 +5,8 @@ import pandas as pd
 from django.test import SimpleTestCase
 
 from risk.calc import (
-    PortfolioRisk, correlation, fx_adjusted_sigma, group_risk_share, portfolio_risk, price_range, realized_vol,
-    warnings, weekly_log_returns,
+    PortfolioRisk, correlation, fx_adjusted_sigma, group_risk_share, limit_view, portfolio_risk, price_range,
+    realized_vol, warnings, weekly_log_returns,
 )
 from risk.profiles import PROFILES, Profile
 
@@ -125,22 +125,33 @@ class WarningTests(SimpleTestCase):
 
     def test_no_asset_warning_under_five_assets(self):
         r = risk_with_shares([0.9, 0.05, 0.03, 0.02])
-        w = warnings(r, stocks(4), {"kr-sector-반도체": 0.9, "kr-sector-은행": 0.1}, self.neutral, 0.14)
+        w = warnings(r, stocks(4), ["kr-sector-반도체", *["kr-sector-은행"] * 3], self.neutral, 0.14)
         assert not any(x["type"] == "asset_over_limit" for x in w)
         assert {"type": "cluster_over_limit", "cluster_id": "kr-sector-반도체"} in w
 
     def test_asset_warning_names_market_and_symbol(self):
         r = risk_with_shares([0.35, 0.2, 0.15, 0.15, 0.15])
-        w = warnings(r, stocks(5), {"a": 0.35, "b": 0.35, "c": 0.3}, self.neutral, 0.14)
+        w = warnings(r, stocks(5), ["a", "b", "b", "c", "c"], self.neutral, 0.14)
         assert w == [{"type": "asset_over_limit", "market": "kr", "symbol": "000000"}]
 
     def test_limit_boundary_uses_tolerance(self):
         # 명세서 4.3: 부동소수 오차로 경계값이 흔들리지 않게 1e-9 허용 오차로 판정한다
-        assert warnings(risk_with_shares([1.0], 0.14 + 1e-12), stocks(1), {"a": 0.5 + 1e-12}, self.neutral, 0.14) == []
+        r = risk_with_shares([0.5 + 1e-12, 0.5 - 1e-12], 0.14 + 1e-12)
+        assert warnings(r, stocks(2), ["a", "b"], self.neutral, 0.14) == []
 
     def test_sigma_over_target(self):
-        assert {"type": "sigma_over_target"} in warnings(risk_with_shares([1.0], 0.15), stocks(1), {}, self.neutral, 0.14)
-        assert warnings(risk_with_shares([1.0], 0.14), stocks(1), {}, self.neutral, 0.14) == []
+        assert {"type": "sigma_over_target"} in warnings(risk_with_shares([1.0], 0.15), stocks(1), ["asset-index"],
+                                                         self.neutral, 0.14)
+        assert warnings(risk_with_shares([1.0], 0.14), stocks(1), ["asset-index"], self.neutral, 0.14) == []
+
+    def test_limit_view_drops_index_group(self):
+        shares, groups = limit_view(np.array([0.5, 0.3, 0.2]), ["asset-index", "g1", "g1"])
+        assert np.allclose(shares, [0.0, 0.3, 0.2]) and groups == {"g1": 0.5}
+
+    def test_warnings_skip_index_rows_and_group(self):
+        # 명세서 3.6: 시장 전체 지수 ETF는 자산·묶음 한도를 보지 않는다(σ_p에는 들어간다)
+        r = risk_with_shares([0.7, 0.3])
+        assert warnings(r, stocks(2), ["asset-index", "g1"], self.neutral, 0.14, check_assets=True) == []
 
 
 class ReviewRegressionTests(SimpleTestCase):
@@ -154,5 +165,6 @@ class ReviewRegressionTests(SimpleTestCase):
 
     def test_asset_warning_for_cash_names_currency(self):
         assets = [{"cash_currency": "USD"}, *stocks(4)]
-        w = warnings(risk_with_shares([0.35, 0.2, 0.15, 0.15, 0.15]), assets, {}, PROFILES["neutral"], 0.14)
+        w = warnings(risk_with_shares([0.35, 0.2, 0.15, 0.15, 0.15]), assets, ["asset-cash", "a", "b", "c", "d"],
+                     PROFILES["neutral"], 0.14)
         assert w == [{"type": "asset_over_limit", "cash_currency": "USD"}]

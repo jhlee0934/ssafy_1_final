@@ -3,7 +3,7 @@ import math
 from rest_framework import serializers
 
 from risk.curation import LIMIT
-from risk.profiles import PROFILES
+from risk.profiles import FILL_MODES, PROFILES
 
 
 class HoldingList(serializers.ListSerializer):
@@ -98,3 +98,5 @@ class CardSerializer(serializers.Serializer):
 class ProposalSerializer(EvaluateSerializer):
     # 설계 4.4 1번: 사용자가 고른 카드 묶음. 빼면 서버가 고르고, 빈 목록이면 카드 없이 보유 주식을 늘린다
     cards = CardSerializer(many=True, required=False, max_length=LIMIT)
+    # 명세서 3.6 1번: 모자란 주식 몫을 채우는 방식. core면 cards를 보지 않는다
+    fill_mode = serializers.ChoiceField(FILL_MODES, default="auto")

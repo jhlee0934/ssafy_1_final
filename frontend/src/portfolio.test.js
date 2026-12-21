@@ -106,7 +106,10 @@ test('clusterBars: 위험 기여 내림차순, 이름 없는 대체 묶음은 gr
     { cluster_id: 'asset-cash', name: null, weight: 0.5, risk_share: 0 },
     { cluster_id: 'kr-7', name: '반도체', weight: 0.5, risk_share: 1 },
   ] }
-  assert.deepEqual(clusterBars(result, 0.5), { ids: ['kr-7', 'asset-cash'], names: ['반도체', '현금'], weight: [0.5, 0.5], risk: [1, 0], limit: 0.5 })
+  assert.deepEqual(clusterBars(result, 0.5), { ids: ['kr-7', 'asset-cash'], names: ['반도체', '현금'], weight: [0.5, 0.5], risk: [1, 0], exempt: [false, false], limit: 0.5 })
+  // 명세서 3.6: 시장 전체 지수 ETF 묶음은 한도를 보지 않는다
+  const index = { clusters: [{ cluster_id: 'asset-index', name: null, weight: 1, risk_share: 1 }] }
+  assert.deepEqual(clusterBars(index, 0.5).exempt, [true])
 })
 
 test('clusterBars: 시장만 다른 같은 업종 묶음은 국내·미국을 붙여 가른다', () => {

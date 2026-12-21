@@ -5,7 +5,14 @@ from django.test import TestCase, override_settings
 
 from market.models import ClusterMeta
 from market.tree import cluster_tree
-from risk.groups import curation_candidates, group_assets
+from pathlib import Path
+import csv
+
+from django.conf import settings
+from django.test import SimpleTestCase
+
+from risk.groups import curation_candidates, fallback_group, group_assets
+from risk.profiles import BROAD_INDEX
 from risk.tests.fixtures import AS_OF, make_candidate, make_cluster, make_instrument, make_style
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
@@ -15,6 +22,28 @@ CASH = {"cash_currency": "KRW", "asset_class": "cash", "is_etf": False, "sector"
 def asset(i):
     return {"market": i.market, "symbol": i.symbol, "instrument_id": i.id, "name": i.name, "is_etf": i.is_etf, "sector": i.sector,
             "asset_class": i.asset_class}
+
+
+def etf(market, symbol):
+    return {"market": market, "symbol": symbol, "is_etf": True, "asset_class": "equity", "sector": None}
+
+
+class BroadIndexTests(SimpleTestCase):
+    def test_broad_index_etf_gets_index_group(self):
+        assert fallback_group(etf("kr", "069500")) == ("asset-index", None)
+        assert fallback_group(etf("us", "SPY")) == ("asset-index", None)
+        # 레버리지·인버스는 시장 전체를 담아도 한도를 그대로 본다(계획 정한 것 2)
+        assert fallback_group(etf("kr", "122630")) == ("asset-equity", None)
+        assert fallback_group(etf("us", "TQQQ")) == ("asset-equity", None)
+
+    def test_broad_index_matches_category_csv(self):
+        path = Path(settings.BASE_DIR).parent / "pipelines" / "collect" / "etf_category.csv"
+        if not path.exists():
+            self.skipTest("분류표가 없는 환경(운영 컨테이너)")
+        with path.open(encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+        expected = {(r["market"], r["symbol"]) for r in rows if r["broad"] == "true" and r["leveraged"] == "false"}
+        assert BROAD_INDEX == expected
 
 
 @override_settings(CACHES=LOCMEM)

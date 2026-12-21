@@ -24,6 +24,12 @@ const rememberedId = () => {
   const id = Number(storage()?.getItem(CURRENT_KEY))
   return Number.isInteger(id) && id > 0 ? id : null
 }
+// 명세서 5.3의 7번: 화면은 core·hybrid만 고르고 계정이 아닌 브라우저에 둔다(서버에 저장하지 않는다). 고르지 않았으면 서버 기본 auto
+const FILL_MODE_KEY = 'proposal.fillMode'
+const rememberedFillMode = () => {
+  const mode = storage()?.getItem(FILL_MODE_KEY)
+  return mode === 'core' || mode === 'hybrid' ? mode : null
+}
 // 명세서 4.3: id를 빼면 서버가 가장 먼저 만든 포트폴리오를 쓴다
 export const scoped = (path, id) => (id == null ? path : `${path}?portfolio=${id}`)
 
@@ -52,6 +58,7 @@ export const usePortfolioStore = defineStore('portfolio', {
     proposalCards: null,
     // '빼고 다시 보기'로 원화 현금으로 바꿔 계산한 위험 종목 키. 편집 표는 바꾸지 않는다
     excluded: [],
+    fillMode: rememberedFillMode(),
     // 조정안을 반영한 뒤 첫 저장까지 참. 그 저장의 스냅숏에 from_proposal을 남긴다(명세서 4.3)
     fromProposal: false,
   }),
@@ -269,7 +276,7 @@ export const usePortfolioStore = defineStore('portfolio', {
       const { holdings: rows } = evaluatePayload(this.rows)
       if (!rows.length) return
       const holdings = withoutExcluded(rows, excluded, this.result?.assets ?? [])
-      const body = cards ? { holdings, cards } : { holdings }
+      const body = { ...(cards ? { holdings, cards } : { holdings }), fill_mode: this.fillMode ?? 'auto' }
       const token = proposalTurn.next()
       this.proposing = true
       this.proposalError = null
@@ -292,6 +299,12 @@ export const usePortfolioStore = defineStore('portfolio', {
       } finally {
         if (proposalTurn.isLatest(token)) this.proposing = false
       }
+    },
+    // 모드를 바꾸면 고른 카드는 버리고 서버가 다시 고르게 한다(core는 카드를 쓰지 않는다)
+    setFillMode(mode) {
+      this.fillMode = mode
+      try { storage()?.setItem(FILL_MODE_KEY, mode) } catch { /* 저장이 막힌 브라우저는 이번 창에서만 쓴다 */ }
+      return this.propose({ cards: null })
     },
     pickedCards() {
       return this.proposalCards ?? (this.proposal?.cards ?? []).map(({ market, symbol }) => ({ market, symbol }))

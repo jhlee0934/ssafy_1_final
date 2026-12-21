@@ -8,6 +8,7 @@ from django.db.models import Q
 from market.models import Cluster, ClusterCandidate, ClusterMeta
 from market.tree import cluster_as_of
 from risk.data import latest_as_of
+from risk.profiles import BROAD_INDEX, INDEX_GROUP
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,9 @@ def fallback_group(asset: dict) -> tuple[str, str | None]:
             return f"{asset['market']}-sector-{asset['sector']}", asset["sector"]
         # 업종 없는 주식끼리 한 묶음이면 상관없는 종목이 집중 위험으로 잡힌다. 종목 하나가 한 묶음이다
         return f"{asset['market']}-solo-{asset['symbol']}", asset["name"]
+    # 명세서 3.5 ETF 배정: 시장 전체 지수 ETF는 군집에 붙지 않아 늘 여기로 온다. 한도 판정이 이 묶음을 뺀다(3.6)
+    if (asset.get("market"), asset.get("symbol")) in BROAD_INDEX:
+        return INDEX_GROUP, None
     return f"asset-{asset['asset_class'] or 'other'}", None
 
 

@@ -3,7 +3,7 @@ from django.test import SimpleTestCase
 
 from risk.calc import TOL, group_risk_share, portfolio_risk
 from risk.profiles import BAND, PROFILES
-from risk.proposal import ROUND_MARGIN, concentrate, grow, to_quantities, trim
+from risk.proposal import ROUND_MARGIN, _worst, concentrate, grow, to_quantities, trim
 
 NEUTRAL, STABLE = PROFILES["neutral"], PROFILES["stable"]
 
@@ -280,6 +280,23 @@ class ConcentrateTests(SimpleTestCase):
         ids = ["A", "A", "B", "C", "asset-cash"]
         step = concentrate(w, s, c, ids, cash=4, profile=NEUTRAL, check_assets=False, groups=ALL_STOCK(5), risky={2})
         assert step.ran and np.isclose(step.weights[2], 0.15) and step.weights[3] > 0.15
+
+    def test_index_cell_is_never_target(self):
+        # 명세서 3.6: 지수 ETF 칸은 위험 기여가 한도를 넘어도 줄일 대상이 아니다
+        w, s = np.array([0.6, 0.1, 0.1, 0.1, 0.1]), np.array([0.3, 0.1, 0.1, 0.1, 0.0])
+        c, ids = corr_matrix(5, rho=0.0), ["asset-index", "g1", "g2", "g3", "asset-cash"]
+        assert shares(w, s, c, ids)[1]["asset-index"] > NEUTRAL.cluster_limit
+        assert _worst(w, s, c, ids, NEUTRAL, True)[0] is None
+
+    def test_index_cell_receives_when_peers_near_limit(self):
+        # g1(36%)이 자산 한도 30%를 넘고, g2(32%)는 90%(27%)에 닿아 받지 않는다. 지수 칸(32%)은 한도 대상이 아니라 받는다.
+        # 지수 칸이 받으므로 원화 현금 경로를 쓰지 않는다
+        w, s = np.array([0.2426, 0.2288, 0.2288, 0.3]), np.array([0.2, 0.2, 0.2, 0.0])
+        c, ids = corr_matrix(4, rho=0.0), ["g1", "g2", "asset-index", "asset-cash"]
+        groups = ["stock", "stock", "stock", "cash"]
+        step = concentrate(w, s, c, ids, cash=3, profile=NEUTRAL, check_assets=True, groups=groups)
+        assert step.ran and step.weights[0] < 0.2426 and step.weights[2] > 0.2288
+        assert step.weights[1] <= 0.2288 + TOL and np.isclose(step.weights[3], 0.3)
 
     def test_concentrate_skips_receiver_in_cluster_near_limit(self):
         # 묶음 A(0.54)가 군집 한도 0.5를 넘고, 묶음 B(0.46)는 한도 안이지만 90%(0.45)에 닿았다. 자산 한도를 안 봐도 B는 받지 않는다

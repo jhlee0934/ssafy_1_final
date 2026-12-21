@@ -90,7 +90,7 @@ test('조정안: 요청 본문은 evaluate와 같고, 반영하면 수량만 바
   })
   store.add(stock('005930', '10'))
   await store.propose()
-  assert.deepEqual(sent.at(-1), ['/api/portfolio/proposal', { holdings: [{ market: 'kr', symbol: '005930', quantity: 10 }] }])
+  assert.deepEqual(sent.at(-1), ['/api/portfolio/proposal', { holdings: [{ market: 'kr', symbol: '005930', quantity: 10 }], fill_mode: 'auto' }])
   assert.equal(store.proposal.steps[0], 'rebalance')
   store.applyProposal()
   assert.deepEqual(store.rows.map((r) => [r.key, r.quantity]), [['kr:005930', '6'], ['cash:KRW', '400000']])
@@ -99,6 +99,45 @@ test('조정안: 요청 본문은 evaluate와 같고, 반영하면 수량만 바
   await store.save()
   assert.equal(sent.find(([, body]) => body && 'from_proposal' in body)[1].from_proposal, true)
   assert.equal(store.fromProposal, false)
+})
+
+function memoryStorage(init = {}) {
+  const m = new Map(Object.entries(init))
+  return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }
+}
+
+function proposalStore(t, bodies, stored = {}) {
+  globalThis.localStorage = memoryStorage(stored)
+  // 실패해도 다음 테스트로 새지 않게 끝나면 지운다
+  t.after(() => { delete globalThis.localStorage })
+  const store = fresh(async (url, init) => {
+    if (url.includes('/proposal')) { bodies.push(JSON.parse(init.body)); return json(200, { steps: [], unresolved: false, remaining: [], assets: [], cards: [], fill_mode: 'core' }) }
+    return json(200, { assets: [], warnings: [] })
+  })
+  store.add(stock('005930', '10'))
+  return store
+}
+
+test('채우기 모드를 고르지 않았으면 auto로 보낸다', async (t) => {
+  const bodies = []
+  const store = proposalStore(t, bodies)
+  await store.propose()
+  assert.equal(bodies.at(-1).fill_mode, 'auto')
+})
+
+test('setFillMode는 고른 모드를 저장하고 고른 카드 없이 다시 부른다', async (t) => {
+  const bodies = []
+  const store = proposalStore(t, bodies)
+  store.proposalCards = [{ market: 'kr', symbol: 'C1' }]
+  await store.setFillMode('core')
+  assert.equal(globalThis.localStorage.getItem('proposal.fillMode'), 'core')
+  assert.equal(bodies.at(-1).fill_mode, 'core')
+  assert.equal('cards' in bodies.at(-1), false)
+})
+
+test('저장된 채우기 모드가 core·hybrid가 아니면 쓰지 않는다', (t) => {
+  const store = proposalStore(t, [], { 'proposal.fillMode': 'stock' })
+  assert.equal(store.fillMode, null)
 })
 
 test('stale proposal: 요청 중 표를 고치면 늦게 온 조정안은 버린다', async () => {
