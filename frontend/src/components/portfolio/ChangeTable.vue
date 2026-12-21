@@ -5,7 +5,8 @@ import { changeRows, editedKeys } from '../../portfolio.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
 
 // 트리맵 아래 '바뀐 값'(2차 개편). 저장본 평가와 지금 평가를 견줘 늘어난 값은 빨강, 줄어든 값은 파랑으로 부호와 함께 쓴다.
-// 끌기든 편집 서랍이든 저장하지 않은 변경이 있으면 보인다. 다시 계산 중이면 지난 숫자를 흐리게 둔다
+// 저장하지 않은 변경이 있으면 보인다. 표는 처음에 접어 두고 펼치면 보인다(사용자 피드백 2026-12-21: 트리맵 왼쪽 위
+// 단추로 저장본과 견주는 것이 먼저다). 되돌리기는 트리맵 왼쪽 위 아이콘, 저장은 머리말 아이콘이다. 다시 계산 중이면 지난 숫자를 흐리게 둔다
 const store = usePortfolioStore()
 
 const rows = computed(() => {
@@ -35,10 +36,9 @@ const shown = computed(() => rows.value.map((r) => ({ ...r, label: label(r), d: 
 
 <template>
   <section v-if="shown.length" class="changes" :class="{ stale: store.evaluating }" aria-labelledby="changes-title" aria-live="polite">
-    <div class="head">
-      <h3 id="changes-title">바뀐 값 · 저장 전</h3>
-      <span class="caption">{{ CHANGE_NOTE }}</span>
-    </div>
+    <details>
+      <summary><h3 id="changes-title">변경 상세표</h3></summary>
+      <p class="caption">{{ CHANGE_NOTE }}</p>
     <div class="table-scroll">
       <table class="data-table">
         <thead>
@@ -54,18 +54,16 @@ const shown = computed(() => rows.value.map((r) => ({ ...r, label: label(r), d: 
         </tbody>
       </table>
     </div>
-    <div class="actions">
-      <button type="button" class="button secondary small" @click="store.revert()">되돌리기</button>
-      <button type="button" class="button small" :disabled="!store.canSave || store.saving" @click="store.save()">{{ store.saving ? '저장 중' : '저장' }}</button>
-    </div>
+    </details>
   </section>
 </template>
 
 <style scoped>
 .changes { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); padding-top: 0.625rem; border-top: 2px solid var(--ink); transition: opacity 150ms; }
 .changes.stale { opacity: 0.55; }
-.head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-1) var(--space-3); flex-wrap: wrap; }
-h3 { margin: 0; font-size: var(--fs-md); }
+summary { cursor: pointer; }
+h3 { display: inline; margin: 0; font-size: var(--fs-md); }
+details > .caption { margin: var(--space-1) 0; }
 .data-table { font-size: var(--fs-sm); }
 .data-table th, .data-table td { padding-top: 0.4rem; padding-bottom: 0.4rem; }
 tbody th { font-weight: 400; white-space: normal; overflow-wrap: anywhere; }
@@ -76,5 +74,4 @@ td { white-space: nowrap; }
 .strong { font-weight: 600; }
 .rise { color: var(--rise); }
 .fall { color: var(--fall); }
-.actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
 </style>

@@ -1,5 +1,6 @@
 <script setup>
 import { nextTick, ref } from 'vue'
+import Icon from '../Icon.vue'
 import { confirmLeave } from '../../leave.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
 
@@ -61,14 +62,15 @@ async function remove() {
 
 <template>
   <div class="switcher">
-    <label for="portfolio-pick">포트폴리오</label>
+    <!-- 글자는 화면에서 뺐다(사용자 피드백 2026-12-21). 고르기 상자 이름은 화면 낭독기에 남긴다 -->
+    <label for="portfolio-pick" class="sr-only">포트폴리오</label>
     <select id="portfolio-pick" :value="store.currentId ?? ''" :disabled="!store.portfolios.length" @change="onSelect">
       <option v-if="!store.portfolios.length" value="">기본 포트폴리오 (저장 전)</option>
       <option v-for="p in store.portfolios" :key="p.id" :value="p.id">{{ p.name }}</option>
     </select>
-    <button type="button" class="button secondary small" @click="open('create')">새로 만들기</button>
-    <button type="button" class="button secondary small" :disabled="!store.current" @click="open('rename')">이름 바꾸기</button>
-    <button type="button" class="button secondary small" :disabled="!store.current" @click="remove">지우기</button>
+    <button type="button" class="button secondary small icon" aria-label="새 포트폴리오 만들기" title="새 포트폴리오 만들기" @click="open('create')"><Icon name="plus" :size="16" /></button>
+    <button type="button" class="button secondary small icon" aria-label="이름 바꾸기" title="이름 바꾸기" :disabled="!store.current" @click="open('rename')"><Icon name="rename" :size="16" /></button>
+    <button type="button" class="button secondary small icon" aria-label="포트폴리오 지우기" title="포트폴리오 지우기" :disabled="!store.current" @click="remove"><Icon name="trash" :size="16" /></button>
 
     <form v-if="mode" class="name-form" @submit.prevent="submit">
       <label for="portfolio-name">{{ mode === 'create' ? '새 포트폴리오 이름' : '바꿀 이름' }}</label>

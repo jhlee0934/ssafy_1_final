@@ -1,12 +1,16 @@
 <script setup>
 import { computed } from 'vue'
 import {
-  HERO_LOSS_LABEL, HERO_LOSS_NOTE, formatDiff, formatKrwKo, formatPct, sigmaTargetText,
+  HERO_LOSS_LABEL, HERO_LOSS_NOTE, checkPlaces, formatDiff, formatKrwKo, formatPct,
 } from '../../copy.js'
+import CheckMark from '../CheckMark.vue'
 import Num from '../Num.vue'
 import Term from '../Term.vue'
+import { useAuthStore } from '../../stores/auth.js'
 
-// 명세서 5.3의 3번. 주인공 숫자는 월간 예상 최대 손실 하나이고(왼쪽), 오른쪽에 예상 변동성 한 줄만 둔다.
+// 명세서 5.3의 3번. 주인공 숫자는 월간 예상 최대 손실 하나이고, 바로 옆에 예상 변동성과 목표 변동성을 작게 붙인다.
+// 월간 손실은 예상 변동성을 한 달·95%로 줄여 원화로 바꾼 값이라 같은 위험을 두 단위로 보인다(사용자 피드백 2026-12-21).
+// 목표를 넘으면 예상 변동성 옆 느낌표가 점검 항목을 보여 준다.
 // 평가액 범위·분산 지표·기준일은 '자세한 위험 분석'(RiskDetails)으로 접었다(설계 2026-12-20).
 // saved(직전 저장 상태의 평가)와의 차이는 색이 아니라 부호와 숫자로 쓴다
 const props = defineProps({
@@ -15,62 +19,69 @@ const props = defineProps({
   profileName: { type: String, required: true },
 })
 
+// 맨 위 줄은 내 투자 성향과 평가액을 크게 보인다. 성향 글자색은 성향마다 다르다(사용자 피드백 2026-12-21)
+const auth = useAuthStore()
+const profileClass = computed(() => `profile-${auth.user?.risk_profile ?? 'neutral'}`)
 const none = { sign: '', text: '' }
 const diff = (get, kind) => (props.saved ? formatDiff(get(props.result) - get(props.saved), kind) : none)
 const lossDiff = computed(() => diff((x) => x.monthly_loss_krw, 'krw'))
 const lossShare = computed(() => (props.result.total_krw > 0 ? props.result.monthly_loss_krw / props.result.total_krw : 0))
 
-// 막대 끝은 예상 변동성과 목표 중 큰 쪽의 1.25배. 목표선이 늘 막대 안에 보이게 한다
 const sigma = computed(() => props.result.sigma_p)
 const target = computed(() => props.result.profile.target_sigma)
-const scale = computed(() => Math.max(sigma.value, target.value) * 1.25 || 1)
-const at = (v) => `${((v / scale.value) * 100).toFixed(1)}%`
+const sigmaChecks = computed(() => checkPlaces(props.result, props.profileName).sigma)
 const sigmaDiff = computed(() => diff((x) => x.sigma_p, 'pct'))
 </script>
 
 <template>
   <section class="summary" aria-labelledby="hero-title">
-    <div class="loss">
-      <h2 id="hero-title" class="hero-label"><Term k="monthly_loss">{{ HERO_LOSS_LABEL }}</Term></h2>
-      <p class="hero"><Num :text="formatKrwKo(result.monthly_loss_krw)" /></p>
-      <p class="caption">
-        평가액 {{ formatKrwKo(result.total_krw) }}의 {{ formatPct(lossShare) }} · {{ HERO_LOSS_NOTE }}
-        <span v-if="lossDiff.text">· 직전 저장보다 {{ lossDiff.sign }}{{ lossDiff.text }}</span>
-      </p>
-    </div>
-
-    <dl class="metrics">
-      <div class="metric">
-        <dt><Term k="portfolio_sigma">예상 변동성</Term>(연)</dt>
-        <dd class="value"><Num :text="formatPct(sigma)" /><span class="aside">목표 {{ formatPct(target) }} · {{ sigmaTargetText(sigma, target) }}</span></dd>
-        <dd class="wide">
-          <span class="track" role="img" :aria-label="`1년 예상 변동성 ${formatPct(sigma)}, ${profileName} 목표 ${formatPct(target)}`">
-            <span class="fill" :style="{ width: at(sigma) }"></span>
-            <span class="target" :style="{ left: at(target) }"></span>
-          </span>
-          <span class="caption">세로선은 <RouterLink to="/me" class="link">{{ profileName }}</RouterLink> 목표<template v-if="sigmaDiff.text"> · 직전 저장보다 {{ sigmaDiff.sign }}{{ sigmaDiff.text }}</template></span>
-        </dd>
+    <dl class="big">
+      <div>
+        <dt>내 투자 성향</dt>
+        <dd><RouterLink to="/me" class="profile" :class="profileClass">{{ profileName }}</RouterLink></dd>
+      </div>
+      <div>
+        <dt>평가액</dt>
+        <dd><Num :text="formatKrwKo(result.total_krw)" /></dd>
       </div>
     </dl>
+    <h2 id="hero-title" class="hero-label"><Term k="monthly_loss">{{ HERO_LOSS_LABEL }}</Term></h2>
+    <div class="hero-row">
+      <p class="hero"><Num :text="formatKrwKo(result.monthly_loss_krw)" /></p>
+      <dl class="side">
+        <div>
+          <dt><Term k="portfolio_sigma">예상 변동성</Term>(연)</dt>
+          <dd><CheckMark :items="sigmaChecks" /><Num :text="formatPct(sigma)" /></dd>
+        </div>
+        <div>
+          <dt>목표(<RouterLink to="/me" class="link">{{ profileName }}</RouterLink>)</dt>
+          <dd>{{ formatPct(target) }}</dd>
+        </div>
+      </dl>
+    </div>
+    <p class="caption">
+      평가액의 {{ formatPct(lossShare) }} · {{ HERO_LOSS_NOTE }}
+      <span v-if="lossDiff.text">· 직전 저장보다 {{ lossDiff.sign }}{{ lossDiff.text }}</span>
+      <span v-if="sigmaDiff.text">· 예상 변동성 직전 저장보다 {{ sigmaDiff.sign }}{{ sigmaDiff.text }}</span>
+    </p>
   </section>
 </template>
 
 <style scoped>
-.summary { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: var(--space-4) 3.5rem; padding-bottom: 1.75rem; border-bottom: 1px solid var(--ink); }
-.loss { display: flex; flex-direction: column; justify-content: flex-end; gap: var(--space-1); min-width: 0; }
-.loss .hero { letter-spacing: -0.03em; }
-.metrics { margin: 0; display: flex; flex-direction: column; }
-.metric { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.125rem var(--space-3); align-items: baseline; padding: 0.75rem 0; border-bottom: 1px solid var(--border); }
-.metric:first-child { padding-top: 0; }
-dt { font-size: var(--fs-sm); color: var(--text-muted); }
-dd { margin: 0; }
-.value { font-weight: 600; text-align: right; white-space: nowrap; }
-.aside { margin-left: var(--space-2); font-size: var(--fs-sm); font-weight: 400; color: var(--text-muted); }
-.wide { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 0.375rem; margin-top: 0.375rem; }
-.track { position: relative; display: block; height: 0.375rem; background: var(--track); }
-.fill { position: absolute; inset: 0 auto 0 0; background: var(--ink); }
-.target { position: absolute; top: -0.3125rem; bottom: -0.3125rem; width: 2px; margin-left: -1px; background: var(--accent); }
-@media (max-width: 48rem) {
-  .summary { grid-template-columns: minmax(0, 1fr); }
-}
+.summary { display: flex; flex-direction: column; gap: var(--space-1); padding-bottom: 1.75rem; border-bottom: 1px solid var(--ink); }
+.big { display: flex; flex-wrap: wrap; gap: var(--space-2) 2.5rem; margin: 0 0 var(--space-3); }
+.big > div { display: flex; flex-direction: column; gap: 0.125rem; }
+.big dd { font-size: var(--fs-lg); font-weight: 700; line-height: 1.1; letter-spacing: -0.03em; }
+.profile { text-decoration: none; }
+.profile:hover { text-decoration: underline; }
+.profile-stable { color: var(--profile-stable); }
+.profile-neutral { color: var(--profile-neutral); }
+.profile-aggressive { color: var(--profile-aggressive); }
+.hero-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); }
+.hero-row .hero { margin: 0; letter-spacing: -0.03em; }
+/* 주인공 숫자 옆의 작은 두 값 */
+.side { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; font-size: var(--fs-sm); }
+.side > div { display: inline-flex; align-items: center; gap: 0.25rem; }
+dt { color: var(--text-muted); }
+dd { margin: 0; display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 600; white-space: nowrap; }
 </style>

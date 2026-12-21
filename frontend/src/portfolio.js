@@ -66,6 +66,37 @@ function price(v) {
   return n !== null && n >= 0 ? n : undefined
 }
 
+// 수량이 정확히 0인 행을 뺀다('조정안대로 저장'). 못 읽는 칸은 그대로 두어 오류로 보이게 한다
+export function withoutZeroRows(rows) {
+  return rows.filter((r) => toNumber(r.quantity) !== 0)
+}
+
+// 조정안(POST /portfolio/proposal)을 트리맵이 그리는 평가 결과 모양으로 바꾼다(명세서 5.3의 4번 '조정안 보기').
+// 넓이는 weight_after × 지금 총액이다. diff_krw를 지금 평가액에 더하면, 위험 종목을 뺀 조정안은 서버가 뺀 금액을
+// 원화 현금으로 바꾼 뒤를 출발로 잡아 현금 칸이 그만큼 작아진다(리뷰 2026-12-22). 0주가 된 행은 빼고,
+// 조정안 행에 없는 점수·변동성·군집은 지금 평가 행에서, 새로 붙인 카드는 카드에서 읽는다
+export function proposalView(proposal, result) {
+  const now = new Map(result.assets.map((a) => [assetKey(a), a]))
+  const cards = new Map((proposal.cards ?? []).map((c) => [assetKey(c), c]))
+  const assets = proposal.assets.filter((x) => x.quantity_after > 0).map((x) => {
+    const k = assetKey(x)
+    const a = now.get(k) ?? {}
+    const card = cards.get(k)
+    return {
+      ...x, score: a.score ?? card?.score ?? null, sigma: a.sigma ?? null, cluster_id: a.cluster_id ?? card?.cluster_id ?? null,
+      value_krw: x.weight_after * result.total_krw, quantity: x.quantity_after, weight: x.weight_after, proposal: x,
+    }
+  })
+  return { assets, allocation: proposal.allocation, clusters: result.clusters }
+}
+
+// 트리맵 위 숫자는 판에 그린 느낌표 개수다(명세서 5.3의 4번). 항목 수로 세면 한 칸에 둘이 붙거나 느낌표를 못 그리는
+// 작은 칸이 있을 때 눈으로 센 개수와 어긋난다(사용자 피드백 2026-12-21)
+export const cellHasMark = (cell, n) => n > 0 && cell.w >= 28 && cell.h >= 22
+export function markCount(cells, frames, itemsOf) {
+  return cells.filter((c) => cellHasMark(c, itemsOf(c).length)).length + frames.filter((f) => f.marks.length).length
+}
+
 // 저장(PUT /portfolio) 본문. 못 읽는 칸이 하나라도 있으면 null(화면이 저장을 막는다)
 export function savePayload(rows) {
   const out = []
@@ -227,8 +258,6 @@ export function receipt(proposal, excluded = []) {
   return { take, cards, grow, keepCash, takeTotal: sum(take), fillTotal: sum(cards) + sum(grow) + keepCash }
 }
 
-// 명세서 3.6: 자산군 비율 허용 폭 5%p(정확히 5%p는 안). 비율 점검이 넘은 자산군을 표시한다
-export const ALLOCATION_BAND = 0.05
 
 // 설계 4.4의 3 '빼고 다시 보기': 뺀 종목을 원화 현금으로 바꾼 보유 목록. 평가액은 지금 표로 계산한 evaluate 결과에서 읽는다
 export function withoutExcluded(holdings, excludedKeys, assets) {
@@ -280,60 +309,95 @@ export function squarify(items, width, height) {
 
 // 군집으로 묶은 트리맵(사용자 요청 2026-12-11). 먼저 묶음 합계로 큰 칸을 나누고, 칸마다 위에 이름 띠(head)를 두고
 // pad만큼 안쪽에 그 묶음의 종목을 다시 squarify한다. 띠를 둘 만큼 높지 않은 묶음은 띠 없이 채운다
+// 묶음 칸 안에서 종목 칸이 들어갈 자리. 띠(head)는 칸이 넉넉할 때만 둔다.
+// 안쪽 여백을 두면 칸이 남지 않을 만큼 작은 묶음은 여백 없이 채운다(종목이 말없이 사라지지 않게)
+function frameInner(f, pad, head) {
+  const withHead = f.h >= head + 28 && f.w >= 64
+  const room = f.w - 2 * pad >= 6 && f.h - (withHead ? head : pad) - pad >= 6
+  const [left, top] = room ? [pad, withHead ? head : pad] : [0, 0]
+  return { head: withHead && room, x: f.x + left, y: f.y + top, w: room ? f.w - 2 * pad : f.w, h: room ? f.h - top - pad : f.h }
+}
+const shift = (list, box, extra) => list.map((c) => ({ ...c, x: box.x + c.x, y: box.y + c.y, ...extra }))
+
 export function nestedSquarify(groups, width, height, { pad = 3, head = 20 } = {}) {
   const sums = groups.map((g) => ({ key: g.id, value: g.items.reduce((t, i) => t + Math.max(0, i.value), 0) }))
   const byId = new Map(groups.map((g) => [g.id, g]))
   const frames = []
   const cells = []
   for (const f of squarify(sums, width, height)) {
-    const withHead = f.h >= head + 28 && f.w >= 64
-    // 안쪽 여백을 두면 칸이 남지 않을 만큼 작은 묶음은 여백 없이 채운다(종목이 말없이 사라지지 않게)
-    const room = f.w - 2 * pad >= 6 && f.h - (withHead ? head : pad) - pad >= 6
-    const [left, top] = room ? [pad, withHead ? head : pad] : [0, 0]
-    const inner = squarify(byId.get(f.key).items, room ? f.w - 2 * pad : f.w, room ? f.h - top - pad : f.h)
-    frames.push({ ...f, head: withHead && room })
-    for (const c of inner) cells.push({ ...c, x: f.x + left + c.x, y: f.y + top + c.y, group: f.key })
+    const inner = frameInner(f, pad, head)
+    frames.push({ ...f, head: inner.head })
+    cells.push(...shift(squarify(byId.get(f.key).items, inner.w, inner.h), inner, { group: f.key }))
   }
   return { frames, cells }
 }
 
-// 트리맵 끌어서 편집(2차 개편). 원화 금액을 이 자산의 수량으로 바꾼다: 주식·ETF는 정수 주(최소 1주),
-// 원화 현금은 원, 달러 현금은 센트까지. 1주의 원화 값은 지금 평가 결과(value_krw ÷ quantity)에서 읽는다
-export function quantityFor(asset, krw) {
-  const unit = asset.value_krw / asset.quantity
-  const q = krw / unit
-  if (asset.cash_currency === 'USD') return Math.max(0.01, Math.round(q * 100) / 100)
-  if (asset.cash_currency) return Math.max(1, Math.round(q))
-  // 명세서 4.3: 소수로 가진 주식(미국 소수점 주식 등)은 소수로 거래하는 종목이라 소수 6자리로 맞춘다
-  if (!Number.isInteger(Number(asset.quantity))) return Math.max(1e-6, Math.round(q * 1e6) / 1e6)
-  return Math.max(1, Math.round(q))
+// 백엔드 risk/allocation.py의 asset_group과 같은 규칙: ETF는 안에 든 자산으로 세고, 원자재·그 밖은 주식처럼 센다
+export function assetGroup(a) {
+  if (a.cash_currency || a.asset_class === 'cash') return 'cash'
+  return a.asset_class === 'bond' ? 'bond' : 'stock'
 }
 
-// 다른 칸 위에 놓기: 두 자산의 평가액을 맞바꾸는 수량
-export function swapPatch(a, b) {
-  return { [assetKey(a)]: quantityFor(a, b.value_krw), [assetKey(b)]: quantityFor(b, a.value_krw) }
-}
+export const ASSET_GROUPS = ['stock', 'bond', 'cash']
 
-// 칸 모서리 끌기: 넓이 비율만큼 평가액을 늘리거나 줄인 수량. 다른 자산은 그대로라 전체 평가액도 바뀐다
-export function scalePatch(a, ratio) {
-  return { [assetKey(a)]: quantityFor(a, a.value_krw * ratio) }
-}
-
-// 칸 가장자리 끌기: 끈 변(edges의 l·r·t·b)만 dx·dy만큼 움직인 새 칸과, 원래 넓이 대비 비율(한 번에 0.1~4배).
-// 변이 반대편을 넘어가지 않게 칸은 최소 8px로 둔다
-export function resizeBox(c, edges, dx, dy) {
-  const MIN = 8
-  const x = edges.l ? Math.min(c.x + dx, c.x + c.w - MIN) : c.x
-  const y = edges.t ? Math.min(c.y + dy, c.y + c.h - MIN) : c.y
-  const w = edges.r ? Math.max(MIN, c.w + dx) : edges.l ? c.x + c.w - x : c.w
-  const h = edges.b ? Math.max(MIN, c.h + dy) : edges.t ? c.y + c.h - y : c.h
-  return { x, y, w, h, ratio: Math.min(4, Math.max(0.1, (w * h) / (c.w * c.h))) }
-}
-
-// 끌기 중 미리 보기: 한 자산의 평가액을 ratio배 했을 때의 비중
-export function scaledWeight(a, total, ratio) {
-  const v = a.value_krw * ratio
-  return v / (total - a.value_krw + v)
+// 자산군 트리맵(사용자 피드백 2026-12-21). 바깥 칸(주식·채권·현금, 늘 셋 다)을 지금 비율(넓이 값의 합)대로 한 방향(dir 'row' 좌우, 'col' 위아래)으로만 나눈다.
+// 지금 0인 자산군은 thin 길이의 좁은 칸으로 남기고(이름·0%·느낌표 자리), 나머지가 남은 길이를 비율대로 나눈다.
+// 종목이 하나도 없으면 세 칸을 똑같이 나눈다. goal은 같은 판을 기준 비율(target)로 나눈 칸이다(느낌표를 올리면 가상 상자로 보인다).
+// 주식 칸은 종목이 생기면 '주식'·'ETF' 하위 칸(stock-stock·stock-etf, 있는 쪽만)으로 감싼다.
+// byCluster면 '주식' 하위 칸 안을 다시 군집(item.cluster)별 칸(level 3)으로 묶는다(사용자 피드백 2026-12-21, ETF 칸은 그대로).
+// items: { key, value, group: 'stock'|'bond'|'cash', etf: boolean, cluster }, target: { stock, bond, cash } 0~1. frames의 level은 바깥 1, 하위 2, 군집 3
+export function assetSlice(items, target, width, height, { dir = 'row', thin = 8, pad = 3, head = 20, byCluster = false } = {}) {
+  const row = dir === 'row'
+  const along = row ? width : height
+  const rect = (start, len) => (row ? { x: start, y: 0, w: len, h: height } : { x: 0, y: start, w: width, h: len })
+  // 몫(share)대로 판을 나눈 칸들. 몫이 0인 자산군은 thin 길이
+  const slice = (share) => {
+    const sum = ASSET_GROUPS.reduce((t, g) => t + share(g), 0)
+    const empty = ASSET_GROUPS.filter((g) => !(share(g) > 0))
+    const rest = along - empty.length * thin
+    let at = 0
+    return ASSET_GROUPS.map((g) => {
+      const len = empty.includes(g) ? thin : (share(g) / sum) * rest
+      const r = { key: g, share: share(g) / (sum || 1), thin: empty.includes(g), ...rect(at, len) }
+      at += len
+      return r
+    })
+  }
+  const sums = Object.fromEntries(ASSET_GROUPS.map((g) => [g, items.filter((i) => i.group === g).reduce((t, i) => t + Math.max(0, i.value), 0)]))
+  const total = ASSET_GROUPS.reduce((t, g) => t + sums[g], 0)
+  const goal = slice((g) => Math.max(0, target?.[g] ?? 0))
+  const now = slice((g) => (total > 0 ? sums[g] : 1))
+  const frames = []
+  const cells = []
+  for (const f of now) {
+    const g = f.key
+    const inner = frameInner(f, pad, head)
+    frames.push({ ...f, head: inner.head, level: 1 })
+    const mine = items.filter((i) => i.group === g)
+    if (g !== 'stock' || !(sums.stock > 0)) {
+      cells.push(...shift(squarify(mine, inner.w, inner.h), inner, { group: g }))
+      continue
+    }
+    const subs = [['stock-stock', false], ['stock-etf', true]]
+      .map(([id, etf]) => ({ id, items: mine.filter((i) => !!i.etf === etf) }))
+      .filter((s2) => s2.items.some((i) => i.value > 0))
+    const nested = nestedSquarify(subs, inner.w, inner.h, { pad, head })
+    frames.push(...shift(nested.frames, inner, { level: 2 }))
+    for (const sub of nested.frames) {
+      const mineSub = nested.cells.filter((c) => c.group === sub.key)
+      if (!byCluster || sub.key !== 'stock-stock') {
+        cells.push(...shift(mineSub, inner))
+        continue
+      }
+      const box = frameInner(sub, pad, head)
+      const stocks = subs.find((x) => x.id === sub.key).items
+      const ids = [...new Set(stocks.map((i) => i.cluster))]
+      const groups = nestedSquarify(ids.map((id) => ({ id, items: stocks.filter((i) => i.cluster === id) })), box.w, box.h, { pad, head })
+      frames.push(...shift(shift(groups.frames, box, { level: 3 }), inner))
+      cells.push(...shift(shift(groups.cells, box), inner))
+    }
+  }
+  return { frames, cells, goal }
 }
 
 // 저장본과 지금 표에서 수량이 다른(더했거나 뺀 것 포함) 행의 키

@@ -7,6 +7,12 @@ export function resolveRoute(to, user) {
   return true
 }
 
+// 머리말 '로그인' 링크. 보던 화면을 next로 넘긴다. 첫 화면·가입·로그인 화면에서는 넘기지 않는다(로그인하면 주 화면으로 간다)
+export function loginLink(fullPath) {
+  const path = fullPath.split(/[?#]/)[0]
+  return ['/', '/login', '/signup'].includes(path) ? { path: '/login' } : { path: '/login', query: { next: fullPath } }
+}
+
 // 로그인 뒤 ?next=로 돌아갈 곳. '//evil.com'·'/\evil.com'은 브라우저가 다른 사이트로 해석하므로 막는다
 export function safeNext(next) {
   if (typeof next !== 'string' || !next.startsWith('/') || next.startsWith('//') || next.startsWith('/\\')) {

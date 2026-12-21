@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url'
 
 // 화면 규칙(명세서 5.5)을 파일 내용으로 확인한다
 const SRC = fileURLToPath(new URL('.', import.meta.url))
-// 떠 있는 요소(드롭다운, 토스트, 툴팁)만 그림자를 쓴다
-const SHADOW_OK = new Set(['components/AlertToasts.vue', 'components/SearchBox.vue', 'components/Term.vue'])
+// 떠 있는 요소(드롭다운, 토스트, 툴팁, 점검 느낌표 목록 .check-pop, 트리맵 칸 아래 정보·수량 입력 창)만 그림자를 쓴다
+const SHADOW_OK = new Set(['styles.css', 'components/AlertToasts.vue', 'components/SearchBox.vue', 'components/Term.vue', 'components/portfolio/HoldingsTreemap.vue'])
 // 이모지와 장식 기호(체크, 반짝이, 경고, 세모 화살표, 엑스, 동그라미 i, 괘선). 화살표 →, 가운뎃점 ·, 빼기 −, 곱하기 ×는 글자로 쓴다
 const PICTO = /[\u2300-\u23FF\u2460-\u24FF\u2500-\u257F\u25A0-\u25FF\u2600-\u27BF\u2B00-\u2BFF\uFE0F]|[\u{1F000}-\u{1FAFF}]/u
 const MOTION_PROPS = new Set(['opacity', 'color', 'background-color', 'border-color', 'fill'])

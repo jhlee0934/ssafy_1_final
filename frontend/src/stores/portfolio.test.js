@@ -101,6 +101,27 @@ test('조정안: 요청 본문은 evaluate와 같고, 반영하면 수량만 바
   assert.equal(store.fromProposal, false)
 })
 
+test('조정안대로 저장: 0이 된 행은 지우고 바로 from_proposal로 저장한다', async () => {
+  const sent = []
+  const store = fresh(async (url, init) => {
+    sent.push([url, JSON.parse(init.body ?? 'null')])
+    if (url.endsWith('/portfolio/proposal')) return json(200, { steps: ['allocation'], unresolved: false, remaining: [], assets: [
+      { market: 'kr', symbol: '005930', quantity_before: 10, quantity_after: 0 },
+      { market: 'kr', symbol: '000660', quantity_before: 1, quantity_after: 3 },
+    ] })
+    if (init.method === 'PUT') return json(200, { id: 1, name: '기본 포트폴리오', holdings: [], evaluation: null, updated_at: null })
+    if (url.endsWith('/portfolios')) return json(200, [{ id: 1, name: '기본 포트폴리오' }])
+    return json(200, { assets: [], warnings: [] })
+  })
+  store.add(stock('005930', '10'))
+  store.add(stock('000660', '1'))
+  await store.propose()
+  await store.applyProposalAndSave()
+  const put = sent.find(([, body]) => body && 'from_proposal' in body)[1]
+  assert.deepEqual(put.holdings.map((h) => [h.symbol, h.quantity]), [['000660', 3]])
+  assert.equal(put.from_proposal, true)
+})
+
 function memoryStorage(init = {}) {
   const m = new Map(Object.entries(init))
   return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }
@@ -338,4 +359,25 @@ test('빼고 다시 보기 요청이 실패하면 뺀 상태를 확정하지 않
   reply = json(429, { detail: 'x' })
   await store.removeCard('us:ED')
   assert.equal(store.proposalCards, null)
+})
+
+test('한 종목의 수량을 트리맵 입력 창에서 지우는 동안에는 직전 결과를 지키고, 창을 닫으면 지운다', async () => {
+  const store = fresh(async () => json(200, { assets: [], warnings: [] }))
+  store.add(stock('005930', '10'))
+  await store.evaluateNow()
+  store.setInlineKey('kr:005930')
+  store.update('kr:005930', { quantity: '' })
+  await store.evaluateNow()
+  assert.ok(store.result)
+  store.setInlineKey(null)
+  assert.equal(store.result, null)
+})
+
+test('입력 창을 닫아도 보낼 행이 남아 있으면 결과를 그대로 둔다', async () => {
+  const store = fresh(async () => json(200, { assets: [], warnings: [] }))
+  store.add(stock('005930', '10'))
+  await store.evaluateNow()
+  store.setInlineKey('kr:005930')
+  store.setInlineKey(null)
+  assert.ok(store.result)
 })

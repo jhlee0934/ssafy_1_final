@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import Disclaimer from '../components/Disclaimer.vue'
-import AllocationCheck from '../components/portfolio/AllocationCheck.vue'
+import Icon from '../components/Icon.vue'
 import ClusterAllocation from '../components/portfolio/ClusterAllocation.vue'
 import HoldingsDrawer from '../components/portfolio/HoldingsDrawer.vue'
 import HoldingsTreemap from '../components/portfolio/HoldingsTreemap.vue'
@@ -12,9 +12,7 @@ import LeaveDialog from '../components/portfolio/LeaveDialog.vue'
 import { confirmLeave } from '../leave.js'
 import ProposalPanel from '../components/portfolio/ProposalPanel.vue'
 import RiskDetails from '../components/portfolio/RiskDetails.vue'
-import StatusLine from '../components/portfolio/StatusLine.vue'
 import SummaryBand from '../components/portfolio/SummaryBand.vue'
-import WarningList from '../components/portfolio/WarningList.vue'
 import { SCREEN_TEXT, HOLDINGS_ERROR_NOTE, LOADING, PORTFOLIO_EMPTY, PROFILES } from '../copy.js'
 import { CSV_TEMPLATE } from '../portfolio.js'
 import { useAuthStore } from '../stores/auth.js'
@@ -26,12 +24,13 @@ const profileName = computed(() => (PROFILES.find((p) => p.value === auth.user?.
 const csvErrors = ref([])
 const csvInput = ref(null)
 const drawer = ref(null)
-const errorKeys = computed(() => Object.keys(store.rowErrors))
+// 트리맵 수량 입력 창에서 고치는 행의 오류는 그 창이 보여 주므로 서랍 열기·안내 줄에서 뺀다
+const errorKeys = computed(() => Object.keys(store.rowErrors).filter((k) => k !== store.inlineKey))
 // 오류 행이 새로 생기면 서랍을 열어 그 행의 수량 칸으로 옮긴다(사용자 피드백 2026-12-15). evaluateNow는 평가마다
 // rowErrors를 새 객체로 넣으므로 이전에 없던 키만 본다. 같은 오류로 서랍을 닫았으면 아래 안내 줄로 남기고 다시 열지 않는다.
 // 서랍에서 입력하는 중에는 초점을 빼앗지 않도록 닫혀 있을 때만 연다
 watch(() => store.rowErrors, (errors, prev) => {
-  const key = Object.keys(errors).find((k) => !(k in (prev ?? {})))
+  const key = Object.keys(errors).find((k) => !(k in (prev ?? {})) && k !== store.inlineKey)
   if (key && drawer.value && !drawer.value.opened) drawer.value.open(key)
 }, { flush: 'post' })
 
@@ -83,15 +82,15 @@ function downloadTemplate() {
       </div>
       <div class="actions">
         <span v-if="store.dirty" class="chip" role="status">저장하지 않은 변경</span>
-        <button type="button" class="link small" @click="downloadTemplate">템플릿 받기</button>
-        <button type="button" class="button secondary" @click="csvInput.click()">CSV 올리기</button>
+        <button type="button" class="button secondary icon" aria-label="CSV 템플릿 받기" title="CSV 템플릿 받기" @click="downloadTemplate"><Icon name="download" /></button>
+        <button type="button" class="button secondary icon" aria-label="CSV 올리기" title="CSV 올리기" @click="csvInput.click()"><Icon name="upload" /></button>
         <input ref="csvInput" type="file" accept=".csv,text/csv" hidden @change="onCsv" />
-        <button type="button" class="button secondary" aria-haspopup="dialog" @click="drawer.open()">
-          보유 종목 편집 <span class="count">{{ store.rows.length }}</span>
+        <!-- 종목 수는 단추 이름에 넣지 않고 보이는 숫자로만 둔다: 이름이 숫자마다 바뀌면 낭독기가 다른 단추로 읽는다 -->
+        <button type="button" class="button secondary icon wide" aria-label="보유 종목 편집" title="보유 종목 편집" aria-haspopup="dialog" @click="drawer.open()">
+          <Icon name="edit" /><span class="count" aria-hidden="true">{{ store.rows.length }}</span>
         </button>
-        <button type="button" class="button" :disabled="!store.dirty || !store.canSave || store.saving" @click="store.save()">
-          {{ store.saving ? '저장 중' : '저장' }}
-        </button>
+        <button type="button" class="button icon" :aria-label="store.saving ? '저장 중' : '저장'" :title="store.saving ? '저장 중' : '저장'"
+          :disabled="!store.dirty || !store.canSave || store.saving" @click="store.save()"><Icon name="save" /></button>
       </div>
     </header>
 
@@ -116,14 +115,16 @@ function downloadTemplate() {
       <p v-if="!store.rows.length" class="empty">
         {{ PORTFOLIO_EMPTY }} <button type="button" class="link inline" @click="drawer.open()">보유 종목 편집 열기</button>
       </p>
-      <template v-if="store.result">
+      <!-- 종목이 없어도 성향 기준 비율의 빈 자산군 칸을 보여 준다(사용자 피드백 2026-12-21) -->
+      <div v-if="!store.rows.length" class="map"><HoldingsTreemap :result="null" :profile-name="profileName" /></div>
+      <!-- 마지막 종목을 지운 뒤 디바운스 재계산 전까지 옛 결과가 빈 트리맵과 함께 그려지지 않게 행 유무도 본다(MR !107 리뷰) -->
+      <template v-if="store.result && store.rows.length">
         <div class="board">
-          <StatusLine :result="store.result" :profile-name="profileName" />
           <SummaryBand :result="store.result" :saved="store.savedResult" :profile-name="profileName" />
-          <AllocationCheck :result="store.result" />
+          <!-- 점검 항목은 따로 칸을 두지 않고 트리맵 칸·예상 변동성 옆 느낌표로 붙인다(사용자 피드백 2026-12-21) -->
+          <div class="map"><HoldingsTreemap :result="store.result" :profile-name="profileName" /></div>
+          <!-- 조정안은 트리맵이 조정 뒤 모습으로 보이고, 덜기·채우기 같은 상세는 그 아래에 접어 둔다(사용자 피드백 2026-12-21) -->
           <ProposalPanel :result="store.result" :profile-name="profileName" />
-          <WarningList :result="store.result" :profile-name="profileName" />
-          <div class="map"><HoldingsTreemap :result="store.result" /></div>
           <!-- 보조 지표와 근거는 기본 접힘(설계 2026-12-20). 열림 상태는 저장하지 않는다 -->
           <details class="more">
             <summary>자세한 위험 분석</summary>
@@ -144,8 +145,7 @@ function downloadTemplate() {
 
 <style scoped>
 .actions { display: flex; align-items: center; gap: var(--space-2) 0.75rem; flex-wrap: wrap; }
-.small { border: 0; background: none; padding: 0; font: inherit; font-size: var(--fs-sm); cursor: pointer; }
-.count { margin-left: 0.375rem; color: var(--text-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.count { color: var(--text-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
 .inline { border: 0; background: none; padding: 0; font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .loading { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 3.5rem; }
 .board { display: flex; flex-direction: column; }

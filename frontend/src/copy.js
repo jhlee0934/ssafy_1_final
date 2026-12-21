@@ -237,38 +237,18 @@ export const LOADING = '불러오는 중'
 // 주 화면 주인공 숫자(명세서 5.3의 3번). 예상 월 손실(95% VaR)
 export const HERO_LOSS_LABEL = '월간 예상 최대 손실'
 export const HERO_LOSS_NOTE = '신뢰수준 95% · 한 달 손실이 이 금액을 넘을 확률 5%'
-export function sigmaTargetText(sigma, target) {
-  return sigma > target ? '목표보다 큼' : '목표 안'
-}
 export const PORTFOLIO_EMPTY = '보유 종목 편집에서 종목을 더하거나 CSV를 올리면 예상 변동성이 계산됩니다.'
-// 트리맵 끌어서 편집(2차 개편). 끌기 안내와 바뀐 값 칸
-export const DRAG_HINTS = {
-  swap: '놓으면 두 종목의 비중을 서로 바꿉니다',
-  remove: '놓으면 포트폴리오에서 뺍니다',
-}
-export const TREEMAP_DRAG_NOTE = '칸 안쪽을 끌어 다른 칸 위에 놓으면 비중을 바꾸고, 트리맵 밖 멀리 놓으면 뺍니다. 칸 가장자리를 끌면 비중을 늘리거나 줄입니다.'
-export const TREEMAP_GROUPING = { label: '묶어 보기', flat: '종목', cluster: '군집', note: '바깥 칸은 군집이고, 띠의 숫자는 그 군집의 합입니다.' }
+export const ASSET_GROUP_NAMES = { stock: '주식', bond: '채권', cash: '현금', 'stock-stock': '주식', 'stock-etf': 'ETF' }
 export const CHANGE_LABELS = {
   total_krw: '평가액', monthly_loss_krw: '월간 예상 최대 손실', sigma_p: '예상 변동성(연)', diversification: '분산 효과', effective_n: '실효 종목 수',
   quantity: '수량', weight: '비중', risk_share: '위험 기여',
 }
 export const CHANGE_NOTE = '저장 전 값입니다. 빨강은 늘어난 값, 파랑은 줄어든 값입니다.'
-export function resizeHint(name, from, to) {
-  return `${name} ${formatPct(from)} → ${formatPct(to)}`
-}
-// 트리맵에서 넓이가 0 이하라 그리지 않은 자산 수(넓이 기준별)
-export const TREEMAP_HIDDEN = {
-  weight: (n) => `비중이 0인 ${n}개는 그리지 않았습니다.`,
-  risk_share: (n) => `위험 기여가 0 이하인 ${n}개는 그리지 않았습니다.`,
-}
+// 트리맵에서 비중이 0이라 그리지 않은 자산 수
+export const TREEMAP_HIDDEN = (n) => `비중이 0인 ${n}개는 그리지 않았습니다.`
 // 머리 띠의 화면 밝기 단추. 누르면 바뀔 모드를 동사로 적는다
 export const THEME_TOGGLE = { light: '어둡게', dark: '밝게' }
 export const HOLDINGS_ERROR_NOTE = '보유 종목 편집에 확인할 칸이 있습니다.'
-// 보유 종목 트리맵 아래 한 줄. 넓이 기준(비중·위험 기여)마다 다르다
-export const HOLDINGS_MAP_NOTE = {
-  weight: '넓이는 비중, 색은 종목 위험 등급입니다. 칸을 누르면 종목 화면으로 갑니다.',
-  risk_share: '넓이는 위험 기여, 색은 종목 위험 등급입니다. 칸을 누르면 종목 화면으로 갑니다.',
-}
 
 // 한 달 뒤 평가액 범위처럼 두 금액을 나란히 쓸 때 만 원 단위로 줄인다(정확한 값은 막대 설명에)
 export function manRangeText(lo, hi) {
@@ -277,32 +257,46 @@ export function manRangeText(lo, hi) {
   return `${man(lo)}만 ~ ${man(hi)}만 원`
 }
 
-// 비율 점검 막대 아래 한 줄: 이번 기준이 어디서 왔는지
+// 트리맵 목표 비율 가상 상자의 풀이(SVG title): 이번 기준이 어디서 왔는지. 화면 글자로는 두지 않는다(사용자 피드백 2026-12-21)
 export function allocBasisText({ base, applied, sentiment }) {
   const r = (x) => ['stock', 'bond', 'cash'].map((g) => Math.round(x[g] * 100)).join(' · ')
   const same = ['stock', 'bond', 'cash'].every((g) => Math.abs(base[g] - applied[g]) < 5e-4)
-  if (same || !sentiment?.zone) return `막대 위 세로선은 기준 경계입니다. 기준은 기본 비율 ${r(base)}입니다.`
+  if (same || !sentiment?.zone) return `초록 상자는 이번 기준 비율로, 기본 비율 ${r(base)}입니다.`
   // '자세한 위험 분석'의 시장 심리 줄은 시장마다의 값이고 여기는 보유 시장 몫으로 섞은 값이라(명세서 3.6) 숫자가 다를 수 있음을 밝힌다
-  return `막대 위 세로선은 기준 경계입니다. 기준은 기본 비율 ${r(base)}에 보유 시장 비중으로 섞은 ${sentimentText(sentiment)}를 반영한 값입니다.`
+  return `초록 상자는 이번 기준 비율로, 기본 비율 ${r(base)}에 보유 시장 비중으로 섞은 ${sentimentText(sentiment)}를 반영한 값입니다.`
 }
 
 export function nextCheckLine(iso, months) {
   return `다음 점검 ${nextCheckText(iso)}${months ? ` · ${months}개월마다` : ''}`
 }
-// 주 화면 상태 줄(설계 2026-12-20). '괜찮다·조정이 필요하다' 같은 판정 대신 개수와 날짜만 쓴다
+// 트리맵 위 느낌표 개수(명세서 5.3의 4번). '괜찮다·조정이 필요하다' 같은 판정 대신 개수만 쓴다.
+// 세는 것은 항목이 아니라 판에 그린 느낌표라 '점검할 곳'이다(한 곳에 항목이 둘일 수 있다)
 export function statusCountText(n) {
-  return n > 0 ? `점검 항목 ${n}개` : '점검 항목 없음'
+  return n > 0 ? `점검할 곳 ${n}개` : '점검할 곳 없음'
 }
-export function statusLineParts(n, nextIso, months) {
-  return nextIso ? [statusCountText(n), nextCheckLine(nextIso, months)] : [statusCountText(n)]
+const push = (map, key, text) => map.set(key, [...(map.get(key) ?? []), text])
+// 점검 항목을 붙을 자리별로 나눈다(사용자 피드백 2026-12-21: 따로 둔 목록 대신 그 자리의 느낌표).
+// 자산 키는 portfolio.js의 assetKey와 같은 모양이다(copy.js가 portfolio.js를 불러오면 순환이라 여기서 만든다)
+export function checkPlaces(result, profileName) {
+  const out = { sigma: [], groups: new Map(), clusters: new Map(), assets: new Map() }
+  const keyOf = (a) => (a.cash_currency ? `cash:${a.cash_currency}` : `${a.market}:${a.symbol}`)
+  for (const w of result.warnings) {
+    const text = warningText(w, result, profileName)
+    if (w.type === 'sigma_over_target') out.sigma.push(text)
+    else if (w.type === 'allocation_off') push(out.groups, w.group, allocMarkText(w))
+    else if (w.type === 'asset_over_limit') push(out.assets, keyOf(w), text)
+    else push(out.clusters, w.cluster_id, text)
+  }
+  for (const a of result.assets) if (a.trend_down) push(out.assets, keyOf(a), trendDownText(a))
+  return out
 }
-// 상태 줄 개수와 점검 항목 목록이 어긋나지 않게 한 곳에서 만든다(명세서 5.3의 5번)
-export function checkItems(result, profileName) {
-  return [
-    ...result.warnings.map((w) => warningText(w, result, profileName)),
-    ...result.assets.filter((a) => a.trend_down).map(trendDownText),
-  ]
+// 자산군 칸 느낌표 문구. 칸 이름이 이미 자산군이라 이름은 빼고 목표와의 차이만 짧게 쓴다(사용자 피드백 2026-12-21).
+// '목표'는 가상 상자의 이름표와 같은 이번 기준(applied)이다
+export function allocMarkText({ current, applied }) {
+  const gap = `${(Math.abs(current - applied) * 100).toFixed(1)}%p`
+  return `목표 ${formatPct(applied)}보다 ${gap} ${current > applied ? '많습니다' : '적습니다'}`
 }
+export const checkLabel = (n) => `점검 항목 ${n}개`
 export function lossChangeText(before, after) {
   const d = after - before
   const change = d === 0 ? '변화 없음' : `${d < 0 ? '−' : '+'}${formatKrwKo(Math.abs(d))}`
@@ -778,7 +772,7 @@ export const SCREEN_TEXT = {
   withEdits: '(저장 전 편집 포함)',
 }
 // 트리맵 칸 설명과 넓이 전환의 읽기용 이름
-export const TREEMAP_TEXT = { cash: '현금', noScore: '점수 없음', basisLabel: '넓이 기준' }
+export const TREEMAP_TEXT = { cash: '현금', noScore: '점수 없음' }
 
 // 즐겨찾기 별을 눌렀는데 서버가 이유 없이 실패했을 때(한도 초과처럼 이유가 있으면 서버 문장을 쓴다)
 export const FAVORITE_ERROR = '즐겨찾기를 바꾸지 못했습니다. 잠시 뒤 다시 눌러 주세요.'
