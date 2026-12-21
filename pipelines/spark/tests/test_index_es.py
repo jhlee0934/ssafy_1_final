@@ -198,6 +198,41 @@ def test_upsert_is_idempotent_and_prunes(news_index):
     assert ids == ["a"]
 
 
+def test_mark_title_hit_on_old_index(news_index):
+    # 칸이 생기기 전 매핑으로 만든 색인에도 칸을 더하고, 제목에 이름이 있는 기사만 True로 채운다
+    import json
+    import sys
+    sys.path.append(str(Path(index_es.__file__).resolve().parents[1] / "collect"))
+    client, index = news_index
+    old = json.loads(index_es.NEWS_MAPPING.read_text(encoding="utf-8"))
+    del old["mappings"]["properties"]["title_hit"]
+    client.indices.create(index=index, **old)
+    title, desc, unknown = (news_row(d, s, _now_iso()) for d, s in [("t", "NVDA"), ("d", "NVDA"), ("u", "ZZZZ")])
+    for r in (title, desc, unknown):
+        r["market"] = "us"
+    title["title"], desc["title"], desc["description"] = "엔비디아 실적 발표", "구광모 신년사", "엔비디아와 협력"
+    # 새 파일이 없는 회차처럼 upsert_news(매핑 갱신)를 거치지 않고 옛 색인에 바로 들어 있는 기사
+    from elasticsearch import helpers
+    helpers.bulk(client, ({"_index": index, "_id": r["doc_id"], "_source": r} for r in (title, desc, unknown)), refresh=True)
+    names = {("us", "NVDA"): "NVIDIA Corporation - Common Stock"}
+    assert index_es.mark_title_hit(client, names, index) == 3
+    got = {h["_source"]["doc_id"]: h["_source"]["title_hit"] for h in client.search(index=index, size=10)["hits"]["hits"]}
+    assert got == {"t": True, "d": False, "u": False}
+    # 이미 채운 기사는 다시 보지 않는다
+    assert index_es.mark_title_hit(client, names, index) == 0
+    # 이름 표가 비면 모두 False로 박지 않고 멈춘다
+    with pytest.raises(RuntimeError):
+        index_es.mark_title_hit(client, {}, index)
+
+
+def test_title_hit_rule_on_new_docs():
+    # 새 기사는 색인할 때 칸을 넣는다(upsert가 문서를 통째로 바꿔, 뒤에 채우면 다시 받은 기사의 칸이 지워진다)
+    hit = index_es._title_hit_rule({("us", "NVDA"): "NVIDIA Corporation - Common Stock"})
+    assert hit("us", "NVDA", "엔비디아 실적 발표") is True
+    assert hit("us", "NVDA", "구광모 신년사") is False
+    assert hit("us", "ZZZZ", "아무 기사") is False
+
+
 def test_prune_news_counts_then_deletes_irrelevant(news_index):
     import sys
     sys.path.append(str(Path(index_es.__file__).resolve().parents[1] / "collect"))

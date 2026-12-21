@@ -824,12 +824,14 @@ export function storyWhoText(st) {
   return `${names}${st.symbols.length > 2 ? ' 등' : ''} · 기사 ${st.count}건`
 }
 
-// 명세서 4.3 news-summary. AI가 쓴 문장이라 기사 수·만든 시각과 함께 원문 확인을 적는다
+// 명세서 4.3 news-summary. AI가 쓴 문장이라 기사 수·기사 창과 함께 원문 확인을 적는다
 export const NEWS_SUMMARY_LOADING = '요약 만드는 중…'
+// AI 요약(종목 요약·브리핑)은 매시 HH:20에 그 시각 정각까지 24시간으로 새로 만든다. 창 끝 'MM/DD HH시'
+const slotText = (iso) => `${md(iso)} ${String(new Date(new Date(iso).getTime() + KST_MS).getUTCHours()).padStart(2, '0')}시`
 // 요약이 없을 때도 칸을 남겨, 기능이 고장 난 것인지 요약할 거리가 없는 것인지 알 수 있게 한다
 export function newsSummaryEmptyText(s) {
-  // 피드의 '평소보다 많음'은 01시 기준이라, 이 건수가 지금 기준임을 밝혀 서로 어긋나 보이지 않게 한다
-  if (s?.reason === 'few_articles') return `지금부터 거슬러 24시간 기사가 ${s.count}건이라 요약하지 않았습니다. ${s.min_count ?? 5}건 이상이면 요약합니다.`
+  // 피드의 '평소보다 많음'은 01시 기준이라, 이 건수가 몇 시까지인지 밝혀 서로 어긋나 보이지 않게 한다
+  if (s?.reason === 'few_articles') return `${slotText(s.to)}까지 24시간 기사가 ${s.count}건이라 요약하지 않았습니다. ${s.min_count ?? 5}건 이상이면 요약합니다.`
   // 하루는 02시 KST부터라 0~2시에 상한에 걸리면 같은 날 02시에 다시 만든다('내일'이 아니다)
   if (s?.reason === 'daily_limit') return '오늘 만들 수 있는 요약을 다 써서 요약하지 않았습니다. 다음 02시 뒤에 다시 만듭니다.'
   return '지금은 요약을 만들 수 없습니다. 아래 기사 원문을 확인하세요.'
@@ -838,9 +840,27 @@ export function newsSummaryEmptyText(s) {
 export const FEED_AI_TITLE = 'AI 뉴스 요약 (기사가 평소보다 많은 내 종목)'
 export const FEED_AI_EMPTY = '기사가 평소보다 많은 내 종목이 없어 요약하지 않았습니다.'
 export function newsSummarySourceText(s) {
-  const hour = String(new Date(new Date(s.generated_at).getTime() + KST_MS).getUTCHours()).padStart(2, '0')
-  return `기사 ${s.count}건 기준 · ${md(s.generated_at)} ${hour}시 요약 · AI 요약, 원문을 확인하세요`
+  return `기사 ${s.count}건 기준 · ${slotText(s.to)}까지 24시간 · AI 요약, 원문을 확인하세요`
 }
+
+// 명세서 4.3 news-briefing: 시장 브리핑(첫 화면·피드 맨 위). 몇 시까지의 기사인지 밝힌다
+// 창은 달력의 '오늘'이 아니라 매시 회차까지 24시간이다
+export const BRIEFING_TITLE = '시장 뉴스 브리핑'
+export function briefingEmptyText(s) {
+  if (s?.reason === 'few_articles') {
+    // 건수는 넘었는데 비슷한 제목끼리 묶인 이야기가 없으면 시장 흐름이라 할 것이 없다
+    if (s.count >= (s.min_count ?? 20)) return '많이 다뤄진 이야기가 없어 요약하지 않았습니다.'
+    return `${slotText(s.to)}까지 24시간 기사가 ${s.count}건이라 요약하지 않았습니다. ${s.min_count ?? 20}건 이상이면 요약합니다.`
+  }
+  if (s?.reason === 'daily_limit') return '오늘 만들 수 있는 요약을 다 써서 요약하지 않았습니다. 다음 02시 뒤에 다시 만듭니다.'
+  return '지금은 브리핑을 만들 수 없습니다.'
+}
+// AI 요약(종목 요약·시장 브리핑)은 소식마다 '- '로 시작하는 한 줄이다. 모델이 머리표를 빼거나 '•'를 써도 줄 단위로 항목을 만든다
+// 번호는 뒤에 공백이 올 때만 뗀다('2.5% 올랐다'의 숫자를 지우지 않게). '**강조**'의 별표도 머리표로 보지 않는다
+export const summaryItems = (text) => (text ?? '').split('\n').map((l) => l.replace(/^\s*(?:[-•·]|\*(?!\*)|\d+[.)](?=\s))\s*/, '').trim()).filter(Boolean)
+// 기사가 많아 최신 3,000건에서 잘렸으면(capped) 24시간을 다 덮지 못하므로 그렇게 적는다
+export const briefingSourceText = (s) =>
+  `기사 ${s.count}건 기준 · ${slotText(s.to)}까지 ${s.capped ? '최근 기사(24시간 중 일부)' : '24시간'} · AI 요약, 원문을 확인하세요`
 
 // 요약의 기준 시각. 뉴스 건수는 관심도와 같은 01시 회차까지 센다(명세서 4.4)
 export const digestAsOfText = (iso) => `기사 건수 기준 ${md(iso)} 01시`

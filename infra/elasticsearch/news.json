@@ -17,7 +17,8 @@
       "description": {"type": "text", "analyzer": "ko"},
       "link": {"type": "keyword", "index": false},
       "originallink": {"type": "keyword", "index": false},
-      "published_at": {"type": "date"}
+      "published_at": {"type": "date"},
+      "title_hit": {"type": "boolean"}
     }
   }
 }
