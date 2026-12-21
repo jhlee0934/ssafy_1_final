@@ -53,6 +53,17 @@ def test_instrument_kr_from_universe(spark, tmp_path):
     r = silver.instrument(spark, raw_root(tmp_path), "kr").collect()[0]
     assert (r.market, r.symbol, r.currency, r.name, r.exchange, r.issuer_id) == ("kr", "005930", "KRW", "삼성전자", "KOSPI", "00126380")
     assert (r.is_etf, r.asset_class, r.risk_bucket, r.leveraged) == (False, "equity", "risky", False)
+    assert r.name == "삼성전자" and r.legal_name == "삼성전자"
+
+
+def test_instrument_kr_prefers_stock_name(spark, tmp_path):
+    write_raw(tmp_path, "kr", "kis_daily", "2026-11-18", "_universe.csv",
+              "stock_code,corp_code,corp_name,stock_name,market,induty_code\n"
+              "000660,00164779,에스케이하이닉스(주),SK하이닉스,KOSPI,2612\n"
+              "035420,00266961,네이버(주), ,KOSPI,63120\n")
+    got = {r.symbol: (r.name, r.legal_name) for r in silver.instrument(spark, raw_root(tmp_path), "kr").collect()}
+    # 종목명이 비면 법인명으로 돌아간다
+    assert got == {"000660": ("SK하이닉스", "에스케이하이닉스(주)"), "035420": ("네이버(주)", "네이버(주)")}
 
 
 def test_us_symbol_from_universe_not_filename(spark, tmp_path):
@@ -76,6 +87,7 @@ def test_us_etf_included_with_category(spark, tmp_path):
               "market,symbol,name,asset_class,risk_bucket,leveraged\nus,TLT,iShares 20+ Year Treasury,bond,risky,false\n")
     r = silver.instrument(spark, raw_root(tmp_path), "us").collect()[0]
     assert (r.symbol, r.is_etf, r.asset_class, r.risk_bucket, r.leveraged, r.currency) == ("TLT", True, "bond", "risky", False, "USD")
+    assert r.legal_name is None
     assert silver.price_daily(spark, raw_root(tmp_path), "us").collect()[0].symbol == "TLT"
 
 

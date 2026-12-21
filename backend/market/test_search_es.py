@@ -17,27 +17,29 @@ from market import search
 MAPPING = settings.ROOT / "infra" / "elasticsearch" / "instrument.json"
 
 
-def _doc(symbol, name, chosung, rank, is_etf=False, asset_class="equity", market="kr"):
-    return {"market": market, "symbol": symbol, "name": name, "name_chosung": chosung,
+def _doc(symbol, name, chosung, rank, is_etf=False, asset_class="equity", market="kr", legal=None):
+    return {"market": market, "symbol": symbol, "name": name, "legal_name": legal, "name_chosung": chosung,
             "currency": "KRW" if market == "kr" else "USD", "exchange": "KOSPI" if market == "kr" else "NYSE",
             "is_etf": is_etf, "asset_class": asset_class, "value_rank": rank}
 
 
 DOCS = [
-    _doc("005930", "삼성전자", "ㅅㅅㅈㅈ", 1),
-    # 실제 국내 종목명은 DART 법인명이라 (주)·주식회사가 붙어 있다
-    _doc("068270", "(주)셀트리온", "ㅅㅌㄹㅇ", 8),
-    _doc("402340", "에스케이스퀘어 주식회사", "ㅇㅅㅋㅇㅅㅋㅇ", 9),
+    _doc("005930", "삼성전자", ["ㅅㅅㅈㅈ"], 1, legal="삼성전자(주)"),
+    # 국내 name은 DART 종목명이고, (주)·주식회사가 붙은 법인명은 검색 전용 legal_name에 있다
+    _doc("068270", "셀트리온", ["ㅅㅌㄹㅇ"], 8, legal="(주)셀트리온"),
+    _doc("402340", "SK스퀘어", ["SKㅅㅋㅇ", "ㅇㅅㅋㅇㅅㅋㅇ"], 9, legal="에스케이스퀘어 주식회사"),
     # 같은 그룹이 법인명에 따라 라틴(SK텔레콤)과 한글 음역(에스케이하이닉스)으로 갈린다
-    _doc("000660", "에스케이하이닉스(주)", "ㅇㅅㅋㅇㅎㅇㄴㅅ", 6),
-    _doc("017670", "SK텔레콤(주)", None, 10),
-    _doc("373220", "(주)엘지에너지솔루션", "ㅇㅈㅇㄴㅈㅅㄹㅅ", 11),
-    _doc("006400", "삼성SDI", "ㅅㅅSDI", 3),
-    _doc("207940", "삼성바이오로직스", "ㅅㅅㅂㅇㅇㄹㅈㅅ", 4),
-    _doc("005935", "삼성전자우", "ㅅㅅㅈㅈㅇ", 5),
-    *[_doc(f"90000{i}", f"삼성테스트{i}", f"ㅅㅅㅌㅅㅌ{i}", 100 + i) for i in range(1, 10)],
+    _doc("000660", "SK하이닉스", ["SKㅎㅇㄴㅅ", "ㅇㅅㅋㅇㅎㅇㄴㅅ"], 6, legal="에스케이하이닉스(주)"),
+    _doc("017670", "SK텔레콤", ["SKㅌㄹㅋ"], 10, legal="SK텔레콤(주)"),
+    _doc("373220", "LG에너지솔루션", ["LGㅇㄴㅈㅅㄹㅅ", "ㅇㅈㅇㄴㅈㅅㄹㅅ"], 11, legal="(주)엘지에너지솔루션"),
+    # 종목명에 한글이 없어 '네이버'·'ㄴㅇㅂ'은 법인명으로만 맞는다
+    _doc("035420", "NAVER", ["ㄴㅇㅂ"], 12, legal="네이버(주)"),
+    _doc("006400", "삼성SDI", ["ㅅㅅSDI"], 3),
+    _doc("207940", "삼성바이오로직스", ["ㅅㅅㅂㅇㅇㄹㅈㅅ"], 4),
+    _doc("005935", "삼성전자우", ["ㅅㅅㅈㅈㅇ"], 5),
+    *[_doc(f"90000{i}", f"삼성테스트{i}", [f"ㅅㅅㅌㅅㅌ{i}"], 100 + i) for i in range(1, 10)],
     _doc("069500", "KODEX 200", None, 2, is_etf=True),
-    _doc("114260", "KODEX 국고채3년", "KODEX ㄱㄱㅊ3ㄴ", 20, is_etf=True, asset_class="bond"),
+    _doc("114260", "KODEX 국고채3년", ["KODEX ㄱㄱㅊ3ㄴ"], 20, is_etf=True, asset_class="bond"),
     _doc("BRK.B", "Berkshire Hathaway Inc. Class B", None, 7, market="us"),
     _doc("SWKS", "Skyworks Solutions, Inc.", None, 1, market="us"),
 ]
@@ -98,6 +100,25 @@ class SearchQualityTests(SimpleTestCase):
         assert {"000660", "017670", "402340"} <= set(self.symbols("sk"))
         # 미국 종목명은 음역하지 않는다: Skyworks가 에스케이로 맞으면 안 된다
         assert "SWKS" not in self.symbols("에스케이") and "SWKS" in self.symbols("sky")
+
+    def test_market_name_and_legal_name_both_match(self):
+        for q in ("하이닉스", "SK하이닉스", "sk하이닉스", "SK 하이닉스", "에스케이하이닉스", "SKㅎㅇㄴ", "ㅇㅅㅋㅇㅎㅇ"):
+            assert self.symbols(q)[0] == "000660", q
+        for q in ("네이버", "naver", "NAVER", "ㄴㅇㅂ"):
+            assert self.symbols(q)[0] == "035420", q
+        for q in ("LG에너지", "lg에너지", "엘지에너지"):
+            assert self.symbols(q)[0] == "373220", q
+
+    def test_index_without_legal_name_still_searches(self):
+        # 배포 직후 재색인 전: 색인은 옛 매핑인데 질의는 legal_name을 본다
+        body = json.loads(MAPPING.read_text(encoding="utf-8"))
+        del body["mappings"]["properties"]["legal_name"]
+        old = f"{self.index}-old"
+        self.es.indices.create(index=old, **body)
+        self.addCleanup(self.es.indices.delete, index=old)
+        helpers.bulk(self.es, ({"_index": old, "_source": {k: v for k, v in d.items() if k != "legal_name"}} for d in DOCS),
+                     refresh=True)
+        assert search.search("삼성", None, index=old)[0]["symbol"] == "005930"
 
     def test_row_shape(self):
         assert set(search.search("삼성전자", None, index=self.index)[0]) == set(search.FIELDS)

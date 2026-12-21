@@ -151,21 +151,24 @@ def instrument(spark: SparkSession, raw_root: str, market: str) -> DataFrame:
     # 가장 최근 dt의 _universe.csv만 쓴다(현재 상장 종목 기준)
     uni = _latest_csv(spark, f"{raw_root}/{market}/kis_daily/dt=*/_universe.csv")
     if market == "kr":
+        # 수집을 다시 돌리기 전의 _universe.csv에는 stock_name 열이 없다
+        name = (F.coalesce(F.nullif(F.trim("stock_name"), F.lit("")), F.col("corp_name"))
+                if "stock_name" in uni.columns else F.col("corp_name"))
         stocks = uni.select(
-            F.col("stock_code").alias("symbol"), F.col("corp_name").alias("name"),
+            F.col("stock_code").alias("symbol"), name.alias("name"),
             F.col("market").alias("exchange"), F.col("corp_code").alias("issuer_id"),
-            F.col("induty_code").alias("industry_code"),
+            F.col("induty_code").alias("industry_code"), F.col("corp_name").alias("legal_name"),
         )
     else:
         prof = _latest_csv(spark, f"{raw_root}/us/sec/dt=*/company_profile.csv", ["cik", "sic"])
         sic = prof.select(F.col("cik").alias("issuer_id"), F.col("sic").alias("industry_code")).dropDuplicates(["issuer_id"])
         stocks = uni.select(
             "symbol", "name", "exchange", F.col("cik").alias("issuer_id"),
-        ).join(sic, "issuer_id", "left")
+        ).join(sic, "issuer_id", "left").withColumn("legal_name", F.lit(None).cast("string"))
     stocks = _with_sector(spark, raw_root, market, stocks).select(
         "symbol", "name", "exchange", "sector",
         F.lit(False).alias("is_etf"), F.lit("equity").alias("asset_class"),
-        F.lit("risky").alias("risk_bucket"), F.lit(False).alias("leveraged"), "issuer_id", "industry_code",
+        F.lit("risky").alias("risk_bucket"), F.lit(False).alias("leveraged"), "issuer_id", "industry_code", "legal_name",
     )
     etf = _ref(spark, raw_root, "etf_category.csv",
                ["market", "symbol", "name", "asset_class", "risk_bucket", "leveraged"]).where(F.col("market") == market)
@@ -173,7 +176,7 @@ def instrument(spark: SparkSession, raw_root: str, market: str) -> DataFrame:
         "symbol", "name", F.lit(None).cast("string").alias("exchange"), F.lit(None).cast("string").alias("sector"),
         F.lit(True).alias("is_etf"), "asset_class", "risk_bucket",
         (F.lower("leveraged") == "true").alias("leveraged"), F.lit(None).cast("string").alias("issuer_id"),
-        F.lit(None).cast("string").alias("industry_code"),
+        F.lit(None).cast("string").alias("industry_code"), F.lit(None).cast("string").alias("legal_name"),
     )
     # 같은 종목이 유니버스에도 있으면 분류표의 ETF 속성이 이긴다
     rows = stocks.join(etfs.select("symbol"), "symbol", "left_anti").unionByName(etfs)
@@ -182,6 +185,8 @@ def instrument(spark: SparkSession, raw_root: str, market: str) -> DataFrame:
         "name", "exchange", "sector", "is_etf", "asset_class", "risk_bucket", "leveraged", "issuer_id",
         # 합동 군집의 의미 검사가 세부 업종(앞 3자리) lift에 쓴다(설계 2026-12-04-joint-cluster 5.3의 3번). DB에는 싣지 않는다
         "industry_code",
+        # DART 법인명. name이 종목명(NAVER)이라 '네이버' 검색과 초성을 위해 검색 색인만 쓴다. DB에는 싣지 않는다(명세서 2.7)
+        "legal_name",
         # 상장일 원천이 아직 없다
         F.lit(None).cast("date").alias("listed_at"),
     )

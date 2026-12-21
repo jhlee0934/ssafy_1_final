@@ -47,6 +47,14 @@ def load_alias(path: Path = ALIAS) -> dict[tuple[str, str], tuple[str, list[str]
     return {(r.market, r.symbol): (r.query, [a for a in r.aliases.split("|") if a]) for r in df.itertuples()}
 
 
+def kr_legal_names(universe: Path) -> dict[tuple[str, str], str]:
+    """국내 유니버스의 (kr, 종목코드) → DART 법인명. 파일이 없으면 빈 dict."""
+    if not universe.exists():
+        return {}
+    df = pd.read_csv(universe, dtype=str, keep_default_na=False)
+    return {("kr", r.stock_code): r.corp_name for r in df.itertuples() if r.corp_name}
+
+
 def latin_variants(name: str) -> list[str]:
     """앞쪽 한글 약자를 두 글자 이상 영문으로 바꾼 이름들. 에이치엘비글로벌 → HL비글로벌, HLB글로벌."""
     out, latin, rest = [], "", name

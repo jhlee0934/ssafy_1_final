@@ -2,6 +2,7 @@ import hashlib
 
 import pytest
 
+import news_match
 import news_naver
 from news_match import latin_variants
 from news_naver import doc_id, load_alias, match_terms, parse_items, query_name, relevant
@@ -115,10 +116,12 @@ def test_targets_all_dedupes_hot(monkeypatch, tmp_path):
     assert ("us", "S0", "Name 0") in got and ("us", "S399", "Name 399") in got
 
 
-def test_targets_hot_retries_db_errors(monkeypatch):
+def test_targets_hot_retries_db_errors(monkeypatch, tmp_path):
     # 수집 태스크는 Airflow 재시도를 끄므로 DB 순간 끊김은 스크립트가 다시 해 본다(MR !68 리뷰)
     import psycopg2
     calls = []
+    # 실제 유니버스의 법인명(삼성전자(주))으로 바뀌지 않게 한다
+    monkeypatch.setitem(news_naver.UNIVERSE, "kr", tmp_path / "none.csv")
 
     def flaky():
         calls.append(1)
@@ -139,3 +142,19 @@ def test_targets_hot_gives_up_after_attempts(monkeypatch):
     monkeypatch.setattr(news_naver.time, "sleep", lambda s: None)
     with pytest.raises(psycopg2.OperationalError):
         news_naver.targets_hot(attempts=2)
+
+
+def test_hot_targets_use_legal_name_for_kr_stocks(tmp_path, monkeypatch):
+    uni = tmp_path / "_universe.csv"
+    uni.write_text("stock_code,corp_code,corp_name,stock_name,market,induty_code\n"
+                   "035900,00258689,(주)제이와이피엔터테인먼트,JYP Ent.,KOSDAQ,59201\n", encoding="utf-8")
+    monkeypatch.setitem(news_naver.UNIVERSE, "kr", uni)
+    monkeypatch.setattr(news_naver, "_query_hot", lambda: [
+        ("kr", "035900", "JYP Ent."), ("kr", "069500", "KODEX 200"), ("us", "AAPL", "Apple Inc. - Common Stock")])
+    # 유니버스에 없는 ETF와 미국 종목은 DB 이름 그대로다
+    assert news_naver.targets_hot() == [
+        ("kr", "035900", "(주)제이와이피엔터테인먼트"), ("kr", "069500", "KODEX 200"), ("us", "AAPL", "Apple Inc. - Common Stock")]
+
+
+def test_kr_legal_names_missing_file(tmp_path):
+    assert news_match.kr_legal_names(tmp_path / "none.csv") == {}

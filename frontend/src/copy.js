@@ -87,12 +87,13 @@ export const RATIONALE_NOTE = '이론의 해석이며 앞으로의 수익을 뜻
 export const DISCLAIMER = '투자 권유가 아닌 참고용 정보이며, 과거 데이터 기준 예측은 실제와 다를 수 있습니다.'
 export const FALLBACK_NOTE = '데이터가 부족해 시장 평균으로 계산'
 
-// 명세서 3.6의 투자성향. 목표 변동성은 backend risk/profiles.py와 같은 값이다
+// 명세서 3.6의 투자성향. 목표 변동성은 시장 지수 예측 변동성 × 배수(backend risk/profiles.py)라 여기에 숫자를 두지 않는다
 export const PROFILES = [
-  { value: 'stable', name: '안정형', target: 0.08, desc: '1년 동안 평가액이 오르내리는 폭을 8% 안팎으로 맞추려는 성향입니다.' },
-  { value: 'neutral', name: '중립형', target: 0.14, desc: '1년 동안 평가액이 오르내리는 폭을 14% 안팎까지 받아들이는 성향입니다.' },
-  { value: 'aggressive', name: '공격형', target: 0.22, desc: '1년 동안 평가액이 오르내리는 폭을 22% 안팎까지 받아들이는 성향입니다.' },
+  { value: 'stable', name: '안정형', desc: '시장 지수보다 덜 오르내리도록 맞추려는 성향입니다. 채권과 현금을 주식보다 많이 둡니다.' },
+  { value: 'neutral', name: '중립형', desc: '시장 지수와 비슷하게 오르내리는 것을 받아들이는 성향입니다. 주식과 채권·현금을 고르게 둡니다.' },
+  { value: 'aggressive', name: '공격형', desc: '시장 지수보다 크게 오르내리는 것도 받아들이는 성향입니다. 주식을 가장 많이 둡니다.' },
 ]
+export const PROFILE_NOTE = '기준은 고정된 숫자가 아니라 시장 지수의 예상 변동성에 맞춰 달라집니다. 가입한 뒤 내 정보에서 바꿀 수 있습니다.'
 
 // 명세서 3.9: 가치 갈래는 국내만이라 미국 종목 추천 점수의 근거 옆에 붙인다
 export const US_BRANCHES_NOTE = '미국 종목은 가치 갈래 없이 추세·모멘텀·실적 세 갈래로 계산합니다.'
