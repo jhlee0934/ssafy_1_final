@@ -254,7 +254,8 @@ export function clusterMap(tree) {
       for (const c of m.placed) {
         const k = children[c.i]
         clusters.push({ id: k.id, name: k.name, size: k.size, score: k.score, grade: volStep(k.sigma), change: k.change_1d ?? null, hubName: k.hub?.name ?? null,
-          parent: m.p.id, style: g.key, x: px + c.x, y: py + c.y, r: c.r, links: k.links ?? [], members: k.members })
+          parent: m.p.id, style: g.key, x: px + c.x, y: py + c.y, r: c.r, links: k.links ?? [], bones: strongLinks(k.links ?? [], k.members.length), members: k.members, z: depthOf(k.id),
+          idle: { '--br': secs(8 + 6 * seedUnit(k.id, 1)), '--brd': secs(-14 * seedUnit(k.id, 2)) } })
       }
     }
   }
@@ -267,6 +268,63 @@ export function clusterMap(tree) {
   }
 }
 
+// 지도 깊이(JMC-102, 설계 docs/superpowers/specs/2026-12-21-cluster-map-depth-design.md).
+// Math.random을 쓰지 않는다: 새로 고쳐도 같은 묶음·종목은 같은 깊이와 박자여야 한다
+export function seedUnit(key, salt = 0) {
+  let h = 0x811c9dc5
+  for (const ch of String(key)) h = Math.imul(h ^ ch.codePointAt(0), 16777619)
+  let t = (h + Math.imul(salt + 1, 0x6d2b79f5)) | 0
+  t = Math.imul(t ^ (t >>> 15), 1 | t)
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+}
+const depthOf = (key) => seedUnit(key) * 2 - 1
+// 애니메이션 지연은 음수로 준다: 처음부터 주기 중간에서 시작해 한꺼번에 깜빡이지 않게
+const secs = (v) => `${v < 0 ? '-' : ''}${Math.abs(v).toFixed(1)}s`
+
+// 원근 이동: 화면 가운데에서 먼 점일수록 깊이 d만큼 더 벌어진다. 지도 좌표를 받아 지도 좌표를 준다(화면 위치는 view로만 정해져 놓은 뒤 되돌릴 것이 없다)
+export function shiftBy(p, d, view, center) {
+  return { x: p.x + d * (p.x + (view.tx - center.x) / view.k), y: p.y + d * (p.y + (view.ty - center.y) / view.k) }
+}
+
+// 종목 점: 묶음 깊이만큼 옮긴 뒤 점 자기 깊이 몫을 더한다. 점 몫은 cap(지도 단위) 길이로 자른다:
+// 고른 묶음은 화면 가운데에 놓여 점 몫이 작아 세기를 크게 줘야 보이는데, 자르지 않으면 가장자리에서 점이 묶음 밖으로 밀려 나간다
+export function shiftDot(p, dCluster, dDot, cap, view, center) {
+  const base = shiftBy(p, dCluster, view, center)
+  const dx = dDot * (p.x + (view.tx - center.x) / view.k)
+  const dy = dDot * (p.y + (view.ty - center.y) / view.k)
+  const len = Math.hypot(dx, dy)
+  const f = len > cap ? cap / len : 1
+  return { x: base.x + dx * f, y: base.y + dy * f }
+}
+
+// 점 중심 p를 o에서 lim 안으로 가둔다. shiftDot의 상한(cap)만으로는 원 가장자리의 작은 점(중심이 0.89r까지)이 바깥쪽 몫을 받아
+// 묶음 원 밖(최대 1.01r)으로 나갔다(실제 트리 863개 중 171개). 배치(placeMembers)가 지키던 한계 0.95r − 점 반지름을 옮긴 뒤에도 지킨다
+export function keepInside(p, o, lim) {
+  const [dx, dy] = [p.x - o.x, p.y - o.y]
+  const d = Math.hypot(dx, dy)
+  if (d <= lim || d === 0) return p
+  const f = Math.max(lim, 0) / d
+  return { x: o.x + dx * f, y: o.y + dy * f }
+}
+
+// 가만히 있을 때 종목 점이 떠다니는 자리(t초, 폭 amp). CSS 애니메이션이 아니라 계산으로 내는 까닭: 선 끝은 CSS로 옮길 수 없어
+// 점만 떠다니면 선이 제자리에 남아 묶음이 정지 그림처럼 보였다(사용자 피드백 2026-12-21). 두 축 각각 amp/√2라 거리는 amp를 넘지 않는다
+export function driftAt(w, t, amp) {
+  if (!amp) return { x: 0, y: 0 }
+  const a = amp * Math.SQRT1_2
+  return { x: a * Math.sin((2 * Math.PI * t) / w.px + w.ax), y: a * Math.sin((2 * Math.PI * t) / w.py + w.ay) }
+}
+
+// 배경 별이 쌓아 갈 이동(화면 px). view.tx를 그대로 쓰지 않는다: 커서 자리에서 확대하면 tx가 크게 바뀌어 별이 쓸려 간다.
+// 화면 가운데에 놓인 지도 지점이 옮겨 간 만큼만 더하므로 끌면 끈 만큼, 가운데 기준 확대에는 그대로다
+export function skyStep(sky, prev, next, center) {
+  const w = (v, c, t) => (c - t) / v.k
+  return { x: sky.x + (w(prev, center.x, prev.tx) - w(next, center.x, next.tx)) * next.k, y: sky.y + (w(prev, center.y, prev.ty) - w(next, center.y, next.ty)) * next.k }
+}
+
+export const wrap = (v, n) => (n > 0 ? ((v % n) + n) % n : 0)
+
 // 종목 점 자리는 묶음을 확대해 그릴 때만 계산하고 기억한다. 묶음 49개를 처음에 다 하면 0.2초쯤 걸려 화면이 멈춘다
 const spotCache = new WeakMap()
 
@@ -274,15 +332,23 @@ const spotCache = new WeakMap()
 export function memberSpots(c) {
   if (!spotCache.has(c)) {
     const spots = placeMembers(c.members, c.links, c.r)
-    spotCache.set(c, c.members.map((m, k) => ({ ...m, x: c.x + spots[k].x, y: c.y + spots[k].y, r: spots[k].r })))
+    spotCache.set(c, c.members.map((m, k) => {
+      const key = `${m.market}:${m.symbol}`
+      // 빛 번짐(--hw)은 점 반짝임(--tw)과 박자를 달리해 점과 둘레가 같이 깜빡이지 않게 한다
+      const idle = { '--tw': secs(4 + 5 * seedUnit(key, 1)), '--twd': secs(-9 * seedUnit(key, 2)), '--hw': secs(2.5 + 3 * seedUnit(key, 7)), '--hwd': secs(-5.5 * seedUnit(key, 8)) }
+      const wob = { px: 6 + 6 * seedUnit(key, 3), py: 6 + 6 * seedUnit(key, 5), ax: 2 * Math.PI * seedUnit(key, 4), ay: 2 * Math.PI * seedUnit(key, 6) }
+      return { ...m, x: c.x + spots[k].x, y: c.y + spots[k].y, r: spots[k].r, z: depthOf(key), idle, wob }
+    }))
   }
   return spotCache.get(c)
 }
 
-// 줌아웃 지도의 흐릿한 종목 점(2차 개편). 자리는 계산 없이 해바라기 배치(시가총액 큰 종목이 가운데)이고 넓이만 시가총액을 따른다.
-// memberSpots는 선을 따라 자리를 잡느라 묶음 49개를 다 하면 0.2초쯤 걸려, 흐리게만 보이는 점에는 쓰지 않는다
+// 줌아웃 지도의 흐릿한 종목 점. 확대했을 때와 같은 자리·크기(memberSpots)를 쓴다: 해바라기 배치를 따로 쓰니 확대 전후 그림이
+// 딴판이었다(사용자 피드백 2026-12-21). 다만 memberSpots는 묶음당 중앙 4ms·최대 15ms(49개 0.2초)라 처음에 한꺼번에 하지 않고
+// warmSpots가 쉬는 틈에 채운다. 채워지기 전에만 계산 없는 해바라기 배치(시가총액 큰 종목이 가운데)를 잠깐 쓴다
 const hazeCache = new WeakMap()
 export function hazeSpots(c) {
+  if (spotCache.has(c)) return spotCache.get(c)
   if (!hazeCache.has(c)) {
     const n = c.members.length
     const maxCap = Math.max(0, ...c.members.map((m) => m.cap ?? 0))
@@ -290,10 +356,42 @@ export function hazeSpots(c) {
     hazeCache.set(c, c.members.map((m, i) => {
       const d = 0.78 * c.r * Math.sqrt((i + 0.5) / n)
       const r = 0.16 * c.r * Math.max(0.3, maxCap && m.cap ? Math.sqrt(m.cap / maxCap) : 0)
-      return { market: m.market, symbol: m.symbol, x: c.x + d * Math.cos(i * golden), y: c.y + d * Math.sin(i * golden), r }
+      return { market: m.market, symbol: m.symbol, x: c.x + d * Math.cos(i * golden), y: c.y + d * Math.sin(i * golden), r, z: depthOf(`${m.market}:${m.symbol}`) }
     }))
   }
   return hazeCache.get(c)
+}
+
+// 아직 종목 점 자리를 계산하지 않은 묶음을, 남은 시간(timeLeft() ms)이 있는 동안 하나씩 계산한다. 남은 묶음 수를 준다
+export function warmSpots(clusters, timeLeft) {
+  let left = clusters.filter((c) => !spotCache.has(c))
+  while (left.length && timeLeft() > 0) memberSpots(left.shift())
+  return left.length
+}
+
+// 확대한 묶음의 선은 상관이 높은 쌍부터 이어 모든 종목이 한 번씩 닿는 뼈대(최대 신장 트리)만 남긴다. 받은 선을 다 그리면
+// 묶음당 중앙 28개라 엉킨 실처럼 보였다(사용자 피드백 2026-12-21). 종목 수 n이면 많아야 n−1개. 자리 잡기(placeMembers)는 모든 선을 쓴다
+export function strongLinks(links, n) {
+  const root = Array.from({ length: n }, (_, i) => i)
+  const find = (i) => (root[i] === i ? i : (root[i] = find(root[i])))
+  return links.filter((l) => l.a < n && l.b < n).sort((x, y) => y.corr - x.corr).filter(({ a, b }) => {
+    const [ra, rb] = [find(a), find(b)]
+    if (ra === rb) return false
+    root[ra] = rb
+    return true
+  })
+}
+
+// 종목 점 깊이감(z: −1 멀다 ~ +1 가깝다). 배경 별처럼 먼 점은 작고 흐리고 번지며 덜 떠다닌다: 밝기 ±8%·크기 차이만으로는
+// 모든 점이 한 평면에 붙어 보였고, 반지름 ±10%·밝기 50%·먼 3분의 1만 번짐도 약했다(사용자 피드백 2026-12-21).
+// 크기는 반지름 ±13%까지만(점 넓이가 시가총액을 뜻한다). 내 종목은 흐려지거나 번지지 않는다.
+// spark는 선이 닿는 종목 자리의 광점 반지름(화면 px), flare는 십자 빛을 그릴지다(가까운 점과 내 종목만, 사용자 피드백 2026-12-21)
+export function dotLook(z, held = false) {
+  const near = (z + 1) / 2
+  return {
+    scale: 1 + 0.13 * z, fade: held ? 1 : 0.38 + 0.62 * near, sway: 0.3 + 0.7 * near, soft: !held && z < 0,
+    spark: 1.1 + 0.9 * near, flare: held || z > 0.25,
+  }
 }
 
 // heldByCluster 결과 → 하위 묶음 id별 내 종목 키 집합. 지도가 묶음 테두리와 종목 고리를 그린다
