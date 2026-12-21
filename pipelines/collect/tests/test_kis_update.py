@@ -1,5 +1,6 @@
 import pandas as pd
 
+import kis_prices
 from kis_prices import drop_unfinished, merge_update
 
 K = dict(date_col="stck_bsop_date", close_col="stck_clpr")
@@ -80,3 +81,16 @@ def test_bar_before_close_is_dropped():
     after = drop_unfinished(got, "kr", "stck_bsop_date", now=datetime(2026, 12, 2, 15, 31, tzinfo=kst))
     assert list(during["stck_bsop_date"]) == ["20261201"]
     assert list(after["stck_bsop_date"]) == ["20261201", "20261202"]
+
+
+def test_kr_universe_keeps_stock_name(tmp_path, monkeypatch):
+    (tmp_path / "company_info.csv").write_text(
+        "corp_code,corp_name,stock_name,stock_code,corp_cls,induty_code\n"
+        "00164779,에스케이하이닉스(주),SK하이닉스,000660,Y,2612\n"
+        "00000001,케이비제1호기업인수목적(주),KB제1호스팩,400001,K,66199\n"
+        "00000002,비상장회사(주),비상장회사,,E,1\n", encoding="utf-8")
+    monkeypatch.setattr(kis_prices, "raw_dir", lambda market, source: tmp_path)
+    u = kis_prices.kr_universe()
+    assert list(u.columns) == ["stock_code", "corp_code", "corp_name", "stock_name", "market", "induty_code"]
+    assert u.to_dict("records") == [{"stock_code": "000660", "corp_code": "00164779", "corp_name": "에스케이하이닉스(주)",
+                                     "stock_name": "SK하이닉스", "market": "KOSPI", "induty_code": "2612"}]

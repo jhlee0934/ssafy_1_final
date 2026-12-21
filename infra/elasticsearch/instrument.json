@@ -47,6 +47,16 @@
           "alias": {"type": "text", "analyzer": "alias_index", "search_analyzer": "alias_search", "norms": false, "index_options": "docs"}
         }
       },
+      "legal_name": {
+        "type": "text",
+        "analyzer": "ko",
+        "norms": false,
+        "index_options": "docs",
+        "fields": {
+          "prefix": {"type": "text", "analyzer": "prefix_index", "search_analyzer": "prefix_search", "norms": false, "index_options": "docs"},
+          "alias": {"type": "text", "analyzer": "alias_index", "search_analyzer": "alias_search", "norms": false, "index_options": "docs"}
+        }
+      },
       "name_chosung": {"type": "text", "analyzer": "prefix_index", "search_analyzer": "prefix_search", "norms": false, "index_options": "docs"},
       "currency": {"type": "keyword"},
       "exchange": {"type": "keyword"},

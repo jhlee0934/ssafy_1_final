@@ -20,7 +20,7 @@ import pandas as pd
 
 from common import RAW, RateLimiter, load_env, log, raw_dir, session, write_meta
 # 거르기 규칙은 index_es.py(news_prune)도 쓴다. 그쪽은 spark/common.py와 이름이 겹쳐 이 파일을 불러올 수 없다
-from news_match import load_alias, match_terms, query_name, relevant
+from news_match import kr_legal_names, load_alias, match_terms, query_name, relevant
 
 URL = "https://naverapihub.apigw.ntruss.com/search/v1/news"
 # 명세서 2.2: 하루 25,000회. 01시 전체 회차(약 2,900)가 가장 크고, 나머지 23회는 보유·관심 종목만 돈다.
@@ -66,7 +66,10 @@ def targets_hot(attempts: int = DB_ATTEMPTS, wait: float = DB_RETRY_SEC) -> list
 
     for k in range(1, attempts + 1):
         try:
-            return _query_hot()
+            rows = _query_hot()
+            # DB 이름은 종목명(JYP Ent.)이라 기사 표기와 맞지 않는 종목이 있다. 검색어·거르기 규칙은 법인명을 받는다(명세서 2.2)
+            legal = kr_legal_names(UNIVERSE["kr"])
+            return [(m, s, legal.get((m, s), n)) for m, s, n in rows]
         except psycopg2.OperationalError as e:
             if k == attempts:
                 raise

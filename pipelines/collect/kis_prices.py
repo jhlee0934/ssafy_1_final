@@ -70,7 +70,7 @@ def kr_universe() -> pd.DataFrame:
     spac = u["corp_name"].str.contains("스팩|기업인수목적", na=False)
     u = u[~spac]
     u["market"] = u["corp_cls"].map({"Y": "KOSPI", "K": "KOSDAQ"})
-    return u[["stock_code", "corp_code", "corp_name", "market", "induty_code"]]
+    return u[["stock_code", "corp_code", "corp_name", "stock_name", "market", "induty_code"]]
 
 
 def kr_one(code: str) -> pd.DataFrame:

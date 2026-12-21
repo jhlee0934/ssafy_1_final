@@ -2,7 +2,7 @@
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import FieldError from '../components/FieldError.vue'
-import { PASSWORD_RULE, PROFILES, formatPct } from '../copy.js'
+import { PASSWORD_RULE, PROFILES, PROFILE_NOTE } from '../copy.js'
 import { useAuthStore } from '../stores/auth.js'
 
 const auth = useAuthStore()
@@ -57,9 +57,10 @@ async function submit() {
         <legend>투자성향</legend>
         <label v-for="p in PROFILES" :key="p.value" class="profile" :class="{ selected: form.risk_profile === p.value }">
           <input v-model="form.risk_profile" type="radio" name="risk_profile" :value="p.value" />
-          <span class="profile-name">{{ p.name }} <span class="profile-target">목표 변동성 {{ formatPct(p.target) }}</span></span>
+          <span class="profile-name">{{ p.name }}</span>
           <span class="profile-desc">{{ p.desc }}</span>
         </label>
+        <p class="profile-note">{{ PROFILE_NOTE }}</p>
         <FieldError :error="error" name="risk_profile" />
       </fieldset>
       <button class="button" type="submit" :disabled="busy">{{ busy ? '가입 중…' : '가입하기' }}</button>
@@ -80,6 +81,6 @@ async function submit() {
 /* 고른 칸은 파랑 테두리 두 겹(안쪽 inset). 떠 있는 요소가 아니라 바깥 그림자는 쓰지 않는다 */
 .profile.selected { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .profile-name { font-weight: 600; }
-.profile-target { font-weight: 400; color: var(--text-muted); font-size: var(--fs-sm); margin-left: 0.35rem; }
 .profile-desc { color: var(--text-muted); font-size: var(--fs-sm); }
+.profile-note { margin: 0; color: var(--text-muted); font-size: var(--fs-sm); }
 </style>

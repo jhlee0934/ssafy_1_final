@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  BANNED_WORDS, DISCLAIMER, KEEP_CASH_NOTE, NOTHING_TO_DO, PROPOSAL_TO_CURATION_NOTE, US_BRANCHES_NOTE, FALLBACK_NOTE, GRADE_NAMES, GROUP_NAMES, PROFILES, SAFE_HIGH_VOL_NOTE, assetLabel, formatDiff, formatKrw, formatKrwKo, signedPct, splitUnit, LOADING, PORTFOLIO_EMPTY, MARKETING_WORDS,
+  BANNED_WORDS, DISCLAIMER, KEEP_CASH_NOTE, NOTHING_TO_DO, PROPOSAL_TO_CURATION_NOTE, US_BRANCHES_NOTE, FALLBACK_NOTE, GRADE_NAMES, GROUP_NAMES, PROFILES, PROFILE_NOTE, SAFE_HIGH_VOL_NOTE, assetLabel, formatDiff, formatKrw, formatKrwKo, signedPct, splitUnit, LOADING, PORTFOLIO_EMPTY, MARKETING_WORDS,
   formatPct, formatQuantity, gradeName, gradeOf, groupName, monthlyLossText, proposalNote, proposalStepText, remainingText,
   warningText, nextCheckText, previewText, sentimentText, riskyText, cardRelation, trendDownText, riskyRowText, savedValueText, formatUsd, LEAVE_TITLE, LEAVE_BODY, SAVE_BLOCKED, ROW_ADDED, ROW_REMOVED,
 } from './copy.js'
@@ -31,13 +31,15 @@ test('금액·비율 형식', () => {
 })
 
 test('문구에 판정어가 없다', () => {
-  const all = [DISCLAIMER, FALLBACK_NOTE, SAFE_HIGH_VOL_NOTE, US_BRANCHES_NOTE, PROPOSAL_TO_CURATION_NOTE, monthlyLossText(1), ...Object.values(GROUP_NAMES), ...WARNINGS, ...GRADE_NAMES, ...Object.values(GLOSSARY).map((g) => g.desc), ...PROFILES.map((p) => p.desc)].join(' ')
+  const all = [DISCLAIMER, FALLBACK_NOTE, SAFE_HIGH_VOL_NOTE, US_BRANCHES_NOTE, PROPOSAL_TO_CURATION_NOTE, monthlyLossText(1), ...Object.values(GROUP_NAMES), ...WARNINGS, ...GRADE_NAMES, ...Object.values(GLOSSARY).map((g) => g.desc), ...PROFILES.map((p) => p.desc), PROFILE_NOTE].join(' ')
   for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
 })
 
-test('투자성향 3개와 목표 변동성(명세서 3.6)', () => {
+test('투자성향 3개, 고정 목표 숫자는 두지 않는다(명세서 3.6)', () => {
   assert.deepEqual(PROFILES.map((p) => p.value), ['stable', 'neutral', 'aggressive'])
-  assert.deepEqual(PROFILES.map((p) => p.target), [0.08, 0.14, 0.22])
+  // 목표 변동성은 시장 지수 예측 σ × 배수라 화면 상수로 둘 수 없다. 숫자를 베끼면 백엔드 변경에 뒤처진다
+  for (const p of PROFILES) assert.ok(!('target' in p) && !/\d/.test(p.desc), p.value)
+  assert.ok(!/\d/.test(PROFILE_NOTE))
 })
 
 const RESULT = {

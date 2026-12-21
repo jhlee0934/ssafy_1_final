@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from elasticsearch import Elasticsearch
+from pyspark.sql import functions as F
 
 import index_es
 
@@ -18,7 +19,7 @@ INSTRUMENT_SCHEMA = (
     "market string, symbol string, currency string, name string, exchange string, sector string, is_etf boolean, "
     "asset_class string, risk_bucket string, leveraged boolean, issuer_id string, listed_at date"
 )
-DOC_KEYS = {"market", "symbol", "name", "name_chosung", "currency", "exchange", "is_etf", "asset_class", "value_rank"}
+DOC_KEYS = {"market", "symbol", "name", "legal_name", "name_chosung", "currency", "exchange", "is_etf", "asset_class", "value_rank"}
 
 
 def _row(symbol, days_ago, value, volume=100):
@@ -54,11 +55,19 @@ def test_chosung():
 
 
 def test_chosung_skips_corporate_markers():
-    # 국내 종목명은 DART 법인명이라 (주)·주식회사가 붙는다. 초성 검색은 회사 이름만으로 맞아야 한다
+    # 법인명(legal_name)에는 (주)·주식회사가 붙는다. 초성 검색은 회사 이름만으로 맞아야 한다
     assert index_es.chosung("(주)셀트리온") == "ㅅㅌㄹㅇ"
     assert index_es.chosung("삼성전자(주)") == "ㅅㅅㅈㅈ"
     assert index_es.chosung("에스케이스퀘어 주식회사") == "ㅇㅅㅋㅇㅅㅋㅇ"
     assert index_es.chosung("㈜한진칼") == "ㅎㅈㅋ"
+
+
+def test_chosungs_cover_market_and_legal_names():
+    assert index_es.chosungs("SK하이닉스", "에스케이하이닉스(주)") == ["SKㅎㅇㄴㅅ", "ㅇㅅㅋㅇㅎㅇㄴㅅ"]
+    # 종목명에 한글이 없으면 법인명 초성만 남는다
+    assert index_es.chosungs("NAVER", "네이버(주)") == ["ㄴㅇㅂ"]
+    assert index_es.chosungs("삼성전자", "삼성전자(주)") == ["ㅅㅅㅈㅈ"]
+    assert index_es.chosungs("Apple Inc.", None) is None
 
 
 def test_value_ranks_use_recent_rows_with_volume(spark):
@@ -71,10 +80,18 @@ def test_documents_drop_instruments_without_recent_prices(spark):
     assert {d["symbol"] for d in docs} == {"A", "B"}
     a = next(d for d in docs if d["symbol"] == "A")
     assert set(a) == DOC_KEYS
-    assert a["name"] == "삼성전자" and a["name_chosung"] == index_es.chosung(a["name"]) == "ㅅㅅㅈㅈ"
+    assert a["name"] == "삼성전자" and a["name_chosung"] == ["ㅅㅅㅈㅈ"]
+    # legal_name 열이 없는 시장 파티션(옛 silver)도 색인한다
+    assert a["legal_name"] is None
     assert a["value_rank"] == 1 and a["is_etf"] is False and a["currency"] == "KRW"
     b = next(d for d in docs if d["symbol"] == "B")
     assert b["name_chosung"] is None and b["is_etf"] is True
+
+
+def test_documents_carry_trimmed_legal_name(spark):
+    inst = _instrument(spark).withColumn("legal_name", F.when(F.col("symbol") == "A", "네이버(주) "))
+    a = next(d for d in index_es.documents(inst, _prices(spark), AS_OF) if d["symbol"] == "A")
+    assert a["legal_name"] == "네이버(주)" and a["name_chosung"] == ["ㅅㅅㅈㅈ", "ㄴㅇㅂ"]
 
 
 def test_documents_raise_when_market_has_none(spark):

@@ -2,6 +2,7 @@
 import { onBeforeUnmount, ref, useId, watch } from 'vue'
 import { api } from '../api.js'
 import { debounce, latest } from '../portfolio.js'
+import { shortName } from '../stocks.js'
 
 // 종목 검색(명세서 4.3 /instruments/search, 5.2 상단 검색창). zone이 있으면 그 입력 구역 종목만 나온다
 const props = defineProps({
@@ -64,7 +65,8 @@ function onKey(e) {
     const step = e.key === 'ArrowDown' ? 1 : -1
     active.value = (active.value + step + items.value.length) % items.value.length
   } else if (e.key === 'Enter') {
-    if (open.value && items.value[active.value]) {
+    // 조합 중에 고르면 입력 칸을 비운 뒤 IME가 마지막 글자를 다시 넣는다
+    if (!e.isComposing && open.value && items.value[active.value]) {
       e.preventDefault()
       pick(items.value[active.value])
     }
@@ -78,17 +80,18 @@ const MARKET = { kr: '국내', us: '미국' }
 
 <template>
   <div class="search-box">
-    <input v-model="q" type="search" role="combobox" autocomplete="off" :placeholder="placeholder" :aria-label="label"
+    <!-- v-model은 IME 조합이 끝날 때까지 값을 갱신하지 않아 '하이닉스'가 '하이닉'으로 나간다 -->
+    <input :value="q" type="search" role="combobox" autocomplete="off" :placeholder="placeholder" :aria-label="label"
       :aria-expanded="open && (items.length > 0 || !!message)" :aria-controls="`${id}-list`"
       :aria-activedescendant="active >= 0 ? `${id}-${active}` : undefined"
-      @keydown="onKey" @focus="open = true" @blur="open = false" />
+      @input="q = $event.target.value" @keydown="onKey" @focus="open = true" @blur="open = false" />
     <ul v-show="open && (items.length || message)" :id="`${id}-list`" role="listbox" class="list">
       <li v-if="message" class="message" role="presentation">{{ message }}</li>
       <li v-for="(item, n) in items" :id="`${id}-${n}`" :key="`${item.market}:${item.symbol}`" role="option"
         :aria-selected="n === active" :class="{ active: n === active }"
         @mousedown.prevent="pick(item)" @mouseenter="active = n">
         <span class="market">{{ MARKET[item.market] }}</span>
-        <span class="name">{{ item.name }}</span>
+        <span class="name">{{ shortName(item.name, item.market) }}</span>
         <span class="symbol">{{ item.symbol }}</span>
       </li>
     </ul>

@@ -48,11 +48,17 @@ def _is_syllable(c: str) -> bool:
 
 
 def chosung(text: str | None) -> str | None:
-    # 국내 종목명은 DART 법인명이라 (주)·주식회사가 붙는다. 매핑의 strip_corp와 같은 표기를 빼야 초성 접두어가 맞는다
+    # 법인명(legal_name)에는 (주)·주식회사가 붙는다. 매핑의 strip_corp와 같은 표기를 빼야 초성 접두어가 맞는다
     text = CORP_MARKERS.sub(" ", text or "").strip()
     if not any(_is_syllable(c) for c in text):
         return None
     return "".join(CHOSUNG[(ord(c) - 0xAC00) // 588] if _is_syllable(c) else c for c in text)
+
+
+def chosungs(*names: str | None) -> list[str] | None:
+    # 종목명(NAVER)에 한글이 없으면 'ㄴㅇㅂ'은 법인명에서만 나온다. 매핑은 그대로 두고 배열로 싣는다
+    got = list(dict.fromkeys(c for c in map(chosung, names) if c))
+    return got or None
 
 
 def value_ranks(prices: DataFrame, as_of: str, days: int = 20) -> DataFrame:
@@ -71,12 +77,20 @@ def value_ranks(prices: DataFrame, as_of: str, days: int = 20) -> DataFrame:
 
 
 def documents(instrument: DataFrame, prices: DataFrame, as_of: str) -> list[dict]:
-    rows = instrument.join(value_ranks(prices, as_of), ["market", "symbol"]).select(*DOC_FIELDS, "value_rank").collect()
+    # 시장 파티션을 따로 읽어 legal_name이 없는 옛 silver(미국, 재생성 전 국내)가 섞인다
+    if "legal_name" not in instrument.columns:
+        instrument = instrument.withColumn("legal_name", F.lit(None).cast("string"))
+    rows = (instrument.join(value_ranks(prices, as_of), ["market", "symbol"])
+            .select(*DOC_FIELDS, "legal_name", "value_rank").collect())
     # 별칭 하나에 두 시장이 들어가서 합계 0건 검사로는 못 잡는다. 한 시장만 비어도 그 시장 종목이 검색에서 사라진다
     if not rows:
         raise RuntimeError(f"as_of={as_of} 기준 시세가 있는 종목이 없다. silver instrument·price_daily를 확인한다")
-    # DART 법인명 원문은 뒤에 공백이 붙어 온다. 검색 응답의 표시용 이름이 그대로 나가지 않게 다듬는다(MR !46 리뷰)
-    return [{**r.asDict(), "name": r.name.strip() if r.name else r.name, "name_chosung": chosung(r.name)} for r in rows]
+    # DART 원문은 뒤에 공백이 붙어 온다. 검색 응답의 표시용 이름이 그대로 나가지 않게 다듬는다(MR !46 리뷰)
+    docs = []
+    for r in rows:
+        name, legal = (x.strip() if x else x for x in (r.name, r.legal_name))
+        docs.append({**r.asDict(), "name": name, "legal_name": legal, "name_chosung": chosungs(name, legal)})
+    return docs
 
 
 def publish(es: Elasticsearch, docs: list[dict], alias: str = "instrument", stamp: str | None = None,
@@ -256,13 +270,20 @@ def instrument_names() -> dict[tuple[str, str], str]:
 
     # prune_news가 pipelines/collect/news_match.py를 쓴다
     sys.path.append(str(COLLECT))
+    from news_match import kr_legal_names
+
     conn = pg_connect()
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT market, symbol, name FROM batch_instrument")
-            return {(m, s): n for m, s, n in cur.fetchall()}
+            names = {(m, s): n for m, s, n in cur.fetchall()}
     finally:
         conn.close()
+    # DB 이름은 종목명(JYP Ent.)이라 기사 표기와 맞지 않는 종목이 있다. 수집과 같게 국내 주식은 법인명으로 맞춘다(명세서 2.2)
+    raw = Path(__file__).resolve().parents[2] / "data" / "raw"
+    legal = kr_legal_names(raw / "kr" / "kis_daily" / "_universe.csv")
+    names.update({k: v for k, v in legal.items() if k in names})
+    return names
 
 
 def main_news_prune(apply: bool) -> None:

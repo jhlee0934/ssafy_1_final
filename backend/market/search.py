@@ -38,17 +38,21 @@ FIELD_BOOSTS = (
     ("symbol", 10, {}),
     ("symbol.prefix", 4, {}),
     ("name.prefix", 4, {}),
-    # 같은 그룹이 법인명에 따라 SK텔레콤(라틴)과 에스케이하이닉스(한글 음역)로 갈린다. 양쪽을 음역으로 맞춘 필드다
+    # 같은 그룹이 종목명은 라틴(SK하이닉스), 법인명은 한글 음역(에스케이하이닉스)으로 갈린다. 양쪽을 음역으로 맞춘 필드다
     ("name.alias", 4, {}),
+    # 법인명은 검색에만 쓴다(명세서 2.7). 종목명 NAVER를 '네이버'로 찾는다. 옛 매핑 색인에는 없어도 match가 0건일 뿐이다
+    ("legal_name.prefix", 4, {}),
+    ("legal_name.alias", 4, {}),
     ("name_chosung", 4, {}),
     ("name", 1, {"operator": "and"}),
+    ("legal_name", 1, {"operator": "and"}),
 )
 
 
 def _clause(field: str, q: str, opts: dict) -> dict:
     m = {"match": {field: {"query": q, **opts}}}
     # 음역 필터는 단어 경계를 보지 않아 Skyworks도 에스케이yworks로 색인된다. 국내 종목에만 맞춘다
-    if field == "name.alias":
+    if field.endswith(".alias"):
         return {"bool": {"filter": [m, {"term": {"market": "kr"}}]}}
     return m
 
