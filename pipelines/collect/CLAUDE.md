@@ -74,7 +74,7 @@ export PYTHONIOENCODING=utf-8      # Windows 콘솔(cp949)에서 한글 로그�
 ## API 키 상태
 
 `.env` 항목은 `.env.example`을 따른다. `KIS_ACCOUNT_NO`는 비워 둔다.
-- 동작: `DART_API_KEY`, `ECOS_API_KEY`, `DATA_GO_KR_KEY`, `SEC_USER_AGENT`, `KIS_APP_KEY`/`KIS_APP_SECRET`(실전)
+- 동작: `DART_API_KEY`, `ECOS_API_KEY`, `FRED_API_KEY`, `DATA_GO_KR_KEY`, `SEC_USER_AGENT`, `KIS_APP_KEY`/`KIS_APP_SECRET`(실전)
 - `DATA_GO_KR_KEY`는 서비스마다 활용신청을 따로 한다. 신청하지 않은 서비스는 `SERVICE_KEY_IS_NOT_REGISTERED_ERROR`로 온다. `kr_fsc.py`는 '금융위원회_주식시세정보' 신청이 필요하다
 - `KRX_API`: 키는 유효하지만 서비스별 이용 승인 대기(401 `Unauthorized API Call`)
 - `NAVER_CLIENT_ID/SECRET`: NAVER API HUB 키로 동작(12/08 재발급, 결제수단 등록 필요). 옛 개발자센터 키는 검색 권한이 없어 024가 온다.
