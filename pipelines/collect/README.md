@@ -38,7 +38,7 @@ python news_naver.py hot     # NAVER API HUB 뉴스: 보유·관심 종목(서�
 | KR·US | `etf_holdings.py` | KIS ETF 구성종목시세(`FHKST121600C0`), SEC EDGAR N-PORT(NPORT-P) | `etf_holdings/{YYYYMMDD}/{ETF}.csv` 월말 스냅샷 (국내 `code, name, weight_pct, cu_shares, cu_value`, 미국 `name, cusip, isin, ticker, assetCat, valUSD, weight_pct` 등). 날짜 폴더의 `_meta.json`에 국내 전체 구성 수·비중 합, 미국 기준일·공시번호 | ETF를 보유 종목으로 펼친 분산·위험 계산 재료 |
 | KR·US | `news_naver.py` | NAVER API HUB 뉴스 검색 | `news/{YYYYMMDDTHHMM}.csv.gz` (`doc_id, market, symbol, title, description, link, originallink, published_at`, 본문 없음). 검색어와 거르기 이름은 `news_alias.csv` | 종목 뉴스, 피드, 관심도 랭킹(`news` 색인) |
 | US | `us_symbols.py` | Nasdaq Trader, SEC | `universe.csv` (보통주 후보 + CIK, 시장·통화 필드 포함) | 미국 종목 마스터 |
-| US | `us_fred.py` | FRED | `DFF`, `DGS3MO`, `DGS10`, `VIXCLS`, `DEXKOUS`, `SP500` 등 | 현금 기대수익률, 시장 피처, 지수 |
+| US | `us_fred.py` | FRED API (`FRED_API_KEY`) | `DFF`, `DGS3MO`, `DGS10`, `VIXCLS`, `DEXKOUS`, `SP500` 등 | 현금 기대수익률, 시장 피처, 지수 |
 | US | `us_sec.py` | SEC EDGAR 벌크 | `facts_major.csv.gz`, `company_profile.csv`(SIC 업종), `filings.csv.gz`, `events.csv` | 재무 갈래, 이벤트 갈래(증자·상장폐지 경고 등), 과거 상장주식수(`dei:EntityCommonStockSharesOutstanding`, 클래스가 나뉜 회사는 빠짐). CIK가 바뀐 회사의 옛 CIK 재무도 받는다(`sec_cik_alias.csv`, 새 CIK가 유니버스에 있을 때) |
 
 ## 기준표 (git에 넣는다)
