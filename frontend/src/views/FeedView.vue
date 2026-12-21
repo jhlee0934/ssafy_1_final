@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '../api.js'
-import { SCREEN_TEXT, FEED_BRIEF_TITLE, FEED_EMPTY, FEED_FALLBACK_NOTE, FEED_LIST_TITLE, FEED_LIST_ORDER, FEED_TOPICS_LABEL, FEED_TYPE_LABEL, FEED_STORIES_TITLE, LOADING, feedQuietText, feedSummaryLines, storyWhoText, timeText } from '../copy.js'
+import { SCREEN_TEXT, FEED_BRIEF_TITLE, FEED_EMPTY, FEED_FALLBACK_NOTE, FEED_LIST_TITLE, FEED_LIST_ORDER, FEED_TOPICS_LABEL, FEED_TYPE_LABEL, FEED_STORIES_TITLE, FEED_AI_TITLE, FEED_AI_EMPTY, LOADING, NEWS_SUMMARY_LOADING, feedQuietText, newsSummaryEmptyText, newsSummarySourceText, feedSummaryLines, storyWhoText, timeText } from '../copy.js'
 import { groupByTopic, hasTopic } from '../feed.js'
 import { logOpen } from '../events.js'
 import { useNow } from '../now.js'
@@ -16,7 +16,21 @@ const error = ref('')
 const now = useNow()
 
 // 피드는 공시도 담아, 503이 아니면 '뉴스를 불러오지 못했습니다' 대신 서버 문장을 쓴다
-api('/feed').then((r) => { feed.value = r }, (e) => { error.value = e.status === 503 ? newsError(503) : e.detail })
+api('/feed').then((r) => { feed.value = r; loadSummaries(r.summary?.busy ?? []) }, (e) => { error.value = e.status === 503 ? newsError(503) : e.detail })
+
+// 명세서 4.3 news-summary: 기사가 평소보다 많은 내 종목(4.4 busy, 최대 3개)마다 AI 요약 자리를 두고 따로 받는다.
+// 목록을 기다리게 하지 않고, 종목 대시보드처럼 요약이 없으면 그 자리에 까닭을 쓴다
+const aiSummaries = ref({})
+const aiKey = (t) => `${t.market}:${t.symbol}`
+function loadSummaries(busy) {
+  for (const t of busy) {
+    aiSummaries.value = { ...aiSummaries.value, [aiKey(t)]: 'loading' }
+    api(`/instruments/${t.market}/${encodeURIComponent(t.symbol)}/news-summary`).then(
+      (r) => { aiSummaries.value = { ...aiSummaries.value, [aiKey(t)]: r } },
+      () => { aiSummaries.value = { ...aiSummaries.value, [aiKey(t)]: { summary: null, reason: 'unavailable' } } },
+    )
+  }
+}
 
 const shown = computed(() => (feed.value?.results ?? []).filter((r) => tab.value === 'all' || r.type === tab.value))
 // 2차 개편: 주제 묶음. 주제 안의 순서는 서버가 준 순서(관련도) 그대로다
@@ -55,6 +69,18 @@ const open = (r) => logOpen(true, r.type === 'news'
         <ul v-if="summaryLines.length" class="summary">
           <li v-for="line in summaryLines" :key="line">{{ line }}</li>
         </ul>
+        <div class="ai-box">
+          <h3>{{ FEED_AI_TITLE }}</h3>
+          <p v-if="!feed.summary.busy.length" class="ai-source">{{ FEED_AI_EMPTY }}</p>
+          <div v-for="t in feed.summary.busy" :key="aiKey(t)" class="ai">
+            <p class="ai-text">
+              <RouterLink :to="`/stocks/${t.market}/${encodeURIComponent(t.symbol)}`">{{ shortName(t.name ?? t.symbol, t.market) }}</RouterLink>
+              <template v-if="aiSummaries[aiKey(t)]?.summary">{{ aiSummaries[aiKey(t)].summary }}</template>
+              <span v-else class="ai-source">{{ aiSummaries[aiKey(t)] === 'loading' || !aiSummaries[aiKey(t)] ? NEWS_SUMMARY_LOADING : newsSummaryEmptyText(aiSummaries[aiKey(t)]) }}</span>
+            </p>
+            <p v-if="aiSummaries[aiKey(t)]?.summary" class="ai-source">{{ newsSummarySourceText(aiSummaries[aiKey(t)]) }}</p>
+          </div>
+        </div>
         <!-- 명세서 4.4 summary.stories: 내 종목 기사를 비슷한 제목끼리 묶은 이야기. 제목은 원문 그대로 -->
         <div v-if="stories.length" class="stories">
           <h3>{{ FEED_STORIES_TITLE }}</h3>
@@ -142,6 +168,11 @@ const open = (r) => logOpen(true, r.type === 'news'
 .brief { display: grid; gap: var(--space-3); max-width: 48rem; margin: 0 0 var(--space-4); padding: var(--space-3) 0; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--border); }
 .brief h2 { margin: 0; font-size: var(--fs-md); }
 .quiet { margin: 0; color: var(--text-muted); }
+.ai-box h3 { margin: 0 0 var(--space-1); font-size: var(--fs-sm); font-weight: 600; color: var(--text-muted); }
+.ai + .ai { margin-top: var(--space-2); }
+.ai-text { margin: 0; line-height: 1.6; text-wrap: pretty; }
+.ai-text a { font-weight: 600; margin-right: 0.25rem; }
+.ai-source { margin: var(--space-1) 0 0; font-size: var(--fs-sm); color: var(--text-muted); }
 .stories h3 { margin: 0 0 var(--space-1); font-size: var(--fs-sm); font-weight: 600; color: var(--text-muted); }
 .stories ul { margin: 0; padding-left: 1.1rem; font-size: var(--fs-sm); }
 .stories li { padding: 0.125rem 0; }

@@ -147,6 +147,12 @@ def group_titles(rows: list[dict]) -> list[dict]:
     """최신순 기사(market·symbol 포함) → 이야기 묶음 [{title, url, doc_id, market, symbol, count, symbols}] 기사 많은 순
     STORY_TOP개. 대표는 묶음의 가장 최근 기사(market·symbol은 그 기사의 종목), count는 서로 다른 기사 수,
     symbols는 묶음에 든 종목(기사 많은 순)이다."""
+    return [{k: v for k, v in g.items() if k != "members"} for g in story_groups(rows)]
+
+
+def story_groups(rows: list[dict]) -> list[dict]:
+    """group_titles와 같고 묶음에 든 기사 doc_id 집합(members)을 더 준다. 뉴스 요약이 묶인 기사를
+    '최근 기사'로 다시 보내지 않으려고 쓴다(응답에는 내보내지 않는다)."""
     # 한 기사가 두 종목 검색에 걸리면 종목마다 따로 색인된다(index_es.py). 기사 하나로 모으고 종목은 모두 남긴다
     docs = {}
     for r in rows:
@@ -165,25 +171,38 @@ def group_titles(rows: list[dict]) -> list[dict]:
             if shared >= STORY_SHARED and shared / min(len(ws), len(g["words"])) >= STORY_OVERLAP:
                 g["count"] += 1
                 g["keys"].update(x["keys"])
+                g["members"].add(d)
                 break
         else:
-            groups.append({"row": x["row"], "words": ws, "count": 1, "keys": Counter(x["keys"])})
+            groups.append({"row": x["row"], "words": ws, "count": 1, "keys": Counter(x["keys"]), "members": {d}})
     # 같은 수면 먼저 생긴(더 최근 기사로 시작한) 묶음이 앞이다
     top = sorted((g for g in groups if g["count"] >= STORY_MIN), key=lambda g: -g["count"])[:STORY_TOP]
     return [{"title": g["row"]["title"], "url": g["row"]["url"], "doc_id": g["row"]["doc_id"],
              "market": g["row"]["market"], "symbol": g["row"]["symbol"], "count": g["count"],
-             "symbols": [{"market": m, "symbol": sym} for (m, sym), _ in g["keys"].most_common()]} for g in top]
+             "symbols": [{"market": m, "symbol": sym} for (m, sym), _ in g["keys"].most_common()],
+             "members": g["members"]} for g in top]
 
 
 # 묶기에 쓰는 칸만 받는다(피드는 1000건이라 본문 요약까지 받으면 응답이 커진다)
 _STORY_SOURCE = ["title", "link", "originallink", "published_at", "doc_id", "market", "symbol"]
 
 
-def _stories(which: dict, now: datetime, pool: int, index: str) -> list[dict]:
-    res = search(index, {"size": pool, "_source": _STORY_SOURCE, "sort": [{"published_at": "desc"}], "query": {"bool": {
+def _rows(which: dict, now: datetime, pool: int, index: str, source: list[str]) -> list[dict]:
+    """지금부터 24시간 기사 행(최신순, market·symbol 포함)."""
+    res = search(index, {"size": pool, "_source": source, "sort": [{"published_at": "desc"}], "query": {"bool": {
         "filter": [which, {"range": {"published_at": {"gte": (now - timedelta(hours=24)).isoformat(), "lte": now.isoformat()}}}]}}})
-    return group_titles([{**news_row(h["_source"]), "market": h["_source"]["market"], "symbol": h["_source"]["symbol"]}
-                         for h in res["hits"]["hits"]])
+    return [{**news_row(h["_source"]), "market": h["_source"]["market"], "symbol": h["_source"]["symbol"]}
+            for h in res["hits"]["hits"]]
+
+
+def _stories(which: dict, now: datetime, pool: int, index: str) -> list[dict]:
+    return group_titles(_rows(which, now, pool, index, _STORY_SOURCE))
+
+
+def recent_rows(market: str, symbol: str, now: datetime, pool: int = STORY_POOL, index: str = NEWS) -> list[dict]:
+    """뉴스 요약의 입력. top_stories와 같은 창·건수이고, 요약에 쓰도록 설명까지 받는다."""
+    return _rows({"bool": {"filter": [{"term": {"market": market}}, {"term": {"symbol": symbol}}]}}, now, pool, index,
+                 _STORY_SOURCE + ["description"])
 
 
 def top_stories(market: str, symbol: str, now: datetime, index: str = NEWS) -> list[dict]:

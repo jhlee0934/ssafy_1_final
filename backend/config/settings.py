@@ -137,6 +137,11 @@ KAFKA_BOOTSTRAP = env("KAFKA_BOOTSTRAP", "127.0.0.1:9094")
 # compose 안에서는 http://elasticsearch:9200을 넣는다. 호스트에서 돌 때는 Compose가 연 127.0.0.1 포트로 붙는다
 ELASTICSEARCH_URL = env("ELASTICSEARCH_URL", "http://127.0.0.1:9200")
 
+# 종목 뉴스 요약(feed/summary.py). 키나 모델이 비면 요약을 끈다. 모델은 코드에 박지 않고 .env에서 고른다
+OPENAI_API_KEY = env("OPENAI_API_KEY", "")
+OPENAI_MODEL = env("OPENAI_MODEL", "")
+NEWS_SUMMARY_DAILY_LIMIT = int(env("NEWS_SUMMARY_DAILY_LIMIT", "200"))
+
 REST_FRAMEWORK = {
     # 명세서 4.1: 인증은 Django 세션 쿠키와 CSRF 토큰
     "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.SessionAuthentication"],
@@ -146,7 +151,9 @@ REST_FRAMEWORK = {
     "PAGE_SIZE": 50,
     "EXCEPTION_HANDLER": "config.api.exception_handler",
     # 비밀번호 추측을 늦춘다. IP마다 셈하고 횟수는 CACHES(Redis)에 둔다
-    "DEFAULT_THROTTLE_RATES": {"login": "10/min", "signup": "10/min", "evaluate": "300/min", "curation": "10/min"},
+    "DEFAULT_THROTTLE_RATES": {"login": "10/min", "signup": "10/min", "evaluate": "300/min", "curation": "10/min",
+                               # 뉴스 요약: 캐시된 종목은 공짜지만 새 종목마다 OpenAI를 부른다(사용자마다 센다)
+                               "news_summary": "60/hour"},
     # 0이면 X-Forwarded-For를 무시하고 접속 주소(REMOTE_ADDR)로 센다. 꾸민 헤더로 횟수를 피하지 못하게 한다.
     # 운영(prod 덧씌우기)은 nginx가 실제 접속 IP 하나만 넘겨 1을 넣는다. 그래야 사용자마다 따로 센다
     "NUM_PROXIES": int(env("DJANGO_NUM_PROXIES", "0")),

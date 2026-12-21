@@ -35,6 +35,10 @@ const prices = ref(null)
 const disclosures = ref(null)
 // 명세서 4.3 digest: 뉴스·공시 요약 숫자. 본문과 따로 받아 늦거나 실패해도 다른 칸을 막지 않는다
 const digest = ref(null)
+// 명세서 4.3 news-summary: AI 뉴스 요약. 'loading' | 응답(요약이 없으면 summary null과 reason) | null(비로그인).
+// OpenAI 비용이 들어 로그인했을 때만 부른다
+const newsSummary = ref(null)
+const summaryTurn = latest()
 const error = ref(null)
 
 const inst = computed(() => detail.value?.instrument)
@@ -88,6 +92,19 @@ async function load() {
   disclosures.value = s.status === 'fulfilled' ? s.value : 'error'
 }
 watch(() => [route.params.market, route.params.symbol], load, { immediate: true })
+// 로그인 정보는 화면보다 늦게 올 수 있어 종목과 따로 지켜본다. 처음 만들 때 몇 초 걸려 다른 칸을 기다리게 하지 않는다
+watch(() => [route.params.market, route.params.symbol, auth.user?.email], async ([market, symbol, email]) => {
+  const token = summaryTurn.next()
+  newsSummary.value = email ? 'loading' : null
+  if (!email) return
+  try {
+    const r = await api(`/instruments/${market}/${encodeURIComponent(symbol)}/news-summary`)
+    if (summaryTurn.isLatest(token)) newsSummary.value = r
+  } catch {
+    // 횟수 제한(429)·서버 오류도 칸은 남기고 '만들 수 없음'으로 쓴다
+    if (summaryTurn.isLatest(token)) newsSummary.value = { summary: null, reason: 'unavailable' }
+  }
+}, { immediate: true })
 // 별 오류는 스토어에 있어 다른 화면으로 따라가지 않게 떠날 때 비운다
 onUnmounted(() => { fav.error = null })
 
@@ -203,7 +220,7 @@ function tryInPortfolio() {
           </button>
         </section>
 
-        <NewsCard :market="inst.market" :symbol="inst.symbol" :digest="digest" />
+        <NewsCard :market="inst.market" :symbol="inst.symbol" :digest="digest" :news-summary="newsSummary" />
       </div>
 
       <aside class="stack" aria-label="위험 점수와 업종 비교">
