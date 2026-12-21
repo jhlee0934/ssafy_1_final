@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { clusterMap, findCluster, mapLayers, mapLevel, openPath, hazeSpots, heldKeys, memberSpots, heldByCluster, heldClusters, heldStatus, memberRows, shouldLoadHoldings } from './clusters.js'
+import { clusterMap, findCluster, mapLayers, mapLevel, openPath, hazeSpots, heldKeys, memberSpots, heldByCluster, heldClusters, heldStatus, memberRows, shouldLoadHoldings, seedUnit, shiftBy, shiftDot, skyStep, wrap, driftAt, strongLinks, dotLook, warmSpots, keepInside } from './clusters.js'
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 
@@ -207,6 +207,77 @@ test('hazeSpots: 종목마다 원 안의 점 하나, 같은 원이면 다시 계
   assert.ok(h[0].r > h[h.length - 1].r)
 })
 
+test('hazeSpots: 자리를 계산한 묶음은 확대했을 때와 같은 점을 쓴다', () => {
+  const a = byId(clusterMap(flat(child('a', 50, { members: MEMBERS, links: [{ a: 0, b: 3, corr: 0.6 }] })))).a
+  const before = hazeSpots(a)
+  const spots = memberSpots(a)
+  assert.notEqual(before, spots)  // 계산 전에는 해바라기 배치
+  assert.equal(hazeSpots(a), spots)
+  for (const s of hazeSpots(a)) assert.ok(s.z >= -1 && s.z < 1)
+})
+
+test('warmSpots: 시간이 남은 동안만 계산하고 남은 묶음 수를 준다', () => {
+  const map = clusterMap(flat(child('a', 50, { members: MEMBERS }), child('b', 50, { members: MEMBERS })))
+  assert.equal(warmSpots(map.clusters, () => 0), 2)
+  let calls = 0
+  assert.equal(warmSpots(map.clusters, () => (calls++ < 1 ? 1 : 0)), 1)
+  assert.equal(warmSpots(map.clusters, () => 1), 0)
+  assert.equal(hazeSpots(map.clusters[0]), memberSpots(map.clusters[0]))
+})
+
+test('strongLinks: 상관 높은 쌍부터 고리 없이 이어 n−1개를 넘지 않는다', () => {
+  const links = [
+    { a: 0, b: 1, corr: 0.9 }, { a: 1, b: 2, corr: 0.8 }, { a: 0, b: 2, corr: 0.7 },  // 0-2는 고리를 만든다
+    { a: 2, b: 3, corr: 0.4 }, { a: 1, b: 3, corr: 0.5 }, { a: 3, b: 9, corr: 0.95 },  // 9는 종목 수 밖
+  ]
+  const kept = strongLinks(links, 4)
+  assert.deepEqual(kept.map((l) => `${l.a}-${l.b}`), ['0-1', '1-2', '1-3'])
+  assert.equal(strongLinks([], 4).length, 0)
+  // 원래 목록의 순서를 바꾸지 않는다(배치가 쓴다)
+  assert.equal(links[0].corr, 0.9)
+  assert.equal(links[3].corr, 0.4)
+})
+
+test('dotLook: 먼 점일수록 작고 흐리고 덜 떠다니며, 내 종목은 흐려지지 않는다', () => {
+  const far = dotLook(-1)
+  const near = dotLook(0.99)
+  assert.ok(far.scale < 1 && near.scale > 1 && far.scale >= 0.87 && near.scale <= 1.13)
+  assert.ok(far.fade < near.fade && far.fade >= 0.38 && near.fade <= 1)
+  assert.ok(far.sway < near.sway && far.sway > 0)
+  assert.equal(far.soft, true)
+  assert.equal(near.soft, false)
+  assert.equal(dotLook(-1, true).fade, 1)
+  assert.equal(dotLook(-1, true).soft, false)
+  // 광점은 가까울수록 크고, 십자 빛은 가까운 점과 내 종목만
+  assert.ok(far.spark < near.spark && far.spark >= 1 && near.spark <= 2)
+  assert.equal(far.flare, false)
+  assert.equal(near.flare, true)
+  assert.equal(dotLook(-1, true).flare, true)
+})
+
+test('clusterMap: 묶음의 선 뼈대(bones)는 받은 선의 최대 신장 트리다', () => {
+  const links = [{ a: 0, b: 1, corr: 0.9 }, { a: 1, b: 2, corr: 0.8 }, { a: 0, b: 2, corr: 0.7 }]
+  const a = byId(clusterMap(flat(child('a', 50, { members: MEMBERS.slice(0, 3), links })))).a
+  assert.equal(a.links.length, 3)
+  assert.deepEqual(a.bones.map((l) => `${l.a}-${l.b}`), ['0-1', '1-2'])
+})
+
+test('keepInside: 한계 밖으로 나간 점만 같은 방향으로 한계까지 당긴다', () => {
+  const o = { x: 10, y: 10 }
+  assert.deepEqual(keepInside({ x: 13, y: 14 }, o, 5), { x: 13, y: 14 })  // 거리 5, 그대로
+  const p = keepInside({ x: 10, y: 22 }, o, 9.5)
+  assert.ok(Math.abs(p.x - 10) < 1e-9 && Math.abs(p.y - 19.5) < 1e-9)
+  assert.deepEqual(keepInside(o, o, 3), o)
+  // 원 가장자리 점이 바깥쪽 깊이 몫을 최대로 받아도 묶음 원 안에 남는다(리뷰 지적, 실제 트리 863개 중 171개가 나갔다)
+  const c = { x: 0, y: 0, r: 100 }
+  const view = { tx: 0, ty: 0, k: 1 }
+  const edge = { x: 89, y: 0 }
+  const moved = shiftDot(edge, 0, 0.1, 0.12 * c.r, view, { x: -2000, y: 0 })
+  assert.ok(moved.x > 100)  // 가두기 전에는 밖
+  const kept = keepInside(moved, c, 0.95 * c.r - 6)
+  assert.ok(Math.hypot(kept.x, kept.y) <= 89 + 1e-9)
+})
+
 test('clusterMap is null without clusters', () => {
   assert.equal(clusterMap({ parents: [], fallback: [] }), null)
 })
@@ -265,4 +336,99 @@ test('heldStatus does not claim no holdings while loading or after an error', ()
   assert.equal(heldStatus({ loading: false, error: null, result: { assets: [] } }, []), 'none')
   assert.equal(heldStatus({ loading: false, error: null, result: null }, []), 'none')
   assert.equal(heldStatus({ loading: false, error: null, result: { assets: [] } }, chip), 'list')
+})
+
+test('seedUnit: 같은 글자면 같은 값이고 0 이상 1 미만이다', () => {
+  assert.equal(seedUnit('kr:005930'), seedUnit('kr:005930'))
+  assert.notEqual(seedUnit('kr:005930'), seedUnit('us:005930'))
+  assert.notEqual(seedUnit('kr:005930'), seedUnit('kr:005930', 1))
+  const vs = Array.from({ length: 200 }, (_, i) => seedUnit(`g-${i}`))
+  assert.ok(vs.every((v) => v >= 0 && v < 1))
+  // 한쪽으로 쏠리면 모든 묶음이 같은 쪽으로만 움직인다
+  const low = vs.filter((v) => v < 0.5).length
+  assert.ok(low > 70 && low < 130, `low ${low}`)
+})
+
+test('shiftBy: 화면 가운데의 점은 그대로, 가장자리로 갈수록 깊이만큼 벌어진다', () => {
+  const view = { tx: 300, ty: 200, k: 2 }
+  const center = { x: 500, y: 400 }
+  // 지도 (100, 100)은 화면 (500, 400), 곧 가운데다
+  assert.deepEqual(shiftBy({ x: 100, y: 100 }, 0.02, view, center), { x: 100, y: 100 })
+  // 지도 (350, 100)은 화면 (1000, 400). 가운데에서 500px이니 화면 10px = 지도 5만큼 밖으로
+  const near = shiftBy({ x: 350, y: 100 }, 0.02, view, center)
+  assert.ok(Math.abs(near.x - 355) < 1e-9)
+  assert.equal(near.y, 100)
+  // 먼 층(음수)은 가운데 쪽으로
+  assert.ok(Math.abs(shiftBy({ x: 350, y: 100 }, -0.02, view, center).x - 345) < 1e-9)
+  // 세기 0(움직임 줄이기)이면 원래 자리
+  assert.deepEqual(shiftBy({ x: 350, y: 37 }, 0, view, center), { x: 350, y: 37 })
+})
+
+test('skyStep: 끌면 끈 만큼 쌓이고, 화면 가운데에서 확대하면 그대로다', () => {
+  const C = { x: 500, y: 400 }
+  assert.deepEqual(skyStep({ x: 0, y: 0 }, { tx: 100, ty: 50, k: 2 }, { tx: 160, ty: 20, k: 2 }, C), { x: 60, y: -30 })
+  // 가운데 고정 2배 확대: tx' = cx − (cx − tx)·2
+  assert.deepEqual(skyStep({ x: 7, y: 7 }, { tx: 100, ty: 50, k: 2 }, { tx: -300, ty: -300, k: 4 }, C), { x: 7, y: 7 })
+})
+
+test('wrap: 0 이상 n 미만으로 접고, 크기가 0이면 0이다', () => {
+  assert.equal(wrap(5, 100), 5)
+  assert.equal(wrap(-5, 100), 95)
+  assert.equal(wrap(205, 100), 5)
+  assert.equal(wrap(5, 0), 0)
+})
+
+test('clusterMap·memberSpots: 깊이와 움직임 주기가 범위 안이고 다시 불러도 같다', () => {
+  const secs = (v) => Math.abs(parseFloat(v))
+  const map = clusterMap(TREE)
+  for (const c of map.clusters) {
+    assert.ok(c.z >= -1 && c.z < 1)
+    assert.ok(secs(c.idle['--br']) >= 8 && secs(c.idle['--br']) <= 14)
+    assert.ok(c.idle['--brd'].startsWith('-') && secs(c.idle['--brd']) <= 14)
+  }
+  assert.deepEqual(clusterMap(TREE).clusters.map((c) => c.z), map.clusters.map((c) => c.z))
+  const c = map.clusters.find((x) => x.id === 'g-3')
+  const spots = memberSpots(c)
+  assert.equal(spots.length, 2)
+  for (const m of spots) {
+    assert.ok(m.z >= -1 && m.z < 1)
+    assert.ok(secs(m.idle['--tw']) >= 4 && secs(m.idle['--tw']) <= 9)
+    assert.ok(m.idle['--twd'].startsWith('-'))
+    // 떠다님은 CSS가 아니라 driftAt으로 계산한다(선 끝이 점을 따라가게). 주기 6~12초
+    assert.equal(m.idle['--fl'], undefined)
+    assert.ok(m.wob.px >= 6 && m.wob.px <= 12 && m.wob.py >= 6 && m.wob.py <= 12)
+  }
+  assert.notEqual(spots[0].z, spots[1].z)
+  assert.equal(memberSpots(c)[0].idle, spots[0].idle)
+})
+
+test('shiftDot: 묶음 깊이 이동에 점 몫을 더하고, 점 몫은 cap 길이 안으로 자른다', () => {
+  const view = { tx: 300, ty: 200, k: 2 }
+  const center = { x: 500, y: 400 }
+  // 지도 (350, 100)은 가운데에서 지도 250만큼 오른쪽: 묶음 몫 0.02 × 250 = 5, 점 몫 0.04 × 250 = 10
+  const both = shiftDot({ x: 350, y: 100 }, 0.02, 0.04, 100, view, center)
+  assert.ok(Math.abs(both.x - 365) < 1e-9)
+  assert.equal(both.y, 100)
+  // 점 몫만 3으로 잘린다(묶음 몫 5는 그대로)
+  assert.ok(Math.abs(shiftDot({ x: 350, y: 100 }, 0.02, 0.04, 3, view, center).x - 358) < 1e-9)
+  // 대각선은 길이로 자른다: 점 몫 (25, 25) → 길이 5
+  const diag = shiftDot({ x: 350, y: 350 }, 0, 0.1, 5, view, center)
+  assert.ok(Math.abs(Math.hypot(diag.x - 350, diag.y - 350) - 5) < 1e-9)
+  // 먼 점(음수)도 같은 길이로 자른다
+  const far = shiftDot({ x: 350, y: 350 }, 0, -0.1, 5, view, center)
+  assert.ok(Math.abs(Math.hypot(far.x - 350, far.y - 350) - 5) < 1e-9)
+  // 세기 0(움직임 줄이기)이면 원래 자리
+  assert.deepEqual(shiftDot({ x: 350, y: 37 }, 0, 0, 5, view, center), { x: 350, y: 37 })
+})
+
+test('driftAt: 폭 안에서 점마다 다른 박자로 움직이고, 폭 0이면 제자리다', () => {
+  const [a, b] = memberSpots(clusterMap(TREE).clusters.find((x) => x.id === 'g-3'))
+  for (let t = 0; t < 30; t += 0.7) {
+    const d = driftAt(a.wob, t, 2)
+    assert.ok(Math.hypot(d.x, d.y) <= 2 + 1e-9)
+  }
+  assert.notDeepEqual(driftAt(a.wob, 3, 2), driftAt(a.wob, 5, 2))
+  assert.notDeepEqual(driftAt(a.wob, 3, 2), driftAt(b.wob, 3, 2))
+  // 움직임 줄이기(폭 0)
+  assert.deepEqual(driftAt(a.wob, 3, 0), { x: 0, y: 0 })
 })
