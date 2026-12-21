@@ -1,23 +1,63 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { DRAG_HINTS, GRADE_NAMES, HOLDINGS_MAP_NOTE, TREEMAP_DRAG_NOTE, TREEMAP_GROUPING, TREEMAP_HIDDEN, TREEMAP_TEXT, assetLabel, formatPct, gradeOf, groupLabel, resizeHint } from '../../copy.js'
-import { assetKey, cellColors, nestedSquarify, resizeBox, scalePatch, scaledWeight, squarify, swapPatch } from '../../portfolio.js'
+import {
+  ASSET_GROUP_NAMES, GRADE_NAMES, TREEMAP_HIDDEN, TREEMAP_TEXT,
+  allocBasisText, assetLabel, nextCheckLine, checkLabel, checkPlaces, formatKrwKo, formatPct, formatQuantity, gradeOf, groupLabel, statusCountText,
+} from '../../copy.js'
+import { ASSET_GROUPS, assetGroup, assetKey, assetSlice, cellColors, cellHasMark, markCount, proposalView, toNumber } from '../../portfolio.js'
+import { useAuthStore } from '../../stores/auth.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
 import { cssVar } from '../../theme.js'
+import Icon from '../Icon.vue'
+import AddAssetPop from './AddAssetPop.vue'
+import AllocationNote from './AllocationNote.vue'
 import ChangeTable from './ChangeTable.vue'
 
-// 보유 종목 트리맵(2차 개편). 넓이는 비중 또는 위험 기여, 색은 종목 위험 등급(현금은 빈 칸 회색). 군집으로 묶어 볼 수 있다.
-// echarts 대신 SVG로 그린다: 칸을 끌어 비중을 바꾸는 편집이 칸 하나하나의 좌표를 다뤄야 해서다.
-// 끌어서 편집: 칸 안쪽을 끌어 다른 칸 위에 놓으면 두 자산의 평가액을 맞바꾸고, 트리맵 밖 멀리 놓으면 빼고, 그 밖에는 탄성 있게 제자리로 돌아간다.
-// 칸 가장자리(8px 안)를 끌면 넓이 비율만큼 평가액을 늘리거나 줄인다. 키보드·화면 낭독기는 같은 일을 편집 서랍에서 한다
-const props = defineProps({ result: { type: Object, required: true } })
+// 보유 종목 트리맵(2차 개편). 넓이는 비중, 색은 종목 위험 등급(현금은 빈 칸 회색).
+// 주식·채권·현금 자산군 칸으로 묶고(사용자 피드백 2026-12-21: 군집·종목 보기와 위험 기여 넓이 전환은 뺐다), 바깥 칸은 지금 비율이다.
+// '주식' 하위 칸만 '묶음' 단추로 군집별로 다시 나눌 수 있다.
+// 평가 결과가 없으면(종목이 없음) 빈 자산군 칸만 그린다. 점검 항목은 그 칸의 느낌표로 보인다. 자산군 칸의 +로 종목·현금을 더한다.
+// 칸 글자는 이름만 둔다(넓이가 비율, 색이 등급이라). 마우스를 올리면(휴대폰은 누르면) 칸 아래에 종목 정보 창,
+// 누르면(휴대폰은 꾹 누르면) 수량 입력 창이 뜨고 입력하는 즉시 칸 넓이가 바뀐다(사용자 피드백 2026-12-21)
+const props = defineProps({ result: { type: Object, default: null }, profileName: { type: String, required: true } })
 const router = useRouter()
 const store = usePortfolioStore()
-const basis = ref('weight')
-const grouped = ref(true)
+const auth = useAuthStore()
+// 트리맵은 세 가지를 그린다(사용자 피드백 2026-12-21). 보기만 바꾸고 편집 표는 그대로다.
+// - 지금(바꾼) 표: 기본
+// - 변경 전: 저장하지 않은 변경이 있을 때 왼쪽 위 변경 전·후 단추로 고른 동안 저장본(savedResult와 저장본 수량)
+// - 조정안: 왼쪽 위 '조정안 보기'로 조정안을 부른 동안(store.proposal) 조정 뒤 비중(weight_after)
+// 변경 전·조정안 보기에서는 수량 입력·+를 막는다(고칠 대상은 지금 표라서)
+const nextCheck = computed(() => (auth.user?.next_check_date ? nextCheckLine(auth.user.next_check_date, auth.user.check_months) : null))
+const canCompare = computed(() => store.dirty && !!store.savedResult)
+const savedView = ref(false)
+const propView = computed(() => !!store.proposal && !!props.result)
+const readOnly = computed(() => savedView.value || propView.value)
+// 수량 입력 창을 연 칸의 키(아래 '수량 입력 창'). 칸 목록이 이 값을 읽어 앞에 둔다
+const edit = ref(null)
+watch(canCompare, (ok) => { if (!ok) savedView.value = false })
+watch(propView, (on) => { if (on) { savedView.value = false; edit.value = null; adding.value = null } })
+const proposalResult = computed(() => (store.proposal && props.result ? proposalView(store.proposal, props.result) : null))
+const res = computed(() => (propView.value ? proposalResult.value : savedView.value ? store.savedResult : props.result))
+// 수량 입력 창에서 값을 지우는 중이면(빈칸) 그 행은 재계산에 실리지 않아 결과에서 빠진다. 그대로 두면 칸과 입력 창이
+// 함께 사라지므로, 고치는 행이 결과에 없으면 마지막으로 본 그 자산 행을 대신 써서 칸을 지킨다
+const lastSeen = new Map()
+watch(() => props.result, (r) => { for (const a of r?.assets ?? []) lastSeen.set(assetKey(a), a) }, { immediate: true })
+const assets = computed(() => {
+  const list = res.value?.assets ?? []
+  const key = edit.value
+  if (readOnly.value || !key || list.some((a) => assetKey(a) === key) || !lastSeen.has(key)) return list
+  return [...list, lastSeen.get(key)]
+})
+// 기준 비율은 비율 경고(allocation_off)와 같은 '이번 기준'(applied, 성향 기준 비율을 시장 심리로 움직인 값)이다.
+// 평가 결과가 없으면(종목 없음) 심리를 섞을 시장 몫이 없어 내 정보의 성향 기준 비율(정수 %)을 쓴다
+const base = computed(() => res.value?.allocation.applied
+  ?? Object.fromEntries(Object.entries(auth.user?.allocation ?? {}).map(([k, v]) => [k, v / 100])))
+// evaluate 행에는 is_etf가 없어(명세서 4.3) 편집 표의 행에서 읽는다. 저장본도 합쳐 읽어, 지금 표에서 지운 ETF가
+// 변경 전 보기에서 '주식' 칸에 들어가지 않게 한다
+const etfKeys = computed(() => new Set([...store.rows, ...store.saved].filter((r) => r.is_etf).map((r) => r.key)))
 
-const svg = ref(null)
 const box = ref(null)
 const width = ref(640)
 let observer = null
@@ -25,29 +65,29 @@ onMounted(() => {
   observer = new ResizeObserver(([e]) => { width.value = Math.max(240, Math.round(e.contentRect.width)) })
   observer.observe(box.value)
   window.addEventListener('keydown', onKey)
+  document.addEventListener('pointerdown', onOutside)
 })
 onBeforeUnmount(() => {
   observer?.disconnect()
   window.removeEventListener('keydown', onKey)
-  clearTimeout(backTimer)
+  document.removeEventListener('pointerdown', onOutside)
   clearTimeout(animTimer)
+  clearTimeout(pressTimer)
+  clearTimeout(goalTimer)
+  store.setInlineKey(null)
+  cancelAnimationFrame(goalFrame)
 })
 // 좁은 화면은 정사각에 가깝게, 넓은 화면은 가로로 긴 판
-const height = computed(() => Math.round(Math.min(380, Math.max(260, width.value * 0.54))))
-
-// 놓자마자 새 배치로 옮겨 가게 하는 임시 값(원화 평가액). 비중 기준일 때만 쓰고 새 평가 결과가 오면 버린다.
-// 비중은 평가액에 비례하므로 넓이를 평가액으로 나눠도 같은 배치다
-const preview = ref(null)
-// 재계산이 실패해 결과가 그대로여도 임시 배치를 버린다(칸 넓이와 칸 안 숫자가 어긋나지 않게)
-watch(() => store.evaluating, (v) => { if (!v) preview.value = null })
-// 임시 배치가 있거나 계산 중이면 다음 편집을 받지 않는다: 칸이 든 평가액(c.a)이 아직 옛 결과라 수량을 틀리게 계산한다.
-// 재계산이 실패해 표와 결과가 어긋난 동안(error)도 같다
-const busy = computed(() => store.evaluating || preview.value !== null || (store.dirty && !!store.error))
-const valueOf = (a) => {
-  if (basis.value !== 'weight') return a.risk_share
-  const k = assetKey(a)
-  return preview.value?.has(k) ? preview.value.get(k) : a.value_krw
-}
+// 자산군 보기는 넓으면 좌우로, 좁으면(휴대폰) 위아래로 나눈다(사용자 피드백 2026-12-21).
+// 위아래로 나누면 칸마다 높이가 모자라 판을 높인다
+const narrow = computed(() => width.value < 480)
+const height = computed(() => {
+  if (narrow.value) return 480
+  return Math.round(Math.min(380, Math.max(260, width.value * 0.54)))
+})
+// 몫이 0인 자산군 칸은 이름·'0.0%'·느낌표가 겨우 들어가는 만큼만 둔다(사용자 피드백 2026-12-21).
+// 좌우로 나누면 셋을 위아래로 쌓아 '0.0%'(약 30px)에 좌우 여백 8px, 위아래로 나누면 한 줄 높이
+const thin = computed(() => (narrow.value ? 24 : 46))
 
 // 배치가 바뀔 때만 칸이 미끄러져 옮겨 간다. 창 너비가 바뀔 때까지 움직이면 칸이 판을 늦게 따라와 늘 켜 두지 않는다
 const animate = ref(false)
@@ -57,17 +97,99 @@ function settle() {
   clearTimeout(animTimer)
   animTimer = setTimeout(() => { animate.value = false }, 700)
 }
-watch(() => props.result, () => { preview.value = null; settle() })
-watch([basis, grouped], settle)
+watch(res, settle)
 
-const byKey = computed(() => new Map(props.result.assets.map((a) => [assetKey(a), a])))
-const clusterNames = computed(() => new Map(props.result.clusters.map((c) => [c.cluster_id, groupLabel(c, props.result.clusters)])))
-const layout = computed(() => {
-  const items = props.result.assets.map((a) => ({ key: assetKey(a), value: valueOf(a), group: a.cluster_id ?? 'etc' }))
-  if (!grouped.value || !props.result.clusters.length) return { frames: [], cells: squarify(items, width.value, height.value) }
-  const ids = [...new Set(items.map((i) => i.group))]
-  return nestedSquarify(ids.map((id) => ({ id, items: items.filter((i) => i.group === id) })), width.value, height.value)
+// 편집 표의 지금 수량. 비중 넓이는 이 수량 × 1주 값(value_krw ÷ quantity)으로 그려, 수량을 고치는 즉시
+// (재계산 응답을 기다리지 않고) 칸이 바뀐다. 빈 칸·못 읽는 값이면 평가 결과 값을 그대로 쓰고, 표에서 뺀 자산은 0이다
+const rowQty = computed(() => new Map((savedView.value ? store.saved : store.rows).map((r) => [r.key, toNumber(r.quantity)])))
+watch(rowQty, settle)
+// 저장본을 보는 중에 표를 고치면(편집 서랍 등) 바꾼 트리맵으로 돌아온다
+watch(() => store.rows.map((r) => `${r.key}=${r.quantity}`).join(), () => { savedView.value = false })
+function toggleSaved() {
+  info.value = null
+  edit.value = null
+  adding.value = null
+  pin.value = null
+  savedView.value = !savedView.value
+}
+const liveValue = (a) => {
+  if (propView.value) return a.value_krw
+  const key = assetKey(a)
+  if (!rowQty.value.has(key)) return 0
+  const q = rowQty.value.get(key)
+  if (q === null || !(a.quantity > 0)) return a.value_krw
+  return Math.max(0, q) * (a.value_krw / a.quantity)
+}
+const liveTotal = computed(() => assets.value.reduce((t, a) => t + liveValue(a), 0))
+
+const byKey = computed(() => new Map(assets.value.map((a) => [assetKey(a), a])))
+// 비중 기준은 평가액으로 나눈다(비중은 평가액에 비례해 같은 배치다)
+const items = computed(() => assets.value.map((a) => {
+  const key = assetKey(a)
+  return { key, value: liveValue(a), group: assetGroup(a), etf: a.is_etf ?? etfKeys.value.has(key), cluster: a.cluster_id ?? 'etc' }
+}))
+// '주식' 하위 칸 안을 군집으로 묶을지(사용자 피드백 2026-12-21). 단추는 그 하위 칸 띠 오른쪽 끝에 있다
+const byCluster = ref(false)
+watch(byCluster, settle)
+const layout = computed(() => assetSlice(items.value, base.value, width.value, height.value, { dir: narrow.value ? 'col' : 'row', thin: thin.value, byCluster: byCluster.value }))
+// 조정안 보기에는 점검 항목을 달지 않는다(조정 뒤 남는 항목은 조정안 상세에 있다)
+const checks = computed(() => (res.value && !propView.value ? checkPlaces(res.value, props.profileName) : null))
+const cellChecks = (c) => checks.value?.assets.get(c.key) ?? []
+// 바깥 자산군 칸에는 자산군 비율, 군집 칸에는 군집 한도 항목이 붙는다. 주식·ETF 하위 칸에는 붙지 않는다
+const frameChecks = (f) => {
+  if (!checks.value) return []
+  if (f.level === 1) return checks.value.groups.get(f.key) ?? []
+  return f.level === 3 ? checks.value.clusters.get(f.key) ?? [] : []
+}
+const clusterName = (id) => {
+  const list = res.value?.clusters ?? []
+  const c = list.find((x) => x.cluster_id === id)
+  if (c) return groupLabel(c, list)
+  return store.proposal?.cards?.find((x) => x.cluster_id === id)?.cluster_name ?? '기타'
+}
+
+// 느낌표: 올리면 보이고(peek) 누르면 고정된다(pin). 목록은 그 칸 바로 아래에 HTML로 띄운다(SVG 안에서는 글이 줄바꿈되지 않는다)
+const peek = ref(null)
+const pin = ref(null)
+const openMark = computed(() => pin.value ?? peek.value)
+const markId = (kind, key) => `${kind}:${key}`
+function togglePin(kind, key) {
+  const id = markId(kind, key)
+  pin.value = pin.value === id ? null : id
+}
+function onKey(e) {
+  if (e.key !== 'Escape') return
+  pin.value = null
+  edit.value = null
+  adding.value = null
+}
+// 자산군 칸 느낌표를 올리거나 누르면 실제 칸은 그대로 두고, 그 자산군 칸에만 같은 자리·크기의 가상 상자(초록 테두리)가
+// 나타나 기준 비율 길이로 늘고 준다(사용자 피드백 2026-12-21). 끄면 지금 칸 크기로 돌아간 뒤 사라진다.
+// 단계: off(안 보임) → from(지금 칸 자리에 전환 없이 놓임) → to(기준 크기로 늘고 줆) → back(지금 칸으로 돌아감) → off.
+// from을 한 장면 그린 뒤 to로 바꿔야 전환이 지금 칸에서 시작한다(같은 장면에서 바꾸면 처음부터 기준 크기로 그려진다)
+const goalGroup = computed(() => ASSET_GROUPS.find((g) => openMark.value === markId('frame', g)) ?? null)
+const GOAL_MS = 450
+const goalPhase = ref('off')
+// 끄는 동안(back)에도 돌아갈 칸을 알아야 해 마지막으로 켠 자산군을 따로 둔다
+const goalKey = ref(null)
+let goalTimer = 0
+let goalFrame = 0
+watch(goalGroup, (g) => {
+  clearTimeout(goalTimer)
+  cancelAnimationFrame(goalFrame)
+  if (g) {
+    goalKey.value = g
+    goalPhase.value = 'from'
+    goalFrame = requestAnimationFrame(() => { goalFrame = requestAnimationFrame(() => { goalPhase.value = 'to' }) })
+    return
+  }
+  if (goalPhase.value === 'off') return
+  goalPhase.value = 'back'
+  goalTimer = setTimeout(() => { goalPhase.value = 'off' }, GOAL_MS)
 })
+
+const inFrame = (f) => (i) => (f.level === 3 ? i.group === 'stock' && !i.etf && i.cluster === f.key
+  : f.level === 2 ? i.group === 'stock' && i.etf === (f.key === 'stock-etf') : i.group === f.key)
 // 칸 위 흰 윤기의 가장 짙은 불투명도. 윤기 그라데이션(#tm-sheen) 첫 색과 같은 값
 const SHEEN_LIFT = 0.12
 // 등급 칸의 배경·글자색: 윤기가 가장 밝은 위쪽(이름 글자 자리)에서도 글자 대비 4.5:1을 넘게 배경을 고른다(cellColors).
@@ -81,26 +203,102 @@ const cells = computed(() => layout.value.cells.map((c) => {
   return { ...c, a, g, look, label: assetLabel(a), link: a.market ? `/stocks/${a.market}/${a.symbol}` : null }
 }))
 const frames = computed(() => {
-  const total = layout.value.cells.length ? props.result.assets.reduce((t, a) => t + Math.max(0, valueOf(a)), 0) : 0
+  const total = items.value.reduce((t, i) => t + Math.max(0, i.value), 0)
   return layout.value.frames.map((f) => {
-    const share = props.result.assets.filter((a) => (a.cluster_id ?? 'etc') === f.key).reduce((t, a) => t + Math.max(0, valueOf(a)), 0) / (total || 1)
-    const name = clusterNames.value.get(f.key) ?? '기타'
-    // 이름과 숫자가 함께 들어가지 않으면 이름만 쓴다(숫자만 있으면 어느 군집인지 모른다)
-    const both = f.head ? clipTo(name, f.w - 66) : null
-    return { ...f, name, share, showShare: !!both, text: f.head ? both ?? clipTo(name, f.w - 16) : null }
+    const share = items.value.filter(inFrame(f)).reduce((t, i) => t + Math.max(0, i.value), 0) / (total || 1)
+    const name = f.level === 3 ? clusterName(f.key) : ASSET_GROUP_NAMES[f.key]
+    const shareText = formatPct(share)
+    const marks = frameChecks(f)
+    // 띠 오른쪽 끝에서 + 단추(바깥 칸, 고칠 수 있을 때만)와 느낌표가 20px씩, '주식' 하위 칸의 묶음 단추가 44px 차지한다
+    const icons = (f.level === 1 && !readOnly.value ? 20 : 0) + (marks.length ? 20 : 0) + (groupable(f) ? 44 : 0)
+    // 이름과 숫자가 함께 들어가지 않으면 이름만 쓴다(숫자만 있으면 어느 칸인지 모른다)
+    const right = icons + 18 + [...shareText].length * 7.5
+    const both = f.head ? clipTo(name, f.w - right - 9) : null
+    return { ...f, name, share, shareText, marks, icons, showShare: !!both, text: f.head ? both ?? clipTo(name, f.w - 16 - icons) : null }
   })
 })
-// 임시 배치가 아니라 평가 결과로 센다(뺀 칸이 결과가 오기 전에 '0 이하'로 잘못 세어지지 않게)
-const hidden = computed(() => props.result.assets.filter((a) => !(a[basis.value] > 0)).length)
+// 좁은 빈 자산군 칸(thin)은 띠 대신 이름·%·+·느낌표를 직접 놓는다: 좌우로 나누면 가운데 맞춰 위아래로, 위아래로 나누면 한 줄로
+const thinAt = (f) => (narrow.value
+  ? { name: [9, f.h / 2 + 4], share: [45, f.h / 2 + 4], plus: [84, f.h / 2 - MARK / 2], mark: [104, f.h / 2 - MARK / 2], anchor: 'start' }
+  : { name: [f.w / 2, 16], share: [f.w / 2, 32], plus: [f.w / 2 - MARK / 2, 38], mark: [f.w / 2 - MARK / 2, 58], anchor: 'middle' })
+// 가상 상자는 그 자산군 칸의 시작 자리에서 기준 비율 길이(layout.goal)로 늘고 준다. 판 끝을 넘으면 안쪽으로 당긴다
+const goalBoxes = computed(() => {
+  if (goalPhase.value === 'off') return []
+  const g = (layout.value.goal ?? []).find((x) => x.key === goalKey.value)
+  const now = frames.value.find((f) => f.level === 1 && f.key === goalKey.value)
+  if (!g || !now) return []
+  const row = !narrow.value
+  const target = row
+    ? { x: Math.min(now.x, width.value - g.w), y: now.y, w: g.w, h: now.h }
+    : { x: now.x, y: Math.min(now.y, height.value - g.h), w: now.w, h: g.h }
+  const r = goalPhase.value === 'to' ? target : now
+  const label = `${ASSET_GROUP_NAMES[g.key]} 목표 ${formatPct(g.share)}`
+  return [{ key: g.key, x: r.x, y: r.y, w: r.w, h: r.h, label: target.w > 70 && target.h > 40 ? clipTo(label, target.w - 16) : null }]
+})
+const hidden = computed(() => assets.value.filter((a) => !(a.weight > 0)).length)
 
-const fill = (c) => c.look.bg
-const ink = (c) => c.look.fg
+// 느낌표 원(17px)의 왼쪽 위 좌표. 그리는 자리(템플릿의 translate)와 같은 값이다
+const MARK = 17
+const markAt = (kind, r) => {
+  if (kind === 'cell') return { x: r.x + r.w - 21, y: r.y + 4 }
+  if (r.thin && r.level === 1) {
+    const [x, y] = thinAt(r).mark
+    return { x: r.x + x, y: r.y + y }
+  }
+  // 느낌표는 + 단추 왼쪽이다(+가 없는 군집 칸·읽기 전용 보기는 띠 오른쪽 끝)
+  const right = r.level === 1 && !readOnly.value ? 44 : 24
+  return { x: r.x + r.w - right, y: r.h >= 24 ? r.y + 2 : r.y + r.h / 2 - MARK / 2 }
+}
+// '주식' 하위 칸의 묶음 단추: 띠가 있고 군집 정보가 있을 때만
+const groupable = (f) => f.key === 'stock-stock' && f.level === 2 && f.head && items.value.some((i) => i.cluster !== 'etc')
+// 바깥 자산군 칸의 + 단추 자리(왼쪽 위). 띠 오른쪽 끝이다
+const plusAt = (f) => {
+  if (f.thin) {
+    const [x, y] = thinAt(f).plus
+    return { x: f.x + x, y: f.y + y }
+  }
+  return { x: f.x + f.w - 24, y: f.h >= 24 ? f.y + 2 : f.y + f.h / 2 - MARK / 2 }
+}
+// + 단추로 여는 추가 창. 단추 바로 아래에 붙이고, 창 폭(약 18rem ≈ 288px)이 오른쪽으로 들어가지 않으면 판 오른쪽 끝에 맞춘다
+const adding = ref(null)
+const addRoot = ref(null)
+const addPop = computed(() => {
+  const f = adding.value && frames.value.find((x) => x.level === 1 && x.key === adding.value)
+  if (!f) return null
+  const p = plusAt(f)
+  const pct = (v, of) => `${((v / of) * 100).toFixed(2)}%`
+  const side = p.x + 288 <= width.value ? { left: pct(p.x, width.value) } : { right: '0%' }
+  return { group: f.key, style: { ...side, top: pct(p.y + MARK, height.value) } }
+})
+function toggleAdd(key) {
+  if (readOnly.value) return
+  info.value = null
+  edit.value = null
+  pin.value = null
+  adding.value = adding.value === key ? null : key
+}
+// 목록은 느낌표 바로 아래에 붙인다. 목록 폭(최대 18rem ≈ 288px)이 왼쪽으로 들어갈 자리가 있으면 느낌표 오른쪽 끝에 맞추고,
+// 없으면 느낌표 왼쪽 끝에서 오른쪽으로 편다(판 밖으로 나가지 않게)
+const pop = computed(() => {
+  const id = openMark.value
+  if (!id) return null
+  const c = cells.value.find((x) => markId('cell', x.key) === id)
+  const f = c ? null : frames.value.find((x) => markId('frame', x.key) === id)
+  const list = c ? cellChecks(c) : f?.marks ?? []
+  if (!(c || f) || !list.length) return null
+  const m = markAt(c ? 'cell' : 'frame', c ?? f)
+  const pct = (v, of) => `${((v / of) * 100).toFixed(2)}%`
+  const side = m.x + MARK >= 288 ? { right: pct(width.value - m.x - MARK, width.value) } : { left: pct(Math.max(0, m.x), width.value) }
+  return { id, list, style: { ...side, top: pct(m.y + MARK, height.value) } }
+})
+// 트리맵 위 숫자는 판에 그린 느낌표 개수다. 항목 수로 세면 한 칸에 둘(비중 한도 + 하락 전환)이 붙거나 느낌표를 못 그리는
+// 작은 칸이 있을 때 눈으로 센 개수와 어긋난다(사용자 피드백 2026-12-21). 작은 칸의 항목은 칸 정보 창에 보인다
+const cellMark = (c) => cellHasMark(c, cellChecks(c).length)
+const checkCount = computed(() => markCount(cells.value, frames.value, cellChecks))
+
 const gradeText = (c) => (c.a.cash_currency ? TREEMAP_TEXT.cash : c.g ? GRADE_NAMES[c.g - 1] : TREEMAP_TEXT.noScore)
-const valueText = (c) => formatPct(c.a[basis.value])
-// 글자는 칸이 넉넉할 때만. 이름은 칸 폭에 맞게 자른다(13px 굵은 글자: 한글 약 13px, 그 밖 약 7.5px)
-const fits = (c) => c.w > 70 && c.h > 44
-// '38.5%'(약 38px)에 좌우 여백을 더해 46px보다 좁은 칸에는 값도 쓰지 않는다(이웃 칸으로 넘치지 않게)
-const small = (c) => !fits(c) && c.w > 46 && c.h > 20
+// 이름은 칸이 넉넉할 때만 칸 폭에 맞게 자른다(13px 굵은 글자: 한글 약 13px, 그 밖 약 7.5px)
+const fits = (c) => c.w > 50 && c.h > 30
 const charW = (ch) => (/[ㄱ-힣]/.test(ch) ? 13 : 7.5)
 const clipTo = (text, w) => {
   let [used, out] = [0, '']
@@ -111,159 +309,118 @@ const clipTo = (text, w) => {
   }
   return out
 }
-const clip = (c) => clipTo(c.label, c.w - 18)
-const aria = (c) => `${c.label}, 비중 ${formatPct(c.a.weight)}, 위험 기여 ${formatPct(c.a.risk_share)}, ${gradeText(c)}`
+const clip = (c, mark = 0) => clipTo(c.label, c.w - 18 - mark)
+const liveWeight = (a) => (liveTotal.value > 0 ? liveValue(a) / liveTotal.value : 0)
+const aria = (c) => `${c.label}, 비중 ${formatPct(liveWeight(c.a))}, 위험 기여 ${formatPct(c.a.risk_share)}, ${gradeText(c)}${cellChecks(c).length ? `, ${checkLabel(cellChecks(c).length)}` : ''}`
 
-// 끌기 상태. 4px 넘게 움직여야 끌기로 보고, 그 전에 손을 떼면 누르기(종목 화면 이동)다
-const MOVE_PX = 4
-// 트리맵 테두리에서 이만큼(화면 px) 넘게 나가 놓으면 뺀다. 옆 칸(군집별 배분)까지의 간격보다 넉넉히 커서
-// 트리맵 바로 옆에 잘못 놓아 빠지는 일이 없게 한다. 끄는 중 Esc로 취소할 수 있다
-const REMOVE_PX = 96
-// 칸 가장자리에서 이만큼(화면 px) 안을 누르면 크기 조절, 그보다 안쪽은 옮기기
-const EDGE_PX = 8
-const drag = ref(null)
-const back = ref(null)
-const hover = ref(null)
-let backTimer = 0
-// 제자리로 돌아가는 시간. CSS 전환(.cell.returning)과 같은 값
-const BACK_MS = 420
-
-const scale = () => width.value / svg.value.getBoundingClientRect().width
-function point(e) {
-  const r = svg.value.getBoundingClientRect()
-  const s = scale()
-  return { x: (e.clientX - r.left) * s, y: (e.clientY - r.top) * s, out: Math.max(r.left - e.clientX, e.clientX - r.right, r.top - e.clientY, e.clientY - r.bottom) }
+// 칸 아래 창(정보·수량 입력)의 자리. 창 폭(약 16rem ≈ 256px)이 칸 왼쪽 끝에서 오른쪽으로 들어가면 칸 왼쪽에 맞추고,
+// 아니면 판 오른쪽 끝에 맞춘다
+const below = (c) => {
+  const pct = (v, of) => `${((v / of) * 100).toFixed(2)}%`
+  const side = c.x + 256 <= width.value ? { left: pct(c.x, width.value) } : { right: '0%' }
+  return { ...side, top: pct(c.y + c.h, height.value) }
 }
-const hit = (p, except) => cells.value.find((c) => c.key !== except && p.x >= c.x && p.x <= c.x + c.w && p.y >= c.y && p.y <= c.y + c.h)
-// 누른 자리가 어느 가장자리에 붙었는지. 작은 칸은 옮기기만 한다(가장자리만 남아 안쪽을 잡을 수 없어서)
-function edgesAt(p, c) {
-  if (c.w < 40 || c.h < 30) return null
-  const m = EDGE_PX * scale()
-  const e = { l: p.x - c.x < m, r: c.x + c.w - p.x < m, t: p.y - c.y < m, b: c.y + c.h - p.y < m }
-  return e.l || e.r || e.t || e.b ? e : null
-}
-const CURSORS = { lt: 'nwse-resize', rb: 'nwse-resize', rt: 'nesw-resize', lb: 'nesw-resize', l: 'ew-resize', r: 'ew-resize', t: 'ns-resize', b: 'ns-resize' }
-const cursorOf = (e) => CURSORS[`${e.l ? 'l' : e.r ? 'r' : ''}${e.t ? 't' : e.b ? 'b' : ''}`]
-
-function down(e, c) {
-  if (e.button !== 0) return
-  clearTimeout(backTimer)
-  back.value = null
-  svg.value.setPointerCapture(e.pointerId)
-  const p = point(e)
-  const edges = busy.value ? null : edgesAt(p, c)
-  // 계산 중에도 누르기(종목 화면 이동)는 받고 편집만 막는다('locked')
-  const mode = busy.value ? 'locked' : edges ? 'resize' : 'move'
-  drag.value = { key: c.key, mode, edges, x0: p.x, y0: p.y, dx: 0, dy: 0, moved: false, target: null, out: false }
-}
-
-function onKey(e) {
-  if (e.key !== 'Escape' || !drag.value) return
-  const d = drag.value
-  drag.value = null
-  if (d.moved && d.mode === 'move') springBack(d)
-}
-
-function move(e) {
-  const d = drag.value
-  const p = point(e)
-  if (!d) {
-    const c = hit(p)
-    const edges = c && !busy.value && edgesAt(p, c)
-    hover.value = edges ? { key: c.key, edges, cursor: cursorOf(edges) } : null
-    return
-  }
-  d.dx = p.x - d.x0
-  d.dy = p.y - d.y0
-  if (!d.moved && Math.hypot(d.dx, d.dy) * (1 / scale()) < MOVE_PX) return
-  d.moved = true
-  if (d.mode === 'move') {
-    d.out = p.out > REMOVE_PX
-    d.target = d.out ? null : hit(p, d.key)?.key ?? null
-  }
-}
-
-function up() {
-  const d = drag.value
-  if (!d) return
-  drag.value = null
-  const c = cells.value.find((x) => x.key === d.key)
-  if (!d.moved) {
-    if (c?.link) router.push(c.link)
-    return
-  }
-  // 끄는 사이 새 결과가 와서 그 칸이 사라졌을 수 있다(예: 위험 기여 기준에서 0 이하가 됨)
-  if (!c || d.mode === 'locked') return
-  if (d.mode === 'resize') {
-    const r = resizeBox(c, d.edges, d.dx, d.dy).ratio
-    if (Math.abs(r - 1) <= 0.02) return
-    commit(new Map([[c.key, c.a.value_krw * r]]))
-    return store.setQuantities(scalePatch(c.a, r))
-  }
-  if (d.out) {
-    commit(new Map([[c.key, 0]]))
-    return store.remove(d.key)
-  }
-  if (d.target) {
-    const t = byKey.value.get(d.target)
-    // 끌던 칸은 놓은 자리에서, 맞바뀐 칸은 제자리에서 서로의 새 자리로 미끄러져 간다
-    commit(new Map([[c.key, t.value_krw], [d.target, c.a.value_krw]]))
-    return store.setQuantities(swapPatch(c.a, t))
-  }
-  springBack(d)
-}
-
-function commit(values) {
-  // 위험 기여 기준에서도 채운다: 배치는 비중 기준일 때만 읽지만(valueOf), 재계산 전 편집 잠금(busy)이 이 값에 걸려 있다
-  preview.value = new Map([...(preview.value ?? []), ...values])
-  settle()
-}
-
-// 놓은 칸을 제자리로: 끄는 동안 칸에 걸린 이동을 0으로 바꾸고, 살짝 지나쳤다 돌아오는 곡선의 CSS 전환에 맡긴다.
-// requestAnimationFrame 용수철은 창이 가려지면 멈춰 칸이 엉뚱한 자리에 남고, 다음 끌기가 그 자리에서 거리를 재 잘못 뺄 수 있어 쓰지 않는다.
-// 움직임 줄이기 설정이면 전환 없이 바로 돌아간다(스타일)
-function springBack(d) {
-  back.value = { key: d.key, dx: 0, dy: 0 }
-  backTimer = setTimeout(() => { back.value = null }, BACK_MS + 30)
-}
-
-const lifted = computed(() => {
-  const d = drag.value?.moved && drag.value.mode === 'move' ? drag.value : back.value
-  return d ? { key: d.key, dx: d.dx, dy: d.dy, out: !!d.out } : null
-})
-const resizing = computed(() => {
-  const d = drag.value
-  if (!d || d.mode !== 'resize') return null
-  const c = cells.value.find((x) => x.key === d.key)
+// 정보 창: 마우스는 올린 동안, 손가락은 누를 때마다 켜고 끈다. 느낌표 목록이나 수량 입력 창이 떠 있으면 띄우지 않는다
+const info = ref(null)
+const infoCell = computed(() => {
+  if (!info.value || openMark.value || edit.value || adding.value) return null
+  const c = cells.value.find((x) => x.key === info.value)
   if (!c) return null
-  const b = resizeBox(c, d.edges, d.dx, d.dy)
-  // 말풍선 폭(222px)에 '38.5% → 29.1%'를 남기고 이름을 자른다
-  return { c, ...b, edges: d.edges, text: d.moved ? resizeHint(clipTo(c.label, 90) ?? '', c.a.weight, scaledWeight(c.a, props.result.total_krw, b.ratio)) : null }
+  const a = c.a
+  const ticker = a.cash_currency ? a.cash_currency : `${a.symbol} · ${a.market === 'kr' ? '국내' : '미국'}`
+  const unit = a.cash_currency ? (a.cash_currency === 'KRW' ? '원' : '달러') : '주'
+  const rows = [
+    ['비중', formatPct(liveWeight(a))],
+    ['위험 등급', a.cash_currency ? TREEMAP_TEXT.cash : c.g ? `${GRADE_NAMES[c.g - 1]} (${Math.round(a.score)}점)` : TREEMAP_TEXT.noScore],
+    ['평가액', formatKrwKo(Math.round(liveValue(a)))],
+  ]
+  // 조정안 보기는 수량 변화를 보인다. 위험 기여는 조정 뒤 값이 응답에 없어 두지 않는다
+  if (a.proposal) rows.unshift(['조정', `${formatQuantity(a.proposal.quantity_before)} → ${formatQuantity(a.proposal.quantity_after)}${unit}`])
+  // 현금은 변동성이 없어 위험 기여·예상 변동성을 두지 않는다(사용자 피드백 2026-12-21)
+  if (!a.cash_currency && !a.proposal) rows.push(['위험 기여', formatPct(a.risk_share)])
+  if (!a.cash_currency && a.sigma != null) rows.push(['예상 변동성(연)', formatPct(a.sigma)])
+  // 느낌표를 그리지 못한 작은 칸은 점검 항목을 이 창에 보인다.
+  // 휴대폰에서는 작은 칸 느낌표를 누르기 어려워(44px 영역을 깔면 이웃 칸을 덮는다) 늘 이 창에 보인다
+  const notes = cellMark(c) && !narrow.value ? [] : cellChecks(c)
+  return { key: c.key, name: c.label, ticker, rows, notes, style: below(c) }
 })
-// 가장자리 강조: 크기를 조절 중이면 그 칸, 아니면 마우스가 올라간 가장자리
-const edgeLines = computed(() => {
-  const src = resizing.value ?? (hover.value && !drag.value ? { ...cells.value.find((c) => c.key === hover.value.key), edges: hover.value.edges } : null)
-  if (!src?.edges) return []
-  const { x, y, w, h, edges: e } = src
-  return [e.l && [x, y, x, y + h], e.r && [x + w, y, x + w, y + h], e.t && [x, y, x + w, y], e.b && [x, y + h, x + w, y + h]].filter(Boolean)
+
+// 수량 입력 창. 입력은 편집 표의 그 행 수량을 바로 바꾼다(store.update → 200ms 뒤 재계산, 칸 넓이는 rowQty로 즉시)
+const editInput = ref(null)
+// 창의 '저장본 → 지금' 줄의 앞 값. 저장본에 없는 새 행이면 빈 값('새로')이다
+const editFrom = ref('')
+// 0을 넣으면 칸이 사라지므로(넓이 0) 창은 마지막으로 본 칸 자리에 남긴다
+let lastEditCell = null
+const editCell = computed(() => {
+  if (!edit.value) return null
+  const found = cells.value.find((x) => x.key === edit.value)
+  const c = found ?? (lastEditCell?.key === edit.value ? lastEditCell : null)
+  const row = store.rows.find((r) => r.key === edit.value)
+  if (!c || !row) return null
+  lastEditCell = c
+  const unit = c.a.cash_currency ? (c.a.cash_currency === 'KRW' ? '원' : '달러') : '주'
+  return { key: c.key, name: c.label, link: c.link, row, unit, style: below(c) }
 })
-const cursor = computed(() => (drag.value?.mode === 'resize' ? cursorOf(drag.value.edges) : drag.value?.moved && drag.value.mode === 'move' ? 'grabbing'
-  : busy.value ? (store.evaluating ? 'progress' : 'not-allowed') : hover.value?.cursor))
-const hint = computed(() => {
-  const d = drag.value
-  if (!d?.moved || d.mode !== 'move') return null
-  const text = d.out ? DRAG_HINTS.remove : d.target ? DRAG_HINTS.swap : null
-  return text && { text, x: Math.min(width.value - 8, d.x0 + d.dx + 14), y: d.y0 + d.dy + 22, danger: d.out }
-})
-// 끄는 칸은 맨 위에 그린다(SVG는 나중에 그린 것이 위)
-const ordered = computed(() => {
-  const k = lifted.value?.key
-  return k ? [...cells.value.filter((c) => c.key !== k), ...cells.value.filter((c) => c.key === k)] : cells.value
-})
-const place = (c) => {
-  const l = lifted.value?.key === c.key ? lifted.value : null
-  return { transform: `translate(${c.x + (l?.dx ?? 0)}px, ${c.y + (l?.dy ?? 0)}px)` }
+async function openEdit(c) {
+  if (readOnly.value) return
+  info.value = null
+  pin.value = null
+  adding.value = null
+  const row = store.rows.find((r) => r.key === c.key)
+  if (!row) return
+  edit.value = c.key
+  editFrom.value = store.saved.find((r) => r.key === c.key)?.quantity ?? ''
+  await nextTick()
+  editInput.value?.focus()
+  editInput.value?.select()
 }
+const onQty = (e) => store.update(edit.value, { quantity: e.target.value })
+watch(edit, (key) => store.setInlineKey(key))
+// 창 밖(다른 칸 포함)을 누르면 닫는다. 다른 칸을 누르면 그 칸의 창이 곧 다시 열린다
+const popRoot = ref(null)
+// 지운 뒤 창이 사라져 초점이 갈 곳이 없으므로 트리맵 제목(tabindex=-1)으로 옮긴다
+async function removeEdit() {
+  const key = edit.value
+  edit.value = null
+  store.remove(key)
+  await nextTick()
+  document.getElementById('holdings-map-title')?.focus()
+}
+function onOutside(e) {
+  // 휴대폰에서 짧게 눌러 연 정보 창은 칸 밖을 누르면 닫는다(칸 누르기는 onClick·onUp이 다시 연다)
+  if (info.value && !box.value?.contains(e.target)) info.value = null
+  if (edit.value && !popRoot.value?.contains(e.target)) edit.value = null
+  if (adding.value && !addRoot.value?.contains(e.target)) adding.value = null
+}
+
+// 손가락: 짧게 누르면 정보 창, 0.5초 넘게 누르면 수량 입력 창. 움직이면(스크롤) 취소한다.
+// 손가락으로 누른 뒤 따라오는 click은 무시한다(click은 마우스·키보드의 수량 입력 창 열기다)
+const PRESS_MS = 500
+let pressTimer = 0
+let press = null
+function onDown(e, c) {
+  if (e.pointerType !== 'touch') { press = null; return }
+  press = { key: c.key, x: e.clientX, y: e.clientY, long: false }
+  clearTimeout(pressTimer)
+  pressTimer = setTimeout(() => { press.long = true; openEdit(c) }, PRESS_MS)
+}
+function onMove(e) {
+  if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) { clearTimeout(pressTimer); press = null }
+}
+function onUp(e, c) {
+  if (e.pointerType !== 'touch' || !press) return
+  clearTimeout(pressTimer)
+  if (!press.long) info.value = info.value === c.key ? null : c.key
+}
+function onCancel() {
+  clearTimeout(pressTimer)
+  press = null
+}
+function onClick(c) {
+  if (press) { press = null; return }
+  openEdit(c)
+}
+
 // 칸 크기는 CSS 속성으로 줘야 배치가 바뀔 때 넓이도 전환된다(SVG 속성 값은 전환되지 않는다).
 // 같은 값을 속성으로도 둔다: CSS 폭·높이를 모르는 브라우저는 속성으로 그린다
 const dims = (c, inset = 1) => ({ width: Math.max(c.w - 2 * inset, 0), height: Math.max(c.h - 2 * inset, 0) })
@@ -272,29 +429,45 @@ const size = (c, inset = 1) => {
   return { width: `${d.width}px`, height: `${d.height}px` }
 }
 
-function open(c) {
-  if (c.link) router.push(c.link)
+function goStock(link) {
+  edit.value = null
+  router.push(link)
 }
 </script>
 
 <template>
   <section class="section" aria-labelledby="holdings-map-title">
     <div class="section-head">
-      <h2 id="holdings-map-title">보유 종목 <span class="count">{{ result.assets.length }}</span></h2>
-      <div class="controls">
-        <div v-if="result.clusters.length" class="seg" role="group" :aria-label="TREEMAP_GROUPING.label">
-          <button type="button" :aria-pressed="!grouped" @click="grouped = false">{{ TREEMAP_GROUPING.flat }}</button>
-          <button type="button" :aria-pressed="grouped" @click="grouped = true">{{ TREEMAP_GROUPING.cluster }}</button>
-        </div>
-        <div class="seg" role="group" :aria-label="TREEMAP_TEXT.basisLabel">
-          <button type="button" :aria-pressed="basis === 'weight'" @click="basis = 'weight'">비중</button>
-          <button type="button" :aria-pressed="basis === 'risk_share'" @click="basis = 'risk_share'">위험 기여</button>
-        </div>
+      <h2 id="holdings-map-title" tabindex="-1">보유 종목 <span class="count">{{ assets.length }}</span></h2>
+    </div>
+    <!-- 점검 항목 수는 느낌표가 달린 이 트리맵 바로 위에 숫자와 느낌표로만 둔다(사용자 피드백 2026-12-21) -->
+    <div v-if="result" class="map-head">
+      <!-- 왼쪽 위에 조정안·다음 점검일과, 저장하지 않은 변경이 있으면 변경 전·후 전환과 되돌리기 아이콘을 모은다(사용자 피드백 2026-12-21) -->
+      <div class="map-bar">
+        <!-- 조정안 보기는 켜고 끄는 단추다: 켜면 조정안을 불러 트리맵이 조정 뒤 모습이 되고, 끄면 지운다(사용자 피드백 2026-12-21) -->
+        <!-- 글자가 바뀌는 단추라 aria-pressed는 두지 않는다(낭독기가 상태를 두 번 읽는다) -->
+        <button type="button" class="button small" :class="{ secondary: !propView }"
+          :disabled="store.proposing || store.evaluating" @click="propView ? store.clearProposal() : store.propose()">
+          {{ store.proposing ? '계산 중' : propView ? '조정안 끄기' : '조정안 보기' }}
+        </button>
+        <!-- 다음 점검일은 조정안 단추 옆에 둔다(사용자 피드백 2026-12-21) -->
+        <span v-if="nextCheck" class="next-check">{{ nextCheck }}</span>
+        <template v-if="canCompare && !propView">
+          <!-- 변경 전·후는 단추 하나로 오가고, 글자는 지금 보이는 쪽이다(사용자 피드백 2026-12-21) -->
+          <button type="button" class="button secondary small"
+            :title="savedView ? '변경 후 보기' : '변경 전 보기'" @click="toggleSaved">{{ savedView ? '변경 전' : '변경 후' }}</button>
+          <button type="button" class="button secondary small icon" aria-label="저장본으로 되돌리기" title="저장본으로 되돌리기" @click="store.revert()">
+            <Icon name="undo" :size="16" />
+          </button>
+        </template>
+        <p v-if="checkCount" class="check-count" :title="statusCountText(checkCount)">
+          <span aria-hidden="true">{{ checkCount }}</span><Icon name="alert" :size="16" /><span class="sr-only">{{ statusCountText(checkCount) }}</span>
+        </p>
       </div>
+      <AllocationNote />
     </div>
     <div ref="box" class="box">
-      <svg ref="svg" :viewBox="`0 0 ${width} ${height}`" :width="width" :height="height" role="group" aria-label="보유 종목 트리맵"
-        :class="{ dragging: drag?.moved && drag.mode !== 'locked', animate }" :style="{ cursor }" @pointermove="move" @pointerup="up" @pointercancel="drag = null" @pointerleave="hover = null">
+      <svg :viewBox="`0 0 ${width} ${height}`" :width="width" :height="height" role="group" aria-label="보유 종목 트리맵" :class="{ animate }">
         <defs>
           <!-- 칸 위에 얹는 옅은 윤기. 위는 밝게, 아래는 살짝 어둡게(사용자 요청, 명세서 5.5의 예외) -->
           <linearGradient id="tm-sheen" x1="0" y1="0" x2="0" y2="1">
@@ -303,107 +476,201 @@ function open(c) {
             <stop offset="1" stop-color="black" stop-opacity="0.08" />
           </linearGradient>
         </defs>
-        <!-- 군집 묶음 칸과 이름 띠 -->
-        <g v-for="f in frames" :key="`f-${f.key}`" class="frame" :style="{ transform: `translate(${f.x}px, ${f.y}px)` }">
+        <!-- 묶음 칸(자산군·하위 주식/ETF·군집)과 이름 띠 -->
+        <g v-for="f in frames" :key="`f-${f.key}`" class="frame" :class="{ sub: f.level === 2, lv3: f.level === 3, now: goalPhase !== 'off' && f.level === 1 && f.key === goalKey }" :style="{ transform: `translate(${f.x}px, ${f.y}px)` }">
           <rect class="frame-box" x="1" y="1" rx="8" v-bind="dims(f)" :style="size(f)" />
           <text v-if="f.text" x="9" y="15" class="frame-name">{{ f.text }}</text>
-          <text v-if="f.showShare" :x="f.w - 9" y="15" class="frame-share" text-anchor="end">{{ formatPct(f.share) }}</text>
-          <title>{{ f.name }} {{ formatPct(f.share) }}</title>
-        </g>
-        <!-- 끄는 칸의 원래 자리 -->
-        <template v-if="lifted">
-          <template v-for="c in cells" :key="`spot-${c.key}`">
-            <rect v-if="c.key === lifted.key" class="spot" :x="c.x + 2" :y="c.y + 2" rx="5" :width="Math.max(c.w - 4, 0)" :height="Math.max(c.h - 4, 0)" />
+          <text v-if="f.showShare" :x="f.w - 9 - f.icons" y="15" class="frame-share" text-anchor="end">{{ f.shareText }}</text>
+          <template v-if="f.thin && f.level === 1">
+            <text :x="thinAt(f).name[0]" :y="thinAt(f).name[1]" :text-anchor="thinAt(f).anchor" class="frame-name">{{ f.name }}</text>
+            <text :x="thinAt(f).share[0]" :y="thinAt(f).share[1]" :text-anchor="thinAt(f).anchor" class="frame-share">{{ f.shareText }}</text>
           </template>
-        </template>
-        <rect v-if="lifted?.out" class="remove-zone" x="-6" y="-6" rx="8" :width="width + 12" :height="height + 12" />
-        <g v-for="c in ordered" :key="c.key" class="cell" :class="{ link: c.link, lifted: lifted?.key === c.key, returning: back?.key === c.key, out: lifted?.key === c.key && lifted.out, dim: drag?.moved && drag.mode === 'move' && drag.key !== c.key && drag.target !== c.key }"
-          :style="place(c)" :role="c.link ? 'link' : 'img'" :tabindex="c.link ? 0 : undefined" :aria-label="aria(c)"
-          @pointerdown="down($event, c)" @keydown.enter="open(c)">
-          <title>{{ aria(c) }}</title>
-          <rect class="body" x="1" y="1" rx="5" v-bind="dims(c)" :style="{ ...size(c), fill: fill(c), stroke: c.g === 3 ? 'var(--grade-3-ring)' : 'none' }" />
+          <title>{{ f.name }} {{ f.shareText }}</title>
+        </g>
+        <!-- 칸 설명은 브라우저 title 대신 칸 아래 정보 창으로 띄운다(title은 느낌표 목록과 겹쳐 떴다) -->
+        <!-- 휴대폰은 누르는 것이 44px 이상이라(명세서 5.5) 자산군 단추(+·느낌표·묶음)에 투명한 누르기 영역을 깐다.
+             칸과 보이는 단추보다 먼저 그려, 겹치면 보이는 단추와 칸이 이기고 영역은 띠의 빈 자리만 받는다(리뷰 2026-12-22).
+             칸 느낌표는 영역을 두지 않고 휴대폰에서는 칸을 누르면 뜨는 정보 창에 항목을 보인다 -->
+        <g v-if="narrow" class="hits" aria-hidden="true">
+          <rect v-for="f in frames.filter(groupable)" :key="`hc-${f.key}`" class="hit" :x="f.x + f.w - 49" :y="f.y - 11" width="44" height="44"
+            @pointerdown.stop @click.stop="byCluster = !byCluster" />
+          <rect v-for="f in frames.filter((x) => x.level === 1 && !readOnly)" :key="`hp-${f.key}`" class="hit" :x="plusAt(f).x - 13.5" :y="plusAt(f).y - 13.5" width="44" height="44"
+            @pointerdown.stop @click.stop="toggleAdd(f.key)" />
+          <rect v-for="f in frames.filter((x) => x.marks.length)" :key="`hm-${f.key}`" class="hit" :x="markAt('frame', f).x - 13.5" :y="markAt('frame', f).y - 13.5" width="44" height="44"
+            @click.stop="togglePin('frame', f.key)" />
+        </g>
+        <g v-for="c in cells" :key="c.key" class="cell" :class="{ editing: edit === c.key }" :style="{ transform: `translate(${c.x}px, ${c.y}px)` }"
+          role="button" tabindex="0" :aria-label="`${aria(c)}, 수량 고치기`" :aria-expanded="edit === c.key"
+          @pointerenter="$event.pointerType === 'mouse' && (info = c.key)" @pointerleave="$event.pointerType === 'mouse' && info === c.key && (info = null)"
+          @pointerdown="onDown($event, c)" @pointermove="onMove" @pointerup="onUp($event, c)" @pointercancel="onCancel"
+          @click="onClick(c)" @keydown.enter.prevent="openEdit(c)" @keydown.space.prevent="openEdit(c)" @contextmenu.prevent>
+          <rect class="body" x="1" y="1" rx="5" v-bind="dims(c)" :style="{ ...size(c), fill: c.look.bg, stroke: c.g === 3 ? 'var(--grade-3-ring)' : 'none' }" />
           <rect class="sheen" x="1" y="1" rx="5" v-bind="dims(c)" :style="size(c)" />
-          <rect v-if="drag?.target === c.key" class="target" x="2" y="2" rx="5" v-bind="dims(c, 2)" :style="size(c, 2)" />
-          <template v-if="fits(c)">
-            <text x="10" y="22" class="name" :style="{ fill: ink(c) }">{{ clip(c) }}</text>
-            <text x="10" y="40" class="val" :style="{ fill: ink(c) }">{{ valueText(c) }}<template v-if="c.w > 120"> · {{ gradeText(c) }}</template></text>
-          </template>
-          <text v-else-if="small(c)" x="5" y="15" class="val" :style="{ fill: ink(c) }">{{ valueText(c) }}</text>
-          <!-- 크기 조절 손잡이 표시. 누르는 곳은 가장자리 전체라 이 표시는 눌리지 않는다 -->
-          <path v-if="c.w >= 40 && c.h >= 30 && !lifted" class="grip" :d="`M${c.w - 12} ${c.h - 5}L${c.w - 5} ${c.h - 12}M${c.w - 8} ${c.h - 5}L${c.w - 5} ${c.h - 8}`" />
+          <text v-if="fits(c)" x="10" y="22" class="name" :style="{ fill: c.look.fg }">{{ clip(c, cellChecks(c).length ? 20 : 0) }}</text>
+          <!-- 점검 느낌표. 누르기가 수량 입력 창·정보 창으로 번지지 않게 막는다. 아주 작은 칸은 칸 이름(aria)에만 개수를 둔다 -->
+          <g v-if="cellMark(c)" class="mark" :transform="`translate(${c.w - 21} 4)`"
+            role="button" tabindex="0" :aria-label="`${c.label} ${checkLabel(cellChecks(c).length)}`" :aria-expanded="openMark === markId('cell', c.key)"
+            @pointerdown.stop @pointerup.stop @click.stop="togglePin('cell', c.key)" @pointerenter="peek = markId('cell', c.key)" @pointerleave="peek = null"
+            @keydown.enter.stop.prevent="togglePin('cell', c.key)" @keydown.space.stop.prevent="togglePin('cell', c.key)">
+            <circle cx="8.5" cy="8.5" r="8" /><text x="8.5" y="13" text-anchor="middle">!</text>
+          </g>
         </g>
-        <line v-for="(l, i) in edgeLines" :key="`e${i}`" class="edge" :x1="l[0]" :y1="l[1]" :x2="l[2]" :y2="l[3]" />
-        <rect v-if="resizing?.text" class="resize" :x="resizing.x + 1" :y="resizing.y + 1" rx="5" :width="resizing.w - 2" :height="resizing.h - 2" />
-        <g v-if="resizing?.text" class="tip" :transform="`translate(${Math.max(0, Math.min(resizing.x + 8, width - 230))} ${Math.min(resizing.y + resizing.h + 8, height - 34)})`">
-          <rect width="222" height="28" rx="4" /><text x="10" y="19">{{ resizing.text }}</text>
+        <!-- 기준 비율 가상 상자(초록 테두리). 실제 칸은 움직이지 않는다. 눌리지 않게 두어 느낌표 올리기가 끊기지 않는다 -->
+        <g v-if="goalBoxes.length" class="goal" :class="goalPhase" aria-hidden="true">
+          <title v-if="res">{{ allocBasisText(res.allocation) }}</title>
+          <g v-for="g in goalBoxes" :key="`g-${g.key}`" class="goal-box" :style="{ transform: `translate(${g.x}px, ${g.y}px)` }">
+            <rect class="goal-under" x="2" y="2" rx="8" v-bind="dims(g, 2)" :style="size(g, 2)" />
+            <rect class="goal-line" x="2" y="2" rx="8" v-bind="dims(g, 2)" :style="size(g, 2)" />
+            <text v-if="g.label" x="10" :y="g.h - 10" class="goal-text">{{ g.label }}</text>
+          </g>
         </g>
-        <g v-if="hint" class="tip" :class="{ danger: hint.danger }" :transform="`translate(${Math.min(hint.x, width - 260)} ${hint.y})`">
-          <rect width="252" height="28" rx="4" /><text x="10" y="19">{{ hint.text }}</text>
+        <!-- '주식' 하위 칸의 군집 묶음 단추 -->
+        <g v-for="f in frames.filter(groupable)" :key="`c-${f.key}`" class="chip-btn" :class="{ on: byCluster }" :transform="`translate(${f.x + f.w - 47} ${f.y + 2})`"
+          role="button" tabindex="0" :aria-pressed="byCluster" aria-label="주식을 군집으로 묶기"
+          @pointerdown.stop @click.stop="byCluster = !byCluster" @keydown.enter.stop.prevent="byCluster = !byCluster" @keydown.space.stop.prevent="byCluster = !byCluster">
+          <title>주식을 군집으로 묶기</title>
+          <rect class="chip" width="40" height="17" rx="8.5" /><text x="20" y="13" text-anchor="middle">묶음</text>
+        </g>
+        <!-- 자산군 칸의 + 단추. 누르면 그 칸 아래에 추가 창(AddAssetPop). 창 밖 누르기 처리(onOutside)가 단추 누르기를 닫기로 먹지 않게 막는다 -->
+        <g v-for="f in frames.filter((x) => x.level === 1 && !readOnly)" :key="`p-${f.key}`" class="plus" :transform="`translate(${plusAt(f).x} ${plusAt(f).y})`"
+          role="button" tabindex="0" :aria-label="`${f.name}에 추가`" :aria-expanded="adding === f.key"
+          @pointerdown.stop @click.stop="toggleAdd(f.key)" @keydown.enter.stop.prevent="toggleAdd(f.key)" @keydown.space.stop.prevent="toggleAdd(f.key)">
+          <title>{{ f.name }}에 추가</title>
+          <circle cx="8.5" cy="8.5" r="8" /><path d="M8.5 4.5v8M4.5 8.5h8" />
+        </g>
+        <!-- 묶음 칸의 느낌표는 칸 위에 그린다(띠가 없는 작은 묶음은 종목 칸이 덮기 때문) -->
+        <g v-for="f in frames.filter((x) => x.marks.length)" :key="`m-${f.key}`" class="mark" :transform="`translate(${markAt('frame', f).x} ${markAt('frame', f).y})`"
+          role="button" tabindex="0" :aria-label="`${f.name} ${checkLabel(f.marks.length)}`" :aria-expanded="openMark === markId('frame', f.key)"
+          @click.stop="togglePin('frame', f.key)" @pointerenter="peek = markId('frame', f.key)" @pointerleave="peek = null"
+          @keydown.enter.stop.prevent="togglePin('frame', f.key)" @keydown.space.stop.prevent="togglePin('frame', f.key)">
+          <circle cx="8.5" cy="8.5" r="8" /><text x="8.5" y="13" text-anchor="middle">!</text>
         </g>
       </svg>
+      <ul v-if="pop" class="check-pop map-pop" :style="pop.style" role="list">
+        <li v-for="t in pop.list" :key="t">{{ t }}</li>
+      </ul>
+      <div v-if="addPop" ref="addRoot" class="cell-pop edit-pop add" :style="addPop.style">
+        <AddAssetPop :key="addPop.group" :group="addPop.group" @done="adding = null" />
+      </div>
+      <div v-if="infoCell" class="cell-pop" :style="infoCell.style" role="tooltip">
+        <p class="pop-name">{{ infoCell.name }} <span class="pop-ticker">{{ infoCell.ticker }}</span></p>
+        <dl>
+          <div v-for="[k, v] in infoCell.rows" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></div>
+        </dl>
+        <ul v-if="infoCell.notes.length" class="pop-notes">
+          <li v-for="t in infoCell.notes" :key="t">{{ t }}</li>
+        </ul>
+      </div>
+      <div v-if="editCell" ref="popRoot" class="cell-pop edit-pop" :style="editCell.style" role="dialog" :aria-label="`${editCell.name} 수량 고치기`">
+        <p class="pop-name">{{ editCell.name }}</p>
+        <label class="qty">
+          <span>수량</span>
+          <input ref="editInput" type="text" inputmode="decimal" autocomplete="off" :value="editCell.row.quantity" @input="onQty" @keydown.enter.prevent="edit = null" />
+          <span>{{ editCell.unit }}</span>
+        </label>
+        <!-- 저장본 수량 → 지금 수량(사용자 피드백 2026-12-21). 저장본에 없는 새 행은 '새로' -->
+        <p class="caption">{{ editFrom === '' ? '새로' : formatQuantity(toNumber(editFrom) ?? 0) }} → {{ toNumber(editCell.row.quantity) === null ? '?' : formatQuantity(toNumber(editCell.row.quantity)) }}{{ editCell.unit }}</p>
+        <p v-if="store.rowErrors[editCell.key]?.quantity" class="form-error">{{ store.rowErrors[editCell.key].quantity[0] }}</p>
+        <div class="pop-actions">
+          <button v-if="editCell.link" type="button" class="button secondary small" @click="goStock(editCell.link)">종목 화면</button>
+          <!-- 0을 넣으면 칸이 사라지고 0주 행은 저장이 막혀, 빼려면 이 단추로 행을 지운다(리뷰 2026-12-22) -->
+          <button type="button" class="button secondary small icon" aria-label="보유에서 빼기" title="보유에서 빼기" @click="removeEdit">
+            <Icon name="trash" :size="16" />
+          </button>
+          <button type="button" class="button secondary small" @click="edit = null">닫기</button>
+        </div>
+      </div>
     </div>
-    <ul class="legend caption" aria-label="색의 뜻">
+    <ul class="legend caption" aria-label="위험 등급 색">
+      <li class="legend-title" aria-hidden="true">위험 등급</li>
       <li v-for="(n, i) in GRADE_NAMES" :key="n"><span class="swatch" :class="`grade-${i + 1}`" :style="{ background: `var(--grade-${i + 1})` }"></span>{{ n }}</li>
       <li><span class="swatch" style="background: var(--track)"></span>현금</li>
     </ul>
-    <p class="caption">
-      <!-- 템플릿 안 맨 앞 공백은 Vue가 지워 앞 문장과 붙으므로 공백을 식 안에 넣는다 -->
-      {{ HOLDINGS_MAP_NOTE[basis] }}<template v-if="hidden">{{ ' ' + TREEMAP_HIDDEN[basis](hidden) }}</template>
-    </p>
-    <!-- 넓이·색의 뜻만 본문에 두고 조작 설명은 접는다(설계 2026-12-20) -->
-    <details class="how caption">
-      <summary>조작 방법</summary>
-      <template v-if="grouped && frames.length">{{ TREEMAP_GROUPING.note + ' ' }}</template>{{ TREEMAP_DRAG_NOTE }}
-    </details>
+    <!-- 넓이·색·누르기 설명 문구는 두지 않는다(사용자 피드백 2026-12-21). 빠진 자산 개수만 둔다 -->
+    <p v-if="hidden" class="caption">{{ TREEMAP_HIDDEN(hidden) }}</p>
     <ChangeTable />
   </section>
 </template>
 
 <style scoped>
 .count { color: var(--text-muted); font-weight: 400; }
-.controls { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.box { width: 100%; min-width: 0; }
-/* 끄는 칸이 트리맵 밖으로 나가도 보이게 넘침을 연다 */
-svg { display: block; width: 100%; height: auto; overflow: visible; touch-action: none; user-select: none; }
-/* 휴대폰은 세로로 끌면 페이지를 내리고 가로로 끌 때만 칸을 옮긴다(트리맵이 화면 폭을 다 차지해 스크롤이 막히지 않게) */
-@media (pointer: coarse) { svg { touch-action: pan-y; } }
+.plus { cursor: pointer; }
+.plus circle { fill: var(--surface); stroke: var(--text); stroke-width: 1.25; }
+.plus path { stroke: var(--text); stroke-width: 1.75; stroke-linecap: round; }
+.plus:hover circle, .plus[aria-expanded='true'] circle { fill: var(--ink); stroke: var(--ink); }
+.plus:hover path, .plus[aria-expanded='true'] path { stroke: var(--on-ink); }
+.plus:focus-visible { outline: none; }
+.plus:focus-visible circle { stroke-width: 2.5; }
+.cell-pop.add { min-width: 16rem; max-width: min(18rem, 92vw); }
+.legend-title { font-weight: 600; color: var(--text); }
+.map-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.map-bar:empty { display: none; }
+.map-bar .check-count { margin-left: auto; }
+.pop-notes { margin: var(--space-1) 0 0; padding-left: 1rem; font-size: var(--fs-sm); color: var(--danger); }
+.next-check { font-size: var(--fs-sm); color: var(--text-muted); }
+.frame.lv3 .frame-box { fill: var(--surface); }
+.chip-btn { cursor: pointer; }
+.hit { fill: transparent; stroke: none; }
+.chip-btn .chip { fill: var(--surface); stroke: var(--text); stroke-width: 1; }
+.chip-btn text { font-size: var(--fs-sm); font-weight: 600; fill: var(--text); }
+.chip-btn.on .chip { fill: var(--ink); stroke: var(--ink); }
+.chip-btn.on text { fill: var(--on-ink); }
+.chip-btn:focus-visible { outline: none; }
+.chip-btn:focus-visible .chip { stroke-width: 2.5; }
+.box { position: relative; width: 100%; min-width: 0; }
+.map-head { display: flex; flex-direction: column; gap: var(--space-1); margin-bottom: var(--space-2); }
+.map-head:empty { display: none; }
+.check-count { display: inline-flex; align-items: center; gap: 0.25rem; margin: 0; font-weight: 700; color: var(--danger); font-variant-numeric: tabular-nums; }
+.map-pop { position: absolute; margin-top: 0.25rem; pointer-events: none; }
+.mark { cursor: pointer; }
+.mark circle { fill: var(--danger); stroke: var(--surface); stroke-width: 1.5; }
+.mark text { fill: var(--surface); font-size: var(--fs-sm); font-weight: 700; }
+.mark:focus-visible { outline: none; }
+.mark:focus-visible circle { stroke: var(--ink); stroke-width: 2.5; }
+.frame.sub .frame-box { fill: var(--surface); stroke-dasharray: 4 3; }
+/* 기준 비율 가상 상자: 흰 선 아래에 진한 선을 깔아 밝은 화면에서도 보이게 한다.
+   from은 지금 칸 자리에 전환 없이 놓이고, to·back에서 크기·자리가 450ms(GOAL_MS)로 바뀐다. 이름표는 기준 크기일 때만 */
+.goal { pointer-events: none; }
+.goal-box rect { fill: none; }
+.goal.to .goal-box, .goal.back .goal-box { transition: transform 450ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.goal.to .goal-box rect, .goal.back .goal-box rect { transition: width 450ms cubic-bezier(0.2, 0.8, 0.2, 1), height 450ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.goal-under { stroke: rgb(10 13 20 / 0.45); stroke-width: 5; }
+.goal-line { stroke: var(--goal); stroke-width: 3; }
+/* 가상 상자가 떠 있는 동안 그 자산군의 지금 칸 테두리를 빨강으로 둔다(사용자 피드백 2026-12-21) */
+.frame.now .frame-box { stroke: var(--danger); stroke-width: 2; }
+.goal-text { font-size: var(--fs-sm); font-weight: 700; fill: white; paint-order: stroke; stroke: rgb(10 13 20 / 0.7); stroke-width: 3; opacity: 0; transition: opacity 150ms; }
+.goal.to .goal-text { opacity: 1; transition-delay: 300ms; }
+@media (prefers-reduced-motion: reduce) { .goal.to .goal-box, .goal.back .goal-box, .goal.to .goal-box rect, .goal.back .goal-box rect, .goal .goal-text { transition: none; } }
+/* 아이콘(Icon.vue)도 svg라 트리맵 판에만 건다 */
+.box > svg { display: block; width: 100%; height: auto; user-select: none; }
 .frame-box { fill: var(--background); stroke: var(--border); stroke-width: 1; }
 .frame-name { font-size: var(--fs-sm); font-weight: 600; fill: var(--text); }
 .frame-share { font-size: var(--fs-sm); fill: var(--text-muted); }
-.cell { cursor: grab; }
-svg.dragging .cell { cursor: grabbing; }
-/* 배치가 바뀌면(맞바꾸기·크기 조절·빼기·기준 바꾸기) 칸이 새 자리로 미끄러진다(사용자 요청, 명세서 5.5의 예외) */
-svg.animate .cell:not(.lifted), svg.animate .frame { transition: transform 450ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.cell { cursor: pointer; -webkit-touch-callout: none; }
+.cell.editing .body { stroke: var(--ink) !important; stroke-width: 2; }
+/* 칸 아래 정보 창·수량 입력 창(떠 있는 요소라 그림자, 명세서 5.5) */
+.cell-pop { position: absolute; z-index: 10; width: max-content; min-width: 12rem; max-width: min(16rem, 90vw); margin-top: 0.25rem; padding: 0.5rem 0.75rem;
+  background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-pop); font-size: var(--fs-sm); line-height: 1.45; }
+.cell-pop:not(.edit-pop) { pointer-events: none; }
+.pop-name { margin: 0 0 0.25rem; font-weight: 700; }
+.pop-ticker { margin-left: 0.25rem; font-weight: 400; color: var(--text-muted); }
+.cell-pop dl { margin: 0; }
+.cell-pop dl > div { display: flex; justify-content: space-between; gap: var(--space-3); }
+.cell-pop dt { color: var(--text-muted); }
+.cell-pop dd { margin: 0; font-variant-numeric: tabular-nums; }
+.qty { display: flex; align-items: center; gap: var(--space-2); }
+.qty input { width: 8rem; font-variant-numeric: tabular-nums; }
+.pop-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2); }
+/* 배치가 바뀌면(기준 바꾸기·자산군 느낌표로 기준 크기 보기) 칸이 새 자리·크기로 미끄러진다(사용자 요청, 명세서 5.5의 예외) */
+svg.animate .cell, svg.animate .frame { transition: transform 450ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 svg.animate rect { transition: width 450ms cubic-bezier(0.2, 0.8, 0.2, 1), height 450ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 @media (prefers-reduced-motion: reduce) { svg.animate .cell, svg.animate .frame, svg.animate rect { transition: none; } }
 .body { transition: opacity 150ms; }
 .sheen { fill: url(#tm-sheen); stroke: rgb(255 255 255 / 0.35); stroke-width: 1; pointer-events: none; }
-.cell.link:hover .body { opacity: 0.88; }
-.cell.dim { opacity: 0.55; }
-/* 떠 있는 칸만 그림자(명세서 5.5의 떠 있는 요소) */
-.cell.lifted { filter: drop-shadow(0 8px 16px rgb(10 13 20 / 0.28)); }
-.cell.lifted .body { stroke: var(--ink) !important; stroke-width: 2; }
-.cell.returning { transition: transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1); }
-@media (prefers-reduced-motion: reduce) { .cell.returning { transition: none; } }
-.cell.out { opacity: 0.55; }
-.cell.out .body { stroke: var(--danger) !important; }
+.cell:hover .body { opacity: 0.88; }
 .cell:focus-visible { outline: none; }
 .cell:focus-visible .body { stroke: var(--ink) !important; stroke-width: 3; }
-.spot { fill: var(--background); stroke: var(--text); stroke-width: 1; stroke-dasharray: 4 3; }
-.remove-zone { fill: none; stroke: var(--danger); stroke-width: 1.5; stroke-dasharray: 6 4; }
-.target { fill: var(--accent); fill-opacity: 0.14; stroke: var(--accent); stroke-width: 3; pointer-events: none; }
-.grip { fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-linecap: round; opacity: 0; pointer-events: none; transition: opacity 150ms; }
-.cell:hover .grip, .cell:focus-visible .grip { opacity: 0.7; }
-@media (pointer: coarse) { .grip { opacity: 0.7; } }
-.edge { stroke: var(--accent); stroke-width: 3; stroke-linecap: round; pointer-events: none; }
-.resize { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 5 3; pointer-events: none; }
-.tip { pointer-events: none; }
-.tip rect { fill: var(--ink); }
-.tip.danger rect { fill: var(--danger); }
-.tip text { fill: var(--on-ink); font-size: var(--fs-sm); font-weight: 600; }
 .name { font-size: var(--fs-sm); font-weight: 600; }
-.val { font-size: var(--fs-sm); }
 text { pointer-events: none; font-variant-numeric: tabular-nums; }
 .legend { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; padding: 0; list-style: none; }
-.how > summary { cursor: pointer; font-weight: 600; }
 </style>

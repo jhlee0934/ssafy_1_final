@@ -1,7 +1,7 @@
 import test, { mock } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  changeRows, editedKeys, nestedSquarify, quantityFor, resizeBox, scalePatch, scaledWeight, squarify, swapPatch,
+  assetGroup, assetSlice, cellHasMark, changeRows, markCount, proposalView, withoutZeroRows, editedKeys, nestedSquarify, squarify,
   CSV_TEMPLATE, applyProposalRows, assetKey, clusterBars, debounce, evaluatePayload, latest, parseAmount,
   cellColors, contrast, mix, receipt, rowChanges, sameHoldings, savePayload, toHolding, toRow, withoutExcluded, zoneOf,
 } from './portfolio.js'
@@ -228,23 +228,6 @@ test('squarify: 0 이하 값은 빼고, 모두 0이면 빈 목록', () => {
 const KCTECH = { market: 'kr', symbol: '281820', name: '(주)케이씨텍', quantity: 17, value_krw: 1688100, weight: 0.385, risk_share: 0.842 }
 const CARLYLE = { market: 'us', symbol: 'CG', name: 'The Carlyle Group Inc.', quantity: 23, value_krw: 1188890, weight: 0.271, risk_share: 0.115 }
 
-test('swapPatch: 두 자산의 평가액을 맞바꾸는 정수 주 수량', () => {
-  // 케이씨텍 1주 99,300원, Carlyle 1주 51,691원: 1,188,890 ÷ 99,300 ≈ 11.97 → 12주, 1,688,100 ÷ 51,691 ≈ 32.66 → 33주
-  assert.deepEqual(swapPatch(KCTECH, CARLYLE), { 'kr:281820': 12, 'us:CG': 33 })
-})
-
-test('quantityFor: 원화 현금은 원, 달러 현금은 센트, 주식은 최소 1주', () => {
-  assert.equal(quantityFor({ cash_currency: 'KRW', quantity: 1000, value_krw: 1000 }, 2500.4), 2500)
-  assert.equal(quantityFor({ cash_currency: 'USD', quantity: 10, value_krw: 14000 }, 7000), 5)
-  assert.equal(quantityFor({ cash_currency: 'USD', quantity: 10, value_krw: 14000 }, 7007), 5.01)
-  assert.equal(quantityFor(KCTECH, 10), 1)
-})
-
-test('scalePatch·scaledWeight: 넓이 비율만큼 평가액을 바꾼다', () => {
-  assert.deepEqual(scalePatch(KCTECH, 0.75), { 'kr:281820': 13 })
-  assert.ok(Math.abs(scaledWeight(KCTECH, 4383716, 0.75) - (1266075 / (4383716 - 1688100 + 1266075))) < 1e-12)
-})
-
 test('editedKeys: 수량이 달라졌거나 더하고 뺀 행만', () => {
   const saved = [{ key: 'a', quantity: '1' }, { key: 'b', quantity: 2 }, { key: 'c', quantity: '3' }]
   const rows = [{ key: 'a', quantity: 1 }, { key: 'b', quantity: '5' }, { key: 'd', quantity: '1' }]
@@ -281,25 +264,6 @@ test('nestedSquarify: 묶음 칸 안에 그 묶음 종목만 들어가고, 띠�
   assert.equal(frames.find((f) => f.key === 'cash').head, false)
 })
 
-test('quantityFor: 소수로 가진 주식은 소수 6자리로, 정수로 가진 주식만 최소 1주', () => {
-  const frac = { market: 'us', symbol: 'AAPL', quantity: 0.3, value_krw: 90000 }
-  assert.equal(quantityFor(frac, 135000), 0.45)
-  assert.equal(quantityFor(frac, 15000), 0.05)
-  assert.equal(quantityFor({ ...frac, quantity: 3, value_krw: 900000 }, 15000), 1)
-})
-
-test('resizeBox: 끈 변만 움직이고, 왼쪽·위 변은 반대 방향이 늘어나며, 비율은 0.1~4배', () => {
-  const c = { x: 100, y: 50, w: 100, h: 50 }
-  assert.deepEqual(resizeBox(c, { r: true }, 50, 0), { x: 100, y: 50, w: 150, h: 50, ratio: 1.5 })
-  assert.deepEqual(resizeBox(c, { l: true }, -50, 0), { x: 50, y: 50, w: 150, h: 50, ratio: 1.5 })
-  assert.deepEqual(resizeBox(c, { t: true }, 0, 25), { x: 100, y: 75, w: 100, h: 25, ratio: 0.5 })
-  assert.equal(resizeBox(c, { r: true, b: true }, 50, 50).ratio, 3)
-  assert.equal(resizeBox(c, { r: true, b: true }, 300, 300).ratio, 4)
-  const tiny = resizeBox(c, { l: true }, 500, 0)
-  assert.equal(tiny.w, 8)
-  assert.equal(tiny.ratio, 0.1)
-})
-
 test('nestedSquarify: 여백을 둘 수 없는 아주 작은 묶음의 종목도 빠뜨리지 않는다', () => {
   const groups = [{ id: 'big', items: [{ key: 'a', value: 1000 }] }, { id: 'tiny', items: [{ key: 'b', value: 0.5 }] }]
   const { cells } = nestedSquarify(groups, 300, 200, { pad: 3, head: 20 })
@@ -327,4 +291,100 @@ test('rowChanges: 바뀐 칸은 저장값, 새 행·뺀 행은 따로', () => {
   const bad = [{ ...saved[1], avg_price: 'abc' }, saved[0], saved[2]]
   assert.deepEqual(rowChanges(bad, saved).fields, { 'kr:B': { avg_price: '' } })
   assert.equal(sameHoldings(bad, saved), false)
+})
+
+const BASE = { stock: 0.55, bond: 0.3, cash: 0.15 }
+const near = (a, b) => Math.abs(a - b) < 1e-6
+
+test('assetSlice: 종목이 없으면 세 칸을 똑같이 나누고, goal은 기준 비율로 나눈 칸이다', () => {
+  const { frames, cells, goal } = assetSlice([], BASE, 300, 200)
+  assert.equal(cells.length, 0)
+  assert.deepEqual(frames.map((f) => [f.key, f.x, f.w]), [['stock', 0, 100], ['bond', 100, 100], ['cash', 200, 100]])
+  assert.deepEqual(goal.map((g) => [g.key, Math.round(g.x), Math.round(g.w), g.h]), [['stock', 0, 165, 200], ['bond', 165, 90, 200], ['cash', 255, 45, 200]])
+})
+
+test('assetSlice: 종목이 있으면 바깥 칸은 지금 비율이고, 주식 칸만 주식·ETF로 감싼다', () => {
+  const items = [
+    { key: 'kr:005930', value: 300, group: 'stock', etf: false },
+    { key: 'kr:069500', value: 100, group: 'stock', etf: true },
+    { key: 'kr:148070', value: 400, group: 'bond', etf: true },
+    { key: 'cash:KRW', value: 200, group: 'cash' },
+  ]
+  const { frames, cells } = assetSlice(items, BASE, 1000, 300)
+  const top = frames.filter((f) => f.level === 1)
+  assert.ok(near(top[0].w, 400) && near(top[1].w, 400) && near(top[2].w, 200))
+  assert.deepEqual(frames.filter((f) => f.level === 2).map((f) => f.key).sort(), ['stock-etf', 'stock-stock'])
+  const stock = top[0]
+  for (const c of cells.filter((x) => x.key.startsWith('kr:0'))) assert.ok(c.x >= stock.x - 1e-9 && c.x + c.w <= stock.x + stock.w + 1e-9, c.key)
+})
+
+test('withoutZeroRows: 정확히 0인 행만 빼고 못 읽는 칸은 남긴다', () => {
+  const rows = [{ key: 'a', quantity: '0' }, { key: 'b', quantity: '3' }, { key: 'c', quantity: '' }, { key: 'd', quantity: '0.0' }]
+  assert.deepEqual(withoutZeroRows(rows).map((r) => r.key), ['b', 'c'])
+})
+
+test('proposalView: 넓이는 weight_after × 지금 총액이고 0주 행은 빼고 새 카드는 카드에서 점수를 읽는다', () => {
+  const result = { total_krw: 1000, clusters: [], assets: [
+    { market: 'kr', symbol: 'A', value_krw: 600, score: 70, sigma: 0.3, cluster_id: 'g-1' },
+    { cash_currency: 'KRW', value_krw: 400 },
+  ] }
+  // 위험 종목 B를 빼고 계산한 조정안: 서버 출발값의 원화 현금에는 B 금액이 들어 있어 diff_krw로 더하면 틀린다
+  const proposal = { allocation: { applied: {} }, cards: [{ market: 'us', symbol: 'C', score: 20, cluster_id: 'g-2' }], assets: [
+    { market: 'kr', symbol: 'A', weight_after: 0.3, quantity_after: 3, diff_krw: -300 },
+    { cash_currency: 'KRW', weight_after: 0.5, quantity_after: 500, diff_krw: -100 },
+    { market: 'kr', symbol: 'D', weight_after: 0, quantity_after: 0, diff_krw: 0 },
+    { market: 'us', symbol: 'C', weight_after: 0.2, quantity_after: 2, diff_krw: 200 },
+  ] }
+  const v = proposalView(proposal, result)
+  assert.deepEqual(v.assets.map((a) => [assetKey(a), a.value_krw]), [['kr:A', 300], ['cash:KRW', 500], ['us:C', 200]])
+  assert.equal(v.assets[0].score, 70)
+  assert.equal(v.assets[2].score, 20)
+  assert.equal(v.assets[2].cluster_id, 'g-2')
+})
+
+test('markCount: 느낌표 개수는 항목 수가 아니라 그린 느낌표 수다', () => {
+  const big = { key: 'a', w: 100, h: 60 }
+  const tiny = { key: 'b', w: 20, h: 60 }
+  const items = { a: ['한도', '하락 전환'], b: ['한도'] }
+  const frames = [{ marks: ['비율'] }, { marks: [] }]
+  assert.equal(markCount([big, tiny], frames, (c) => items[c.key]), 2)
+  assert.equal(cellHasMark(tiny, 1), false)
+})
+
+test('assetSlice: byCluster면 주식 하위 칸 안을 군집 칸(level 3)으로 묶고 ETF 칸은 그대로', () => {
+  const items = [
+    { key: 'kr:005930', value: 300, group: 'stock', etf: false, cluster: 'g-1' },
+    { key: 'kr:000660', value: 200, group: 'stock', etf: false, cluster: 'g-1' },
+    { key: 'us:ED', value: 100, group: 'stock', etf: false, cluster: 'g-2' },
+    { key: 'kr:069500', value: 100, group: 'stock', etf: true, cluster: 'etc' },
+  ]
+  const { frames, cells } = assetSlice(items, BASE, 1000, 400, { byCluster: true })
+  assert.deepEqual(frames.filter((f) => f.level === 3).map((f) => f.key).sort(), ['g-1', 'g-2'])
+  assert.equal(cells.length, 4)
+  const sub = frames.find((f) => f.key === 'stock-stock')
+  for (const c of cells.filter((x) => !x.key.endsWith('069500'))) assert.ok(c.x >= sub.x - 1e-9 && c.x + c.w <= sub.x + sub.w + 1e-9, c.key)
+  assert.ok(!assetSlice(items, BASE, 1000, 400).frames.some((f) => f.level === 3))
+})
+
+test('assetSlice: 좁은 화면(col)은 위아래로 나눈다', () => {
+  const { frames, goal } = assetSlice([], BASE, 300, 400, { dir: 'col' })
+  assert.ok(frames.every((f) => f.x === 0 && f.w === 300))
+  assert.ok(near(goal[0].h, 220) && goal.every((g) => g.w === 300))
+})
+
+test('assetSlice: 몫이 0인 자산군도 thin 칸으로 남고 나머지가 남은 길이를 비율대로 나눈다', () => {
+  const items = [{ key: 'kr:005930', value: 90, group: 'stock' }, { key: 'cash:KRW', value: 10, group: 'cash' }]
+  const { frames } = assetSlice(items, BASE, 408, 200, { thin: 8 })
+  assert.deepEqual(frames.filter((f) => f.level === 1).map((f) => [f.key, Math.round(f.w), f.thin]), [['stock', 360, false], ['bond', 8, true], ['cash', 40, false]])
+  const zero = assetSlice([{ key: 'cash:KRW', value: 10, group: 'cash' }], { stock: 0.7, bond: 0.3, cash: 0 }, 400, 200, { thin: 8 })
+  assert.deepEqual(zero.frames.map((f) => [f.key, f.thin]), [['stock', true], ['bond', true], ['cash', false]])
+  assert.deepEqual(zero.goal.map((g) => [g.key, g.thin, Math.round(g.w)]), [['stock', false, 274], ['bond', false, 118], ['cash', true, 8]], '기준 0%인 자산군도 좁은 칸으로 남는다')
+})
+
+test('assetGroup은 백엔드 asset_group과 같은 규칙', () => {
+  assert.equal(assetGroup({ cash_currency: 'USD' }), 'cash')
+  assert.equal(assetGroup({ asset_class: 'cash' }), 'cash')
+  assert.equal(assetGroup({ asset_class: 'bond' }), 'bond')
+  assert.equal(assetGroup({ asset_class: 'commodity' }), 'stock')
+  assert.equal(assetGroup({ asset_class: 'equity' }), 'stock')
 })

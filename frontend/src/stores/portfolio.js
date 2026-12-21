@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ApiError, api } from '../api.js'
-import { applyProposalRows, assetKey, debounce, evaluatePayload, latest, parseAmount, sameHoldings, savePayload, toNumber, toRow, withoutExcluded } from '../portfolio.js'
+import { applyProposalRows, withoutZeroRows, assetKey, debounce, evaluatePayload, latest, parseAmount, sameHoldings, savePayload, toNumber, toRow, withoutExcluded } from '../portfolio.js'
 import { useAuthStore } from './auth.js'
 
 const QUANTITY_MISSING = '수량을 넣어 주세요.'
@@ -58,6 +58,8 @@ export const usePortfolioStore = defineStore('portfolio', {
     proposalCards: null,
     // '빼고 다시 보기'로 원화 현금으로 바꿔 계산한 위험 종목 키. 편집 표는 바꾸지 않는다
     excluded: [],
+    // 트리맵 수량 입력 창에서 고치는 중인 행의 키. 그 행의 수량 오류(지우고 새로 치는 중의 빈칸)로 편집 서랍을 열지 않는다
+    inlineKey: null,
     fillMode: rememberedFillMode(),
     // 조정안을 반영한 뒤 첫 저장까지 참. 그 저장의 스냅숏에 from_proposal을 남긴다(명세서 4.3)
     fromProposal: false,
@@ -158,17 +160,19 @@ export const usePortfolioStore = defineStore('portfolio', {
       Object.assign(row, patch)
       this.changed()
     },
-    // 트리맵 끌어서 편집: 여러 행의 수량을 한 번에 바꾸고 한 번만 다시 계산한다
-    setQuantities(patch) {
-      for (const row of this.rows) if (row.key in patch) row.quantity = String(patch[row.key])
-      this.changed()
-    },
-    // 저장본으로 되돌리기(바뀐 값 칸의 '되돌리기')
+    // 저장본으로 되돌리기(트리맵 왼쪽 위 되돌리기 아이콘)
     revert() {
       this.rows = this.saved.map((r) => ({ ...r }))
       // 저장본은 조정안을 반영하기 전 표라, 남겨 두면 손으로 고친 저장이 조정안 반영으로 기록된다(설계 4.8)
       this.fromProposal = false
       this.changed()
+    },
+    setInlineKey(key) {
+      const closing = this.inlineKey && !key
+      this.inlineKey = key
+      // 빈칸·0으로 둔 채 닫으면 보낼 행이 없는데도 지켜 둔 옛 결과가 남으므로 지운다. result만 비우면 앞서 나간
+      // 요청의 응답이 옛 결과를 다시 넣을 수 있어, 요청 취소까지 하는 evaluateNow의 빈 목록 경로(동기)로 지운다
+      if (closing && !evaluatePayload(this.rows).holdings.length) this.evaluateNow()
     },
     remove(key) {
       this.rows = this.rows.filter((r) => r.key !== key)
@@ -192,7 +196,9 @@ export const usePortfolioStore = defineStore('portfolio', {
       const token = turn.next()
       if (!holdings.length) {
         inflight = null
-        this.result = null
+        // 하나뿐인 종목의 수량을 입력 창에서 지우고 다시 치는 중이면 결과를 지우지 않는다. 지우면 트리맵째 내려가
+        // 입력 창과 초점이 사라진다(MR !107 리뷰). 창을 닫을 때 setInlineKey가 마저 지운다
+        if (!this.inlineKey) this.result = null
         this.evaluating = false
         this.error = null
         return
@@ -329,6 +335,14 @@ export const usePortfolioStore = defineStore('portfolio', {
       this.fromProposal = true
       // 재계산을 걸고 조정안을 지운다(반영한 표가 새 '현재'다)
       this.changed()
+    },
+    // '조정안대로 저장'(사용자 피드백 2026-12-21): 표에 조정안 수량을 넣고 바로 저장한다. from_proposal 저장이라
+    // 서버가 점검 기준일을 오늘로 바꾼다. 조정안대로 거래했다는 뜻이라 0인 행(다 덜어 낸 종목·다 쓴 현금, 직접 0을 넣은 행도)은
+    // 모두 지운다: 남기면 저장이 0주 행에 막혀 조정안만 사라진다(리뷰 2026-12-22). 그 밖의 표 오류면 표에 넣은 상태로 남는다
+    async applyProposalAndSave() {
+      this.applyProposal()
+      this.rows = withoutZeroRows(this.rows)
+      await this.save()
     },
     // 아래 셋은 실패하면 ApiError를 그대로 던진다. 화면이 이름 칸 옆에 fields.name을 띄운다
     async createPortfolio(name) {

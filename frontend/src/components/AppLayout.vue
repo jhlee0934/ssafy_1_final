@@ -1,19 +1,22 @@
 <script setup>
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
+import { loginLink as toLogin } from '../router/guard.js'
 import { useAlertsStore } from '../stores/alerts.js'
 import { useAuthStore } from '../stores/auth.js'
 import mark from '../assets/pago-mark.svg'
 import { THEME_TOGGLE } from '../copy.js'
 import { theme, toggleTheme } from '../theme.js'
 import AlertToasts from './AlertToasts.vue'
+import Icon from './Icon.vue'
 import SearchBox from './SearchBox.vue'
 
 const auth = useAuthStore()
 const alerts = useAlertsStore()
 const router = useRouter()
 const route = useRoute()
+const loginLink = computed(() => toLogin(route.fullPath))
 const openStock = (item) => router.push(`/stocks/${item.market}/${item.symbol}`)
 const serverUp = ref(null)
 
@@ -65,10 +68,13 @@ onMounted(async () => {
         </div>
       </nav>
       <SearchBox class="search" label="종목 검색" @select="openStock" />
-      <!-- 보이는 글자가 누르면 바뀔 모드라, 눌림 상태나 따로 붙인 이름 없이 그 글자로 읽힌다(WCAG 2.5.3) -->
-      <button type="button" class="theme" @click="toggleTheme">{{ THEME_TOGGLE[theme] }}</button>
+      <!-- 아이콘은 누르면 바뀔 모드(어두운 화면이면 해, 밝은 화면이면 달)이고 이름도 그 모드다(사용자 피드백 2026-12-21) -->
+      <button type="button" class="theme" :aria-label="THEME_TOGGLE[theme]" :title="THEME_TOGGLE[theme]" @click="toggleTheme">
+        <Icon :name="theme === 'dark' ? 'sun' : 'moon'" />
+      </button>
       <RouterLink v-if="auth.user" to="/me" class="account link">내 정보</RouterLink>
-      <RouterLink v-else to="/login" class="account link">로그인</RouterLink>
+      <!-- 로그인한 뒤 보던 화면으로 돌아오게 지금 주소를 넘긴다(사용자 피드백 2026-12-21). 가드가 막아서 온 경우와 같은 next다 -->
+      <RouterLink v-else :to="loginLink" class="account link">로그인</RouterLink>
     </header>
     <!-- meta.bleed: 종목 묶음 지도처럼 화면 폭을 다 쓰는 화면은 가운데 폭 제한과 여백을 뺀다 -->
     <main class="main" :class="{ bleed: route.meta.bleed }">
@@ -103,7 +109,7 @@ onMounted(async () => {
   font-size: var(--fs-sm); font-weight: 600; line-height: 1.25rem; text-align: center;
 }
 .search { margin-left: auto; width: 16rem; }
-.theme { min-height: 2rem; padding: 0 0.625rem; border: 1px solid rgb(255 255 255 / 0.28); background: none; color: var(--header-text);
+.theme { display: inline-flex; align-items: center; justify-content: center; min-width: 2rem; min-height: 2rem; padding: 0 0.375rem; border: 1px solid rgb(255 255 255 / 0.28); background: none; color: var(--header-text);
   font: inherit; font-size: var(--fs-sm); cursor: pointer; transition: border-color 150ms; }
 .theme:hover { border-color: var(--header-text); }
 .theme:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -118,8 +124,16 @@ onMounted(async () => {
   .header { padding: 0.75rem var(--space-3); }
   .menu { order: 3; width: 100%; overflow-x: auto; }
   .search { order: 4; width: 100%; margin-left: 0; }
-  .theme { margin-left: auto; min-height: 2.75rem; }
+  .theme { margin-left: auto; min-width: 2.75rem; min-height: 2.75rem; }
   .main { padding: var(--space-3); }
   .main.bleed { padding: 0; }
+}
+/* 휴대폰(360~390px): 메뉴 여섯 개가 몇 px 차이로 넘쳐 옆으로 밀어야 했다(사용자 피드백 2026-12-21).
+   글자와 간격을 줄여 한 줄에 넣고, 남는 폭은 두 묶음 사이에 고르게 나눈다 */
+@media (max-width: 30rem) {
+  .menu { justify-content: space-between; }
+  .group { gap: 0.625rem; }
+  .group + .group { margin-left: 0.625rem; padding-left: 0.625rem; }
+  .menu a { font-size: var(--fs-sm); }
 }
 </style>

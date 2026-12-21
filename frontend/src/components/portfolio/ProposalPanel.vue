@@ -6,10 +6,11 @@ import {
 } from '../../copy.js'
 import { assetKey, receipt } from '../../portfolio.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
+import Icon from '../Icon.vue'
 import Term from '../Term.vue'
 import ProposalCard from './ProposalCard.vue'
 
-// 명세서 5.3의 7번과 설계 4.4·4.8: 결과는 덜기 → 채우기 영수증 한 장. 여는 버튼은 맨 위 상태 줄의 '조정안 보기' 하나뿐이라
+// 명세서 5.3의 7번과 설계 4.4·4.8: 결과는 덜기 → 채우기 영수증 한 장. 여는 버튼은 트리맵 왼쪽 위 '조정안 보기' 하나뿐이라
 // 이 칸은 조정안을 부른 뒤에만 보인다.
 // 카드 묶음은 채우기 칸 안에만 둔다(설계 2026-12-10 주 화면, 같은 종목이 두 곳에 다른 수량으로 보이지 않게)
 const props = defineProps({ result: { type: Object, required: true }, profileName: { type: String, required: true } })
@@ -67,10 +68,18 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
     <div class="card-head">
       <h2 id="proposal-title">조정안</h2>
       <div class="head-actions">
-        <button type="button" class="button secondary small" :disabled="store.proposing || store.evaluating" @click="store.propose({ cards: null })">
-          {{ store.proposing ? '계산 중' : '다시 계산' }}
+        <!-- 실제로 거래한 뒤 누른다: 표에 조정안 수량을 넣고 바로 저장한다(사용자 피드백 2026-12-21) -->
+        <button v-if="p && (p.steps.length || store.excluded.length)" type="button" class="button small"
+          :disabled="store.proposing || store.saving" title="조정안 수량으로 저장하고 다음 점검일을 오늘부터 다시 셉니다" @click="store.applyProposalAndSave()">
+          {{ store.saving ? '저장 중' : '조정안대로 저장' }}
         </button>
-        <button type="button" class="button secondary small" :disabled="store.proposing" @click="store.clearProposal()">닫기</button>
+        <button type="button" class="button secondary small icon" :disabled="store.proposing || store.evaluating"
+          :aria-label="store.proposing ? '계산 중' : '다시 계산'" :title="store.proposing ? '계산 중' : '다시 계산'" @click="store.propose({ cards: null })">
+          <Icon name="refresh" :size="16" />
+        </button>
+        <button type="button" class="button secondary small icon" :disabled="store.proposing" aria-label="닫기" title="닫기" @click="store.clearProposal()">
+          <Icon name="close" :size="16" />
+        </button>
       </div>
     </div>
     <p v-if="store.proposalError" class="form-error" role="alert">{{ store.proposalError }}</p>
@@ -80,6 +89,10 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
       <p v-if="p.nothing_to_do && !store.excluded.length" class="nothing">{{ NOTHING_TO_DO }}</p>
       <template v-else>
         <p v-if="p.steps.length" class="loss-change"><Term k="monthly_loss">월간 예상 최대 손실</Term> {{ lossChangeText(p.before.monthly_loss_krw, p.after.monthly_loss_krw) }}</p>
+        <!-- 조정 뒤 모습은 위 트리맵이 보이고, 덜기·채우기·위험 종목 같은 상세는 접어 둔다(사용자 피드백 2026-12-21) -->
+        <details class="detail">
+          <summary>조정안 상세</summary>
+          <div class="detail-body">
         <!-- 명세서 5.3의 7번: 주식을 채울 때만(fill_mode가 있을 때) 채우는 방식을 고른다. 값은 서버가 auto를 푼 결과다 -->
         <div v-if="p.fill_mode === 'core' || p.fill_mode === 'hybrid'" class="fill-mode" role="group" aria-label="주식 채우는 방식">
           <button v-for="(label, mode) in FILL_MODE_TEXT" :key="mode" type="button" class="button small"
@@ -157,11 +170,10 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
             </li>
           </ul>
         </div>
+          </div>
+        </details>
 
-        <div v-if="p.steps.length || store.excluded.length" class="apply">
-          <button type="button" class="button" @click="store.applyProposal()">반영했어요</button>
-          <span class="muted">실제로 거래한 수량과 다르면 표에서 고친 뒤 저장해 주세요. 저장하면 다음 점검일을 오늘부터 다시 셉니다.</span>
-        </div>
+        <p v-if="p.steps.length || store.excluded.length" class="muted">실제로 거래한 뒤 '조정안대로 저장'을 누르면 표에 조정안 수량을 넣어 저장하고 다음 점검일을 오늘부터 다시 셉니다. 거래한 수량이 다르면 저장한 뒤 표에서 고쳐 주세요.</p>
 
         <!-- 근거는 접어 둔다(설계 2026-12-20): 결과(손실 변화·덜기·채우기)를 먼저 보이고 왜 그런지는 궁금할 때만 -->
         <details class="why">
@@ -207,10 +219,10 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
 
 <style scoped>
 .head-actions { display: flex; gap: var(--space-2); }
+.detail > summary { cursor: pointer; font-weight: 600; }
+.detail-body { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-2); }
 .fill-mode { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .proposal { display: flex; flex-direction: column; gap: var(--space-3); }
-/* 상태 줄의 '조정안 보기'가 이 칸으로 스크롤할 때 상단 고정 메뉴에 제목이 가리지 않게 */
-.proposal { scroll-margin-top: 5rem; }
 .data-table th .chip { margin-left: var(--space-1); }
 .proposal .card-head { margin-bottom: 0; }
 p { margin: 0; }
@@ -245,6 +257,5 @@ h3 { margin: 0 0 0.375rem; }
 .compare dd { margin: 0.15rem 0 0; font-variant-numeric: tabular-nums; }
 .risky ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-2); }
 .risky li { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; font-size: var(--fs-sm); }
-.apply { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
 .meta { font-size: var(--fs-sm); color: var(--text-muted); }
 </style>

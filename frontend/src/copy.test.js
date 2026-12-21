@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   BANNED_WORDS, DISCLAIMER, KEEP_CASH_NOTE, NOTHING_TO_DO, PROPOSAL_TO_CURATION_NOTE, US_BRANCHES_NOTE, FALLBACK_NOTE, GRADE_NAMES, GROUP_NAMES, PROFILES, PROFILE_NOTE, SAFE_HIGH_VOL_NOTE, assetLabel, formatDiff, formatKrw, formatKrwKo, signedPct, splitUnit, LOADING, PORTFOLIO_EMPTY, MARKETING_WORDS,
   formatPct, formatQuantity, gradeName, gradeOf, groupName, monthlyLossText, proposalNote, proposalStepText, remainingText,
-  warningText, nextCheckText, previewText, sentimentText, riskyText, cardRelation, trendDownText, riskyRowText, savedValueText, formatUsd, LEAVE_TITLE, LEAVE_BODY, SAVE_BLOCKED, ROW_ADDED, ROW_REMOVED,
+  warningText, allocMarkText, nextCheckText, previewText, sentimentText, riskyText, cardRelation, trendDownText, riskyRowText, savedValueText, formatUsd, LEAVE_TITLE, LEAVE_BODY, SAVE_BLOCKED, ROW_ADDED, ROW_REMOVED,
 } from './copy.js'
 import {
   timeText, kstDate, HOME_TAGLINE, HOME_FEATURES, HOME_PRINCIPLES, FEED_FALLBACK_NOTE, FEED_EMPTY, ALERTS_EMPTY, ALERTS_TAB_EMPTY, PORTFOLIO_GONE,
@@ -170,6 +170,8 @@ test('proposalNote: 빈 steps·남은 초과·모두 해소', () => {
 test('allocation_off: 경고와 남은 항목 문장', () => {
   const w = { type: 'allocation_off', group: 'stock', current: 0.82, applied: 0.69 }
   assert.equal(warningText(w, RESULT, '중립형'), '주식 비율 82.0%가 이번 기준 69.0%에서 5%p 넘게 벗어났습니다')
+  assert.equal(allocMarkText(w), '목표 69.0%보다 13.0%p 많습니다')
+  assert.equal(allocMarkText({ current: 0.2, applied: 0.3 }), '목표 30.0%보다 10.0%p 적습니다')
   assert.equal(remainingText({ ...w, group: 'cash', current: 0.3, applied: 0.15 }, PROP, PROP_RESULT, '안정형'),
     '조정 뒤 현금 비율 30.0%가 이번 기준 15.0%에서 5%p 넘게 벗어납니다')
 })
@@ -356,10 +358,10 @@ test('주 화면 2차 개편 문장: 범위·기준·다음 점검', async () =>
   assert.equal(c.manRangeText(3724365, 5159797), '372만 ~ 516만 원')
   assert.equal(c.manRangeText(1000, 2000), '1,000원 ~ 2,000원')
   const base = { stock: 0.55, bond: 0.3, cash: 0.15 }
-  assert.equal(c.allocBasisText({ base, applied: base, sentiment: null }), '막대 위 세로선은 기준 경계입니다. 기준은 기본 비율 55 · 30 · 15입니다.')
+  assert.equal(c.allocBasisText({ base, applied: base, sentiment: null }), '초록 상자는 이번 기준 비율로, 기본 비율 55 · 30 · 15입니다.')
   assert.match(c.allocBasisText({ base, applied: { stock: 0.563, bond: 0.3, cash: 0.137 }, sentiment: { zone: 'fear', score: 31.1 } }), /보유 시장 비중으로 섞은 시장 심리 공포\(31\)를 반영한 값입니다\.$/)
   assert.equal(c.nextCheckLine('2027-05-02', 6), '다음 점검 5월 2일 · 6개월마다')
-  const all = [c.HOLDINGS_ERROR_NOTE, ...Object.values(c.HOLDINGS_MAP_NOTE), c.PORTFOLIO_EMPTY].join(' ')
+  const all = [c.HOLDINGS_ERROR_NOTE, c.PORTFOLIO_EMPTY].join(' ')
   for (const w of [...c.BANNED_WORDS, ...c.MARKETING_WORDS]) assert.ok(!all.includes(w), w)
 })
 
@@ -473,18 +475,16 @@ test('시뮬레이션 결과 한 줄', async () => {
   assert.equal(c.simLine(s), '마지막 평가액 15,460,300원 · 수익률 +54.6% · 실현 변동성 15.7% · 최대 낙폭 -23.6% · 조정안 반영 21/42회')
 })
 
-test('주 화면 상태 줄과 조정안 손실 변화', async () => {
-  const { statusCountText, statusLineParts, lossChangeText, checkItems, nextCheckLine } = await import('./copy.js')
-  assert.equal(statusCountText(4), '점검 항목 4개')
-  assert.equal(statusCountText(0), '점검 항목 없음')
-  assert.deepEqual(statusLineParts(0, null, 6), ['점검 항목 없음'])
-  assert.deepEqual(statusLineParts(2, '2027-06-15', 6), ['점검 항목 2개', nextCheckLine('2027-06-15', 6)])
+test('트리맵 위 느낌표 개수와 조정안 손실 변화', async () => {
+  const { statusCountText, lossChangeText, checkPlaces } = await import('./copy.js')
+  assert.equal(statusCountText(4), '점검할 곳 4개')
+  assert.equal(statusCountText(0), '점검할 곳 없음')
   assert.match(lossChangeText(8081430, 6700000), / → .*\(−/)
   assert.match(lossChangeText(100, 200), /\(\+/)
   assert.ok(!lossChangeText(1, 2).includes('월간'), '용어는 화면의 Term이 붙인다')
   assert.match(lossChangeText(100, 100), /변화 없음/)
   const result = { warnings: [], assets: [{ name: '삼성전자', trend_down: { ema: false } }, { name: 'Apple', trend_down: null }] }
-  assert.deepEqual(checkItems(result, '중립형'), [trendDownText(result.assets[0])])
+  assert.deepEqual([...checkPlaces(result, '중립형').assets.values()].flat(), [trendDownText(result.assets[0])])
   const all = [statusCountText(3), lossChangeText(1, 2), lossChangeText(2, 1)].join(' ')
   for (const w of [...BANNED_WORDS, ...MARKETING_WORDS]) assert.ok(!all.includes(w), w)
 })
@@ -533,4 +533,22 @@ test('시장 브리핑은 그 시각까지 24시간 기사로 만들고, 없으�
   for (const t of [briefingSourceText({ count: 1, to }), briefingEmptyText({ reason: 'few_articles', count: 1, to }), briefingEmptyText(null)]) {
     for (const w of BANNED_WORDS) assert.ok(!t.includes(w), w)
   }
+})
+
+test('점검 항목은 붙을 자리별로 나뉜다', async () => {
+  const { checkPlaces } = await import('./copy.js')
+  const result = {
+    sigma_p: 0.2, profile: { target_sigma: 0.14, asset_limit: 0.3, cluster_limit: 0.5 },
+    allocation: {},
+    warnings: [{ type: 'sigma_over_target' }, { type: 'allocation_off', group: 'bond', current: 0, applied: 0.3 },
+      { type: 'asset_over_limit', market: 'kr', symbol: '005930' }, { type: 'cluster_over_limit', cluster_id: 'g-7' }],
+    assets: [{ market: 'kr', symbol: '005930', name: '삼성전자', risk_share: 0.6, trend_down: { ema: false } },
+      { cash_currency: 'USD', risk_share: 0.1, trend_down: undefined }],
+    clusters: [{ cluster_id: 'g-7', name: '반도체', risk_share: 0.6 }],
+  }
+  const c = checkPlaces(result, '중립형')
+  assert.equal(c.sigma.length, 1)
+  assert.deepEqual([...c.groups.keys()], ['bond'])
+  assert.deepEqual([...c.clusters.keys()], ['g-7'])
+  assert.equal(c.assets.get('kr:005930').length, 2, '한도 초과와 하락 전환이 한 칸에 모인다')
 })
