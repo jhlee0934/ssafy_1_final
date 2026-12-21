@@ -270,6 +270,21 @@ class EvaluateTests(TestCase):
         r = self.post({"holdings": [KRW, stock("kr", "000000")]})
         assert r.status_code == 400 and r.json()["fields"] == {"holdings": [{}, {"symbol": ["없는 종목입니다."]}]}
 
+    def test_index_only_portfolio_has_no_limit_warnings(self):
+        # 지수 σ 0.5 > 중립형 목표 25%: 변동성 경고는 나오고, 지수 묶음의 위험 기여 100%는 묶음 경고가 아니다
+        body = self.post({"holdings": [stock("kr", "069500")]}).json()
+        types = {w["type"] for w in body["warnings"]}
+        assert "sigma_over_target" in types
+        assert not types & {"asset_over_limit", "cluster_over_limit"}
+        assert [c["cluster_id"] for c in body["clusters"]] == ["asset-index"]
+
+    def test_leveraged_index_keeps_limits(self):
+        make_instrument("kr", "122630", sigma=0.9, is_etf=True, sector=None, seed=9)
+        for n in range(4):
+            make_instrument("kr", f"00000{n}", sigma=0.1, sector=f"업종{n}", seed=10 + n)
+        body = self.post({"holdings": [stock("kr", "122630"), *[stock("kr", f"00000{n}") for n in range(4)]]}).json()
+        assert {"type": "asset_over_limit", "market": "kr", "symbol": "122630"} in body["warnings"]
+
     def test_sector_fallback_groups(self):
         make_instrument("kr", "005930", seed=1)
         make_instrument("kr", "000660", seed=2)

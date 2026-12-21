@@ -70,6 +70,7 @@ test('signedPct: 부호와 소수 첫째 자리', () => {
 
 test('묶음·자산 이름', () => {
   assert.equal(groupName({ cluster_id: 'asset-bond', name: null }), '채권')
+  assert.equal(groupName({ cluster_id: 'asset-index', name: null }), '시장 지수 ETF')
   assert.equal(groupName({ cluster_id: 'kr-sector-반도체', name: '반도체' }), '반도체')
   assert.equal(assetLabel({ cash_currency: 'KRW' }), '원화 현금')
   assert.equal(assetLabel({ market: 'kr', symbol: '005930', name: '삼성전자' }), '삼성전자')

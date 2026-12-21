@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from sklearn.covariance import LedoitWolf
 
-from risk.profiles import Profile
+from risk.profiles import INDEX_GROUP, Profile
 
 Z90 = 1.645
 # 명세서 3.3·3.4: 20거래일을 연 252거래일로 환산
@@ -96,15 +96,25 @@ def group_risk_share(values: np.ndarray, groups: list[str]) -> dict[str, float]:
 TOL = 1e-9
 
 
-def warnings(result: PortfolioRisk, assets: list[dict], group_share: dict[str, float], profile: Profile,
+def limit_view(risk_share: np.ndarray, ids: list[str]) -> tuple[np.ndarray, dict[str, float]]:
+    """한도와 비교할 위험 기여: 자산 몫(지수 ETF 칸은 0)과 지수 묶음을 뺀 묶음별 합. 명세서 3.6: 시장 전체 지수 ETF는
+    자산·묶음 한도를 보지 않는다. 경고·2단계·카드 검사가 이 함수 하나를 써야 같은 판정이 된다"""
+    index = np.array([g == INDEX_GROUP for g in ids], dtype=bool)
+    groups = group_risk_share(risk_share, ids)
+    groups.pop(INDEX_GROUP, None)
+    return np.where(index, 0.0, risk_share), groups
+
+
+def warnings(result: PortfolioRisk, assets: list[dict], ids: list[str], profile: Profile,
              target_sigma: float, check_assets: bool | None = None) -> list[dict]:
     out = []
+    shares, group_share = limit_view(result.risk_share, ids)
     if result.sigma_p > target_sigma + TOL:
         out.append({"type": "sigma_over_target"})
     # 명세서 3.6: 자산이 5개 미만이면 자산 한도를 지킬 수 없으므로 자산 경고를 내지 않는다.
     # proposal은 계산용 현금 칸을 붙이므로 사용자가 보낸 행 수로 정해 넘긴다
     if len(assets) >= 5 if check_assets is None else check_assets:
-        for a, share in zip(assets, result.risk_share):
+        for a, share in zip(assets, shares):
             if share > profile.asset_limit + TOL:
                 # 달러 현금은 환율 변동성이 있어 한도를 넘을 수 있다. 현금 행은 통화로 가리킨다
                 ident = ({"cash_currency": a["cash_currency"]} if "cash_currency" in a

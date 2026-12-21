@@ -175,9 +175,12 @@ export function cellColors(bg, lift = 0) {
 export const CSV_TEMPLATE = 'market,symbol,quantity,avg_price\nkr,005930,10,70000\nus,AAPL,5,190\ncash,KRW,1000000,\n'
 
 // 명세서 5.3의 6번 집중 진단 막대. 쏠림이 큰 묶음부터 보이게 위험 기여 내림차순
+// 명세서 3.6: 시장 전체 지수 ETF 묶음은 묶음 한도를 보지 않는다(서버 경고도 내지 않는다)
+export const INDEX_GROUP = 'asset-index'
+
 export function clusterBars(result, clusterLimit) {
   const sorted = [...result.clusters].sort((a, b) => b.risk_share - a.risk_share)
-  return { ids: sorted.map((c) => c.cluster_id), names: sorted.map((c) => groupLabel(c, sorted)), weight: sorted.map((c) => c.weight), risk: sorted.map((c) => c.risk_share), limit: clusterLimit }
+  return { ids: sorted.map((c) => c.cluster_id), names: sorted.map((c) => groupLabel(c, sorted)), weight: sorted.map((c) => c.weight), risk: sorted.map((c) => c.risk_share), exempt: sorted.map((c) => c.cluster_id === INDEX_GROUP), limit: clusterLimit }
 }
 
 // 명세서 5.3의 7번 '편집 표에 반영': 수량만 바꾼다(단가·손절선은 그대로).

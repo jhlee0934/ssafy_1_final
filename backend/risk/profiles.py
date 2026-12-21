@@ -40,6 +40,21 @@ DEFAULT_CHECK_MONTHS = 6
 # 설계 4.3: 배수 시뮬레이션에서 같은 배수면 미국 경고 비율이 국내보다 한 단계 높게 나와 미국 배수를 키운다(정훈 확정)
 US_MULT_SCALE = 1.25
 INDEX_ETF = {"kr": "069500", "us": "SPY"}
+# 명세서 3.6: 시장 전체 지수 ETF는 시장 전체에 나눠 담아 자산·묶음 한도를 보지 않는다(σ_p·자산군 비율에는 넣는다).
+# pipelines/collect/etf_category.csv의 broad=true 중 레버리지·인버스를 뺀 목록이다. 3배 레버리지는 σ가 지수의 세 배이고
+# 인버스는 하락에 거는 상품이라 '이미 분산됨'이 맞지 않는다. 운영 컨테이너에는 분류표가 없어 상수로 두고 테스트로 맞춘다
+BROAD_INDEX = frozenset({
+    ("kr", "069500"), ("kr", "229200"), ("kr", "360750"), ("kr", "133690"),
+    ("us", "SPY"), ("us", "QQQ"), ("us", "IWM"), ("us", "EWY"), ("us", "VOO"), ("us", "VTI"), ("us", "EFA"), ("us", "EEM"),
+})
+INDEX_GROUP = "asset-index"
+# 명세서 3.6 1번 채우기 모드. JMC-93 V4: 소액 정수 매수는 지수 ETF 100%(core)가, 넉넉하면 지수 70% + 카드 30%(hybrid)가
+# 위험 대비 수익률이 가장 높았다. auto는 카드 몫으로 카드 2장 이상을 한 주씩 살 수 있으면 hybrid, 아니면 core다
+FILL_MODES = ("auto", "core", "hybrid", "stock")
+HYBRID_CARD_SHARE = 0.30
+AUTO_MIN_CARDS = 2
+# 미국 몫이 SPY 한 주 값보다 작거나 SPY를 읽을 수 없을 때 대신 담는 국내 상장 S&P 500 ETF(TIGER 미국S&P500)
+US_INDEX_FALLBACK = ("kr", "360750")
 # 설계 4.4: 채권이 모자란데 가진 채권 ETF가 없을 때 조정안이 새로 넣는 ETF
 BOND_ETF = {"kr": "114260", "us": "AGG"}
 

@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import {
-  GROUP_NAME, KEEP_CASH_NOTE, MARKET_NAMES, RATIONALE_NOTE, assetLabel, NOTHING_TO_DO, PROPOSAL_TO_CURATION_NOTE, formatKrw, formatPct, formatQuantity,
+  FILL_MODE_TEXT, GROUP_NAME, KEEP_CASH_NOTE, MARKET_NAMES, RATIONALE_NOTE, assetLabel, NOTHING_TO_DO, PROPOSAL_TO_CURATION_NOTE, formatKrw, formatPct, formatQuantity,
   lossChangeText, proposalNote, proposalStepText, remainingText, riskyText,
 } from '../../copy.js'
 import { assetKey, receipt } from '../../portfolio.js'
@@ -22,8 +22,6 @@ const excludedLines = computed(() => store.excluded
   .filter(Boolean)
   .map((a) => ({ key: assetKey(a), label: assetLabel(a), before: a.quantity, krw: a.value_krw })))
 const r = computed(() => (p.value && (p.value.steps.length || excludedLines.value.length) ? receipt(p.value, excludedLines.value) : null))
-// 2단계(집중 완화)는 같은 자산군에 나눌 때 위험 종목을 빼지 않아 늘리기 행에 들 수 있다. 같은 화면의 경고와 엇갈리지 않게 꼬리표를 단다
-const riskyKeys = computed(() => new Set((p.value?.risky ?? []).map((x) => `${x.market}:${x.symbol}`)))
 const cardRows = computed(() => {
   if (!p.value) return []
   const after = new Map(p.value.assets.map((a) => [assetKey(a), a]))
@@ -82,6 +80,12 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
       <p v-if="p.nothing_to_do && !store.excluded.length" class="nothing">{{ NOTHING_TO_DO }}</p>
       <template v-else>
         <p v-if="p.steps.length" class="loss-change"><Term k="monthly_loss">월간 예상 최대 손실</Term> {{ lossChangeText(p.before.monthly_loss_krw, p.after.monthly_loss_krw) }}</p>
+        <!-- 명세서 5.3의 7번: 주식을 채울 때만(fill_mode가 있을 때) 채우는 방식을 고른다. 값은 서버가 auto를 푼 결과다 -->
+        <div v-if="p.fill_mode === 'core' || p.fill_mode === 'hybrid'" class="fill-mode" role="group" aria-label="주식 채우는 방식">
+          <button v-for="(label, mode) in FILL_MODE_TEXT" :key="mode" type="button" class="button small"
+                  :class="{ secondary: p.fill_mode !== mode }" :aria-pressed="p.fill_mode === mode"
+                  :disabled="store.proposing" @click="p.fill_mode !== mode && store.setFillMode(mode)">{{ label }}</button>
+        </div>
         <!-- 명세서 5.3의 7번: steps가 비면 바뀌는 수량이 없어 남은 초과만 보여 준다 -->
         <div v-if="r" class="receipt">
           <div class="side">
@@ -111,7 +115,7 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
               <table class="data-table">
                 <tbody>
                   <tr v-for="x in r.grow" :key="x.key">
-                    <th scope="row">{{ x.label }}<span v-if="riskyKeys.has(x.key)" class="chip danger">위험 종목</span></th>
+                    <th scope="row">{{ x.label }}</th>
                     <td class="num">{{ qty(x) }}</td>
                     <td class="move" aria-hidden="true"><span class="move-bar grow" :style="{ width: w(x.krw) }"></span></td>
                     <td class="num">+{{ formatKrw(x.krw) }}</td>
@@ -203,6 +207,7 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
 
 <style scoped>
 .head-actions { display: flex; gap: var(--space-2); }
+.fill-mode { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .proposal { display: flex; flex-direction: column; gap: var(--space-3); }
 /* 상태 줄의 '조정안 보기'가 이 칸으로 스크롤할 때 상단 고정 메뉴에 제목이 가리지 않게 */
 .proposal { scroll-margin-top: 5rem; }

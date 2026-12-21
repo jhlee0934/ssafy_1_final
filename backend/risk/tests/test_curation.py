@@ -186,6 +186,21 @@ class BundleCardTests(SimpleTestCase):
         assert ok(b.quantity) and not ok(b.quantity + 1)
 
 
+class IndexLimitTests(SimpleTestCase):
+    def test_limits_ok_ignores_index_group(self):
+        # 안정형 묶음 한도 40%. 지수 칸(41.9%)과 상관 0.95인 후보를 넣으면 지수 묶음이 42.3%로 올라 예전에는 막혔다.
+        # 명세서 3.6: 지수 묶음은 한도를 보지 않으므로 통과다
+        values = np.array([300_000.0, 250_000.0, 250_000.0, 200_000.0])
+        sigmas = np.array([0.2, 0.2, 0.2, 0.0, 0.3])
+        corr = np.eye(5)
+        corr[0, 4] = corr[4, 0] = 0.95
+        ids = ["asset-index", "A", "B", "asset-cash", "C"]
+        base = portfolio_risk(values / values.sum(), sigmas[:4], corr[:4, :4], 1.0)
+        w = mix(values, 3, 20_000.0).weights
+        assert limits_ok(w, sigmas, corr, ids, values, PROFILES["stable"], False, base.risk_share,
+                         group_risk_share(base.risk_share, ids[:4]))
+
+
 class JointCorrTests(SimpleTestCase):
     def test_held_block_keeps_evaluate_corr(self):
         # 후보의 빈 주 때문에 공통 구간이 52주 아래로 줄어도 보유 자산끼리의 상관은 evaluate 값 그대로다

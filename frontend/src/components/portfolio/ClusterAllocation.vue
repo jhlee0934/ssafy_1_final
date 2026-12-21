@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { assetLabel, formatPct } from '../../copy.js'
-import { clusterBars } from '../../portfolio.js'
+import { INDEX_GROUP, clusterBars } from '../../portfolio.js'
 import Term from '../Term.vue'
 
 // 명세서 5.3의 6번 집중 진단(2차 개편: 군집별 배분). 묶음마다 내 종목 이름과 비중(회색)·위험 기여(파랑) 막대를 나란히 두고,
@@ -17,7 +17,7 @@ const rows = computed(() => bars.value.ids.map((id, i) => ({
   name: bars.value.names[i],
   weight: bars.value.weight[i],
   risk: bars.value.risk[i],
-  over: bars.value.risk[i] > bars.value.limit + 1e-9,
+  over: !bars.value.exempt[i] && bars.value.risk[i] > bars.value.limit + 1e-9,
   held: props.result.assets.filter((a) => a.cluster_id === id && !a.cash_currency).map(assetLabel).join(', '),
   link: id.startsWith('g-') ? { path: '/clusters', query: { c: id } } : null,
 })))
@@ -54,7 +54,7 @@ const rows = computed(() => bars.value.ids.map((id, i) => ({
         </div>
       </li>
     </ul>
-    <p class="caption">세로 점선은 {{ profileName }} 묶음 한도 {{ formatPct(bars.limit) }}입니다. 빨간 숫자는 한도를 넘은 묶음입니다.</p>
+    <p class="caption">세로 점선은 {{ profileName }} 묶음 한도 {{ formatPct(bars.limit) }}입니다. 빨간 숫자는 한도를 넘은 묶음입니다.<template v-if="bars.ids.includes(INDEX_GROUP)"> 시장 지수 ETF 묶음은 시장 전체에 나눠 담아 묶음 한도를 보지 않습니다.</template></p>
   </section>
 </template>
 

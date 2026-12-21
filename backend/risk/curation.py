@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
 
-from risk.calc import TOL, correlation, group_risk_share, portfolio_risk
+from risk.calc import TOL, correlation, group_risk_share, limit_view, portfolio_risk
 from risk.profiles import Profile
 
 # 설계 2026-12-15 4.1: 칸은 (시장, 스타일 묶음)이고 시장마다 4칸이라 카드는 8장까지다
@@ -116,14 +116,15 @@ def limits_ok(weights: np.ndarray, sigmas: np.ndarray, corr: np.ndarray, ids: li
     # 미만에서 자산 한도를 보지 않는 것(명세서 3.6)과 같은 이유로 σ 기준선만 본다(명세서 3.5 큐레이션 8번)
     if len({g for g, v in zip(ids, values) if v > 0 and g != "asset-cash"} | {ids[-1]}) <= 2:
         return True
-    r = portfolio_risk(weights, sigmas, corr, 1.0)
+    # 명세서 3.6: 지수 ETF 칸·묶음은 한도를 보지 않는다
+    shares, group_shares = limit_view(portfolio_risk(weights, sigmas, corr, 1.0).risk_share, ids)
     # 넣기 전부터 한도를 넘은 자산·묶음은 넣은 뒤 더 커지지만 않으면 통과다. 아니면 집중 경고가 있는 포트폴리오에는
     # 어떤 카드도 나오지 않는다(JMC-57 계획 '정한 것' 2번)
     if any(s > max(profile.cluster_limit, base_group.get(g, 0.0)) + TOL
-           for g, s in group_risk_share(r.risk_share, ids).items()):
+           for g, s in group_shares.items()):
         return False
     asset_limits = np.append(np.maximum(profile.asset_limit, base_shares), profile.asset_limit)
-    return not (check_assets and np.any(r.risk_share > asset_limits + TOL))
+    return not (check_assets and np.any(shares > asset_limits + TOL))
 
 
 def _base(values, sigmas, corr, ids):
