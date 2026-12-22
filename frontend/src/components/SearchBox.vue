@@ -91,7 +91,9 @@ const MARKET = { kr: '국내', us: '미국' }
         :aria-selected="n === active" :class="{ active: n === active }"
         @mousedown.prevent="pick(item)" @mouseenter="active = n">
         <span class="market">{{ MARKET[item.market] }}</span>
-        <span class="name">{{ shortName(item.name, item.market) }}</span>
+        <!-- highlight는 API가 화면 이름을 이스케이프한 뒤 <em>만 넣은 값이다(명세서 4.3). 그 밖의 값은 v-html로 그리지 않는다 -->
+        <span v-if="item.highlight" class="name" v-html="item.highlight" />
+        <span v-else class="name">{{ shortName(item.name, item.market) }}</span>
         <span class="symbol">{{ item.symbol }}</span>
       </li>
     </ul>
@@ -116,5 +118,7 @@ li.active { background: rgb(255 255 255 / 0.05); }
 .message { color: var(--text-muted); cursor: default; font-size: var(--fs-sm); }
 .market { font-size: var(--fs-sm); color: var(--text-muted); min-width: 2rem; }
 .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* v-html로 넣은 <em>은 scoped 속성이 붙지 않아 :deep으로 잡는다 */
+.name :deep(em) { font-style: normal; font-weight: 700; color: var(--accent); }
 .symbol { font-size: var(--fs-sm); color: var(--text-muted); }
 </style>

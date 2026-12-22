@@ -2,12 +2,20 @@
 
 색인은 pipelines/spark/index_es.py가 infra/elasticsearch/instrument.json 매핑으로 만든다.
 """
+import html
+import re
 from functools import lru_cache
 
 from django.conf import settings
 from elasticsearch import ApiError, ConnectionError, ConnectionTimeout, Elasticsearch, NotFoundError
 
+from market.names import short_name
+
 INDEX = "instrument"
+# ES 강조 표시는 맞은 자리를 아는 데만 쓴다. 종목명에 나올 리 없는 사용 영역 문자로 감싸 <em>이 든 이름과 헷갈리지 않게 한다
+HL_PRE, HL_POST = "\ue000", "\ue001"
+# short_name이 미국 종목 뒤에 붙이는 등급 표기 ' (A)'. 원래 이름에 없는 글자라 강조 자리를 옮길 때 뗀다
+CLASS_SUFFIX = re.compile(r" \([A-Z]\)$")
 ZONES = ("stock", "bond", "etf")
 FIELDS = ("market", "symbol", "name", "currency", "exchange", "is_etf", "asset_class")
 
@@ -70,7 +78,84 @@ def build_query(q: str, zone: str | None) -> dict:
         "size": 10,
         "sort": ["_score", {"value_rank": {"order": "asc", "missing": "_last"}}],
         "source": list(FIELDS),
+        # 형태소 필드(name)만 맞은 낱말 자리를 준다. 접두어·별칭·초성 필드는 토큰 하나가 이름 전체라 이름을 통째로 감싼다.
+        # 검색 조건과 같은 operator=and로 둬야 'sk하이'가 '에스케이'의 '케이'처럼 조각난 낱말을 강조하지 않는다
+        "highlight": {"pre_tags": [HL_PRE], "post_tags": [HL_POST], "fields": {"name": {
+            "number_of_fragments": 0, "highlight_query": {"match": {"name": {"query": q, "operator": "and"}}}}}},
     }
+
+
+def unmark(fragment: str) -> tuple[str, list[tuple[int, int]]]:
+    """ES 강조 조각 → (표식을 뗀 글, 표식이 감싼 [시작, 끝) 자리들)."""
+    text, spans, start = [], [], None
+    for ch in fragment:
+        if ch == HL_PRE:
+            start = len(text)
+        elif ch == HL_POST and start is not None:
+            spans.append((start, len(text)))
+            start = None
+        else:
+            text.append(ch)
+    return "".join(text), spans
+
+
+def _shift(name: str, shown: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    # 화면 이름은 원래 이름에서 (주)·주식회사나 ' - Common Stock' 같은 앞뒤를 뗀 구간이다. 그 구간 안의 자리만 옮긴다
+    base = CLASS_SUFFIX.sub("", shown)
+    off = name.find(base)
+    if off < 0:
+        return []
+    return [(max(s, off) - off, min(e, off + len(base)) - off) for s, e in spans if s < off + len(base) and e > off]
+
+
+def _prefix_end(shown: str, q: str) -> int:
+    """shown이 q로 시작하면 shown에서 그 끝 자리, 아니면 0. 공백은 양쪽 다 건너뛴다('삼성 전' → '삼성전자')."""
+    i = 0
+    for ch in q:
+        if ch.isspace():
+            continue
+        while i < len(shown) and shown[i].isspace():
+            i += 1
+        # 글자마다 casefold해 비교하므로 소문자로 바꾸면 길이가 달라지는 글자(İ)가 있어도 자리가 어긋나지 않는다
+        if i >= len(shown) or shown[i].casefold() != ch.casefold():
+            return 0
+        i += 1
+    return i
+
+
+def mark(name: str | None, market: str, spans: list[tuple[int, int]], q: str) -> str | None:
+    """화면 이름(short_name)을 이스케이프하고 맞은 자리만 <em>으로 감싼 HTML. 맞은 자리가 없으면 None(명세서 4.3).
+
+    spans는 원래 이름(name) 기준 ES 강조 자리다. 낱말을 다시 찾지 않는다: 'S'로 찾으면 'Trust'의 s까지 맞는다."""
+    shown = short_name(name, market)
+    if not shown:
+        return None
+    spans = sorted(_shift(name, shown, spans))
+    # 입력 중인 접두어('삼성전')는 형태소가 맞지 않아 ES가 강조를 주지 않는다. 자동완성이라 이 경우가 가장 흔하다
+    if not spans and (end := _prefix_end(shown, q)):
+        spans = [(0, end)]
+    if not spans:
+        return None
+    out, pos = [], 0
+    for start, end in spans:
+        start = max(start, pos)
+        if start >= end:
+            continue
+        out += [html.escape(shown[pos:start]), "<em>", html.escape(shown[start:end]), "</em>"]
+        pos = end
+    out.append(html.escape(shown[pos:]))
+    return "".join(out)
+
+
+def _row(hit: dict, q: str) -> dict:
+    src = hit["_source"]
+    spans = []
+    # number_of_fragments=0이라 조각은 이름 전체 하나다. 표식을 뗀 글이 이름과 다르면(색인과 원본이 어긋남) 자리를 믿지 않는다
+    for frag in hit.get("highlight", {}).get("name", []):
+        text, found = unmark(frag)
+        if text == src.get("name"):
+            spans += found
+    return {**src, "highlight": mark(src.get("name"), src.get("market"), spans, q)}
 
 
 def search(q: str, zone: str | None, index: str = INDEX) -> list[dict]:
@@ -85,4 +170,4 @@ def search(q: str, zone: str | None, index: str = INDEX) -> list[dict]:
         if e.meta.status >= 500 or e.meta.status == 429:
             raise SearchUnavailable("검색 서버에 연결할 수 없습니다.") from e
         raise
-    return [hit["_source"] for hit in res["hits"]["hits"]]
+    return [_row(hit, q) for hit in res["hits"]["hits"]]
