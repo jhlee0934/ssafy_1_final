@@ -17,3 +17,5 @@ channels>=4.2,<4.3
 channels-redis>=4.2,<4.3
 # rule.stoploss 발행과 consume_alerts. 프로듀서(루트 requirements.txt)와 같은 범위
 confluent-kafka>=2.6,<3
+# feed/summary.py의 OpenAI 호출. 루트 requirements.txt와 같은 범위
+requests>=2.31,<3
