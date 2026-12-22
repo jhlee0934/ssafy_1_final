@@ -9,12 +9,12 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 
-from feed import es, summary, topics
+from feed import commentary, es, summary, topics
 from feed.models import UserEvent
 from feed.scoring import cap_per_symbol, dedupe, holding_weights, key, symbol_weights
 from market.models import Disclosure, Instrument, Watchlist
 from portfolio.models import Holding
-from market.queries import get_instrument
+from market.queries import Unavailable, get_instrument, score_as_of
 
 ATTENTION_KEY = "feed:attention"
 # 명세서 4.4: 관심도 랭킹 10분 캐시
@@ -126,6 +126,29 @@ def instrument_news_summary(request, market, symbol):
     if not throttle.allow_request(request, None):
         raise Throttled(throttle.wait())
     return Response(summary.get_summary(inst.market, inst.symbol, inst.name, now))
+
+
+class CommentaryThrottle(UserRateThrottle):
+    scope = "commentary"
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def instrument_commentary(request, market, symbol):
+    # 명세서 4.3 commentary: 상세를 열 때 만들고 그 종목 점수 기준일마다 한 번이다(feed/commentary.py)
+    inst = get_instrument(market, symbol)
+    try:
+        as_of = score_as_of(inst.market)[inst.market]
+    except (Unavailable, KeyError):
+        return Response({"detail": "배치 결과가 아직 없습니다."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+    hit = commentary.cached(inst, as_of)
+    if hit is not None:
+        return Response(hit)
+    # news-summary와 같이 캐시 적중은 세지 않는다
+    throttle = CommentaryThrottle()
+    if not throttle.allow_request(request, None):
+        raise Throttled(throttle.wait())
+    return Response(commentary.get_commentary(inst, as_of, datetime.now(timezone.utc)))
 
 
 @api_view(["GET"])
