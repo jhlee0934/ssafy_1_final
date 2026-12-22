@@ -147,9 +147,10 @@ const onBackdrop = (e) => { if (e.target === dialog.value) dialog.value.close() 
 /* 오른쪽 끝에 붙은 높이 전체의 판. 바깥은 옅게만 덮어 뒤 화면의 숫자가 바뀌는 것을 보며 고친다 */
 .drawer {
   margin: 0 0 0 auto; padding: 0; width: min(30rem, 100vw); max-width: 100vw; height: 100dvh; max-height: 100dvh;
-  border: 0; border-left: 1px solid var(--ink); background: var(--surface); color: var(--text);
+  border: 0; border-left: 1px solid var(--ink); background: var(--background); color: var(--text);
 }
-.drawer::backdrop { background: rgb(10 13 20 / 0.18); }
+/* 어두운 바탕 위라 뒤 화면 막을 짙게 둔다. 옅으면 서랍과 뒤 화면이 나뉘어 보이지 않는다 */
+.drawer::backdrop { background: rgb(0 0 0 / 0.55); }
 .panel { display: flex; flex-direction: column; height: 100%; }
 .top { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); padding: 1.125rem 1.375rem; border-bottom: 1px solid var(--ink); }
 .top h2 { margin: 0; }

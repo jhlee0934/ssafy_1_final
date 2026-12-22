@@ -1,18 +1,18 @@
 <script setup>
-import { useRouter } from 'vue-router'
 import { useAlertsStore } from '../stores/alerts.js'
 
 const alerts = useAlertsStore()
-const router = useRouter()
+// 누르면 머리 띠가 알림 서랍을 연다
+const emit = defineEmits(['open'])
 
 function open(id) {
   alerts.dismiss(id)
-  router.push('/alerts')
+  emit('open')
 }
 </script>
 
 <template>
-  <!-- 새 알림만 읽어 주도록 영역 전체를 polite로 둔다. 토스트는 6초 뒤 사라지고 내역은 /alerts에 남는다 -->
+  <!-- 새 알림만 읽어 주도록 영역 전체를 polite로 둔다. 토스트는 6초 뒤 사라지고 내역은 알림 서랍에 남는다 -->
   <div class="toasts" role="status" aria-live="polite">
     <div v-for="t in alerts.toasts" :key="t.id" class="toast">
       <button type="button" class="body" @click="open(t.id)">
@@ -32,7 +32,7 @@ function open(id) {
   display: flex; flex-direction: column; gap: var(--space-2); width: min(22rem, calc(100vw - 2rem));
 }
 .toast {
-  display: flex; align-items: flex-start; background: var(--surface); border: 1px solid var(--border);
+  display: flex; align-items: flex-start; background: var(--background); border: 1px solid var(--border);
   border-left: 3px solid var(--accent); box-shadow: var(--shadow-pop);
   animation: fade 150ms ease-out;
 }

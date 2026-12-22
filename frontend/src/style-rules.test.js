@@ -39,9 +39,14 @@ function hits(re, pick = () => true) {
 const SPACE_MAP = new Set(['components/clusters/ClusterZoomMap.vue', 'views/ClusterView.vue'])
 // 트리맵 칸의 옅은 윤기(선형 그라데이션)도 예외다(사용자 요청 2026-12-11). 블러는 여전히 금지다
 const SHEEN = new Set(['components/portfolio/HoldingsTreemap.vue'])
+// 알림 서랍은 지도 위에서만 유리 패널(블러)로 보인다(사용자 결정 2026-12-22). 그라데이션은 여전히 금지다
+const GLASS = new Set(['components/AlertDrawer.vue'])
+// 로그인·가입 화면은 지도와 같은 하늘(성운 그라데이션·유리 카드)을 깐다(사용자 결정 2026-12-22, 명세서 5.5)
+const SKY = new Set(['components/AuthStage.vue'])
 
-test('그라데이션·블러를 쓰지 않는다(종목 묶음 지도·트리맵 윤기 예외)', () => {
-  assert.deepEqual(hits(/gradient|backdrop-filter|blur\(/i, (f) => !SPACE_MAP.has(f.rel) && !SHEEN.has(f.rel)), [])
+test('그라데이션·블러를 쓰지 않는다(종목 묶음 지도·트리맵 윤기·알림 서랍 유리·로그인 하늘 예외)', () => {
+  assert.deepEqual(hits(/gradient|backdrop-filter|blur\(/i, (f) => !SPACE_MAP.has(f.rel) && !SHEEN.has(f.rel) && !GLASS.has(f.rel) && !SKY.has(f.rel)), [])
+  assert.deepEqual(hits(/gradient/i, (f) => GLASS.has(f.rel)), [])
   assert.deepEqual(hits(/backdrop-filter|blur\(/i, (f) => SHEEN.has(f.rel)), [])
 })
 
@@ -116,4 +121,34 @@ test('보라색을 쓰지 않고, .vue에는 hex 색을 직접 쓰지 않는다'
   }
   assert.deepEqual(purple, [])
   assert.deepEqual(hits(/#[0-9a-fA-F]{3,6}\b/, (f) => f.rel.endsWith('.vue')), [])
+})
+
+// 다크 단일 테마(명세서 5.5): 글자 토큰이 바탕 위에서 읽히는지 styles.css의 :root 값으로 계산한다(WCAG 대비)
+const TOKENS = Object.fromEntries(
+  [...files.find((f) => f.rel === 'styles.css').text.match(/:root\s*\{([\s\S]*?)\n\}/)[1].matchAll(/(--[\w-]+)\s*:\s*(#[0-9a-fA-F]{6})\b/g)]
+    .map((m) => [m[1], m[2]]),
+)
+function luminance(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+const PAIRS = [
+  ['--text', '--surface'], ['--text', '--background'], ['--text-muted', '--surface'], ['--text-muted', '--background'],
+  ['--accent', '--surface'], ['--accent', '--background'], ['--on-accent', '--accent'], ['--on-ink', '--ink'],
+  ['--header-muted', '--header-bg'], ['--danger', '--surface'], ['--danger', '--danger-bg'],
+  ['--rise', '--surface'], ['--fall', '--surface'],
+  ['--profile-stable', '--surface'], ['--profile-neutral', '--surface'], ['--profile-aggressive', '--surface'],
+]
+
+test('글자 토큰은 바탕 위 대비 4.5:1 이상이다', () => {
+  for (const [fg, bg] of PAIRS) {
+    const [a, b] = [luminance(TOKENS[fg]), luminance(TOKENS[bg])].sort((x, y) => y - x)
+    const ratio = (a + 0.05) / (b + 0.05)
+    assert.ok(ratio >= 4.5, `${fg} on ${bg} ${ratio.toFixed(2)}`)
+  }
+})
+
+test('테마는 한 벌이다', () => {
+  assert.deepEqual(hits(/data-theme|prefers-color-scheme/), [])
 })

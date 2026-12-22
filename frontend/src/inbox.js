@@ -26,3 +26,7 @@ export function alertTarget({ type, payload: p }) {
   }
   return null
 }
+
+// 주 화면이 이미 다른 포트폴리오를 보이는 중이면 주소가 같아 화면이 새로 뜨지 않는다. 그때는 표를 그 자리에서 다시 받아야 한다:
+// 대상 id만 바꾸면 표는 앞 포트폴리오인 채 저장이 새 포트폴리오를 덮어쓴다. 주소 글자('/portfolio/'도 같은 화면)가 아니라 경로 이름으로 가린다
+export const switchesInPlace = (routeName, targetId, currentId) => routeName === 'portfolio' && targetId !== currentId

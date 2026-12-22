@@ -1,6 +1,7 @@
 <script setup>
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import AuthStage from '../components/AuthStage.vue'
 import FieldError from '../components/FieldError.vue'
 import { PASSWORD_RULE, PROFILES, PROFILE_NOTE } from '../copy.js'
 import { useAuthStore } from '../stores/auth.js'
@@ -32,8 +33,7 @@ async function submit() {
 </script>
 
 <template>
-  <section class="form-page">
-    <h1>가입</h1>
+  <AuthStage title="가입">
     <form class="form" @submit.prevent="submit">
       <p v-if="error && !error.fields" class="form-error" role="alert">{{ error.detail }}</p>
       <label>이메일
@@ -66,7 +66,7 @@ async function submit() {
       <button class="button" type="submit" :disabled="busy">{{ busy ? '가입 중…' : '가입하기' }}</button>
     </form>
     <p class="muted">이미 계정이 있으신가요? <RouterLink to="/login" class="link">로그인</RouterLink></p>
-  </section>
+  </AuthStage>
 </template>
 
 <style scoped>
@@ -74,7 +74,7 @@ async function submit() {
 .profiles legend { font-size: var(--fs-sm); margin-bottom: var(--space-1); }
 .profile {
   display: grid; grid-template-columns: auto 1fr; column-gap: 0.6rem; row-gap: 0.2rem;
-  padding: 0.75rem; border: 1px solid var(--border); background: var(--surface); cursor: pointer;
+  padding: 0.75rem; border: 1px solid var(--border); background: transparent; cursor: pointer;
   transition: border-color 150ms;
 }
 .profile input { grid-row: span 2; margin-top: 0.2rem; }

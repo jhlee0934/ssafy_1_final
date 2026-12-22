@@ -3,10 +3,10 @@ import assert from 'node:assert/strict'
 import {
   BANNED_WORDS, DISCLAIMER, KEEP_CASH_NOTE, NOTHING_TO_DO, PROPOSAL_TO_CURATION_NOTE, US_BRANCHES_NOTE, FALLBACK_NOTE, GRADE_NAMES, GROUP_NAMES, PROFILES, PROFILE_NOTE, SAFE_HIGH_VOL_NOTE, assetLabel, formatDiff, formatKrw, formatKrwKo, signedPct, splitUnit, LOADING, PORTFOLIO_EMPTY, MARKETING_WORDS,
   formatPct, formatQuantity, gradeName, gradeOf, groupName, monthlyLossText, proposalNote, proposalStepText, remainingText,
-  warningText, allocMarkText, nextCheckText, previewText, sentimentText, riskyText, cardRelation, trendDownText, riskyRowText, savedValueText, formatUsd, LEAVE_TITLE, LEAVE_BODY, SAVE_BLOCKED, ROW_ADDED, ROW_REMOVED,
+  warningText, allocMarkText, nextCheckText, previewText, sentimentText, riskyText, cardRelation, trendDownText, riskyRowText, savedValueText, formatUsd, LEAVE_TITLE, LEAVE_BODY, SAVE_BLOCKED, SAVE_STALE, ROW_ADDED, ROW_REMOVED,
 } from './copy.js'
 import {
-  timeText, kstDate, HOME_TAGLINE, HOME_FEATURES, HOME_PRINCIPLES, FEED_FALLBACK_NOTE, FEED_EMPTY, ALERTS_EMPTY, ALERTS_TAB_EMPTY, PORTFOLIO_GONE,
+  timeText, kstDate, HOME_TAGLINE, HOME_PRINCIPLES, BRAND_MEANING, LOGIN_REQUIRED_NOTE, ALERTS_DRAWER_NOTE, PERF_LINK, FEED_FALLBACK_NOTE, FEED_EMPTY, ALERTS_EMPTY, ALERTS_TAB_EMPTY, PORTFOLIO_GONE,
 } from './copy.js'
 import { GLOSSARY } from './glossary.js'
 
@@ -109,7 +109,7 @@ test('숫자와 단위를 나눈다', () => {
 })
 
 test('홍보 문구를 쓰지 않는다', () => {
-  const all = [PORTFOLIO_EMPTY, LOADING, ...HOME_FEATURES.flatMap((f) => [f.title, f.text]), ...HOME_PRINCIPLES.flatMap((p) => [p.title, p.text])].join(' ')
+  const all = [PORTFOLIO_EMPTY, LOADING, ...HOME_PRINCIPLES.flatMap((p) => [p.title, p.text])].join(' ')
   for (const w of [...MARKETING_WORDS, ...BANNED_WORDS]) assert.ok(!all.includes(w), w)
   assert.ok(!all.includes('!'))
 })
@@ -313,11 +313,11 @@ test('timeText: KST, 하루 안은 상대, 넘으면 날짜, 공시는 날짜만
 })
 
 test('첫 화면·피드·알림 문장에 판정어가 없다', () => {
-  const all = [HOME_TAGLINE, ...HOME_FEATURES.flatMap((f) => [f.title, f.text]), ...HOME_PRINCIPLES.flatMap((p) => [p.title, p.text]),
+  const all = [HOME_TAGLINE, ...HOME_PRINCIPLES.flatMap((p) => [p.title, p.text]),
+    BRAND_MEANING, LOGIN_REQUIRED_NOTE, ALERTS_DRAWER_NOTE, PERF_LINK,
     FEED_FALLBACK_NOTE, FEED_EMPTY, ALERTS_EMPTY, ALERTS_TAB_EMPTY, PORTFOLIO_GONE].join(' ')
   for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
   assert.ok(!all.includes('위험도'))
-  assert.equal(HOME_FEATURES.length, 5)
   assert.equal(HOME_PRINCIPLES.length, 3)
 })
 
@@ -444,7 +444,7 @@ test('편집 서랍 문구: 위험 종목 경고, 저장값, 달러', () => {
   assert.equal(savedValueText('', 'abc'), '없음 → abc')
   assert.equal(formatUsd(1234.5), '$1,234.5')
   assert.equal(formatUsd(12345.678), '$12,345.68')
-  for (const t of [LEAVE_TITLE, LEAVE_BODY, SAVE_BLOCKED, ROW_ADDED, ROW_REMOVED, riskyRowText(['suspended'])]) {
+  for (const t of [LEAVE_TITLE, LEAVE_BODY, SAVE_BLOCKED, SAVE_STALE, ROW_ADDED, ROW_REMOVED, riskyRowText(['suspended'])]) {
     for (const w of BANNED_WORDS) assert.ok(!t.includes(w), `${t}: ${w}`)
   }
 })
@@ -551,4 +551,10 @@ test('점검 항목은 붙을 자리별로 나뉜다', async () => {
   assert.deepEqual([...c.groups.keys()], ['bond'])
   assert.deepEqual([...c.clusters.keys()], ['g-7'])
   assert.equal(c.assets.get('kr:005930').length, 2, '한도 초과와 하락 전환이 한 칸에 모인다')
+})
+
+test('종 단추 이름은 읽지 않은 개수를 싣는다(0이면 이름만)', async () => {
+  const { bellLabel } = await import('./copy.js')
+  assert.equal(bellLabel(0), '알림')
+  assert.equal(bellLabel(3), '알림, 읽지 않음 3개')
 })

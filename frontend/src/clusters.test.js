@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { clusterMap, findCluster, mapLayers, mapLevel, openPath, hazeSpots, heldKeys, memberSpots, heldByCluster, heldClusters, heldStatus, memberRows, pickedItems, shouldLoadHoldings, seedUnit, shiftBy, shiftDot, skyStep, wrap, driftAt, strongLinks, dotLook, warmSpots, keepInside } from './clusters.js'
+import { clusterMap, findCluster, mapLayers, mapLevel, openPath, hazeSpots, heldKeys, memberSpots, heldByCluster, heldClusters, heldStatus, memberRows, pickedItems, shouldLoadHoldings, seedUnit, shiftBy, shiftDot, skyStep, wrap, driftAt, strongLinks, dotLook, warmSpots, keepInside, starField } from './clusters.js'
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 
@@ -444,4 +444,16 @@ test('고른 소속 종목은 보유 종목을 빼고 목록 순서대로 담을
     { market: 'us', symbol: 'MU', name: 'Micron', currency: 'USD', is_etf: false, asset_class: 'equity' },
   ])
   assert.deepEqual(pickedItems(members, []), [])
+})
+
+test('starField는 판 넓이에 비례한 별을 늘 같은 자리에 두고 다섯에 하나만 반짝인다', () => {
+  const big = starField(1440, 900)
+  assert.equal(big.length, 260)
+  assert.equal(starField(360, 360).length, 36)
+  assert.deepEqual(starField(1440, 900), big)
+  big.forEach((s, i) => {
+    assert.equal(!!s.tw, i % 5 === 0)
+    assert.ok(s.x >= 0 && s.x < 1440 && s.y >= 0 && s.y < 900)
+    assert.ok(s.o >= 0.25 && s.o <= 0.9)
+  })
 })

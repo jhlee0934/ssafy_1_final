@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
+import { RouterLink, onBeforeRouteLeave } from 'vue-router'
 import Disclaimer from '../components/Disclaimer.vue'
 import Icon from '../components/Icon.vue'
 import ClusterAllocation from '../components/portfolio/ClusterAllocation.vue'
@@ -13,7 +13,7 @@ import { confirmLeave } from '../leave.js'
 import ProposalPanel from '../components/portfolio/ProposalPanel.vue'
 import RiskDetails from '../components/portfolio/RiskDetails.vue'
 import SummaryBand from '../components/portfolio/SummaryBand.vue'
-import { SCREEN_TEXT, HOLDINGS_ERROR_NOTE, LOADING, PORTFOLIO_EMPTY, PROFILES } from '../copy.js'
+import { SCREEN_TEXT, HOLDINGS_ERROR_NOTE, LOADING, PERF_LINK, PORTFOLIO_EMPTY, PROFILES } from '../copy.js'
 import { CSV_TEMPLATE } from '../portfolio.js'
 import { useAuthStore } from '../stores/auth.js'
 import { usePortfolioStore } from '../stores/portfolio.js'
@@ -50,6 +50,8 @@ const onUnload = (e) => {
 }
 onMounted(() => window.addEventListener('beforeunload', onUnload))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', onUnload))
+// 전환 알림 강조는 눌러 온 그 방문에만 켠다. 다른 화면에 다녀오면 꺼진다
+onBeforeUnmount(() => { store.fromSentimentId = null })
 
 async function onCsv(e) {
   const file = e.target.files?.[0]
@@ -79,6 +81,8 @@ function downloadTemplate() {
       <div>
         <h1>포트폴리오</h1>
         <p class="caption">{{ SCREEN_TEXT.portfolioLead }}</p>
+        <!-- 임시: 머리 띠에서 '성과'가 빠져 여기서 간다. 포트폴리오 탭 개편(다음 카드)이 성과 토글을 넣으면 지운다 -->
+        <p class="caption"><RouterLink to="/portfolio/performance" class="link">{{ PERF_LINK }}</RouterLink></p>
       </div>
       <div class="actions">
         <span v-if="store.dirty" class="chip" role="status">저장하지 않은 변경</span>
