@@ -1,0 +1,853 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>종목 탭 시안 · 파고</title>
+  <link rel="stylesheet" href="mock.css" />
+  <style>
+    body { overflow: hidden; }
+    /* 지도 판과 유리 패널은 ClusterView.vue·ClusterZoomMap.vue의 값을 그대로 본떴다. 토큰안을 바꿔도 지도 색은 같다 */
+    .stage { position: relative; overflow: hidden; background: var(--map-bg); }
+    .space { position: absolute; inset: 0; overflow: hidden; touch-action: none; cursor: grab; user-select: none; }
+    .space:active { cursor: grabbing; }
+    .space svg { display: block; }
+    .cluster, .member { cursor: pointer; }
+    .haze, .label, .halo, .spark, .hl-ring, .star-orbit { pointer-events: none; }
+    .hl-ring { opacity: 0; transition: opacity 150ms; }
+    .cluster.hl .hl-ring, .cluster.picked .hl-ring { opacity: 0.9; }
+    .bloom, .halo { mix-blend-mode: screen; }
+    @keyframes tw { 0%, 100% { opacity: 0.15; } 50% { opacity: 0.95; } }
+    .tw { animation: tw 5s ease-in-out infinite; }
+    @keyframes pulse { 0% { transform: scale(1); opacity: 0.85; } 100% { transform: scale(1.35); opacity: 0; } }
+    .pulse { transform-box: fill-box; transform-origin: center; animation: pulse 2.4s ease-out infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .orbit { transform-box: fill-box; transform-origin: center; animation: spin 40s linear infinite; }
+    .star-orbit { transform-box: fill-box; transform-origin: center; animation: spin 14s linear infinite; }
+
+    .zoom { position: absolute; z-index: 3; display: flex; align-items: center; gap: 0.375rem; padding: 0.375rem; }
+    .zoom button { min-height: 2.25rem; }
+    /* 사이드바가 지도를 가려 빈자리가 좁은 창에서는 안내 글을 빼 범례와 겹치지 않게 한다 */
+    @media (max-width: 80rem) { .hint { display: none; } }
+    .hint { padding: 0 0.5rem; font-size: var(--fs-sm); color: var(--map-muted); white-space: nowrap; }
+    .legend { position: absolute; z-index: 3; left: 24px; bottom: 16px; display: flex; flex-wrap: wrap; gap: 0.25rem var(--space-3); max-width: 22rem; margin: 0; padding: 0.5rem 0.75rem; list-style: none; font-size: var(--fs-sm); color: var(--map-muted); }
+    .legend li { display: inline-flex; align-items: center; gap: 0.375rem; white-space: nowrap; }
+    .legend .legend-title { width: 100%; }
+    .ring { display: inline-block; width: 12px; height: 12px; border-radius: 50%; }
+    .mine-ring { border: 1.5px solid var(--map-glow); }
+    .picked-ring { border: 1px dashed var(--map-ink); }
+
+    /* 오른쪽 사이드바: 목록 ↔ 종목 상세. 지금 '고른 묶음' 패널 자리(오른쪽, 380px)를 400px로 넓혀 쓴다 */
+    .pane { position: absolute; z-index: 4; right: 24px; top: 20px; bottom: 24px; width: 400px; display: flex; flex-direction: column; min-height: 0; }
+    .stage[data-view='wide'] .pane { width: min(1180px, calc(100% - 48px)); }
+    .view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+    .pane-head { display: flex; flex-direction: column; gap: var(--space-2); padding: 1rem 1.25rem 0.75rem; border-bottom: 1px solid var(--map-line); }
+    .pane-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 1.25rem 1rem; }
+    .pane-foot { display: flex; gap: var(--space-2); padding: 0.75rem 1.25rem; border-top: 1px solid var(--map-line); }
+    .pane-foot .button { flex: 1; }
+    .head-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+    .head-row h1, .name-row h1 { margin: 0; font-weight: 700; }
+    .name-row { display: flex; align-items: center; gap: var(--space-2); }
+    .head-row .n { color: var(--map-glow); font-weight: 400; }
+    .head-actions { display: flex; gap: 0.375rem; }
+    .cap { margin: 0; font-size: var(--fs-sm); color: var(--map-muted); }
+    .search .input { width: 100%; min-height: 2.5rem; background: var(--map-bg); border-color: rgb(255 255 255 / 0.28); font-size: var(--fs-md); }
+    .tools { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
+    .glass select { background: var(--map-bg); border-color: rgb(255 255 255 / 0.28); }
+    .glass .seg { border-color: rgb(255 255 255 / 0.28); }
+    .glass .seg button { background: transparent; }
+    .glass .seg button + button { border-left-color: rgb(255 255 255 / 0.28); }
+    .glass .seg button[aria-pressed='true'] { background: var(--map-ink); color: var(--map-bg); }
+    .picked-cluster { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 0.375rem 0.625rem; background: rgb(255 255 255 / 0.06); font-size: var(--fs-sm); }
+    .picked-cluster button { border: 0; background: none; padding: 0; color: var(--map-glow); cursor: pointer; font-size: var(--fs-sm); text-decoration: underline; text-underline-offset: 3px; }
+
+    /* 압축 목록: 한 줄에 이름·시장·업종, 오른쪽에 등급 점과 이름·점수. 표의 나머지 열은 '표로 넓게'에서 본다 */
+    .slist { list-style: none; margin: 0; padding: 0; }
+    .slist li { border-bottom: 1px solid var(--map-line); }
+    .srow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; width: 100%; min-height: 3.25rem; padding: 0.5rem 0;
+      border: 0; background: none; color: var(--map-ink); font: inherit; text-align: left; cursor: pointer; transition: background-color 150ms; }
+    .srow:hover { background: rgb(255 255 255 / 0.06); }
+    .srow .who { display: flex; flex-direction: column; min-width: 0; }
+    .srow .nm { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .srow .nm .chip { margin-left: 0.375rem; font-weight: 400; }
+    .srow .meta, .meta { font-size: var(--fs-sm); color: var(--map-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .grade { display: inline-flex; align-items: center; gap: 0.375rem; font-size: var(--fs-sm); white-space: nowrap; }
+    .grade b { min-width: 1.4rem; text-align: right; }
+    .more-row { padding: 0.75rem 0 0; }
+    .empty-row { padding: 1rem 0; }
+
+    /* 넓게 편 표: 지금 종목 목록(StockListView.vue)의 필터·열을 그대로 옮긴다 */
+    .wide-only { display: none; }
+    .stage[data-view='wide'] .wide-only { display: flex; }
+    .stage[data-view='wide'] .narrow-only { display: none; }
+    .wide-filters { flex-wrap: wrap; gap: var(--space-2); align-items: flex-end; }
+    .wide-filters label { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--fs-sm); color: var(--map-muted); }
+    .wide-filters .check { flex-direction: row; align-items: center; min-height: 2rem; color: var(--map-ink); }
+    .wide-table { display: none; }
+    .stage[data-view='wide'] .wide-table { display: block; }
+    .wide-table tbody tr { cursor: pointer; transition: background-color 150ms; }
+    .wide-table tbody tr:hover { background: rgb(255 255 255 / 0.06); }
+    .wide-table tbody th { font-weight: 400; }
+    .wide-table .name { display: block; font-weight: 600; }
+    .wide-table .gname { display: block; font-size: var(--fs-sm); color: var(--map-muted); }
+    .factor-names, .mini { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-1); min-width: 12rem; }
+    .mini .track { display: block; height: 0.375rem; background: rgb(255 255 255 / 0.12); }
+    .mini .fill { display: block; height: 100%; }
+    .mini .v { display: block; font-size: var(--fs-sm); color: var(--map-muted); }
+
+    /* 종목 상세: AI 해설 → 위험 등급 → 매월 샀다면 한 줄 → 접힌 상세 */
+    .detail-body { display: flex; flex-direction: column; gap: 1.25rem; padding-top: 1rem; }
+    .offmap { padding: 0.625rem 0.75rem; border: 1px dashed rgb(255 255 255 / 0.35); font-size: var(--fs-sm); }
+    .offmap strong { display: block; font-size: var(--fs-md); }
+    .scale { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-1); align-items: end; margin-top: var(--space-2); }
+    .scale .cell { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+    .scale .chip-color { height: 0.5rem; opacity: 0.45; }
+    .scale .on .chip-color { height: 0.875rem; opacity: 1; outline: 2px solid var(--map-ink); outline-offset: 1px; }
+    .scale .name { font-size: var(--fs-sm); color: var(--map-muted); text-align: center; white-space: nowrap; }
+    .scale .on .name { color: var(--map-ink); font-weight: 600; }
+    .folds { border-bottom: 1px solid var(--map-line); }
+    .fold { border-top: 1px solid var(--map-line); }
+    .fold > summary { padding: 0.625rem 0; cursor: pointer; }
+    .fold > summary::marker { color: var(--map-muted); }
+    .sum-row { display: inline-flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); width: calc(100% - 1.25rem); vertical-align: top; }
+    .sum-row .fold-name { font-weight: 600; white-space: nowrap; }
+    .sum-row .gist { font-size: var(--fs-sm); color: var(--map-muted); text-align: right; min-width: 0; }
+    .fold-body { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 0 0.875rem; font-size: var(--fs-sm); }
+    .dca { border: 1px solid var(--map-line); padding: 0 0.75rem; }
+    .dca > summary { padding: 0.625rem 0; cursor: pointer; }
+    .dca .q { display: block; font-size: var(--fs-sm); color: var(--map-muted); }
+    .dca .a { display: block; }
+    .dca .a strong { font-weight: 700; }
+    .dca-body { display: flex; flex-direction: column; gap: var(--space-2); padding-bottom: 0.75rem; font-size: var(--fs-sm); }
+    .dca-controls { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: flex-end; }
+    .dca-controls label { display: flex; flex-direction: column; gap: var(--space-1); color: var(--map-muted); }
+    .bars { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+    .bars li { display: grid; grid-template-columns: 4.5rem 1fr 6.5rem; align-items: center; gap: 0.625rem; padding: 0.2rem 0; }
+    .bars .track { height: 0.5rem; background: rgb(255 255 255 / 0.12); }
+    .bars .fill { display: block; height: 100%; }
+    .bars .value { text-align: right; white-space: nowrap; }
+    .bars .gname { color: var(--map-muted); }
+    .plain { list-style: none; margin: 0; padding: 0; }
+    .plain li { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: 0.625rem; padding: 0.375rem 0; border-top: 1px solid var(--map-line); }
+    .plain li:first-child { border-top: 0; }
+    .plain .date { color: var(--map-muted); white-space: nowrap; }
+    .kv { display: grid; grid-template-columns: auto 1fr; gap: 0.25rem var(--space-3); margin: 0; }
+    .kv dt { color: var(--map-muted); }
+    .kv dd { margin: 0; text-align: right; }
+    .star-btn[aria-pressed='true'] { color: var(--star); }
+    .nb { white-space: nowrap; }
+    /* 표로 넓게 편 동안은 지도 단추와 범례가 패널에 반쯤 가려지므로 감춘다 */
+    .stage[data-view='wide'] :is(.zoom, .legend) { display: none; }
+
+    /* 휴대폰: 지도는 위, 사이드바는 아래 시트(지금 종목 묶음 화면의 아래 시트와 같은 자리) */
+    @media (max-width: 48rem) {
+      .pane { left: 0; right: 0; top: auto; bottom: 0; width: auto; height: 58%; border-width: 1px 0 0; }
+      .stage[data-view='detail'] .pane { height: 64%; }
+      .stage[data-view='wide'] .pane { width: auto; height: 100%; }
+      .pane-head { padding: 0.75rem var(--space-3) 0.625rem; }
+      .pane-body { padding: 0 var(--space-3) var(--space-3); }
+      .pane-foot { padding: 0.625rem var(--space-3); }
+      .zoom { flex-direction: column; }
+      .zoom button { min-height: 2.75rem; min-width: 2.75rem; }
+      .hint, .legend { display: none; }
+      .srow { min-height: 3.5rem; }
+      .picked-cluster button { min-height: 2.75rem; }
+    }
+  </style>
+</head>
+<body>
+  <div class="stage" id="stage" data-view="list">
+    <div class="space" id="space">
+      <svg id="map" aria-hidden="true"></svg>
+      <div class="zoom glass" id="zoom" role="group" aria-label="지도 확대">
+        <button type="button" class="dbtn" data-zoom="in">확대</button>
+        <button type="button" class="dbtn" data-zoom="out">축소</button>
+        <button type="button" class="dbtn" data-zoom="fit">전체</button>
+        <span class="hint">휠로 확대, 끌어서 이동</span>
+      </div>
+      <ul class="legend glass" aria-label="색과 표시의 뜻">
+        <li class="legend-title">색: 묶음 소속 종목의 예측 변동성(연) 중앙값</li>
+        <li><span class="swatch dot" style="background: var(--grade-1)"></span>30% 미만</li>
+        <li><span class="swatch dot" style="background: var(--grade-2)"></span>30~40%</li>
+        <li><span class="swatch dot" style="background: var(--grade-3)"></span>40~50%</li>
+        <li><span class="swatch dot" style="background: var(--grade-4)"></span>50~65%</li>
+        <li><span class="swatch dot" style="background: var(--grade-5)"></span>65% 이상</li>
+        <li><span class="ring mine-ring"></span>내 종목이 든 묶음</li>
+        <li><span class="ring picked-ring"></span>고른 종목·묶음</li>
+      </ul>
+    </div>
+
+    <aside class="glass pane" id="pane" aria-label="종목">
+      <section class="view" id="viewList" aria-labelledby="list-title">
+        <div class="pane-head">
+          <div class="head-row">
+            <h1 id="list-title">종목 <span class="n">2,847</span></h1>
+            <span class="head-actions">
+              <button type="button" class="dbtn narrow-only" id="wideBtn"></button>
+              <button type="button" class="dbtn wide-only" id="narrowBtn"></button>
+            </span>
+          </div>
+          <label class="search"><span class="sr-only">종목 검색</span>
+            <input class="input" type="search" id="q" placeholder="종목 이름·코드로 찾기" autocomplete="off" />
+          </label>
+          <div class="tools">
+            <div class="seg" role="group" aria-label="보기 범위" id="scope">
+              <button type="button" data-scope="all" aria-pressed="true">전체</button>
+              <button type="button" data-scope="mine" aria-pressed="false">내 종목</button>
+              <button type="button" data-scope="fav" aria-pressed="false">즐겨찾기</button>
+            </div>
+            <label class="narrow-only"><span class="sr-only">정렬</span>
+              <select id="sort">
+                <option value="value">거래대금 높은 순</option>
+                <option value="high">위험 점수 높은 순</option>
+                <option value="low">위험 점수 낮은 순</option>
+              </select>
+            </label>
+          </div>
+          <div class="wide-only wide-filters">
+            <label>시장<select><option>전체 시장</option><option>국내</option><option>미국</option></select></label>
+            <label>유형<select><option>전체</option><option>주식</option><option>ETF</option><option>채권</option></select></label>
+            <label>업종<select><option>전체 업종</option><option>반도체·전자</option><option>소프트웨어</option><option>자동차·운송장비</option><option>금융</option></select></label>
+            <label>등급<select><option>전체 등급</option><option>매우 낮음</option><option>낮음</option><option>보통</option><option>높음</option><option>매우 높음</option></select></label>
+            <label>정렬
+              <span class="seg" role="group" aria-label="정렬">
+                <button type="button" aria-pressed="false">종목 위험 점수</button>
+                <button type="button" aria-pressed="true">거래대금 높은 순</button>
+                <button type="button" aria-pressed="false">관심도 높은 순</button>
+              </span>
+            </label>
+          </div>
+          <p class="picked-cluster" id="pickedCluster" hidden></p>
+        </div>
+        <div class="pane-body">
+          <ul class="slist narrow-only" id="slist"></ul>
+          <div class="wide-table table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">종목</th><th scope="col">업종</th><th scope="col" class="num">종목 위험 점수</th>
+                  <th scope="col">세부 요인<span class="factor-names" aria-hidden="true"><span>변동</span><span>하락</span><span>유동성</span><span>재무</span></span></th>
+                  <th scope="col" class="num">거래대금</th><th scope="col" class="num">관심도</th><th scope="col">내 표시</th>
+                </tr>
+              </thead>
+              <tbody id="wideRows"></tbody>
+            </table>
+          </div>
+          <p class="cap more-row" id="moreRow"></p>
+        </div>
+      </section>
+      <article class="view" id="viewDetail" hidden></article>
+    </aside>
+  </div>
+
+  <script src="mock.js"></script>
+  <script>
+    const { icon, seeded, esc } = Mock
+    const GRADE_NAMES = ['매우 낮음', '낮음', '보통', '높음', '매우 높음']
+    const VOL_NAMES = ['변동성 없음', '30% 미만', '30~40%', '40~50%', '50~65%', '65% 이상']
+    const GRADE_COLORS = ['#eef1f4', '#32856c', '#78bfa1', '#e9ddc4', '#e89960', '#c04732']
+    const BRANCHES = ['가격 변동', '하락', '유동성', '재무']
+    const gradeOf = (score) => Math.min(5, Math.floor(score / 20) + 1)
+    const WHITE = '#ffffff', INK = '#e8ecf2', MUTED = '#9aa6b6', GLOW = '#9cc0ff', BG = '#03050a'
+
+    // 예시 자료. 종목 이름은 실제이고 숫자·묶음 구성은 모두 예시다
+    // 묶음: [id, 이름(중심 종목), 시장, x, y, 반지름, 변동성 단계, 어제 등락, 내 위험 기여(%), 소속 종목…]
+    const CLUSTERS = [
+      ['semi', '반도체', 'kr', 0, 0, 115, 4, -1.8, 34.8, ['삼성전자', 'SK하이닉스', '한미반도체', 'DB하이텍', '리노공업', '원익IPS', '이오테크닉스', '주성엔지니어링', 'ISC']],
+      ['aichip', 'AI 반도체', 'us', 215, -95, 85, 5, 2.4, 18.6, ['NVIDIA', 'AMD', 'Broadcom', 'Micron Technology', 'Marvell Technology', 'Arm Holdings', 'Super Micro Computer']],
+      ['ustech', '미국 대형 기술', 'us', 330, 80, 95, 3, 0.6, 14.2, ['Microsoft', 'Apple', 'Alphabet (A)', 'Amazon', 'Meta Platforms', 'Oracle', 'Salesforce', 'Adobe']],
+      ['internet', '인터넷·게임', 'kr', -40, -215, 80, 4, -0.9, 8.1, ['NAVER', '카카오', '크래프톤', '엔씨소프트', '넷마블', '카카오뱅크', '하이브']],
+      ['battery', '2차전지', 'kr', -225, -110, 85, 5, -2.7, null, ['LG에너지솔루션', '삼성SDI', '에코프로비엠', '포스코퓨처엠', '에코프로', '엘앤에프', 'LG화학']],
+      ['auto', '자동차', 'kr', -210, 90, 75, 3, 0.4, 6.3, ['현대차', '기아', '현대모비스', 'HL만도', '현대위아', '한온시스템']],
+      ['ship', '조선·기계', 'kr', -80, 225, 75, 4, 1.1, null, ['HD현대중공업', '한화오션', '삼성중공업', 'HD한국조선해양', '두산에너빌리티', '한화에어로스페이스']],
+      ['steel', '철강·화학', 'kr', -330, 240, 65, 3, -0.3, null, ['POSCO홀딩스', '현대제철', '롯데케미칼', '금호석유화학', '고려아연']],
+      ['bio', '제약·바이오', 'kr', 120, 205, 80, 4, 0.8, null, ['삼성바이오로직스', '셀트리온', '유한양행', '알테오젠', 'SK바이오팜', '한미약품']],
+      ['finance', '금융', 'kr', -400, 20, 75, 2, 0.2, null, ['KB금융', '신한지주', '하나금융지주', '우리금융지주', '삼성생명', '삼성화재', '메리츠금융지주']],
+      ['telecom', '통신·유틸리티', 'kr', -330, -260, 60, 1, 0.1, null, ['SK텔레콤', 'KT', 'LG유플러스', '한국전력', 'KT&G']],
+      ['usfin', '미국 금융', 'us', 480, -120, 70, 2, 0.5, null, ['JPMorgan Chase', 'Bank of America', 'Goldman Sachs', 'Morgan Stanley', 'Visa', 'Mastercard']],
+      ['ushealth', '미국 헬스케어', 'us', 345, 290, 70, 3, -0.4, null, ['Eli Lilly', 'UnitedHealth Group', 'Johnson & Johnson', 'Merck', 'AbbVie', 'Pfizer']],
+      ['usstaples', '미국 필수소비', 'us', 190, -290, 65, 1, 0.3, null, ['Procter & Gamble', 'Coca-Cola', 'PepsiCo', 'Walmart', 'Costco Wholesale']],
+    ].map(([id, label, market, x, y, r, g, change, share, members]) => ({ id, label, market, x, y, r, g, change, share, members, name: `${label} · ${members[0]}` }))
+
+    const SECTOR_SIGMA = { '반도체·전자': 44.2, 'IT 하드웨어': 31.0, '소프트웨어': 36.5, '자동차·운송장비': 33.8, '2차전지': 52.6, '금융': 24.1, '제약·바이오': 41.7, '통신': 17.9, 'ETF': 19.4 }
+    const CLUSTER_SECTOR = { semi: '반도체·전자', aichip: '반도체·전자', ustech: '소프트웨어', internet: '소프트웨어', battery: '2차전지', auto: '자동차·운송장비', ship: '조선·기계', steel: '소재·화학', bio: '제약·바이오', finance: '금융', telecom: '통신', usfin: '금융', ushealth: '제약·바이오', usstaples: '필수소비재' }
+    // 종목: [이름, 시장, 코드, 업종, 점수, 세부 요인 넷, 보유, 즐겨찾기, 묶음, 가격, 거래대금, 관심도 배수, 내 위험 기여(%)]
+    const STOCKS = [
+      ['삼성전자', 'kr', '005930', '반도체·전자', 58, [66, 62, 36, 68], 1, 1, 'semi', 78400, '1.4조', 1.2, 13.4],
+      ['NVIDIA', 'us', 'NVDA', '반도체·전자', 74, [88, 80, 52, 76], 1, 1, 'aichip', 148.2, '31.2조', 1.4, 18.6],
+      ['Apple', 'us', 'AAPL', 'IT 하드웨어', 41, [46, 40, 28, 50], 1, 0, 'ustech', 243.7, '12.4조', null, 8.0],
+      ['SK하이닉스', 'kr', '000660', '반도체·전자', 71, [86, 82, 38, 78], 1, 0, 'semi', 171200, '9,820억', 2.8, 21.4],
+      ['Microsoft', 'us', 'MSFT', '소프트웨어', 36, [40, 34, 26, 44], 1, 0, 'ustech', 438.9, '9.8조', null, 6.2],
+      ['AMD', 'us', 'AMD', '반도체·전자', 79, [90, 84, 58, 84], 0, 0, 'aichip', 132.45, '8.6조', 1.1, null],
+      ['Alphabet (A)', 'us', 'GOOGL', '소프트웨어', 44, [50, 44, 30, 52], 0, 0, 'ustech', 192.3, '7.2조', null, null],
+      ['Broadcom', 'us', 'AVGO', '반도체·전자', 66, [76, 66, 50, 72], 0, 0, 'aichip', 228.1, '6.1조', null, null],
+      ['KODEX 200', 'kr', '069500', 'ETF', 33, [38, 36, 25, null], 1, 0, null, 36480, '3,260억', null, 5.1],
+      ['TLT', 'us', 'TLT', 'ETF', 28, [30, 42, 12, null], 1, 0, null, 89.15, '2.9조', null, 2.4],
+      ['현대차', 'kr', '005380', '자동차·운송장비', 47, [52, 48, 38, 50], 1, 0, 'auto', 208500, '2,480억', 1.6, 6.3],
+      ['한미반도체', 'kr', '042700', '반도체·전자', 84, [94, 90, 72, 80], 0, 0, 'semi', 96300, '2,140억', 1.3, null],
+      ['LG에너지솔루션', 'kr', '373220', '2차전지', 77, [82, 90, 56, 80], 0, 1, 'battery', 352000, '1,950억', null, null],
+      ['NAVER', 'kr', '035420', '소프트웨어', 52, [58, 62, 40, 48], 1, 0, 'internet', 203000, '1,860억', 1.9, 8.1],
+      ['KB금융', 'kr', '105560', '금융', 31, [34, 28, 30, 32], 0, 0, 'finance', 88900, '1,410억', null, null],
+      ['기아', 'kr', '000270', '자동차·운송장비', 49, [54, 50, 40, 52], 0, 0, 'auto', 98700, '1,340억', null, null],
+      ['카카오', 'kr', '035720', '소프트웨어', 63, [68, 78, 44, 62], 0, 1, 'internet', 41250, '1,120억', 1.1, null],
+      ['삼성바이오로직스', 'kr', '207940', '제약·바이오', 55, [54, 48, 60, 58], 0, 0, 'bio', 1012000, '980억', null, null],
+      ['SK텔레콤', 'kr', '017670', '통신', 14, [12, 10, 18, 16], 0, 0, 'telecom', 57300, '410억', null, null],
+    ].map(([name, market, symbol, sector, score, br, held, fav, cluster, price, value, att, riskShare]) => ({ name, market, symbol, sector, score, br, held: !!held, fav: !!fav, cluster, price, value, att, riskShare }))
+    const BY_NAME = new Map(STOCKS.map((s) => [s.name, s]))
+    const HELD = new Set(STOCKS.filter((s) => s.held).map((s) => s.name))
+    const OFF_MAP = {
+      'KODEX 200': { kind: '시장 지수 ETF', why: '시장 지수 ETF는 여러 묶음의 종목을 함께 담고 있어 한 묶음에 넣지 않습니다.' },
+      TLT: { kind: '채권 ETF', why: '채권 ETF는 주식 묶음과 따로 봅니다. 종목 묶음 지도는 주식끼리의 움직임만 그립니다.' },
+    }
+
+    const hash = (s) => [...s].reduce((h, ch) => (Math.imul(h, 31) + ch.codePointAt(0)) | 0, 7)
+    // 목록에 없는 지도 종목(예: 리노공업)도 고를 수 있게, 이름으로 정해지는 예시 값을 만든다
+    function stockOf(name) {
+      if (BY_NAME.has(name)) return BY_NAME.get(name)
+      const c = CLUSTERS.find((x) => x.members.includes(name))
+      const rnd = seeded(hash(name))
+      const score = Math.round(Math.min(95, Math.max(6, [0, 18, 32, 48, 66, 82][c.g] + (rnd() - 0.5) * 24)))
+      const jig = () => Math.round(Math.min(98, Math.max(4, score + (rnd() - 0.5) * 30)))
+      const a = jig(), b = jig(), d = jig()
+      const s = { name, market: c.market, symbol: '', sector: CLUSTER_SECTOR[c.id], score, br: [a, b, d, Math.min(98, Math.max(4, score * 4 - a - b - d))], held: false, fav: false, cluster: c.id,
+        price: c.market === 'kr' ? Math.round((8000 + rnd() * 240000) / 100) * 100 : Math.round((30 + rnd() * 400) * 100) / 100, value: `${Math.round(120 + rnd() * 800)}억`, att: null, riskShare: null }
+      BY_NAME.set(name, s)
+      return s
+    }
+    function fill(s) {
+      if (s.sigma) return s
+      const rnd = seeded(hash(s.name) + 3)
+      s.sigma = Math.round((16 + s.score * 0.58) * 10) / 10
+      s.sectorSigma = SECTOR_SIGMA[s.sector] ?? 38.0
+      s.gap = Math.round((rnd() - 0.45) * 300) / 10
+      s.months = 1 + Math.floor(rnd() * 8)
+      s.news = s.att ? Math.round(14 * s.att) : 3 + Math.floor(rnd() * 9)
+      s.busy = s.att ?? Math.round((0.5 + rnd() * 0.6) * 10) / 10
+      s.dcaGain = Math.round((rnd() * 120 - 15) * 10) / 10
+      s.per = Math.round((6 + rnd() * 30) * 10) / 10
+      s.perRank = 10 + Math.floor(rnd() * 80)
+      s.opGrowth = Math.round((rnd() * 160 - 40) * 10) / 10
+      // 대표 예시 종목은 해설 문장과 숫자가 어긋나지 않게 값을 정해 둔다. ETF는 점수 환산식이 아니라 지수·채권에 맞는 변동성을 쓴다
+      Object.assign(s, { 'SK하이닉스': { dcaGain: 79.0, per: 9.8, perRank: 33, opGrowth: 112.0, gap: 8.4, months: 5 }, 'KODEX 200': { sigma: 18.2, dcaGain: 38.2 }, TLT: { sigma: 15.6, dcaGain: -11.4 } }[s.name])
+      return s
+    }
+    const won = (n) => `${Math.round(n).toLocaleString('ko-KR')}원`
+    const priceText = (s) => (s.market === 'kr' ? won(s.price) : `$${s.price.toFixed(2)}(약 ${won(s.price * 1452)})`)
+    const signed = (v, unit = '%') => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}${unit}`
+    const metaOf = (s) => [s.market === 'kr' ? '국내' : '미국', s.symbol, s.sector].filter(Boolean).join(' · ')
+    const gradeDot = (g) => `<span class="swatch dot" style="background: var(--grade-${g})"></span>`
+
+    // 지도
+    const stage = document.getElementById('stage')
+    const space = document.getElementById('space')
+    const svg = document.getElementById('map')
+    const pane = document.getElementById('pane')
+    const zoomBox = document.getElementById('zoom')
+    const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
+    const size = { w: 0, h: 0 }
+    const view = { tx: 0, ty: 0, k: 1 }
+    let inset = { l: 0, r: 424, t: 0, b: 0 }
+    let phone = false
+    let skyMarkup = ''
+    // 지금 화면 상태. stock: 고른 종목 이름, cluster: 지도에서 고른 묶음(목록을 그 묶음으로 거른다)
+    const ui = { view: 'list', stock: null, cluster: null, scope: 'all', q: '', sort: 'value' }
+
+    const DETAIL_PX = 120
+    const NAME_CLUSTER_PX = 150
+    const FONT = 12
+    const bounds = CLUSTERS.reduce((b, c) => ({ x0: Math.min(b.x0, c.x - c.r), x1: Math.max(b.x1, c.x + c.r), y0: Math.min(b.y0, c.y - c.r), y1: Math.max(b.y1, c.y + c.r) }), { x0: 0, x1: 0, y0: 0, y1: 0 })
+    const mid = { x: (bounds.x0 + bounds.x1) / 2, y: (bounds.y0 + bounds.y1) / 2 }
+    const reach = { x: (bounds.x1 - bounds.x0) / 2, y: (bounds.y1 - bounds.y0) / 2 }
+    const freeW = () => Math.max(160, size.w - inset.l - inset.r)
+    const freeH = () => Math.max(120, size.h - inset.t - inset.b)
+    const fitK = () => Math.min(freeW() / (2 * reach.x), freeH() / (2 * reach.y)) * 0.95
+    const clampK = (k) => Math.min(Math.max(k, fitK() * 0.6), fitK() * 40)
+    const centerOn = (x, y, k) => ({ k, tx: inset.l + freeW() / 2 - k * x, ty: inset.t + freeH() / 2 - k * y })
+    const fitView = () => centerOn(mid.x, mid.y, fitK())
+    const clusterView = (c) => centerOn(c.x, c.y, clampK((Math.min(freeW(), freeH()) * 0.4) / c.r))
+    // 종목 클로즈업: 묶음 전체가 보이는 배율보다 조금 더 당기고, 가운데를 묶음 중심에서 그 별 쪽으로 60% 옮긴다
+    // 휴대폰처럼 빈자리가 좁으면 묶음 전체는 포기하고, 종목 이름이 보이는 배율까지 당겨 별을 가운데에 둔다
+    function starView(c, m) {
+      const whole = (Math.min(freeW(), freeH()) * 0.44) / c.r
+      const pull = whole * c.r >= NAME_CLUSTER_PX ? 0.6 : 1
+      return centerOn(c.x + m.x * pull, c.y + m.y * pull, clampK(Math.max(whole, (NAME_CLUSTER_PX + 6) / c.r)))
+    }
+
+    // 묶음 안 종목 자리: 중심 종목은 가운데, 나머지는 안쪽부터 해바라기 배치. 이름 없는 작은 점 몇 개로 종목 수를 채운다
+    CLUSTERS.forEach((c, ci) => {
+      const rnd = seeded(100 + ci * 7)
+      const extra = 4 + Math.floor(rnd() * 4)
+      const n = c.members.length + extra
+      const spin = rnd() * 6.28
+      c.spots = Array.from({ length: n }, (_, i) => {
+        const name = c.members[i] ?? null
+        const rad = i === 0 ? 0 : c.r * 0.84 * Math.sqrt((i + 0.4) / n)
+        const ang = spin + i * 2.39996
+        const scale = i === 0 ? 0.105 : name ? 0.045 + 0.05 * (1 - i / n) * (0.6 + rnd() * 0.8) : 0.022 + rnd() * 0.016
+        return { i, name, x: Math.cos(ang) * rad, y: Math.sin(ang) * rad, r: c.r * scale, z: i === 0 ? 0.6 : rnd() * 2 - 1, held: HELD.has(name), corr: 0.3 + rnd() * 0.6,
+          tw: `animation-duration:${(3 + rnd() * 3).toFixed(1)}s;animation-delay:-${(rnd() * 5).toFixed(1)}s` }
+      })
+      // 선은 고리 없이: 각 점을 앞서 놓인 점 가운데 가장 가까운 것과 잇는다
+      c.bones = c.spots.slice(1).map((m) => {
+        const near = c.spots.slice(0, m.i).reduce((a, b) => (Math.hypot(b.x - m.x, b.y - m.y) < Math.hypot(a.x - m.x, a.y - m.y) ? b : a))
+        return { a: near.i, b: m.i, corr: m.corr }
+      })
+    })
+    const byId = new Map(CLUSTERS.map((c) => [c.id, c]))
+
+    function mix(a, b, t) {
+      const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))
+      const [x, y] = [p(a), p(b)]
+      return `#${x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join('')}`
+    }
+    const LOOKS = GRADE_COLORS.map((color, g) => ({ g, color, dot: mix(color, WHITE, 0.15), light: mix(color, WHITE, 0.55), spark: mix(color, WHITE, 0.85) }))
+    const DEFS = LOOKS.map((l) => `
+      <radialGradient id="cm-rg-${l.g}"><stop offset="0" stop-color="${l.color}" stop-opacity="0.2"/><stop offset="0.7" stop-color="${l.color}" stop-opacity="0.1"/><stop offset="1" stop-color="${l.color}" stop-opacity="0"/></radialGradient>
+      <radialGradient id="cm-dot-${l.g}"><stop offset="0" stop-color="${l.light}" stop-opacity="0.95"/><stop offset="0.4" stop-color="${l.dot}" stop-opacity="0.82"/><stop offset="0.72" stop-color="${l.dot}" stop-opacity="0.4"/><stop offset="1" stop-color="${l.dot}" stop-opacity="0"/></radialGradient>
+      <radialGradient id="cm-halo-${l.g}"><stop offset="0.3" stop-color="${l.light}" stop-opacity="0.35"/><stop offset="0.6" stop-color="${l.dot}" stop-opacity="0.12"/><stop offset="1" stop-color="${l.dot}" stop-opacity="0"/></radialGradient>`).join('') + `
+      <radialGradient id="cm-dot-held"><stop offset="0" stop-color="${WHITE}"/><stop offset="0.45" stop-color="${WHITE}" stop-opacity="0.9"/><stop offset="0.75" stop-color="${GLOW}" stop-opacity="0.4"/><stop offset="1" stop-color="${GLOW}" stop-opacity="0"/></radialGradient>`
+
+    const charWidth = (ch) => (/[ㄱ-힣]/.test(ch) ? FONT : FONT * 0.6)
+    const textWidth = (t) => [...t].reduce((w, ch) => w + charWidth(ch), 0)
+
+    function draw() {
+      const { tx, ty, k } = view
+      const u = (px) => px / k
+      const label = (x, y, text, sizePx, weight, fill) => `<text x="${x}" y="${y}" font-size="${u(sizePx)}" font-weight="${weight}" fill="${fill}" stroke="${BG}" stroke-width="${u(3)}" paint-order="stroke" text-anchor="middle" class="label">${esc(text)}</text>`
+      const onScreen = (c) => (c.x + c.r * 1.2) * k + tx >= 0 && (c.x - c.r * 1.2) * k + tx <= size.w && (c.y + c.r * 1.2) * k + ty >= 0 && (c.y - c.r * 1.2) * k + ty <= size.h
+      const pickedStock = ui.stock && stockOf(ui.stock)
+      const rank = (c) => (c.share != null ? 1 : 0) + (pickedStock?.cluster === c.id || ui.cluster === c.id ? 2 : 0)
+      let body = ''
+      let labels = ''
+      for (const c of [...CLUSTERS].sort((a, b) => rank(a) - rank(b)).filter(onScreen)) {
+        const look = LOOKS[c.g]
+        const px = c.r * k
+        const held = c.share != null
+        const detail = px >= DETAIL_PX
+        const isPicked = ui.cluster === c.id && !ui.stock
+        let g = `<g class="cluster${isPicked ? ' picked' : ''}" data-c="${c.id}">`
+        if (held) {
+          g += `<circle cx="${c.x}" cy="${c.y}" r="${c.r}" fill="none" stroke="${GLOW}" stroke-width="5" opacity="0.35" filter="url(#cm-glow)" vector-effect="non-scaling-stroke"/>`
+          g += `<circle class="pulse" cx="${c.x}" cy="${c.y}" r="${c.r + u(3)}" fill="none" stroke="${GLOW}" stroke-width="1.2" vector-effect="non-scaling-stroke"/>`
+        }
+        g += `<circle cx="${c.x}" cy="${c.y}" r="${c.r}" fill="url(#cm-rg-${c.g})"/>`
+        g += `<circle class="hl-ring orbit" cx="${c.x}" cy="${c.y}" r="${c.r + u(9)}" fill="none" stroke="${WHITE}" stroke-width="1" stroke-dasharray="2 5" vector-effect="non-scaling-stroke"/>`
+        if (!detail) {
+          // 줌아웃: 소속 종목이 확대했을 때와 같은 자리에 흐릿하게 비친다. 내 종목만 또렷한 흰 점
+          g += `<g filter="url(#cm-haze)" opacity="${held ? 0.8 : 0.62}" class="haze">${c.spots.map((m) => `<circle cx="${c.x + m.x}" cy="${c.y + m.y}" r="${Math.max(m.r, u(0.8))}" fill="${look.dot}" fill-opacity="${(0.55 + 0.45 * (m.z + 1) / 2).toFixed(2)}"/>`).join('')}</g>`
+          g += c.spots.filter((m) => m.held).map((m) => `<circle cx="${c.x + m.x}" cy="${c.y + m.y}" r="${Math.min(Math.max(m.r, u(2)), u(3.5))}" fill="${WHITE}" class="haze"/>`).join('')
+          const hub = c.members[0]
+          const change = `어제 ${signed(c.change)}`
+          const lines = px < 26 ? [] : held
+            ? [`${c.share.toFixed(1)}%`, px >= 34 && hub, px >= 50 && change].filter(Boolean)
+            : [px >= 30 && hub, px >= 40 && VOL_NAMES[c.g], px >= 50 && change].filter(Boolean)
+          lines.forEach((line, i) => {
+            const first = i === 0 && held
+            labels += label(c.x, c.y + u((i - (lines.length - 1) / 2) * 16 + 4), line, first ? FONT + 3 : FONT - 1, first ? 700 : 400, first ? WHITE : INK)
+          })
+        } else {
+          g += c.bones.map((l) => `<line x1="${c.x + c.spots[l.a].x}" y1="${c.y + c.spots[l.a].y}" x2="${c.x + c.spots[l.b].x}" y2="${c.y + c.spots[l.b].y}" stroke="${WHITE}" stroke-opacity="${(0.12 + 0.5 * Math.min(Math.max((l.corr - 0.3) / 0.5, 0), 1)).toFixed(2)}" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join('')
+          const boxes = []
+          const names = px >= NAME_CLUSTER_PX
+          // 이름 없는 채움 점은 고른 종목이 될 수 없다(고른 종목이 없을 때 null끼리 같아지지 않게)
+          const isChosen = (m) => !!m.name && m.name === ui.stock
+          const order = [...c.spots].sort((a, b) => isChosen(b) - isChosen(a) || b.held - a.held || b.r - a.r)
+          const shown = new Map()
+          for (const m of order) {
+            const chosen = isChosen(m)
+            if (!m.name || (!names && !chosen) || (!chosen && !m.held && m.r * k < 5)) continue
+            const w = textWidth(m.name) * ((FONT - 1) / FONT) + 4
+            const bx = (c.x + m.x) * k
+            const by = (c.y + m.y + m.r) * k + (chosen ? 18 : 0)
+            const box = { l: bx - w / 2, r: bx + w / 2, t: by + 1, b: by + FONT + 4 }
+            if (!chosen && boxes.some((o) => box.l < o.r && box.r > o.l && box.t < o.b && box.b > o.t)) continue
+            boxes.push(box)
+            shown.set(m.i, chosen)
+          }
+          for (const m of [...c.spots].sort((a, b) => a.z - b.z)) {
+            const [mx, my] = [c.x + m.x, c.y + m.y]
+            const fade = m.held ? 1 : 0.5 + 0.5 * (m.z + 1) / 2
+            const chosen = isChosen(m)
+            g += `<g class="member"${m.name ? ` data-m="${esc(m.name)}"` : ''}>`
+            if (m.name) g += `<title>${esc(m.name)}${m.held ? ' · 보유' : ''}</title>`
+            if (m.held) g += `<circle cx="${mx}" cy="${my}" r="${m.r + u(3)}" fill="${GLOW}" opacity="0.3" filter="url(#cm-glow)"/>`
+            else g += `<circle cx="${mx}" cy="${my}" r="${m.r * 1.9}" fill="url(#cm-halo-${c.g})" opacity="${(fade * 0.4).toFixed(2)}" class="halo"/>`
+            g += `<g class="bloom"><circle cx="${mx}" cy="${my}" r="${m.r * 1.3}" fill="url(#${m.held ? 'cm-dot-held' : `cm-dot-${c.g}`})" opacity="${fade.toFixed(2)}"/>`
+            g += `<circle cx="${mx}" cy="${my}" r="${u(m.held ? 2 : 1.3)}" fill="${m.held ? WHITE : look.spark}" opacity="${Math.min(1, fade + 0.2).toFixed(2)}" class="spark"/></g>`
+            if (m.held || m.z > 0.25) g += `<g transform="translate(${mx} ${my})" class="spark" opacity="${m.held ? 1 : 0.5}"><ellipse rx="${u(m.held ? 9 : 6)}" ry="${u(0.45)}" fill="${m.held ? WHITE : look.spark}"/><ellipse rx="${u(0.45)}" ry="${u(m.held ? 9 : 6)}" fill="${m.held ? WHITE : look.spark}"/></g>`
+            // 고른 종목: 묶음을 고를 때 쓰는 점선 궤도를 별 크기로 줄여 두른다
+            if (chosen) g += `<circle class="star-orbit" cx="${mx}" cy="${my}" r="${m.r * 1.3 + u(8)}" fill="none" stroke="${WHITE}" stroke-width="1.2" stroke-dasharray="2 4" vector-effect="non-scaling-stroke"/>`
+            g += '</g>'
+            if (shown.has(m.i)) labels += label(mx, my + m.r + u(FONT + 1 + (chosen ? 18 : 0)), m.name, chosen ? FONT + 1 : FONT - 1, m.held || chosen ? 700 : 400, m.held || chosen ? WHITE : MUTED)
+          }
+          labels += label(c.x, c.y - c.r - u(10), [c.name, VOL_NAMES[c.g], `어제 ${signed(c.change)}`].join(' · '), FONT + 1, 700, INK)
+        }
+        body += `${g}</g>`
+      }
+      svg.setAttribute('width', size.w)
+      svg.setAttribute('height', size.h)
+      svg.innerHTML = `<defs>${DEFS}
+          <filter id="cm-glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="${5 / k}"/></filter>
+          <filter id="cm-haze" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="${0.9 / k}"/></filter>
+        </defs>${skyMarkup}<g transform="translate(${tx} ${ty}) scale(${k})">${body}${labels}</g>`
+    }
+
+    let frame = 0
+    let landTimer = 0
+    function stopGo() { cancelAnimationFrame(frame); clearTimeout(landTimer) }
+    function go(target, animate = true) {
+      stopGo()
+      if (!animate || reduceMotion) { Object.assign(view, target); return draw() }
+      const from = { ...view }
+      const start = performance.now()
+      const step = (now) => {
+        const t = Math.min((now - start) / 350, 1)
+        const e = 1 - (1 - t) ** 3
+        view.tx = from.tx + (target.tx - from.tx) * e
+        view.ty = from.ty + (target.ty - from.ty) * e
+        // 배율은 곱으로 보간해야 확대 속도가 고르게 보인다(ClusterZoomMap.vue의 go와 같다)
+        view.k = from.k * (target.k / from.k) ** e
+        draw()
+        if (t < 1) frame = requestAnimationFrame(step)
+      }
+      frame = requestAnimationFrame(step)
+      // 창이 가려져 requestAnimationFrame이 멈춰도 도착 자리는 맞춘다
+      landTimer = setTimeout(() => { cancelAnimationFrame(frame); Object.assign(view, target); draw() }, 400)
+    }
+    function focus(animate = true) {
+      const s = ui.stock && stockOf(ui.stock)
+      const c = s?.cluster ? byId.get(s.cluster) : ui.stock ? null : byId.get(ui.cluster)
+      if (!c) return go(fitView(), animate)
+      // 지도에 없는 종목을 골랐으면 가짜 별을 만들지 않고 전체 보기로 둔다
+      go(s ? starView(c, c.spots.find((m) => m.name === s.name)) : clusterView(c), animate)
+    }
+    function zoomAt(px, py, factor) {
+      stopGo()
+      const k = clampK(view.k * factor)
+      Object.assign(view, { tx: px - ((px - view.tx) * k) / view.k, ty: py - ((py - view.ty) * k) / view.k, k })
+      draw()
+    }
+
+    function measure() {
+      phone = matchMedia('(max-width: 48rem)').matches
+      stage.style.height = `${Math.max(480, window.innerHeight - (stage.getBoundingClientRect().top + window.scrollY))}px`
+      Object.assign(size, { w: space.clientWidth, h: space.clientHeight })
+      // 표로 넓게 편 동안은 지도가 거의 다 가려지므로 가림 폭을 좁은 패널 기준으로 둔다(좁히면 보던 자리 그대로)
+      if (ui.view !== 'wide') inset = phone ? { l: 0, r: 0, t: 0, b: pane.offsetHeight } : { l: 0, r: 424, t: 0, b: 0 }
+      zoomBox.style.right = `${inset.r + 16}px`
+      zoomBox.style.bottom = `${inset.b + 16}px`
+      skyMarkup = Mock.sky(size.w, size.h)
+    }
+
+    // 끌기·휠 확대. 조금이라도 끌었으면 손을 뗄 때의 클릭(묶음·종목 고르기)을 무시한다
+    let drag = null
+    let moved = false
+    const local = (e) => { const r = space.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top } }
+    space.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button, .legend')) return
+      moved = false
+      drag = { ...local(e), tx: view.tx, ty: view.ty }
+    })
+    space.addEventListener('pointermove', (e) => {
+      if (!drag) return
+      const p = local(e)
+      if (Math.hypot(p.x - drag.x, p.y - drag.y) > 4) { if (!moved) space.setPointerCapture?.(e.pointerId); moved = true }
+      if (moved) { stopGo(); Object.assign(view, { tx: drag.tx + p.x - drag.x, ty: drag.ty + p.y - drag.y }); draw() }
+    })
+    const endDrag = () => { drag = null }
+    space.addEventListener('pointerup', endDrag)
+    space.addEventListener('pointercancel', endDrag)
+    space.addEventListener('wheel', (e) => { e.preventDefault(); const p = local(e); zoomAt(p.x, p.y, Math.exp(-e.deltaY * 0.0025)) }, { passive: false })
+    svg.addEventListener('click', (e) => {
+      if (moved) return
+      const m = e.target.closest('[data-m]')
+      if (m) return openStock(m.dataset.m)
+      const c = e.target.closest('[data-c]')
+      if (c) return pickCluster(c.dataset.c)
+      // 묶음 밖 빈 곳을 누르면 처음 상태로: 묶음 걸러 보기와 고른 종목을 풀고 전체 목록·전체 보기로 돌아간다
+      if (!ui.cluster && !ui.stock) return
+      ui.cluster = null
+      if (ui.stock) return (location.hash = 'list')
+      paintList()
+      focus()
+    })
+    zoomBox.addEventListener('click', (e) => {
+      const b = e.target.closest('button')
+      if (!b) return
+      if (b.dataset.zoom === 'fit') return go(fitView())
+      const f = b.dataset.zoom === 'in' ? 1.6 : 1 / 1.6
+      const k = clampK(view.k * f)
+      const [cx, cy] = [inset.l + freeW() / 2, inset.t + freeH() / 2]
+      go({ k, tx: cx - ((cx - view.tx) * k) / view.k, ty: cy - ((cy - view.ty) * k) / view.k })
+    })
+
+    // 사이드바: 목록
+    const els = { list: document.getElementById('viewList'), detail: document.getElementById('viewDetail'), slist: document.getElementById('slist'), wideRows: document.getElementById('wideRows'),
+      more: document.getElementById('moreRow'), picked: document.getElementById('pickedCluster'), q: document.getElementById('q') }
+    document.getElementById('wideBtn').innerHTML = `${icon('widen', 16)}표로 넓게`
+    document.getElementById('narrowBtn').innerHTML = `${icon('narrow', 16)}좁게`
+
+    function listed() {
+      let list = ui.cluster ? byId.get(ui.cluster).members.map(stockOf) : STOCKS
+      if (ui.scope === 'mine') list = list.filter((s) => s.held)
+      if (ui.scope === 'fav') list = list.filter((s) => s.fav)
+      const q = ui.q.trim().toLowerCase()
+      if (q) list = list.filter((s) => s.name.toLowerCase().includes(q) || s.symbol.toLowerCase().includes(q))
+      if (ui.sort === 'high') list = [...list].sort((a, b) => b.score - a.score)
+      if (ui.sort === 'low') list = [...list].sort((a, b) => a.score - b.score)
+      return list
+    }
+    const mark = (s) => `${s.held ? '<span class="chip">보유</span>' : ''}${s.fav ? '<span class="chip">즐겨찾기</span>' : ''}`
+    function paintList() {
+      const list = listed()
+      const c = ui.cluster && byId.get(ui.cluster)
+      els.picked.hidden = !c
+      if (c) els.picked.innerHTML = `<span>지도에서 고른 묶음: <strong>${esc(c.name)}</strong> ${c.members.length}종목${c.share != null ? ` · 내 위험 중 ${c.share.toFixed(1)}%` : ''}</span><button type="button" data-act="unpick">풀기</button>`
+      els.slist.innerHTML = list.map((s) => {
+        const g = gradeOf(s.score)
+        return `<li><button type="button" class="srow" data-name="${esc(s.name)}">
+          <span class="who"><span class="nm">${esc(s.name)}${s.held ? '<span class="chip">보유</span>' : ''}</span><span class="meta">${esc(metaOf(s))}</span></span>
+          <span class="grade">${gradeDot(g)}${GRADE_NAMES[g - 1]} <b>${s.score}</b></span>
+        </button></li>`
+      }).join('') || '<li class="cap empty-row">조건에 맞는 종목이 없습니다. 검색어를 지우거나 범위를 전체로 바꿔 보세요.</li>'
+      els.wideRows.innerHTML = list.map((s) => {
+        const g = gradeOf(s.score)
+        return `<tr data-name="${esc(s.name)}">
+          <th scope="row"><span class="name">${esc(s.name)}</span><span class="meta">${s.market === 'kr' ? '국내' : '미국'}${s.symbol ? ` · ${s.symbol}` : ''}</span></th>
+          <td>${esc(s.sector)}</td>
+          <td class="num"><strong>${s.score}</strong><span class="gname">${gradeDot(g)}${GRADE_NAMES[g - 1]}</span></td>
+          <td><span class="mini">${s.br.map((v) => (v == null ? '<span><span class="track"></span><span class="v">없음</span></span>' : `<span><span class="track"><span class="fill" style="width: ${v}%; background: var(--grade-${gradeOf(v)})"></span></span><span class="v">${v}</span></span>`)).join('')}</span></td>
+          <td class="num">${s.value}</td>
+          <td class="num">${s.att ? `${s.att.toFixed(1)}배` : '-'}</td>
+          <td>${mark(s) || '-'}</td>
+        </tr>`
+      }).join('')
+      els.more.textContent = c ? '이 묶음의 시가총액 상위 종목입니다. 지도의 빈 곳을 누르면 전체 목록으로 돌아갑니다.' : list.length >= STOCKS.length ? `2,847종목 중 ${list.length}개 · 아래로 내리면 더 불러옵니다` : `${list.length}개`
+    }
+
+    // 사이드바: 종목 상세
+    function aiLines(s, c) {
+      const top = s.br.reduce((best, v, i) => (v != null && v > best.v ? { v, i } : best), { v: -1, i: 0 })
+      const g = gradeOf(s.score)
+      const lines = [`위험 점수 ${s.score}점(${GRADE_NAMES[g - 1]})에서 가장 큰 요인은 ${BRANCHES[top.i]}(${top.v}점)입니다. 예측 변동성은 연 ${s.sigma.toFixed(1)}%로 ${s.sector === 'ETF' ? 'ETF' : `${s.sector} 업종`} 중앙값 ${s.sectorSigma.toFixed(1)}%보다 ${s.sigma >= s.sectorSigma ? '높습니다' : '낮습니다'}.`]
+      if (c) lines.push(`'${c.name}' 묶음의 ${c.members.length - 1}종목과 같이 움직입니다.${s.riskShare != null ? ` 내 포트폴리오 위험의 ${s.riskShare.toFixed(1)}%가 이 종목에서 나옵니다.` : ''}`)
+      else lines.push(`${OFF_MAP[s.name].kind}라 종목 묶음에는 들지 않습니다.${s.riskShare != null ? ` 내 포트폴리오 위험의 ${s.riskShare.toFixed(1)}%가 이 종목에서 나옵니다.` : ''}`)
+      lines.push(s.name === 'SK하이닉스'
+        ? '최근 24시간 기사는 38건으로 평소의 2.8배입니다. 많이 다뤄진 이야기는 HBM 공급 계약과 4분기 실적 전망입니다.'
+        : `최근 24시간 기사는 ${s.news}건으로 평소의 ${s.busy.toFixed(1)}배입니다.`)
+      return lines
+    }
+
+    function paintDetail(name) {
+      const s = fill(stockOf(name))
+      const c = s.cluster ? byId.get(s.cluster) : null
+      const g = gradeOf(s.score)
+      const paid = 2520
+      const final = Math.round(paid * (1 + s.dcaGain / 100))
+      els.detail.innerHTML = `
+        <div class="pane-head">
+          <div class="head-row">
+            <button type="button" class="dbtn" data-act="back">${icon('back', 16)}목록</button>
+            <span class="head-actions">
+              <button type="button" class="dbtn sq star-btn" data-act="star" aria-pressed="${s.fav}" aria-label="즐겨찾기" title="즐겨찾기">${icon('star', 16, s.fav ? 'currentColor' : 'none')}</button>
+            </span>
+          </div>
+          <div>
+            <div class="name-row"><h1>${esc(s.name)}</h1>${s.held ? '<span class="chip">보유</span>' : ''}</div>
+            <p class="cap">${esc(metaOf(s))} · ${priceText(s)}</p>
+            <p class="cap">${c ? `묶음: ${esc(c.name)} · ${c.members.length}종목` : `지도에 없는 종목 · ${OFF_MAP[s.name].kind}`}</p>
+          </div>
+        </div>
+        <div class="pane-body"><div class="detail-body">
+          ${c ? '' : `<p class="offmap"><strong>이 종목은 지도에 없습니다</strong>${OFF_MAP[s.name].why} 지도는 전체 보기로 두었습니다.</p>`}
+          <section class="ai" aria-labelledby="ai-title">
+            <h2 id="ai-title">AI 해설</h2>
+            <ul>${aiLines(s, c).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>
+            <p class="src">위험 점수 12/21 기준 · 기사 ${s.name === 'SK하이닉스' ? 38 : s.news}건, 12/22 09시까지 24시간 · AI가 쓴 글이니 아래 수치와 원문을 확인하세요</p>
+          </section>
+          <section aria-labelledby="grade-title">
+            <p class="hero-label" id="grade-title">종목 위험 등급</p>
+            <p class="hero">${GRADE_NAMES[g - 1]}<span class="unit"> 위험 점수 ${s.score}점</span></p>
+            <div class="scale" role="img" aria-label="5단계 중 ${g}단계 ${GRADE_NAMES[g - 1]}">
+              ${GRADE_NAMES.map((n, i) => `<span class="cell${i + 1 === g ? ' on' : ''}"><span class="chip-color" style="background: var(--grade-${i + 1})"></span><span class="name">${n}</span></span>`).join('')}
+            </div>
+            <p class="cap" style="margin-top: 0.5rem">0~100점, 100점에 가까울수록 위험이 큽니다 · <span class="nb">기준일 2026-12-21</span></p>
+          </section>
+          <details class="dca" data-chart="dca">
+            <summary><span class="sum-row"><span>
+              <span class="q">2020-01부터 매월 30만 원씩 샀다면</span>
+              <span class="a"><span class="nb">평가액 <strong>${final.toLocaleString('ko-KR')}만 원</strong></span> · <span class="nb">낸 돈 ${paid.toLocaleString('ko-KR')}만 원 대비 ${signed(s.dcaGain)}</span></span>
+            </span></span></summary>
+            <div class="dca-body">
+              <div class="dca-controls">
+                <label>시작 월<select><option>2020-01</option><option>2018-01</option><option>2016-01</option><option>2022-01</option></select></label>
+                <span class="seg" role="group" aria-label="사는 방식"><button type="button" aria-pressed="false">매월 1주</button><button type="button" aria-pressed="true">매월 정액</button></span>
+                <label>매월 금액<select><option>30만 원</option><option>10만 원</option><option>50만 원</option><option>100만 원</option></select></label>
+              </div>
+              <div class="chart-slot" data-slot="dca"></div>
+              <div class="table-scroll"><table class="data-table">
+                <thead><tr><th scope="col"></th><th scope="col" class="num">${esc(s.name)}</th><th scope="col" class="num">KODEX 200</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row">낸 돈 대비</th><td class="num">${signed(s.dcaGain)}</td><td class="num">+38.2%</td></tr>
+                  <tr><th scope="row">실현 변동성(연)</th><td class="num">${(s.sigma * 0.92).toFixed(1)}%</td><td class="num">17.9%</td></tr>
+                  <tr><th scope="row">최대 낙폭</th><td class="num">−${(s.sigma * 0.78).toFixed(1)}%</td><td class="num">−24.6%</td></tr>
+                </tbody>
+              </table></div>
+              <p class="cap">84개월 동안 매월 첫 거래일 종가로 샀다고 계산했습니다. 배당·수수료·세금은 넣지 않았고, 과거 결과이며 앞으로의 수익을 뜻하지 않습니다.</p>
+            </div>
+          </details>
+          <div class="folds">
+            <details class="fold" data-chart="price">
+              <summary><span class="sum-row"><span class="fold-name">주가와 200일선</span><span class="gist">200일선보다 ${Math.abs(s.gap).toFixed(1)}% ${s.gap >= 0 ? '위' : '아래'}, ${s.months}개월째</span></span></summary>
+              <div class="fold-body">
+                <div class="chart-slot" data-slot="price"></div>
+                <p>한 달 뒤 90% 확률 범위 ${s.market === 'kr' ? `${won(s.price * (1 - s.sigma / 100 * 0.47))}~${won(s.price * (1 + s.sigma / 100 * 0.47))}` : `$${(s.price * (1 - s.sigma / 100 * 0.47)).toFixed(2)}~$${(s.price * (1 + s.sigma / 100 * 0.47)).toFixed(2)}`}</p>
+                <p class="cap">종가 2026-12-21 · 가격 범위 기준일 2026-12-21</p>
+              </div>
+            </details>
+            <details class="fold">
+              <summary><span class="sum-row"><span class="fold-name">세부 요인</span><span class="gist">${s.br.map((v, i) => `${['변동', '하락', '유동성', '재무'][i]} ${v ?? '없음'}`).join(' · ')}</span></span></summary>
+              <div class="fold-body">
+                <ul class="bars">${s.br.map((v, i) => `<li><span>${BRANCHES[i]}</span><span class="track">${v == null ? '' : `<span class="fill" style="width: ${v}%; background: var(--grade-${gradeOf(v)})"></span>`}</span><span class="value">${v == null ? '없음' : `${v}점 <span class="gname">${GRADE_NAMES[gradeOf(v) - 1]}</span>`}</span></li>`).join('')}</ul>
+                <p class="cap">위험 점수는 값이 있는 요인의 평균입니다. 최근 1년 희석성 공시가 있으면 점수가 더해집니다.</p>
+              </div>
+            </details>
+            <details class="fold">
+              <summary><span class="sum-row"><span class="fold-name">가격 수준</span><span class="gist">${s.sector === 'ETF' ? 'ETF는 산출하지 않음' : `PER ${s.per.toFixed(1)}배 · 업종 100개 중 ${s.perRank}번째`}</span></span></summary>
+              <div class="fold-body">
+                ${s.sector === 'ETF' ? '<p>ETF는 PER·PBR을 산출하지 않습니다.</p>' : `<dl class="kv"><dt>PER</dt><dd>${s.per.toFixed(1)}배</dd><dt>업종 안 자리</dt><dd>낮은 쪽부터 100개 중 ${s.perRank}번째</dd><dt>최근 5년 안 자리</dt><dd>낮은 쪽부터 100개 중 ${Math.min(96, s.perRank + 14)}번째</dd></dl>
+                <div class="bar-track" aria-hidden="true"><span class="bar" style="width: ${s.perRank}%; background: var(--map-glow)"></span></div>`}
+              </div>
+            </details>
+            <details class="fold">
+              <summary><span class="sum-row"><span class="fold-name">업황·실적</span><span class="gist">${s.sector === 'ETF' ? '해당 없음' : `영업이익 증가율 ${signed(s.opGrowth)}`}</span></span></summary>
+              <div class="fold-body">
+                ${s.sector === 'ETF' ? '<p>ETF는 실적 지표가 없습니다.</p>' : `<dl class="kv"><dt>영업이익 증가율(전년 같은 분기 대비)</dt><dd>${signed(s.opGrowth)}</dd><dt>${esc(s.sector)} 업종 중앙값</dt><dd>+18.4% · 42종목</dd><dt>예측 변동성(연)</dt><dd>${s.sigma.toFixed(1)}% · 업종 중앙값 ${s.sectorSigma.toFixed(1)}%</dd></dl>`}
+              </div>
+            </details>
+            <details class="fold">
+              <summary><span class="sum-row"><span class="fold-name">공시</span><span class="gist">최근 30일 3건 · 희석성 없음</span></span></summary>
+              <div class="fold-body">
+                <ul class="plain">
+                  <li><span class="date">12월 19일</span><a href="#" class="link">단일판매ㆍ공급계약체결</a></li>
+                  <li><span class="date">12월 11일</span><a href="#" class="link">기업설명회(IR)개최(안내공시)</a></li>
+                  <li><span class="date">11월 28일</span><a href="#" class="link">분기보고서 (2026.09)</a></li>
+                </ul>
+              </div>
+            </details>
+            <details class="fold">
+              <summary><span class="sum-row"><span class="fold-name">뉴스</span><span class="gist">24시간 ${s.name === 'SK하이닉스' ? 38 : s.news}건 · 평소의 ${s.busy.toFixed(1)}배</span></span></summary>
+              <div class="fold-body">
+                <ul class="plain">
+                  <li><span class="date">1시간 전</span><a href="#" class="link">${esc(s.name)} 관련 기사 제목 예시 하나</a></li>
+                  <li><span class="date">3시간 전</span><a href="#" class="link">${esc(s.name)} 관련 기사 제목 예시 둘</a></li>
+                  <li><span class="date">어제</span><a href="#" class="link">${esc(s.name)} 관련 기사 제목 예시 셋</a></li>
+                </ul>
+                <a href="news.html" class="link">뉴스 탭에서 이 종목 소식 모두 보기</a>
+              </div>
+            </details>
+          </div>
+          <p class="disclaimer">투자 권유가 아닌 참고용 정보이며, 과거 데이터 기준 예측은 실제와 다를 수 있습니다.</p>
+        </div></div>
+        <div class="pane-foot"><button type="button" class="button">포트폴리오에 넣어 보기</button></div>`
+    }
+
+    // 접힌 칸을 펼 때 차트를 그린다(접힌 동안에는 칸 폭이 0이다)
+    els.detail.addEventListener('toggle', (e) => {
+      const d = e.target
+      if (!d.open || !d.dataset.chart) return
+      const slot = d.querySelector('.chart-slot')
+      const s = fill(stockOf(ui.stock))
+      if (d.dataset.chart === 'price') {
+        const close = Mock.walk(hash(s.name), 60, 100, s.gap / 6000, s.sigma / 900)
+        const scale = s.price / close.at(-1)
+        const px = close.map((v) => v * scale)
+        const ma = px.map((_, i) => px.slice(Math.max(0, i - 19), i + 1).reduce((a, b) => a + b) / Math.min(i + 1, 20) / (1 + s.gap / 100) * (0.9 + 0.1 * i / 59))
+        const half = s.price * s.sigma / 100 * 0.47
+        Mock.lineChart(slot, { series: [{ values: ma, color: 'var(--compare)', dash: true }, { values: px, color: 'var(--accent)' }], xLabels: ['12월', '3월', '6월', '9월', '12월'], height: 170,
+          yFormat: (v) => (s.market === 'kr' ? `${Math.round(v / 100) / 10}천` : `$${Math.round(v)}`), fan: { lo: s.price - half, hi: s.price + half }, label: `${s.name} 종가와 200일선, 한 달 뒤 가격 범위` })
+      } else {
+        const mine = Mock.walk(hash(s.name) + 9, 42, 30, 0.105 + s.dcaGain / 42000, 0.035)
+        const k = (2520 * (1 + s.dcaGain / 100)) / mine.at(-1)
+        const bench = Mock.walk(77, 42, 30, 0.105, 0.012)
+        const kb = (2520 * 1.382) / bench.at(-1)
+        Mock.lineChart(slot, { series: [{ values: bench.map((v) => v * kb), color: 'var(--compare)', dash: true }, { values: mine.map((v) => v * k), color: 'var(--accent)' }], xLabels: ['2020', '2022', '2024', '2026'], height: 170,
+          yFormat: (v) => `${Math.round(v / 100) * 100}만`, label: `${s.name} 적립식 평가액과 KODEX 200 비교` })
+      }
+    }, true)
+
+    // 상태 전환
+    function setView(v) {
+      ui.view = v
+      stage.dataset.view = v
+      els.list.hidden = v === 'detail'
+      els.detail.hidden = v !== 'detail'
+    }
+    function openStock(name) { location.hash = `stock=${encodeURIComponent(name)}` }
+    function pickCluster(id) {
+      ui.cluster = id
+      if (ui.view === 'detail') return (location.hash = 'list')
+      paintList()
+      focus()
+    }
+    function apply(parts) {
+      const p = parts[0] || 'list'
+      const prev = { view: ui.view, stock: ui.stock }
+      if (p.startsWith('stock=')) {
+        ui.stock = p.slice(6)
+        // 종목을 고르면 묶음 걸러 보기는 풀지 않는다: '목록'으로 돌아가면 보던 묶음 목록이 그대로 있다
+        setView('detail')
+        paintDetail(ui.stock)
+        els.detail.querySelector('.pane-body').scrollTop = 0
+      } else {
+        ui.stock = null
+        setView(p === 'wide' ? 'wide' : 'list')
+        paintList()
+      }
+      measure()
+      // 넓게 펴거나 좁힐 때는 지도를 움직이지 않는다
+      const wideToggle = !ui.stock && !prev.stock && (prev.view === 'wide' || ui.view === 'wide') && started
+      if (!wideToggle) focus(started)
+      else draw()
+      started = true
+    }
+    let started = false
+
+    pane.addEventListener('click', (e) => {
+      const row = e.target.closest('[data-name]')
+      if (row) return openStock(row.dataset.name)
+      const b = e.target.closest('button')
+      if (!b) return
+      if (b.id === 'wideBtn') location.hash = 'wide'
+      if (b.id === 'narrowBtn') location.hash = 'list'
+      if (b.dataset.act === 'back') location.hash = 'list'
+      if (b.dataset.act === 'unpick') { ui.cluster = null; paintList(); focus() }
+      if (b.dataset.act === 'star') { const s = stockOf(ui.stock); s.fav = !s.fav; b.setAttribute('aria-pressed', String(s.fav)); b.innerHTML = icon('star', 16, s.fav ? 'currentColor' : 'none') }
+      if (b.dataset.scope) { ui.scope = b.dataset.scope; b.parentElement.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); paintList() }
+      if (b.closest('.seg') && !b.dataset.scope) b.parentElement.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)))
+    })
+    els.q.addEventListener('input', () => { ui.q = els.q.value; paintList() })
+    document.getElementById('sort').addEventListener('change', (e) => { ui.sort = e.target.value; paintList() })
+    // 목록에 마우스를 올리면 그 종목이 든 묶음에 점선 궤도를 띄워 지도에서 어디인지 알린다
+    const hl = (name) => {
+      svg.querySelectorAll('.cluster.hl').forEach((g) => g.classList.remove('hl'))
+      const id = name && stockOf(name).cluster
+      if (id) svg.querySelector(`[data-c="${id}"]`)?.classList.add('hl')
+    }
+    pane.addEventListener('pointerover', (e) => { const row = e.target.closest('[data-name]'); if (row && ui.view !== 'detail') hl(row.dataset.name) })
+    pane.addEventListener('pointerleave', () => hl(null))
+
+    Mock.shell({
+      tab: 'stocks', name: '종목 탭',
+      states: [
+        { hash: 'list', label: '(a) 기본: 지도 + 목록' },
+        { hash: `stock=${encodeURIComponent('SK하이닉스')}`, label: '(b) 종목 고름' },
+        { hash: `stock=${encodeURIComponent('KODEX 200')}`, label: '(c) 지도에 없는 종목' },
+        { hash: 'wide', label: '(d) 표로 넓게' },
+      ],
+      onState: apply,
+    })
+    window.addEventListener('resize', () => { measure(); focus(false) })
+  </script>
+</body>
+</html>

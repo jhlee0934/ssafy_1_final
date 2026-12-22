@@ -1,0 +1,917 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>포트폴리오 탭 시안 · 파고</title>
+  <style>
+/* 파고 프런트 개편 시안의 공통 스타일.
+   변수 이름과 공통 클래스는 frontend/src/styles.css를 그대로 본떴고(시안을 본 코드로 옮길 때 이름이 같게), 값만 다크 단일 테마로 바꿨다.
+   화면 규칙(명세서 5.5)도 그대로다: 모서리는 둥글리지 않고(원형 점 50%만), 글자 크기는 세 단계, 그림자는 떠 있는 요소에만. 벗어난 곳은 index.html에 적었다 */
+:root {
+  /* 등급·자산군 같은 데이터 색은 지금 값 그대로다 */
+  --grade-1: #32856c;
+  --grade-2: #78bfa1;
+  --grade-3: #e9ddc4;
+  --grade-3-ring: #c9b994;
+  --grade-4: #e89960;
+  --grade-5: #c04732;
+  --asset-stock: #2f5fb3;
+  --asset-bond: #4f82d2;
+  --asset-cash: #93b3e6;
+  --on-fill-dark: #1f2328;
+  --on-fill-light: #ffffff;
+
+  /* 다크 단일 테마는 B안으로 확정(사용자 결정 2026-12-22): 글자·면·선·강조를 지도 색(--map-*)에 맞춘다 */
+  --surface: #03050a;
+  --background: #0b0f18;
+  --border: #222935;
+  --text: #e8ecf2;
+  --text-muted: #9aa6b6;
+  --ink: #e8ecf2;
+  --ink-hover: #c9d0da;
+  --on-ink: #03050a;
+  --header-bg: #03050a;
+  --header-line: #222935;
+  --header-text: #ffffff;
+  --header-muted: #9aa6b6;
+  --accent: #9cc0ff;
+  --accent-strong: #c4daff;
+  --accent-soft: #16233c;
+  --on-accent: #03050a;
+  --track: #1a202b;
+  --star: #f2c14e;
+  --compare: #7d8794;
+
+  /* 지도 전용 값. B안에서는 --surface·--text·--text-muted·--accent와 같은 값이라 본 코드에서는 합칠 수 있다 */
+  --map-bg: #03050a;
+  --map-panel: rgb(9 12 20 / 0.78);
+  --map-line: rgb(255 255 255 / 0.14);
+  --map-ink: #e8ecf2;
+  --map-muted: #9aa6b6;
+  --map-glow: #9cc0ff;
+  --map-star: #dfe8ff;
+  --map-neb-1: #2f5fb3;
+  --map-neb-2: #32856c;
+  --map-none: #eef1f4;
+  --map-white: #ffffff;
+
+  --rise: #ff7a70;
+  --fall: #6ea8ff;
+  --danger: #ff8a80;
+  --danger-bg: #3b1d1b;
+  --goal: #4ade80;
+  --warn-bg: #33280f;
+  --profile-stable: #6fcf9f;
+  --profile-neutral: #f5a85b;
+  --profile-aggressive: #ff8a80;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 1rem;
+  --space-4: 1.5rem;
+  --fs-sm: 0.8125rem;
+  --fs-md: 0.9375rem;
+  --fs-lg: 3rem;
+  --shadow-pop: 0 6px 20px rgb(0 0 0 / 0.5);
+
+  color-scheme: dark;
+  /* Pretendard는 본 코드에서 불러오지 않는다(index.html의 '글꼴 확인'). 시안도 같은 글꼴 목록을 써서 지금 서비스와 같은 글꼴로 보인다 */
+  font-family: 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--surface);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 아래 .tokens-a·.tokens-c는 고르지 않은 안이다. 공통 틀 시안(shell.html)의 견본 칸에서 견주어 본 기록으로만 쓴다.
+   A: 지금 다크 토큰 그대로(styles.css의 :root[data-theme='dark']). 지도만 따로 더 어둡다 */
+.tokens-a {
+  --surface: #0f131a;
+  --background: #161b23;
+  --border: #2b323c;
+  --text: #e6e9ee;
+  --text-muted: #9aa4b1;
+  --ink: #e6e9ee;
+  --ink-hover: #c4cad3;
+  --on-ink: #0a0d14;
+  --header-bg: #05070b;
+  --header-line: #232a34;
+  --header-muted: #a3acb9;
+  --accent: #7aa7f0;
+  --accent-strong: #a8c4f5;
+  --accent-soft: #1f2f4a;
+  --on-accent: #0a0d14;
+  --track: #232a34;
+}
+
+/* C: 글자·선·강조는 지도 값, 평평한 화면의 면만 지도 판보다 한 단계 띄운다 */
+.tokens-c {
+  --surface: #080b12;
+  --background: #10151e;
+  --border: #252c38;
+  --header-line: #252c38;
+  --track: #1c222d;
+}
+/* 견본 칸(shell.html)이 자기 안을 그리게 하는 묶음. B의 값은 위 :root와 같다 */
+.tokens-b, .tokens-c {
+  --text: #e8ecf2; --text-muted: #9aa6b6; --ink: #e8ecf2; --ink-hover: #c9d0da; --on-ink: #03050a;
+  --header-bg: #03050a; --header-muted: #9aa6b6;
+  --accent: #9cc0ff; --accent-strong: #c4daff; --accent-soft: #16233c; --on-accent: #03050a;
+}
+.tokens-b { --surface: #03050a; --background: #0b0f18; --border: #222935; --header-line: #222935; --track: #1a202b; }
+
+* { box-sizing: border-box; }
+body { margin: 0; word-break: keep-all; overflow-wrap: break-word; }
+a { color: inherit; text-decoration: none; }
+h1, h2 { font-size: var(--fs-md); font-weight: 600; margin: 0 0 var(--space-2); text-wrap: balance; }
+h3 { font-size: var(--fs-sm); font-weight: 600; margin: 0 0 var(--space-1); }
+p { margin: 0; }
+.link { color: var(--accent); }
+.link:hover { color: var(--accent-strong); }
+button { font: inherit; }
+
+select, .input {
+  min-height: 2rem; padding: 0.3rem 0.6rem; border: 1px solid var(--border);
+  font: inherit; font-size: var(--fs-sm); color: var(--text); background: var(--surface);
+}
+:is(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.button {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 2.5rem; padding: 0 1rem;
+  border: 1px solid var(--ink); background: var(--ink); color: var(--on-ink);
+  font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background-color 150ms;
+}
+.button:hover:not(:disabled) { background: var(--ink-hover); }
+.button:disabled { opacity: 0.6; cursor: default; }
+.button.secondary { background: var(--surface); color: var(--text); border-color: var(--text); }
+.button.secondary:hover:not(:disabled) { background: var(--background); }
+.button.small { min-height: 2rem; padding: 0 0.75rem; font-size: var(--fs-sm); }
+.button.icon { width: 2.5rem; padding: 0; }
+.button.icon.wide { width: auto; padding: 0 0.625rem; gap: 0.375rem; }
+.muted { color: var(--text-muted); font-size: var(--fs-sm); }
+.caption { margin: 0; color: var(--text-muted); font-size: var(--fs-sm); }
+
+.page { display: flex; flex-direction: column; gap: var(--space-4); }
+.page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--space-3); flex-wrap: wrap; }
+.page-head h1 { margin: 0; }
+.split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-4) 2.5rem; align-items: start; }
+.stack { display: flex; flex-direction: column; gap: 2rem; min-width: 0; }
+@media (max-width: 48rem) { .split { grid-template-columns: minmax(0, 1fr); } }
+.section { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.section.ruled { border-top: 1px solid var(--border); padding-top: var(--space-3); }
+.section-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-1) var(--space-3); flex-wrap: wrap; }
+.section-head h2 { margin: 0; }
+
+.hero-label { margin: 0; color: var(--text-muted); font-weight: 400; }
+.hero { margin: 0.1rem 0 0; font-size: var(--fs-lg); font-weight: 600; line-height: 1.1; white-space: nowrap; letter-spacing: -0.03em; }
+.hero .unit { font-size: var(--fs-md); letter-spacing: 0; }
+.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.unit { font-size: var(--fs-sm); font-weight: 400; color: var(--text-muted); margin-left: 0.1em; }
+.card { background: var(--surface); border: 1px solid var(--border); padding: 1.25rem var(--space-4); }
+.notice { margin: 0; padding: 0.75rem var(--space-3); background: var(--warn-bg); font-size: var(--fs-sm); }
+.empty { margin: 0; color: var(--text-muted); }
+.bar-track { position: relative; height: 0.5rem; background: var(--track); overflow: hidden; }
+.bar { display: block; height: 100%; }
+.swatch { display: inline-block; width: 0.625rem; height: 0.625rem; margin-right: 0.3rem; vertical-align: -1px; }
+.swatch.dot { border-radius: 50%; }
+
+.data-table { width: 100%; border-collapse: collapse; }
+.data-table th, .data-table td { padding: 0.55rem 0.6rem; text-align: left; border-top: 1px solid var(--border); }
+.data-table th:first-child, .data-table td:first-child { padding-left: 0; }
+.data-table th:last-child, .data-table td:last-child { padding-right: 0; }
+.data-table thead th { border-top: 0; font-weight: 400; color: var(--text-muted); font-size: var(--fs-sm); }
+.data-table .num { text-align: right; }
+.table-scroll { position: relative; overflow-x: auto; }
+@media (max-width: 48rem) { .data-table { white-space: nowrap; } }
+
+.chip { display: inline-block; padding: 0.05rem 0.4rem; font-size: var(--fs-sm); white-space: nowrap; background: var(--background); color: var(--text-muted); }
+.chip.danger { background: var(--danger-bg); color: var(--danger); }
+
+.seg { display: inline-flex; border: 1px solid var(--text); overflow: hidden; }
+.seg button { min-height: 2rem; border: 0; background: var(--surface); padding: 0 0.75rem; font: inherit; font-size: var(--fs-sm); cursor: pointer; color: var(--text); white-space: nowrap; transition: background-color 150ms; }
+.seg button + button { border-left: 1px solid var(--text); }
+.seg button[aria-pressed='true'] { background: var(--ink); color: var(--on-ink); font-weight: 600; }
+
+.tabs { display: flex; gap: var(--space-4); border-bottom: 1px solid var(--border); }
+.tabs button { display: inline-flex; align-items: center; min-height: 2.5rem; padding: 0; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; font: inherit; color: var(--text-muted); cursor: pointer; }
+.tabs [aria-selected='true'] { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+[hidden] { display: none !important; }
+
+/* 시안 조작 띠: 실제 화면에는 없다. 시안의 상태를 바꾸는 용도 */
+.mockbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem var(--space-3); padding: 0.375rem var(--space-4);
+  background: #000; border-bottom: 1px dashed rgb(255 255 255 / 0.35); font-size: var(--fs-sm); color: #9aa6b6;
+}
+.mockbar a { color: #e8ecf2; text-decoration: underline; text-underline-offset: 3px; }
+.mockbar a[aria-current='true'] { color: #9cc0ff; font-weight: 600; text-decoration: none; }
+.mockbar .mock-name { font-weight: 600; color: #e8ecf2; }
+.mockbar .mock-states { display: flex; flex-wrap: wrap; gap: 0.125rem 0.875rem; }
+
+/* 공통 틀: 3탭 머리 띠, 종 아이콘, 알림 서랍 */
+.header {
+  position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 0.75rem var(--space-4);
+  padding: 0.625rem var(--space-4); background: var(--header-bg); color: var(--header-text); border-bottom: 1px solid var(--header-line);
+}
+.brand { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
+.brand .ko { font-weight: 700; letter-spacing: -0.02em; }
+.brand .en { font-size: var(--fs-sm); font-weight: 600; letter-spacing: 0.2em; color: var(--header-muted); }
+.menu { display: flex; align-items: center; gap: 1.5rem; }
+.menu a { display: inline-flex; align-items: center; color: var(--header-muted); white-space: nowrap; padding: 0.4rem 0; border-bottom: 2px solid transparent; transition: color 150ms; }
+.menu a:hover { color: var(--header-text); }
+.menu a[aria-current='page'] { color: var(--header-text); font-weight: 600; border-bottom-color: var(--accent); }
+.header-right { margin-left: auto; display: flex; align-items: center; gap: var(--space-3); }
+.bell {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem; padding: 0;
+  border: 1px solid rgb(255 255 255 / 0.28); background: none; color: var(--header-text); cursor: pointer; transition: border-color 150ms;
+}
+.bell:hover, .bell[aria-expanded='true'] { border-color: var(--header-text); }
+.bell .badge {
+  position: absolute; top: -0.45rem; right: -0.55rem; min-width: 1.25rem; padding: 0 0.3rem; background: var(--accent); color: var(--on-accent);
+  font-size: var(--fs-sm); font-weight: 600; line-height: 1.25rem; text-align: center;
+}
+.account { color: var(--header-text); white-space: nowrap; }
+.account:hover { color: var(--header-muted); }
+.main { width: 100%; max-width: 72rem; margin: 0 auto; padding: var(--space-4); }
+
+.scrim { position: fixed; inset: 0; z-index: 40; background: rgb(0 0 0 / 0.55); }
+/* 떠 있는 면은 바탕보다 한 단계 밝은 --background로 둔다: 어두운 바탕에서는 그림자만으로 떠 보이지 않는다 */
+.drawer {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 41; width: min(26rem, 100vw); display: flex; flex-direction: column;
+  background: var(--background); border-left: 1px solid var(--border); box-shadow: var(--shadow-pop);
+}
+.drawer-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-2); }
+.drawer-head h2 { margin: 0; }
+.drawer-head .n { font-weight: 400; color: var(--text-muted); }
+.drawer-tools { display: flex; gap: 0.375rem; }
+.drawer .seg { margin: 0 var(--space-3) var(--space-2); align-self: flex-start; }
+.drawer .seg button { background: var(--background); }
+.drawer .seg button[aria-pressed='true'] { background: var(--ink); }
+.drawer .button.secondary { background: var(--background); }
+.alert-list { flex: 1; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
+.alert-list li { border-bottom: 1px solid var(--border); }
+.alert-row {
+  display: grid; grid-template-columns: 0.5rem minmax(0, 1fr); column-gap: var(--space-2); row-gap: var(--space-1); align-items: baseline;
+  width: 100%; padding: 0.75rem var(--space-3); border: 0; background: transparent; font: inherit; text-align: left; color: var(--text); cursor: pointer;
+  transition: background-color 150ms;
+}
+.alert-row:hover { background: rgb(255 255 255 / 0.05); }
+.alert-row:focus-visible { outline-offset: -2px; }
+.alert-row .dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; align-self: center; }
+.alert-row .dot.on { background: var(--accent); }
+.alert-row .head { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); min-width: 0; }
+.alert-row .head .chip { background: rgb(255 255 255 / 0.08); }
+.alert-row .head time { margin-left: auto; color: var(--text-muted); white-space: nowrap; }
+.alert-row .text { grid-column: 2; font-size: var(--fs-sm); text-wrap: pretty; }
+.alert-row.read .head strong, .alert-row.read .text { color: var(--text-muted); font-weight: 400; }
+.drawer-foot { padding: var(--space-2) var(--space-3); border-top: 1px solid var(--border); }
+
+/* 어두운 우주 판 위의 유리 패널(ClusterView.vue의 .glass를 본뜸). 안의 공통 클래스가 지도 색을 쓰게 변수를 바꾼다 */
+.glass {
+  background: var(--map-panel); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--map-line); color: var(--map-ink);
+  --text: var(--map-ink); --text-muted: var(--map-muted); --border: var(--map-line); --surface: var(--map-bg);
+  --background: rgb(255 255 255 / 0.06); --accent: var(--map-glow); --accent-strong: var(--map-white); --track: rgb(255 255 255 / 0.12);
+  --ink: var(--map-ink); --on-ink: var(--map-bg); --ink-hover: #c9d0da;
+}
+.glass a:hover { color: var(--map-glow); }
+.glass :is(button, select, a, input, summary):focus-visible { outline: 2px solid var(--map-glow); outline-offset: 1px; }
+.dbtn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem; min-height: 2rem; padding: 0 0.75rem;
+  border: 1px solid rgb(255 255 255 / 0.28); background: rgb(255 255 255 / 0.04); color: var(--map-ink);
+  font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; white-space: nowrap; transition: background-color 150ms;
+}
+.dbtn:hover { background: rgb(255 255 255 / 0.12); }
+.dbtn.sq { width: 2rem; padding: 0; }
+
+/* AI 해설 칸: 포트폴리오·종목·뉴스에서 같은 모양. 왼쪽 강조선 하나로만 가른다(장식 기호 없음) */
+.ai { display: flex; flex-direction: column; gap: var(--space-1); padding-left: 0.875rem; border-left: 2px solid var(--accent); }
+.ai h2, .ai h3 { margin: 0; font-size: var(--fs-sm); font-weight: 600; color: var(--accent); }
+.ai ul { margin: 0; padding-left: 1.1rem; line-height: 1.6; }
+.ai li { text-wrap: pretty; }
+.ai li + li { margin-top: 0.25rem; }
+.ai .src { font-size: var(--fs-sm); color: var(--text-muted); }
+
+/* 차트(시안용 SVG). 글자는 설명 크기 하나만 쓴다 */
+.chart { display: block; width: 100%; }
+.chart text { font-size: var(--fs-sm); fill: var(--text-muted); }
+
+.disclaimer { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); }
+
+@media (max-width: 48rem) {
+  .button, .seg button, .tabs button, select, .dbtn { min-height: 2.75rem; }
+  .button.icon, .dbtn.sq { width: 2.75rem; }
+  .mockbar { padding: 0.375rem var(--space-3); }
+  .header { padding: 0.375rem var(--space-3); gap: 0.5rem var(--space-3); }
+  .menu { gap: 1rem; }
+  .menu a { min-height: 2.75rem; }
+  .bell { width: 2.75rem; height: 2.75rem; }
+  .bell .badge { top: -0.2rem; right: -0.35rem; }
+  .account { display: inline-flex; align-items: center; min-height: 2.75rem; }
+  .main { padding: var(--space-3); }
+}
+/* 휴대폰(360~390px): 세 탭·종·내 정보가 한 줄에 들어가게 로고 글자를 빼고 마크만 둔다 */
+@media (max-width: 30rem) {
+  .brand .ko, .brand .en { display: none; }
+  .header { padding: 0.375rem 0.75rem; gap: 0.5rem; }
+  .menu { gap: 0.75rem; }
+  .header-right { gap: 0.5rem; }
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+  <style>
+    .head-left { display: flex; align-items: center; gap: var(--space-2) var(--space-3); flex-wrap: wrap; }
+    .actions { display: flex; align-items: center; gap: var(--space-2) 0.75rem; flex-wrap: wrap; }
+    .count { color: var(--text-muted); font-weight: 400; }
+
+    /* 포트폴리오 알림 띠: 점검일·급한 변화·심리 전환만. 지금 '시장 심리 구간이 바뀌었습니다' 줄(AllocationNote.vue)의 왼쪽 파랑 선을 그대로 쓴다 */
+    .pf-alerts { border-left: 2px solid var(--accent); background: var(--background); }
+    .pf-alerts ul { list-style: none; margin: 0; padding: 0; }
+    .pf-alerts li + li { border-top: 1px solid var(--border); }
+    .pf-row { display: grid; grid-template-columns: 0.5rem minmax(0, 1fr) auto; gap: var(--space-1) var(--space-2); align-items: baseline; padding: 0.625rem var(--space-3); font-size: var(--fs-sm); }
+    .pf-row .dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; align-self: center; }
+    .pf-row .dot.on { background: var(--accent); }
+    .pf-row .what strong { margin-right: var(--space-2); }
+    .pf-row .what time { color: var(--text-muted); margin-left: var(--space-2); white-space: nowrap; }
+    .pf-row.read .what { color: var(--text-muted); }
+    .pf-row .go { white-space: nowrap; }
+    .pf-foot { display: flex; justify-content: space-between; gap: var(--space-2); padding: 0.375rem var(--space-3); border-top: 1px solid var(--border); font-size: var(--fs-sm); color: var(--text-muted); }
+    .textbtn { border: 0; background: none; padding: 0; color: var(--accent); font-size: var(--fs-sm); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+
+    .view-switch { display: flex; align-items: center; gap: var(--space-2) var(--space-3); flex-wrap: wrap; }
+    .notice { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); flex-wrap: wrap; }
+    .notice .acts { display: flex; gap: var(--space-2); }
+
+    /* 화면 폭을 다 쓴다(사용자 결정 2026-12-22). 넓은 화면은 [트리맵 | 요약·AI 진단 요약], 64rem 아래는 요약 → AI 진단 요약 → 트리맵 한 줄 */
+    .main.wide { max-width: none; }
+    .board { display: grid; grid-template-columns: minmax(0, 1fr) 24rem; gap: var(--space-4) 2.5rem; align-items: start; }
+    .left { min-width: 0; }
+    .right { display: flex; flex-direction: column; gap: 1.75rem; min-width: 0; }
+    .right .summary { padding-bottom: 1.75rem; border-bottom: 1px solid var(--ink); }
+    @media (max-width: 64rem) {
+      .board { grid-template-columns: minmax(0, 1fr); }
+      .board[data-mode='treemap'] .right { order: -1; }
+    }
+    .big { display: flex; flex-wrap: wrap; gap: var(--space-2) 2.5rem; margin: 0 0 var(--space-3); }
+    .big > div { display: flex; flex-direction: column; gap: 0.125rem; }
+    .big dt { color: var(--text-muted); }
+    .big dd { margin: 0; font-size: var(--fs-lg); font-weight: 700; line-height: 1.1; letter-spacing: -0.03em; white-space: nowrap; }
+    .profile-neutral { color: var(--profile-neutral); }
+    .hero-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); }
+    .side { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; font-size: var(--fs-sm); }
+    .side > div { display: inline-flex; align-items: center; gap: 0.25rem; }
+    .side dt { color: var(--text-muted); }
+    .side dd { margin: 0; display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 600; white-space: nowrap; }
+    .bang { display: inline-flex; color: var(--danger); }
+    .summary { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+
+    .tm-tools { display: flex; align-items: center; gap: var(--space-2) var(--space-3); flex-wrap: wrap; margin: 0 0 var(--space-2); }
+    .tm-tools .checks { margin-left: auto; display: inline-flex; align-items: center; gap: 0.25rem; color: var(--danger); font-weight: 600; }
+    /* 트리맵: 지금 HoldingsTreemap.vue의 모양(칸 모서리 5px·묶음 8px, 위가 밝은 옅은 윤기)을 본뜬다. 명세서 5.5가 정한 예외다 */
+    .tm { position: relative; height: 420px; }
+    .tm-group { position: absolute; border: 1px solid var(--border); border-radius: 8px; }
+    .tm-band { position: absolute; left: 8px; right: 6px; top: 2px; height: 22px; display: flex; align-items: center; gap: 0.375rem; font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; }
+    .tm-band .pct { color: var(--text-muted); }
+    .tm-band .add { margin-left: auto; display: inline-flex; color: var(--text-muted); }
+    .tm-cell { position: absolute; border-radius: 5px; overflow: hidden; padding: 0.3rem 0.45rem; font-size: var(--fs-sm); font-weight: 600; line-height: 1.25;
+      background-image: linear-gradient(rgb(255 255 255 / 0.12), rgb(255 255 255 / 0) 60%); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18); }
+    .tm-cell .bang { position: absolute; right: 4px; top: 4px; color: #fff; background: var(--danger-bg); border-radius: 50%; }
+    .tm-cell.cash { background-color: var(--track); color: var(--text); }
+    .legend { display: flex; flex-wrap: wrap; gap: 0.25rem var(--space-3); margin: var(--space-2) 0 0; padding: 0; list-style: none; font-size: var(--fs-sm); color: var(--text-muted); }
+    .legend li { display: inline-flex; align-items: center; white-space: nowrap; }
+    .more { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); margin-top: 1.75rem; }
+    .more > summary { padding: 1.25rem 0; font-weight: 600; cursor: pointer; }
+    .more p { padding-bottom: 1.25rem; }
+
+    .perf-tools { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; margin: 1.75rem 0 var(--space-2); }
+    .lines { display: flex; flex-wrap: wrap; gap: 0.25rem var(--space-3); font-size: var(--fs-sm); color: var(--text-muted); }
+    .lines span { display: inline-flex; align-items: center; gap: 0.375rem; white-space: nowrap; }
+    .lines i { display: inline-block; width: 1.25rem; border-top: 2px solid var(--accent); }
+    .lines i.dash { border-top: 2px dashed var(--compare); }
+    #viewPerf .table-scroll { margin-top: var(--space-4); }
+    .range { position: relative; height: 1.5rem; }
+    .rail { position: absolute; left: 0; right: 0; top: 0.5rem; height: 0.5rem; background: var(--track); }
+    .band { position: absolute; top: 0.5rem; height: 0.5rem; background: var(--accent-soft); }
+    .now { position: absolute; top: 0.25rem; width: 0.875rem; height: 0.875rem; margin-left: -0.4375rem; border-radius: 50%; background: var(--accent); border: 2px solid var(--surface); }
+    .range-ends { display: flex; justify-content: space-between; gap: var(--space-2); }
+    .range-ends .ink { color: var(--text); font-weight: 600; }
+    @media (max-width: 48rem) {
+      .pf-row { grid-template-columns: 0.5rem minmax(0, 1fr); }
+      .pf-row .go { grid-column: 2; display: inline-flex; align-items: center; min-height: 2.75rem; }
+      .textbtn { min-height: 2.75rem; }
+      .tm { height: 560px; }
+      .pf-foot { flex-direction: column; gap: 0; }
+      .pf-foot .textbtn { align-self: flex-start; }
+    }
+  </style>
+</head>
+<body>
+  <main class="main page wide">
+    <header class="page-head">
+      <div class="head-left">
+        <h1>포트폴리오</h1>
+        <label><span class="sr-only">포트폴리오</span>
+          <select><option>기본 포트폴리오</option><option>연금 계좌</option></select>
+        </label>
+      </div>
+      <div class="actions">
+        <span class="chip" id="dirtyChip" role="status">저장하지 않은 변경 2</span>
+        <button type="button" class="button secondary icon" aria-label="CSV 템플릿 받기" title="CSV 템플릿 받기" data-icon="download"></button>
+        <button type="button" class="button secondary icon" aria-label="CSV 올리기" title="CSV 올리기" data-icon="upload"></button>
+        <button type="button" class="button secondary icon wide" aria-label="보유 종목 편집" title="보유 종목 편집"><span data-icon="edit"></span><span class="count" aria-hidden="true">12</span></button>
+        <button type="button" class="button icon" id="saveBtn" aria-label="저장" title="저장" data-icon="save"></button>
+      </div>
+    </header>
+
+    <section class="pf-alerts" aria-labelledby="pf-alerts-title">
+      <h2 id="pf-alerts-title" class="sr-only">포트폴리오 알림</h2>
+      <ul id="pfAlerts">
+        <li class="pf-row">
+          <span class="dot on" aria-hidden="true"></span>
+          <span class="what"><span class="sr-only">읽지 않음</span><strong>확인이 필요한 변화</strong>주식 비율 68.0%가 이번 기준 57.6%에서 10%p 넘게 벗어났습니다<time>12분 전</time></span>
+          <a href="#treemap" class="link go">트리맵에서 보기</a>
+        </li>
+        <li class="pf-row read older" hidden>
+          <span class="dot" aria-hidden="true"></span>
+          <span class="what"><strong>시장 심리 전환</strong>시장 심리가 공포 구간(31)에 들어섰습니다. 이번 기준 주식 비율이 61.0% → 57.6%가 되어, 1,653,000원을 현금으로 둘 몫이 생겼습니다.<time>어제</time></span>
+          <a href="#treemap" class="link go">조정안 보기</a>
+        </li>
+        <li class="pf-row read older" hidden>
+          <span class="dot" aria-hidden="true"></span>
+          <span class="what"><strong>점검일</strong>오늘 점검에서 조정할 것이 있습니다: 자산 비율이 허용 폭을 벗어남, 묶음 집중 한도 초과<time>12월 19일</time></span>
+          <a href="#treemap" class="link go">조정안 보기</a>
+        </li>
+      </ul>
+      <p class="pf-foot"><span>이 포트폴리오의 점검일·급한 변화·시장 심리 전환만 보입니다. 가격·공시 알림은 종 아이콘에 있습니다.</span><button type="button" class="textbtn" id="olderBtn" aria-expanded="false">지난 알림 2건 보기</button></p>
+    </section>
+
+    <div class="view-switch">
+      <div class="seg" role="group" aria-label="보기">
+        <button type="button" data-view="treemap" aria-pressed="true">트리맵</button>
+        <button type="button" data-view="perf" aria-pressed="false">성과</button>
+      </div>
+      <span class="caption" id="basis">성과는 저장본 기준으로 보입니다</span>
+    </div>
+
+    <p class="notice" id="savedNote" role="status" hidden>
+      <span><strong>성과는 저장본(12월 19일 저장) 기준입니다.</strong> 저장하지 않은 변경 2건(SK하이닉스 70 → 62주, 원화 현금 +1,370,000원)은 아래 수익률·차트에 들어 있지 않습니다.</span>
+      <span class="acts"><button type="button" class="button small" id="noteSave">저장</button><a href="#treemap" class="button secondary small">트리맵에서 변경 보기</a></span>
+    </p>
+
+    <!-- 넓은 화면: 왼쪽 트리맵(성과 보기에서는 차트), 오른쪽 요약과 AI 진단 요약. 좁은 화면: 요약 → AI 진단 → 트리맵 -->
+    <div class="board" id="board" data-mode="treemap">
+      <div class="left">
+      <div id="viewTreemap">
+        <div class="tm-tools">
+          <button type="button" class="button secondary small">조정안 보기</button>
+          <span class="caption">다음 점검일 2027-03-19 · 3개월마다</span>
+          <span id="beforeAfter" class="view-switch"><button type="button" class="button secondary small">변경 후</button><button type="button" class="button secondary small icon" aria-label="저장본으로 되돌리기" title="저장본으로 되돌리기" data-icon="undo" style="width: 2rem"></button></span>
+          <span class="checks" title="점검할 곳 2개"><span aria-hidden="true">2</span><span data-icon="alert"></span><span class="sr-only">점검할 곳 2개</span></span>
+        </div>
+        <div class="tm" id="tm" role="img" aria-label="보유 종목 트리맵. 주식 68.0%, 채권 20.0%, 현금 12.0%"></div>
+        <ul class="legend" aria-label="위험 등급 색">
+          <li>위험 등급</li>
+          <li><span class="swatch" style="background: var(--grade-1)"></span>매우 낮음</li>
+          <li><span class="swatch" style="background: var(--grade-2)"></span>낮음</li>
+          <li><span class="swatch" style="background: var(--grade-3)"></span>보통</li>
+          <li><span class="swatch" style="background: var(--grade-4)"></span>높음</li>
+          <li><span class="swatch" style="background: var(--grade-5)"></span>매우 높음</li>
+          <li><span class="swatch" style="background: var(--track)"></span>현금</li>
+        </ul>
+        <details class="more">
+          <summary>자세한 위험 분석</summary>
+          <p class="caption">한 달 뒤 평가액 범위 4,229만~5,495만 원 · 실효 종목 수 6.8 · 분산 효과 18.2% · 군집별 배분 · 기준일 2026-12-21 (지금 화면과 같아 시안에서는 줄였습니다)</p>
+        </details>
+      </div>
+        <!-- 성과 보기의 요약: 지금 성과 화면 '내 포트폴리오' 패널의 주인공 숫자 -->
+        <section class="summary" id="sumPerf" aria-labelledby="perf-title" hidden>
+          <h2 id="perf-title" class="hero-label">기간 수익률 · 2026-03-02부터</h2>
+          <p class="hero">+8.4%</p>
+          <p class="caption">평가액 47,930,000원(저장본) · KODEX 200 +5.1%</p>
+        </section>
+        <div id="viewPerf" hidden>
+        <div class="perf-tools">
+          <div class="lines"><span><i></i>내 포트폴리오(저장본)</span><span><i class="dash"></i>KODEX 200 · 같은 입출금</span></div>
+          <div class="view-switch">
+            <div class="seg" role="group" aria-label="기간"><button type="button" aria-pressed="true">전체</button><button type="button" aria-pressed="false">1년</button><button type="button" aria-pressed="false">6개월</button></div>
+            <div class="seg" role="group" aria-label="벤치마크"><button type="button" aria-pressed="true">KODEX 200</button><button type="button" aria-pressed="false">S&amp;P 500 (SPY)</button></div>
+          </div>
+        </div>
+        <div id="perfChart"></div>
+        <p class="caption">2026-03-02 ~ 2026-12-21 · 저장할 때마다 남긴 보유 수량에 그날 종가를 곱한 평가액입니다</p>
+          <div class="table-scroll">
+            <table class="data-table">
+              <caption class="sr-only">포트폴리오와 벤치마크의 수익률·변동성·낙폭</caption>
+              <thead><tr><th scope="col"></th><th scope="col" class="num">내 포트폴리오</th><th scope="col" class="num">KODEX 200</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">수익률</th><td class="num">+8.4%</td><td class="num">+5.1%</td></tr>
+                <tr><th scope="row">실현 변동성(연)</th><td class="num">21.6%</td><td class="num">17.9%</td></tr>
+                <tr><th scope="row">최대 낙폭</th><td class="num">−12.3%</td><td class="num">−9.8%</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <aside class="right" aria-label="요약과 AI 진단 요약">
+        <!-- 트리맵 보기의 요약: 지금 화면 그대로(성향·평가액 큰 글자, 주인공 숫자는 월간 예상 최대 손실) -->
+        <section class="summary" id="sumRisk" aria-labelledby="hero-title">
+          <dl class="big">
+            <div><dt>내 투자 성향</dt><dd><a href="#" class="profile-neutral">중립형</a></dd></div>
+            <div><dt>평가액</dt><dd>48,620,000원</dd></div>
+          </dl>
+          <h2 id="hero-title" class="hero-label">월간 예상 최대 손실</h2>
+          <div class="hero-row">
+            <p class="hero">6,326,000원</p>
+            <dl class="side">
+              <div><dt>예상 변동성(연)</dt><dd><span class="bang" data-icon="alert" title="예상 변동성 27.4%가 중립형 기준 24.0%를 넘습니다"></span>27.4%</dd></div>
+              <div><dt>목표(<a href="#" class="link">중립형</a>)</dt><dd>24.0%</dd></div>
+            </dl>
+          </div>
+          <p class="caption">평가액의 13.0% · 신뢰수준 95% · 한 달 손실이 이 금액을 넘을 확률 5% <span id="diffNote">· 직전 저장보다 −214,000원</span></p>
+        </section>
+        <section class="ai" aria-labelledby="ai-title">
+          <h2 id="ai-title">AI 진단 요약</h2>
+          <ul>
+            <li>예상 변동성 27.4%가 중립형 목표 24.0%를 넘습니다. 위험 기여의 34.8%가 '반도체 · 삼성전자' 묶음에서 나오고, 이 묶음의 비중은 30.0%입니다.</li>
+            <li>주식 비율은 68.0%로 이번 기준 57.6%보다 10.4%p 많습니다. 시장 심리가 공포 구간(31)에 들어서며 기준이 61.0%에서 57.6%로 바뀌었습니다.</li>
+            <li>조정안은 SK하이닉스 비중을 12.0%에서 8.0%로, NVIDIA 비중을 9.0%에서 6.5%로 낮추고 그 몫을 KODEX 국고채10년과 원화 현금으로 옮깁니다. 반영하면 월간 예상 최대 손실이 6,326,000원에서 5,449,000원이 됩니다.</li>
+          </ul>
+          <p class="src">12/22 09시 평가 기준 · AI가 쓴 글이니 아래 수치를 확인하세요 · 투자 권유가 아닌 참고용 정보입니다</p>
+        </section>
+          <section class="section" id="perfSide" aria-labelledby="range-title" hidden>
+            <h2 id="range-title">한 달 뒤 가격 범위</h2>
+            <div class="range" role="img" aria-label="90% 확률 범위 4,169만 원~5,417만 원, 지금 4,793만 원">
+              <span class="rail"></span><span class="band" style="left: 12%; width: 76%"></span><span class="now" style="left: 50%"></span>
+            </div>
+            <p class="caption range-ends"><span>4,169만 원</span><span class="ink">지금 4,793만 원</span><span>5,417만 원</span></p>
+          </section>
+      </aside>
+    </div>
+
+    <p class="disclaimer">투자 권유가 아닌 참고용 정보이며, 과거 데이터 기준 예측은 실제와 다를 수 있습니다.</p>
+  </main>
+
+  <script>
+// 파고 프런트 개편 시안의 공통 스크립트: 시안 조작 띠, 3탭 머리 띠, 알림 서랍, 별·성운 배경, 간단한 선 차트.
+// 시안용이라 본 코드(frontend/src)의 스토어·API는 쓰지 않고 예시 값만 그린다
+(function () {
+  // 선 아이콘. frontend/src/components/Icon.vue와 같은 24px 선 모양(Lucide)이고, 종(bell)·넓히기·좁히기·뒤로는 시안에서 새로 더했다
+  const ICONS = {
+    bell: ['M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9', 'M10.3 21a1.94 1.94 0 0 0 3.4 0'],
+    close: ['M18 6 6 18', 'M6 6l12 12'],
+    back: ['M15 18l-6-6 6-6'],
+    widen: ['M15 3h6v6', 'M9 21H3v-6', 'M21 3l-7 7', 'M3 21l7-7'],
+    narrow: ['M4 14h6v6', 'M20 10h-6V4', 'M14 10l7-7', 'M3 21l7-7'],
+    upload: ['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'M17 8 12 3 7 8', 'M12 3v12'],
+    download: ['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'M7 10l5 5 5-5', 'M12 15V3'],
+    edit: ['M12 20h9', 'M16.4 3.6a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z'],
+    save: ['M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z', 'M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7', 'M7 3v4a1 1 0 0 0 1 1h7'],
+    plus: ['M5 12h14', 'M12 5v14'],
+    undo: ['M9 14 4 9l5-5', 'M4 9h10.5a5.5 5.5 0 0 1 0 11H11'],
+    alert: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M12 8v4', 'M12 16h.01'],
+    star: ['M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z'],
+  }
+  function icon(name, size = 18, fill = 'none') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${fill}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ICONS[name].map((d) => `<path d="${d}"/>`).join('')}</svg>`
+  }
+  // frontend/src/assets/pago-mark.svg 그대로(물결 아래 세로선이 파도의 높이를 잰다)
+  const mark = (size = 28) => `<svg width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#1f4a96"/><path d="M25 31V44" fill="none" stroke="#93b3e6" stroke-width="3.5" stroke-linecap="round"/><path d="M9 44C15 44 18 21 25 21C32 21 34 44 40 44C45 44 47 33 55 33" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+
+  // 예시 알림. 문장 틀은 frontend/src/copy.js의 alertText와 같다
+  const ALERTS = [
+    { type: 'urgent', title: '확인이 필요한 변화', pf: '기본 포트폴리오', time: '12분 전', unread: true, text: '주식 비율 68.0%가 이번 기준 57.6%에서 10%p 넘게 벗어났습니다' },
+    { type: 'surge', title: '가격 급변', time: '34분 전', unread: true, text: 'SK하이닉스 171,200원(−6.2%) · 평소 하루 변동의 2.8배' },
+    { type: 'disclosure', title: '새 공시', time: '오늘', unread: true, text: 'NAVER · 주요사항보고서(자기주식취득결정)' },
+    { type: 'sentiment', title: '시장 심리 전환', pf: '기본 포트폴리오', time: '어제', text: '시장 심리가 공포 구간(31)에 들어섰습니다. 이번 기준 주식 비율이 61.0% → 57.6%가 되어, 1,653,000원을 현금으로 둘 몫이 생겼습니다.' },
+    { type: 'checkup', title: '점검일', pf: '기본 포트폴리오', time: '12월 19일', text: '오늘 점검에서 조정할 것이 있습니다: 자산 비율이 허용 폭을 벗어남, 묶음 집중 한도 초과' },
+    { type: 'stoploss', title: '손절선', time: '12월 18일', text: '현대차 208,500원 · 손절선 210,000원 아래로 내려왔습니다' },
+    { type: 'disclosure', title: '새 공시', time: '12월 17일', text: '삼성전자 · 현금ㆍ현물배당결정' },
+    { type: 'surge', title: '가격 급변', time: '12월 16일', text: 'NVIDIA $148.20(+5.4%) · 평소 하루 변동의 2.1배' },
+  ]
+  const ALERT_TABS = [
+    { key: 'all', label: '전체', types: null },
+    { key: 'pf', label: '점검·변화', types: ['checkup', 'urgent', 'sentiment'] },
+    { key: 'price', label: '가격', types: ['surge', 'stoploss'] },
+    { key: 'disclosure', label: '공시', types: ['disclosure'] },
+  ]
+
+  const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch])
+
+  function alertRows(tab) {
+    const types = ALERT_TABS.find((t) => t.key === tab).types
+    return ALERTS.filter((a) => !types || types.includes(a.type)).map((a) => `
+      <li><button type="button" class="alert-row${a.unread ? '' : ' read'}">
+        <span class="dot${a.unread ? ' on' : ''}" aria-hidden="true"></span>
+        <span class="head">${a.unread ? '<span class="sr-only">읽지 않음</span>' : ''}<strong>${a.title}</strong>${a.pf ? `<span class="chip">${a.pf}</span>` : ''}<time>${a.time}</time></span>
+        <span class="text">${esc(a.text)}</span>
+      </button></li>`).join('')
+  }
+
+  let drawerEl = null
+  let scrimEl = null
+  let bellEl = null
+  let alertTab = 'all'
+  const unread = () => ALERTS.filter((a) => a.unread).length
+
+  function paintDrawer() {
+    const n = unread()
+    drawerEl.innerHTML = `
+      <div class="drawer-head">
+        <h2 id="drawer-title">알림 <span class="n">읽지 않음 ${n}</span></h2>
+        <span class="drawer-tools">
+          <button type="button" class="button secondary small" data-act="read-all" ${n ? '' : 'disabled'}>모두 읽음</button>
+          <button type="button" class="button secondary small" data-act="close">닫기</button>
+        </span>
+      </div>
+      <div class="seg" role="group" aria-label="알림 종류">
+        ${ALERT_TABS.map((t) => `<button type="button" data-tab="${t.key}" aria-pressed="${t.key === alertTab}">${t.label}</button>`).join('')}
+      </div>
+      <ul class="alert-list">${alertRows(alertTab)}</ul>
+      <p class="drawer-foot caption">최근 50건까지 보입니다. 누르면 읽음이 되고 해당 화면으로 갑니다(점검·변화 → 포트폴리오, 가격 → 종목, 공시 → 원문).</p>`
+    const badge = bellEl.querySelector('.badge')
+    badge.hidden = !n
+    badge.firstChild.textContent = n
+  }
+
+  function setDrawer(open) {
+    drawerEl.hidden = scrimEl.hidden = !open
+    bellEl.setAttribute('aria-expanded', String(open))
+    if (open) paintDrawer()
+  }
+
+  // 시안 상태는 주소의 #으로 둔다(예: stocks.html#detail). '+'로 여러 값을 함께 쓴다(예: #perf+clean)
+  const stateParts = () => decodeURIComponent(location.hash.slice(1)).split('+').filter(Boolean)
+
+  function shell({ tab = null, name, states = [], onState = null, header = true }) {
+    const bar = document.createElement('div')
+    bar.className = 'mockbar'
+    bar.innerHTML = `
+      ${name.startsWith("파고 프런트") ? "" : `<a href="index.html">시안 목록</a>`}
+      <span class="mock-name">${name}</span>
+      <nav class="mock-states" aria-label="시안 상태">${states.map((s) => `<a href="#${s.hash}">${s.label}</a>`).join('')}</nav>`
+
+    const frag = document.createDocumentFragment()
+    frag.append(bar)
+    if (header) {
+      const head = document.createElement('header')
+      head.className = 'header'
+      const link = (key, href, label) => `<a href="${href}"${tab === key ? ' aria-current="page"' : ''}>${label}</a>`
+      head.innerHTML = `
+        <a href="portfolio.html" class="brand" aria-label="파고 PAGO 첫 화면">${mark()}<span class="ko">파고</span><span class="en" aria-hidden="true">PAGO</span></a>
+        <nav class="menu" aria-label="주 메뉴">${link('portfolio', 'portfolio.html', '포트폴리오')}${link('stocks', 'stocks.html', '종목')}${link('news', 'news.html', '뉴스')}</nav>
+        <div class="header-right">
+          <button type="button" class="bell" aria-label="알림" title="알림" aria-haspopup="dialog" aria-expanded="false">${icon('bell')}<span class="badge">0<span class="sr-only">개 읽지 않음</span></span></button>
+          <a href="#" class="account">내 정보</a>
+        </div>`
+      scrimEl = Object.assign(document.createElement('div'), { className: 'scrim', hidden: true })
+      drawerEl = Object.assign(document.createElement('aside'), { className: 'drawer', hidden: true })
+      drawerEl.setAttribute('role', 'dialog')
+      drawerEl.setAttribute('aria-labelledby', 'drawer-title')
+      bellEl = head.querySelector('.bell')
+      bellEl.addEventListener('click', () => setDrawer(drawerEl.hidden))
+      scrimEl.addEventListener('click', () => setDrawer(false))
+      drawerEl.addEventListener('click', (e) => {
+        const t = e.target.closest('button')
+        if (!t) return
+        if (t.dataset.act === 'close') return setDrawer(false)
+        if (t.dataset.act === 'read-all') ALERTS.forEach((a) => { a.unread = false })
+        if (t.dataset.tab) alertTab = t.dataset.tab
+        if (t.classList.contains('alert-row')) {
+          const shown = ALERTS.filter((a) => { const ty = ALERT_TABS.find((x) => x.key === alertTab).types; return !ty || ty.includes(a.type) })
+          const i = [...drawerEl.querySelectorAll('.alert-row')].indexOf(t)
+          if (shown[i]) shown[i].unread = false
+        }
+        paintDrawer()
+      })
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !drawerEl.hidden) setDrawer(false) })
+      frag.append(head, scrimEl, drawerEl)
+    }
+    document.body.prepend(frag)
+    if (header) paintDrawer()
+
+    const apply = () => {
+      const parts = stateParts()
+      const now = parts.join('+') || (states[0] && states[0].hash) || ''
+      bar.querySelectorAll('.mock-states a').forEach((a) => a.setAttribute('aria-current', String(decodeURIComponent(a.getAttribute('href')) === `#${now}`)))
+      if (header) setDrawer(parts.includes('drawer'))
+      if (onState) onState(parts.length ? parts : (states[0] ? states[0].hash.split('+') : []))
+    }
+    window.addEventListener('hashchange', apply)
+    apply()
+  }
+
+  // 씨앗 고정 난수(ClusterZoomMap.vue의 seeded와 같다): 새로고침해도 별·점이 같은 자리에 있다
+  function seeded(seed) {
+    return () => {
+      seed = (seed + 0x6d2b79f5) | 0
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+    }
+  }
+
+  // 별과 성운(ClusterZoomMap.vue): 별 수는 판 크기에 비례, 다섯에 하나만 반짝인다. 성운은 파랑·초록 방사형 면 둘
+  function sky(w, h, id = 'sky') {
+    const rnd = seeded(7)
+    const n = Math.round(Math.min(260, (w * h) / 3600))
+    let stars = ''
+    for (let i = 0; i < n; i++) {
+      const r = [0.5, 0.6, 0.7, 0.9, 1.1, 1.4][Math.floor(rnd() * 6)]
+      const x = rnd() * w
+      const y = rnd() * h
+      const o = 0.25 + rnd() * 0.65
+      const tw = i % 5 === 0 ? ` class="tw" style="animation-delay:-${(rnd() * 6).toFixed(1)}s;animation-duration:${(3 + rnd() * 4).toFixed(1)}s"` : ''
+      stars += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="#dfe8ff" opacity="${o.toFixed(2)}"${tw}/>`
+    }
+    return `<defs>
+        <radialGradient id="${id}-neb-0" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#2f5fb3" stop-opacity="0.22"/><stop offset="1" stop-color="#2f5fb3" stop-opacity="0"/></radialGradient>
+        <radialGradient id="${id}-neb-1" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#32856c" stop-opacity="0.12"/><stop offset="1" stop-color="#32856c" stop-opacity="0"/></radialGradient>
+      </defs>
+      <ellipse cx="${w * 0.42}" cy="${h * 0.45}" rx="${w * 0.38}" ry="${h * 0.42}" fill="url(#${id}-neb-0)"/>
+      <ellipse cx="${w * 0.7}" cy="${h * 0.75}" rx="${w * 0.3}" ry="${h * 0.3}" fill="url(#${id}-neb-1)"/>
+      <g>${stars}</g>`
+  }
+
+  // 예시 시계열(난수 걸음). 씨앗이 같으면 늘 같은 선이다
+  function walk(seed, n, start, drift, vol) {
+    const rnd = seeded(seed)
+    const out = [start]
+    for (let i = 1; i < n; i++) out.push(out[i - 1] * (1 + drift + (rnd() - 0.5) * 2 * vol))
+    return out
+  }
+
+  // 간단한 선 차트. 칸의 실제 폭(px)으로 그려 글자가 눌리지 않는다. fan: 마지막 값에서 한 달 뒤 범위로 벌어지는 부채꼴
+  function lineChart(el, { series, xLabels = [], height = 220, yFormat = String, fan = null, label = '' }) {
+    const w = Math.max(el.clientWidth, 220)
+    const h = height
+    const pad = { l: 2, r: 62, t: 8, b: 22 }
+    const all = series.flatMap((s) => s.values).concat(fan ? [fan.lo, fan.hi] : [])
+    let lo = Math.min(...all)
+    let hi = Math.max(...all)
+    const m = (hi - lo) * 0.08
+    lo -= m
+    hi += m
+    const n = series[0].values.length
+    const plotW = (w - pad.l - pad.r) * (fan ? 0.9 : 1)
+    const X = (i) => pad.l + (plotW * i) / (n - 1)
+    const Y = (v) => pad.t + (h - pad.t - pad.b) * (1 - (v - lo) / (hi - lo))
+    let s = ''
+    for (let i = 0; i < 4; i++) {
+      const v = lo + ((hi - lo) * (i + 0.5)) / 4
+      s += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--border)" stroke-width="1"/>`
+      s += `<text x="${w - pad.r + 6}" y="${(Y(v) + 4).toFixed(1)}">${yFormat(v)}</text>`
+    }
+    xLabels.forEach((t, i) => {
+      const x = pad.l + (plotW * i) / Math.max(xLabels.length - 1, 1)
+      s += `<text x="${x.toFixed(1)}" y="${h - 5}" text-anchor="${i === 0 ? 'start' : i === xLabels.length - 1 ? 'end' : 'middle'}">${t}</text>`
+    })
+    if (fan) {
+      const lastX = X(n - 1)
+      const lastY = Y(series[0].values[n - 1])
+      const endX = w - pad.r
+      s += `<polygon points="${lastX},${lastY} ${endX},${Y(fan.hi)} ${endX},${Y(fan.lo)}" fill="var(--accent)" opacity="0.18"/>`
+    }
+    for (const sr of series) {
+      const d = sr.values.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(v).toFixed(1)}`).join('')
+      s += `<path d="${d}" fill="none" stroke="${sr.color}" stroke-width="${sr.dash ? 1.5 : 2}"${sr.dash ? ' stroke-dasharray="4 4"' : ''} stroke-linejoin="round"/>`
+    }
+    el.innerHTML = `<svg class="chart" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(label)}">${s}</svg>`
+  }
+
+  window.Mock = { shell, icon, mark, seeded, sky, walk, lineChart, esc, stateParts }
+})()
+</script>
+  <script>
+    document.querySelectorAll('[data-icon]').forEach((el) => { el.innerHTML = Mock.icon(el.dataset.icon, el.classList.contains('bang') || el.closest('.checks') ? 16 : 18) })
+
+    // 예시 보유 구성(비중 %). g: 종목 위험 등급, 현금은 등급 없음
+    const GROUPS = [
+      { name: '주식', pct: 68, bang: '목표 57.6%보다 10.4%p 많습니다', cells: [['삼성전자', 18, 3], ['SK하이닉스', 12, 4, true], ['NVIDIA', 9, 4], ['KODEX 200', 7, 2], ['NAVER', 6, 3], ['Apple', 6, 3], ['현대차', 5, 3], ['Microsoft', 5, 2]] },
+      { name: '채권', pct: 20, cells: [['KODEX 국고채10년', 12, 1], ['TLT', 8, 2]] },
+      { name: '현금', pct: 12, cells: [['원화', 9, 0], ['달러', 3, 0]] },
+    ]
+    // 넓이가 비중에 비례하는 정사각형에 가까운 칸 나누기(frontend/src/portfolio.js의 squarify와 같은 방식)
+    function squarify(items, x, y, w, h) {
+      const total = items.reduce((s, i) => s + i[1], 0)
+      const unit = (w * h) / total
+      const out = []
+      let rest = items.slice()
+      let box = { x, y, w, h }
+      while (rest.length) {
+        const short = Math.min(box.w, box.h)
+        const worst = (row) => {
+          const areas = row.map((r) => r[1] * unit)
+          const sum = areas.reduce((a, b) => a + b, 0)
+          return Math.max((short * short * Math.max(...areas)) / (sum * sum), (sum * sum) / (short * short * Math.min(...areas)))
+        }
+        let n = 1
+        while (n < rest.length && worst(rest.slice(0, n + 1)) <= worst(rest.slice(0, n))) n++
+        const row = rest.slice(0, n)
+        const sum = row.reduce((s, r) => s + r[1] * unit, 0)
+        if (box.w >= box.h) {
+          const cw = sum / box.h
+          let cy = box.y
+          for (const r of row) { const ch = (r[1] * unit) / cw; out.push({ item: r, x: box.x, y: cy, w: cw, h: ch }); cy += ch }
+          box = { x: box.x + cw, y: box.y, w: box.w - cw, h: box.h }
+        } else {
+          const ch = sum / box.w
+          let cx = box.x
+          for (const r of row) { const cw = (r[1] * unit) / ch; out.push({ item: r, x: cx, y: box.y, w: cw, h: ch }); cx += cw }
+          box = { x: box.x, y: box.y + ch, w: box.w, h: box.h - ch }
+        }
+        rest = rest.slice(n)
+      }
+      return out
+    }
+    const tm = document.getElementById('tm')
+    function paintTreemap() {
+      // 넓은 화면에서는 트리맵이 남은 창 높이를 채워 내리지 않고 한눈에 보인다(아래 범례 한 줄 자리는 남긴다)
+      const wide = !matchMedia('(max-width: 64rem)').matches
+      tm.style.height = wide ? `${Math.max(420, window.innerHeight - (tm.getBoundingClientRect().top + window.scrollY) - 64)}px` : ''
+      const W = tm.clientWidth
+      const H = tm.clientHeight
+      if (!W) return
+      // 판이 480px보다 좁으면 자산군을 위아래로 나눈다(명세서 5.3의 4번)
+      const vertical = W < 480
+      const GAP = 6
+      const BAND = 26
+      const span = (vertical ? H : W) - GAP * (GROUPS.length - 1)
+      let at = 0
+      let html = ''
+      for (const g of GROUPS) {
+        const len = (span * g.pct) / 100
+        const box = vertical ? { x: 0, y: at, w: W, h: len } : { x: at, y: 0, w: len, h: H }
+        at += len + GAP
+        html += `<div class="tm-group" style="left:${box.x}px;top:${box.y}px;width:${box.w}px;height:${box.h}px">
+          <div class="tm-band"><strong>${g.name}</strong><span class="pct">${g.pct.toFixed(1)}%</span>${g.bang ? `<span class="bang" title="${g.bang}">${Mock.icon('alert', 16)}</span>` : ''}<span class="add" title="${g.name} 추가">${Mock.icon('plus', 16)}</span></div>`
+        for (const c of squarify(g.cells, 4, BAND, box.w - 10, box.h - BAND - 6)) {
+          const [name, , grade, bang] = c.item
+          const style = grade ? `background-color: var(--grade-${grade}); color: var(${grade === 1 || grade === 5 ? '--on-fill-light' : '--on-fill-dark'})` : ''
+          html += `<div class="tm-cell${grade ? '' : ' cash'}" style="left:${c.x + 1}px;top:${c.y + 1}px;width:${c.w - 2}px;height:${c.h - 2}px;${style}">${c.w >= 56 && c.h >= 26 ? name : ''}${bang && c.w >= 60 ? `<span class="bang">${Mock.icon('alert', 16)}</span>` : ''}</div>`
+        }
+        html += '</div>'
+      }
+      tm.innerHTML = html
+    }
+
+    const perfChart = document.getElementById('perfChart')
+    function paintPerf() {
+      // 시작 4,420만 원에서 끝 값(내 포트폴리오 +8.4%, 벤치마크 +5.1%)에 닿게 난수 걸음을 기울인다
+      const tilt = (arr, end) => arr.map((v, i) => v + ((end - arr.at(-1)) * i) / (arr.length - 1))
+      const mine = tilt(Mock.walk(21, 90, 4420, 0.0011, 0.011), 4793)
+      const bench = tilt(Mock.walk(5, 90, 4420, 0.0007, 0.008), 4420 * 1.051)
+      Mock.lineChart(perfChart, {
+        series: [{ values: bench, color: 'var(--compare)', dash: true }, { values: mine, color: 'var(--accent)' }],
+        xLabels: ['3월', '5월', '7월', '9월', '11월', '12월'], height: 280, yFormat: (v) => `${Math.round(v / 10) * 10}만`, label: '평가액과 KODEX 200 비교 차트, 2026-03-02부터 2026-12-21까지',
+      })
+    }
+
+    const $ = (id) => document.getElementById(id)
+    let mode = 'treemap'
+    let dirty = true
+    function apply(parts) {
+      mode = parts.includes('perf') ? 'perf' : 'treemap'
+      $('board').dataset.mode = mode
+      dirty = !parts.includes('clean')
+      document.querySelectorAll('[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === mode)))
+      $('viewTreemap').hidden = $('sumRisk').hidden = mode !== 'treemap'
+      $('viewPerf').hidden = $('sumPerf').hidden = $('perfSide').hidden = mode !== 'perf'
+      $('dirtyChip').hidden = $('beforeAfter').hidden = $('diffNote').hidden = !dirty
+      $('saveBtn').disabled = !dirty
+      // 저장하지 않은 변경이 있을 때: 트리맵 보기에서는 토글 옆 한 줄, 성과 보기에서는 안내 띠
+      $('basis').hidden = !(dirty && mode === 'treemap')
+      $('savedNote').hidden = !(dirty && mode === 'perf')
+      if (mode === 'treemap') paintTreemap()
+      else paintPerf()
+    }
+    const setHash = () => { location.hash = [mode, dirty ? '' : 'clean'].filter(Boolean).join('+') }
+    document.querySelector('.view-switch .seg').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) { mode = b.dataset.view; setHash() } })
+    for (const id of ['saveBtn', 'noteSave']) $(id).addEventListener('click', () => { dirty = false; setHash() })
+    $('olderBtn').addEventListener('click', (e) => {
+      const open = e.target.getAttribute('aria-expanded') !== 'true'
+      document.querySelectorAll('#pfAlerts .older').forEach((li) => { li.hidden = !open })
+      e.target.setAttribute('aria-expanded', String(open))
+      e.target.textContent = open ? '지난 알림 접기' : '지난 알림 2건 보기'
+      // 띠 높이가 바뀌면 트리맵이 채울 높이도 달라진다
+      if (mode === 'treemap') paintTreemap()
+    })
+    // 시안 안의 다른 고르기 단추는 눌린 표시만 바꾼다
+    document.querySelectorAll('#viewPerf .seg').forEach((seg) => seg.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) seg.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))) }))
+
+    Mock.shell({
+      tab: 'portfolio', name: '포트폴리오 탭',
+      states: [
+        { hash: 'treemap', label: '트리맵(저장하지 않은 변경 있음)' },
+        { hash: 'perf', label: "성과('저장본 기준' 안내)" },
+        { hash: 'perf+clean', label: '성과(변경 없음)' },
+        { hash: 'treemap+clean', label: '트리맵(변경 없음)' },
+      ],
+      onState: apply,
+    })
+    window.addEventListener('resize', () => (mode === 'treemap' ? paintTreemap() : paintPerf()))
+  </script>
+</body>
+</html>

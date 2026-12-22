@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>공통 틀 시안 · 파고</title>
+  <link rel="stylesheet" href="mock.css" />
+  <style>
+    .lead { max-width: 44rem; }
+    .changes { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--border); max-width: 52rem; }
+    .changes li { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: var(--space-3); padding: 0.55rem 0; border-bottom: 1px solid var(--border); }
+    .changes .was { color: var(--text-muted); }
+    .opts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); align-items: start; }
+    .opt { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+    .opt h3 { font-size: var(--fs-md); margin: 0; }
+    .opt .pick { color: var(--accent); font-weight: 400; }
+    /* 색 견본: 정사각 칸 + 변수 이름 + 값 */
+    .sw-list { list-style: none; margin: 0; padding: 0; font-size: var(--fs-sm); border-top: 1px solid var(--border); }
+    .sw-list li { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; padding: 0.3rem 0; border-bottom: 1px solid var(--border); }
+    .sw { width: 1.5rem; height: 1.5rem; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22); }
+    .sw-list .hex { color: var(--text-muted); }
+    .sw-list .same { color: var(--accent); }
+    /* 견본 화면: 왼쪽은 평평한 화면(표·단추), 오른쪽은 지도 판과 유리 패널. 둘이 만나는 이음매가 안마다 다르다 */
+    .specimen { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); border: 1px solid rgb(255 255 255 / 0.22); min-height: 17rem; }
+    .flat { display: flex; flex-direction: column; background: var(--surface); color: var(--text); min-width: 0; }
+    .flat .bar { display: flex; gap: 0.75rem; height: auto; padding: 0.4rem 0.75rem; background: var(--header-bg); border-bottom: 1px solid var(--header-line); font-size: var(--fs-sm); color: var(--header-muted); }
+    .flat .bar b { color: #fff; box-shadow: 0 2px 0 var(--accent); }
+    .flat .body { display: flex; flex-direction: column; gap: var(--space-2); padding: 0.75rem; font-size: var(--fs-sm); }
+    .flat .body strong { font-size: var(--fs-md); }
+    .flat .row { display: flex; flex-wrap: wrap; gap: 0.375rem; align-items: center; }
+    .flat .button { min-height: 1.75rem; padding: 0 0.6rem; font-size: var(--fs-sm); }
+    .flat table { font-size: var(--fs-sm); }
+    .flat .data-table th, .flat .data-table td { padding: 0.3rem 0.4rem; }
+    .flat .step { padding: 0.3rem 0.5rem; background: var(--background); color: var(--text-muted); }
+    .space-side { position: relative; background: #03050a; overflow: hidden; min-width: 0; }
+    .space-side svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .space-side .glass { position: absolute; left: 0.5rem; right: 0.5rem; bottom: 0.5rem; padding: 0.5rem 0.625rem; font-size: var(--fs-sm); }
+    .verdict { font-size: var(--fs-sm); }
+    .verdict dt { color: var(--text-muted); margin-top: var(--space-1); }
+    .verdict dd { margin: 0; }
+    .merge { max-width: 52rem; }
+    .merge td:first-child, .merge th:first-child { white-space: nowrap; }
+    @media (max-width: 64rem) { .opts { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 48rem) {
+      .changes li { grid-template-columns: minmax(0, 1fr); gap: 0; }
+      .merge { white-space: normal; }
+    }
+    @keyframes tw { 0%, 100% { opacity: 0.15; } 50% { opacity: 0.95; } }
+    .tw { animation: tw 5s ease-in-out infinite; }
+  </style>
+</head>
+<body>
+  <main class="main page">
+    <header class="page-head">
+      <div>
+        <h1>공통 틀</h1>
+        <p class="caption lead">머리 띠는 이 화면 맨 위에 실제로 붙어 있습니다. 종 아이콘을 누르면 알림 서랍이 열리고, 닫기·바깥 누르기·Esc로 닫힙니다.</p>
+      </div>
+    </header>
+
+    <section class="section" aria-labelledby="t-changes">
+      <h2 id="t-changes">머리 띠에서 바뀌는 것</h2>
+      <ul class="changes">
+        <li><span>메뉴</span><span>포트폴리오 · 종목 · 뉴스 세 탭. <span class="was">지금은 관리(포트폴리오·성과·알림)와 둘러보기(종목·종목 묶음·뉴스·공시) 여섯 개.</span> 성과는 포트폴리오 탭의 토글로, 종목 묶음은 종목 탭의 배경 지도로 들어갑니다.</span></li>
+        <li><span>알림</span><span>메뉴에서 빼고 오른쪽 종 아이콘과 읽지 않은 개수로 둡니다. 누르면 오른쪽 서랍에 최근 알림이 열립니다. <span class="was">알림 내역 화면(/alerts)은 없앱니다.</span></span></li>
+        <li><span>검색</span><span>머리 띠 검색창을 없애고 종목 탭 사이드바의 검색으로 합칩니다.</span></li>
+        <li><span>테마</span><span>밝게·어둡게 단추를 없애고 다크 한 가지로 둡니다.</span></li>
+        <li><span>로그인</span><span>로그인해야 쓰는 서비스라 머리 띠에는 '내 정보'만 남습니다. 로그인 전에는 로그인 화면만 보입니다.</span></li>
+        <li><span>휴대폰</span><span>30rem(480px) 아래에서는 로고 글자를 빼고 마크만 두어 세 탭·종·내 정보가 한 줄에 들어갑니다. <span class="was">지금은 메뉴 줄과 검색창 줄이 따로 있어 머리 띠가 세 줄입니다.</span></span></li>
+      </ul>
+    </section>
+
+    <section class="section ruled" aria-labelledby="t-tokens">
+      <h2 id="t-tokens">다크 단일 테마 토큰안: B로 확정</h2>
+      <p class="caption lead">지금은 어두운 색이 두 벌입니다. 평평한 화면이 쓰는 다크 토큰(<code>:root[data-theme='dark']</code>)과 지도만 쓰는 <code>--map-*</code>. 세 안은 이 둘을 어떻게 합치는지가 다릅니다. 등급·자산군 같은 데이터 색은 세 안 모두 지금 값 그대로입니다. <strong>2026-12-22에 B안으로 정했고</strong> 모든 시안은 B로 그려져 있습니다. A·C는 견주어 본 기록으로 남깁니다.</p>
+      <div class="opts" id="opts"></div>
+    </section>
+
+    <section class="section ruled" aria-labelledby="t-merge">
+      <h2 id="t-merge">B안이라 합쳐지는 변수</h2>
+      <div class="table-scroll">
+        <table class="data-table merge">
+          <thead><tr><th scope="col">지도 변수</th><th scope="col">합칠 곳</th><th scope="col">값</th><th scope="col">남기는 까닭·비고</th></tr></thead>
+          <tbody>
+            <tr><td><code>--map-bg</code></td><td><code>--surface</code></td><td>#03050a</td><td>같은 값이 되어 하나로 줄일 수 있습니다</td></tr>
+            <tr><td><code>--map-ink</code></td><td><code>--text</code></td><td>#e8ecf2</td><td>지금 다크 글자 #e6e9ee와 거의 같습니다</td></tr>
+            <tr><td><code>--map-muted</code></td><td><code>--text-muted</code></td><td>#9aa6b6</td><td>바탕 #03050a 위 대비 8:1 이상</td></tr>
+            <tr><td><code>--map-glow</code></td><td><code>--accent</code></td><td>#9cc0ff</td><td>지금 다크 강조 #7aa7f0보다 밝습니다. 링크·주인공 선이 함께 밝아집니다</td></tr>
+            <tr><td><code>--map-panel</code>, <code>--map-line</code></td><td>그대로 둠</td><td>반투명</td><td>유리 패널은 지도 위에서만 쓰므로 지도 전용으로 남깁니다</td></tr>
+            <tr><td><code>--map-star</code>, <code>--map-neb-*</code>, <code>--map-none</code></td><td>그대로 둠</td><td></td><td>별·성운·점수 없는 묶음 색은 지도와 로그인 화면에서만 씁니다</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="caption lead">밝은 테마 묶음(<code>:root</code>의 밝은 값)과 <code>theme.js</code>, <code>index.html</code>의 첫 그림 스크립트, 머리 띠 단추도 함께 지웁니다. 차트 색을 읽는 <code>chartColors()</code>는 모드 분기가 없어집니다.</p>
+    </section>
+
+    <section class="section ruled" aria-labelledby="t-float">
+      <h2 id="t-float">함께 정할 작은 규칙</h2>
+      <ul class="changes">
+        <li><span>떠 있는 면</span><span>서랍·드롭다운·토스트는 바탕(<code>--surface</code>)이 아니라 한 단계 밝은 <code>--background</code> 면에 1px 선으로 둡니다. 어두운 바탕에서는 그림자만으로 떠 보이지 않습니다.</span></li>
+        <li><span>성운·유리 패널</span><span>성운 배경과 블러 유리 패널은 종목 탭과 로그인 화면에만 씁니다. 포트폴리오·뉴스의 표·트리맵·차트는 평평한 면 위에 둡니다.</span></li>
+        <li><span>알림 서랍의 면</span><span>종목 탭에서 열어도 유리 패널이 아니라 평평한 면입니다(모든 탭에서 같은 모양). 지도 위에서만 유리로 바꿀지는 정해야 합니다.</span></li>
+      </ul>
+    </section>
+  </main>
+
+  <script src="mock.js"></script>
+  <script>
+    const OPTS = [
+      { key: 'a', title: 'A. 지금 다크 토큰 그대로', note: '밝은 테마만 지우고 값은 손대지 않습니다. 지도는 따로 더 어둡습니다.',
+        sw: [['--surface', '#0f131a', '바탕'], ['--background', '#161b23', '단차'], ['--border', '#2b323c', '선'], ['--text', '#e6e9ee', '글자'], ['--text-muted', '#9aa4b1', '흐린 글자'], ['--accent', '#7aa7f0', '강조'], ['--header-bg', '#05070b', '머리 띠'], ['--map-bg', '#03050a', '지도 판(따로)']],
+        good: '바꿀 것이 가장 적고, 표·차트가 지금 다크 모드에서 검증된 대비 그대로입니다.',
+        bad: '탭을 오갈 때 바탕이 #0f131a ↔ #03050a로, 강조 파랑이 #7aa7f0 ↔ #9cc0ff로 달라집니다. 변수는 두 벌 그대로 남습니다.' },
+      { key: 'b', title: 'B. 지도 색으로 통일', pick: '확정', note: '글자·면·선·강조를 모두 지도 값에 맞춥니다.',
+        sw: [['--surface', '#03050a', '바탕 = 지도 판', true], ['--background', '#0b0f18', '단차'], ['--border', '#222935', '선'], ['--text', '#e8ecf2', '글자 = 지도 글자', true], ['--text-muted', '#9aa6b6', '흐린 글자 = 지도', true], ['--accent', '#9cc0ff', '강조 = 지도 빛', true], ['--header-bg', '#03050a', '머리 띠'], ['--map-bg', '#03050a', '지도 판(같음)', true]],
+        good: '세 탭의 바탕·글자·강조가 한 벌이 되고 변수 넷이 줄어듭니다. 지도에서 평평한 화면으로 넘어가도 이음매가 없습니다.',
+        bad: '거의 검은 바탕이라 표·트리맵의 구획이 1px 선에 더 기댑니다. 머리 띠와 본문 바탕이 같아져 머리 띠는 아래 선으로만 구분됩니다.' },
+      { key: 'c', title: 'C. 글자·강조만 통일, 면은 한 단계 띄움', note: '지도 판을 가장 깊은 층으로 두고, 평평한 화면은 그 위 한 단계 면에 둡니다.',
+        sw: [['--surface', '#080b12', '바탕'], ['--background', '#10151e', '단차'], ['--border', '#252c38', '선'], ['--text', '#e8ecf2', '글자 = 지도 글자', true], ['--text-muted', '#9aa6b6', '흐린 글자 = 지도', true], ['--accent', '#9cc0ff', '강조 = 지도 빛', true], ['--header-bg', '#03050a', '머리 띠 = 지도 판', true], ['--map-bg', '#03050a', '지도 판(한 단계 아래)']],
+        good: '글자·강조는 한 벌이고, 머리 띠(#03050a)와 본문(#080b12)이 면으로도 구분됩니다. 긴 표를 읽을 때 대비가 B보다 조금 부드럽습니다.',
+        bad: '지도와 평평한 화면 사이에 옅은 단차가 남습니다. <code>--map-bg</code>는 합치지 못하고 따로 둡니다.' },
+    ]
+    const stars = Mock.sky(260, 280, 'sp')
+    document.getElementById('opts').innerHTML = OPTS.map((o) => `
+      <article class="opt tokens-${o.key}">
+        <h3>${o.title}${o.pick ? ` <span class="pick">· ${o.pick}</span>` : ''}</h3>
+        <p class="caption">${o.note}</p>
+        <div class="specimen" aria-label="${o.title} 견본 화면">
+          <div class="flat">
+            <div class="bar"><b>포트폴리오</b><span>종목</span><span>뉴스</span></div>
+            <div class="body">
+              <strong>평평한 화면</strong>
+              <span style="color: var(--text-muted)">흐린 글자 · 기준일 2026-12-21</span>
+              <div class="row"><span class="button">저장</span><span class="button secondary">조정안 보기</span><span class="link">링크</span></div>
+              <div class="row">${[1, 2, 3, 4, 5].map((g) => `<span><span class="swatch dot" style="background: var(--grade-${g})"></span>${['매우 낮음', '낮음', '보통', '높음', '매우 높음'][g - 1]}</span>`).join('')}</div>
+              <table class="data-table"><tbody>
+                <tr><td>삼성전자</td><td class="num">18.0%</td></tr>
+                <tr><td>SK하이닉스</td><td class="num">12.0%</td></tr>
+              </tbody></table>
+              <span class="step">배경 단차(--background)</span>
+            </div>
+          </div>
+          <div class="space-side">
+            <svg viewBox="0 0 260 280" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${stars.replaceAll('sp-neb', `sp${o.key}-neb`)}</svg>
+            <div class="glass">지도 판과 유리 패널</div>
+          </div>
+        </div>
+        <ul class="sw-list">${o.sw.map(([name, hex, role, same]) => `<li><span class="sw" style="background: ${hex}"></span><span><code>${name}</code> <span class="hex">${role}</span></span><span class="${same ? 'same' : 'hex'}">${hex}</span></li>`).join('')}</ul>
+        <dl class="verdict"><dt>얻는 것</dt><dd>${o.good}</dd><dt>내주는 것</dt><dd>${o.bad}</dd></dl>
+      </article>`).join('')
+
+    Mock.shell({
+      tab: 'portfolio', name: '공통 틀',
+      states: [{ hash: 'drawer', label: '알림 서랍 연 상태' }, { hash: 'tokens', label: '토큰안 비교(B 확정, 서랍 닫음)' }],
+    })
+  </script>
+</body>
+</html>

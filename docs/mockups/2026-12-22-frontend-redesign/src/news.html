@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>뉴스 탭 시안 · 파고</title>
+  <link rel="stylesheet" href="mock.css" />
+  <style>
+    .viz-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); flex-wrap: wrap; }
+    .viz-head h2 { margin: 0; }
+    /* 시각화 판: 평평한 어두운 면 위에 둔다(성운·블러 없음). 안의 항목은 모두 누르면 아래 목록을 거르는 단추다 */
+    .viz { position: relative; height: 380px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); overflow: hidden; }
+    .viz button { position: absolute; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; padding: 0; transition: opacity 150ms, background-color 150ms, color 150ms; }
+    .viz.filtered button:not([aria-pressed='true']) { opacity: 0.4; }
+    /* 이야기 버블: 원 넓이가 기사 수. 글자는 설명 크기 그대로 */
+    .viz .bubble { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.125rem; border-radius: 50%; text-align: center;
+      background: rgb(156 192 255 / 0.1); box-shadow: inset 0 0 0 1px rgb(156 192 255 / 0.45); font-size: var(--fs-sm); line-height: 1.3; }
+    .viz .bubble:hover, .viz .bubble[aria-pressed='true'] { background: rgb(156 192 255 / 0.22); }
+    .bubble[aria-pressed='true'] { box-shadow: inset 0 0 0 2px var(--accent); }
+    .bubble .who { font-weight: 600; max-width: 80%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bubble .ttl { max-width: 78%; color: var(--text-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .bubble .cnt { color: var(--accent); }
+    /* 이름 구름·워드 클라우드: 글자 크기가 값이다. 화면 규칙(글자 크기 세 단계)에서 벗어나는 곳이라 크기는 스크립트가 인라인으로 준다 */
+    .word { white-space: nowrap; line-height: 1; font-weight: 600; }
+    .word small { display: block; margin-top: 0.2rem; font-size: var(--fs-sm); font-weight: 400; color: var(--text-muted); line-height: 1; }
+    .word.held { color: var(--accent); }
+    .word:hover, .word[aria-pressed='true'] { color: var(--accent-strong); }
+    .word[aria-pressed='true'] { text-decoration: underline; text-underline-offset: 4px; }
+    .viz-key { display: flex; flex-wrap: wrap; gap: 0.25rem var(--space-3); margin-top: var(--space-2); font-size: var(--fs-sm); color: var(--text-muted); }
+    .facts { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: 0.375rem var(--space-3); margin: var(--space-3) 0 0; font-size: var(--fs-sm); }
+    .facts dt { color: var(--text-muted); }
+    .facts dd { margin: 0; }
+    .facts .off { color: var(--profile-neutral); }
+
+    .brief h2 { margin: 0 0 var(--space-2); }
+    .brief .lines { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-2); font-weight: 600; }
+    .list-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); max-width: 48rem; margin-bottom: var(--space-2); }
+    .list-head h2 { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); }
+    .list-head h2 span { font-weight: 400; }
+    .filter { display: flex; align-items: center; gap: var(--space-2); max-width: 48rem; margin-bottom: var(--space-2); padding: 0.375rem 0.75rem; background: var(--background); font-size: var(--fs-sm); }
+    .filter button { margin-left: auto; border: 0; background: none; padding: 0; color: var(--accent); font-size: var(--fs-sm); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+    .list { list-style: none; margin: 0; padding: 0; max-width: 48rem; border-top: 1px solid var(--border); }
+    .list li { display: flex; flex-direction: column; gap: var(--space-1); padding: 0.75rem 0; border-bottom: 1px solid var(--border); }
+    .list .meta { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); color: var(--text-muted); }
+    .list .stock { font-weight: 600; color: var(--text); }
+    .list time { margin-left: auto; white-space: nowrap; }
+    .list .title { font-weight: 600; text-wrap: pretty; }
+    .list .title:hover { color: var(--accent); }
+    @media (max-width: 48rem) {
+      .viz { height: 420px; }
+      .facts { grid-template-columns: minmax(0, 1fr); gap: 0.125rem; }
+      .facts dd { margin-bottom: var(--space-2); }
+      .filter button { min-height: 2.75rem; }
+    }
+  </style>
+</head>
+<body>
+  <main class="main page">
+    <header class="page-head">
+      <div>
+        <h1>뉴스</h1>
+        <p class="caption">보유·즐겨찾기 종목의 최근 24시간 뉴스와 공시입니다. 위 그림에서 항목을 누르면 아래 목록이 그 항목으로 걸러집니다.</p>
+      </div>
+    </header>
+
+    <div class="split">
+      <section class="section" aria-labelledby="viz-title">
+        <div class="viz-head">
+          <h2 id="viz-title">한눈에 보기</h2>
+          <div class="seg" role="group" aria-label="시각화 안" id="vizSeg">
+            <button type="button" data-viz="bubble" aria-pressed="true">이야기 버블</button>
+            <button type="button" data-viz="names" aria-pressed="false">내 종목 이름 구름</button>
+            <button type="button" data-viz="words" aria-pressed="false">워드 클라우드</button>
+          </div>
+        </div>
+        <div class="viz" id="viz"></div>
+        <p class="viz-key" id="vizKey"></p>
+        <dl class="facts" id="facts"></dl>
+      </section>
+
+      <aside class="stack">
+        <section class="brief" aria-labelledby="brief-title">
+          <h2 id="brief-title">오늘 내 종목 요약</h2>
+          <ul class="lines">
+            <li>기사가 평소보다 많은 종목: SK하이닉스 2.8배, NAVER 1.9배, 현대차 1.6배</li>
+            <li>최근 7일 주의 공시: NAVER 자기주식취득결정(12/22)</li>
+          </ul>
+        </section>
+        <section class="ai" aria-labelledby="ai-title">
+          <h2 id="ai-title">AI 뉴스 요약 · SK하이닉스</h2>
+          <ul>
+            <li>HBM 공급 계약을 넓혔다는 보도가 여러 매체에서 이어졌습니다.</li>
+            <li>증권사 여러 곳이 4분기 영업이익 전망을 올렸다는 기사가 뒤따랐습니다.</li>
+          </ul>
+          <p class="src">기사 38건 기준 · 12/22 09시까지 24시간 · AI 요약, 원문을 확인하세요</p>
+        </section>
+      </aside>
+    </div>
+
+    <section aria-labelledby="list-title">
+      <div class="list-head">
+        <h2 id="list-title">원문 기사·공시 <span>· 관련도 순</span></h2>
+        <div class="seg" role="group" aria-label="종류" id="typeSeg">
+          <button type="button" data-type="all" aria-pressed="true">전체</button>
+          <button type="button" data-type="news" aria-pressed="false">뉴스</button>
+          <button type="button" data-type="disclosure" aria-pressed="false">공시</button>
+        </div>
+      </div>
+      <p class="filter" id="filter" hidden></p>
+      <ul class="list" id="list"></ul>
+    </section>
+  </main>
+
+  <script src="mock.js"></script>
+  <script>
+    const { esc } = Mock
+    // 예시 자료(제목·건수 모두 예시). 이야기 = 비슷한 제목끼리 묶은 기사 묶음(지금 피드 응답의 summary.stories와 같은 꼴)
+    const STORIES = [
+      { id: 's1', title: 'SK하이닉스, HBM 공급 계약 확대… 4분기 실적 전망 상향', who: ['SK하이닉스', '삼성전자'], count: 14 },
+      { id: 's2', title: '미 연준 회의록 공개… 금리 인하 속도 조절 시사', who: ['Apple', 'Microsoft', 'NVIDIA'], count: 11 },
+      { id: 's3', title: 'NAVER, 자기주식 취득 결정… 주주환원 계획 공개', who: ['NAVER'], count: 8 },
+      { id: 's4', title: '현대차, 관세 협상 뒤 북미 생산 계획 조정', who: ['현대차'], count: 7 },
+      { id: 's5', title: 'NVIDIA 차세대 GPU 출하 일정 공개, 데이터센터 수주 이어져', who: ['NVIDIA', 'SK하이닉스'], count: 6 },
+      { id: 's7', title: '삼성전자 파운드리 수주 관련 보도 잇따라', who: ['삼성전자'], count: 5 },
+      { id: 's6', title: 'Apple, 인도 생산 비중 확대 보도', who: ['Apple'], count: 4 },
+    ]
+    // 내 종목(보유·즐겨찾기)의 최근 24시간 기사 수 ÷ 평소 기사 수
+    const NAMES = [
+      ['SK하이닉스', 2.8, 1], ['NAVER', 1.9, 1], ['현대차', 1.6, 1], ['NVIDIA', 1.4, 1], ['삼성전자', 1.2, 1], ['카카오', 1.1, 0], ['Apple', 0.9, 1],
+      ['LG에너지솔루션', 0.8, 0], ['Microsoft', 0.7, 1], ['KODEX 200', 0.5, 1], ['TLT', 0.3, 1],
+    ]
+    const WORDS = [['HBM', 31], ['실적', 28], ['금리', 24], ['관세', 22], ['자기주식', 17], ['AI', 16], ['수주', 14], ['환율', 13], ['파운드리', 12], ['가이던스', 11], ['배당', 10], ['GPU', 10],
+      ['북미', 9], ['공급 계약', 9], ['연준', 8], ['전기차', 8], ['데이터센터', 7], ['주주환원', 6], ['인도', 5], ['회의록', 5]]
+    const ROWS = [
+      ['news', 'SK하이닉스', '1시간 전', 'SK하이닉스, HBM 공급 계약 확대… 4분기 실적 전망 상향', 's1'],
+      ['news', '삼성전자', '2시간 전', '삼성전자·SK하이닉스 HBM 증설 경쟁, 장비 발주 늘어', 's1'],
+      ['disclosure', 'NAVER', '오늘', '주요사항보고서(자기주식취득결정)', 's3'],
+      ['news', 'NAVER', '3시간 전', 'NAVER, 자기주식 취득 결정… 주주환원 계획 공개', 's3'],
+      ['news', '현대차', '4시간 전', '현대차, 관세 협상 뒤 북미 생산 계획 조정', 's4'],
+      ['news', 'NVIDIA', '5시간 전', 'NVIDIA 차세대 GPU 출하 일정 공개, 데이터센터 수주 이어져', 's5'],
+      ['news', 'Apple', '6시간 전', '미 연준 회의록 공개… 금리 인하 속도 조절 시사', 's2'],
+      ['news', 'Microsoft', '7시간 전', '연준 금리 경로에 기술주 변동 커져', 's2'],
+      ['news', '삼성전자', '8시간 전', '삼성전자 파운드리 수주 관련 보도 잇따라', 's7'],
+      ['disclosure', '삼성전자', '12월 21일', '현금ㆍ현물배당결정', null],
+      ['news', 'Apple', '9시간 전', 'Apple, 인도 생산 비중 확대 보도', 's6'],
+      ['news', '현대차', '11시간 전', '환율 변동에 완성차 실적 가이던스 주목', 's4'],
+      ['disclosure', 'SK하이닉스', '12월 19일', '단일판매ㆍ공급계약체결', null],
+      ['news', '카카오', '13시간 전', '카카오, AI 서비스 개편 일정 발표', null],
+      ['news', 'LG에너지솔루션', '15시간 전', 'LG에너지솔루션, 북미 전기차 배터리 공급 일정 재조정', null],
+    ].map(([type, stock, time, title, story]) => ({ type, stock, time, title, story }))
+
+    const FACTS = {
+      bubble: {
+        key: '원의 넓이 = 같은 이야기를 다룬 기사 수 · 원 안: 종목, 대표 제목, 기사 수',
+        data: '피드 응답의 <code>summary.stories</code>(비슷한 제목끼리 묶은 이야기의 대표 제목·종목·기사 수)를 그대로 씁니다. 이미 있는 데이터이고, 지금은 3개까지만 주므로 개수 상수(<code>STORY_TOP</code>)를 늘려야 합니다.',
+        cost: '작음~중간. 백엔드는 상수 하나, 프런트는 원 배치 계산과 목록 걸러 보기 연결.',
+        rule: '글자 크기 세 단계 안입니다(크기는 원이 맡고 글자는 설명 크기). 원은 border-radius 50%라 규칙 안입니다.', off: false,
+      },
+      names: {
+        key: '글자 크기 = 평소 대비 최근 24시간 기사량(배) · 파랑 = 보유, 흰색 = 즐겨찾기',
+        data: '피드 응답의 <code>summary.busy</code>(종목별 평소 대비 기사량 배수)를 씁니다. 이미 있는 계산이고, 지금은 평소보다 많은 종목 3개만 주므로 보유·즐겨찾기 전체의 배수를 주게 넓혀야 합니다.',
+        cost: '작음. 낱말이 내 종목 이름뿐이라 배치할 것이 적고, 누르면 그 종목 소식으로 거르는 연결은 종목 이름 그대로입니다.',
+        rule: "글자 크기를 값에 따라 바꾸므로 '글자 크기 세 단계' 규칙에서 벗어납니다. 규칙을 지키려면 글자는 그대로 두고 칸 넓이로 바꿔야 합니다.", off: true,
+      },
+      words: {
+        key: '글자 크기 = 최근 24시간 내 종목 기사에 나온 횟수',
+        data: '기사 제목·본문에서 뽑은 한국어 키워드와 빈도가 필요합니다. 지금 백엔드에 없습니다. 형태소 분석(명사 추출), 불용어 사전, 검색 색인 집계를 새로 만들어야 합니다.',
+        cost: "큼. 수집·색인까지 손대야 하고, '관련'·'전망'처럼 뜻 없는 낱말을 거르는 사전을 계속 손봐야 합니다. 낱말만으로는 어느 종목 이야기인지 알 수 없습니다.",
+        rule: "글자 크기를 값에 따라 바꾸므로 '글자 크기 세 단계' 규칙에서 벗어납니다.", off: true,
+      },
+    }
+
+    const viz = document.getElementById('viz')
+    const ctx = document.createElement('canvas').getContext('2d')
+    const family = getComputedStyle(document.documentElement).fontFamily
+    let mode = 'bubble'
+    let pick = null  // { kind: 'story' | 'stock' | 'word', value, label }
+    let type = 'all'
+
+    // 가운데에서 나선을 따라 나가며 겹치지 않는 첫 자리에 놓는다. 큰 것부터 놓아 큰 것이 가운데에 모인다
+    function pack(items, W, H) {
+      const placed = []
+      const stretch = Math.min(W / H, 2.4)
+      for (const it of items) {
+        for (let t = 0; t < 6000; t++) {
+          const rad = 0.9 * Math.sqrt(t) * 3
+          const ang = t * 0.5
+          const x = W / 2 + Math.cos(ang) * rad * stretch - it.w / 2
+          const y = H / 2 + Math.sin(ang) * rad - it.h / 2
+          if (x < 4 || y < 4 || x + it.w > W - 4 || y + it.h > H - 4) continue
+          const hit = placed.some((o) => (it.round
+            ? Math.hypot(x + it.w / 2 - (o.x + o.w / 2), y + it.h / 2 - (o.y + o.h / 2)) < (it.w + o.w) / 2 + 8
+            : x < o.x + o.w + 10 && x + it.w + 10 > o.x && y < o.y + o.h + 6 && y + it.h + 6 > o.y))
+          if (hit) continue
+          placed.push(Object.assign(it, { x, y }))
+          break
+        }
+      }
+      return placed
+    }
+    const pressed = (kind, value) => String(pick?.kind === kind && pick.value === value)
+
+    function paintViz() {
+      const W = viz.clientWidth
+      const H = viz.clientHeight
+      const small = W < 480
+      let html = ''
+      if (mode === 'bubble') {
+        // 원이 다 들어갈 때까지 조금씩 줄인다(좁은 화면에서 이야기 하나가 빠지지 않게)
+        let placed = []
+        for (let s = small ? 0.74 : 1; s > 0.4 && placed.length < STORIES.length; s -= 0.04) {
+          placed = pack(STORIES.map((st) => { const d = 2 * (28 + Math.sqrt(st.count) * 15.5) * s; return { ...st, w: d, h: d, round: true } }), W, H)
+        }
+        html = placed.map((b) => `<button type="button" class="bubble" data-kind="story" data-value="${b.id}" aria-pressed="${pressed('story', b.id)}" style="left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px"
+            aria-label="${esc(b.title)}, ${esc(b.who.join('·'))}, 기사 ${b.count}건">
+            <span class="who">${esc(b.who[0])}${b.who.length > 1 ? ` 등 ${b.who.length}종목` : ''}</span>${b.w >= 120 ? `<span class="ttl">${esc(b.title)}</span>` : ''}<span class="cnt">기사 ${b.count}건</span></button>`).join('')
+      } else {
+        const list = mode === 'names'
+          ? NAMES.map(([text, v, held]) => ({ text, kind: 'stock', px: Math.round((small ? 12 : 14) + Math.sqrt(v) * (small ? 13 : 21)), sub: `${v.toFixed(1)}배`, held }))
+          : WORDS.map(([text, v]) => ({ text, kind: 'word', px: Math.round((small ? 11 : 12) + Math.sqrt(v) * (small ? 4.6 : 5.6)), sub: '', held: 0 }))
+        for (const it of list) {
+          ctx.font = `600 ${it.px}px ${family}`
+          it.w = Math.ceil(ctx.measureText(it.text).width) + 2
+          it.h = it.px + (it.sub ? 18 : 2)
+        }
+        html = pack(list.sort((a, b) => b.px - a.px), W, H).map((w) => `<button type="button" class="word${w.held ? ' held' : ''}" data-kind="${w.kind}" data-value="${esc(w.text)}" aria-pressed="${pressed(w.kind, w.text)}"
+            style="left:${w.x}px;top:${w.y}px;font-size:${w.px}px">${esc(w.text)}${w.sub ? `<small>${w.sub}</small>` : ''}</button>`).join('')
+      }
+      viz.innerHTML = html
+      viz.classList.toggle('filtered', !!pick)
+      const f = FACTS[mode]
+      document.getElementById('vizKey').textContent = f.key
+      document.getElementById('facts').innerHTML = `<dt>필요한 데이터</dt><dd>${f.data}</dd><dt>구현 부담</dt><dd>${f.cost}</dd><dt>화면 규칙</dt><dd${f.off ? ' class="off"' : ''}>${f.rule}</dd>`
+    }
+
+    function paintList() {
+      const match = (r) => !pick || (pick.kind === 'story' ? r.story === pick.value : pick.kind === 'stock' ? r.stock === pick.value : r.title.includes(pick.value))
+      const rows = ROWS.filter((r) => (type === 'all' || r.type === type) && match(r))
+      const filter = document.getElementById('filter')
+      filter.hidden = !pick
+      if (pick) filter.innerHTML = `<span>걸러 보는 중: <strong>${esc(pick.label)}</strong> · ${rows.length}건</span><button type="button">풀기</button>`
+      document.getElementById('list').innerHTML = rows.map((r) => `<li>
+          <div class="meta"><span class="chip">${r.type === 'news' ? '뉴스' : '공시'}</span><a href="stocks.html#stock=${encodeURIComponent(r.stock)}" class="stock">${esc(r.stock)}</a><time>${r.time}</time></div>
+          <a href="#" class="title" onclick="return false">${esc(r.title)}</a>
+        </li>`).join('') || '<li class="caption">이 조건에 맞는 소식이 없습니다. 걸러 보기를 풀거나 종류를 전체로 바꿔 보세요.</li>'
+    }
+
+    viz.addEventListener('click', (e) => {
+      const b = e.target.closest('button')
+      if (!b) return
+      const { kind, value } = b.dataset
+      const label = kind === 'story' ? STORIES.find((s) => s.id === value).title : kind === 'word' ? `'${value}'이 든 제목` : value
+      pick = pick?.kind === kind && pick.value === value ? null : { kind, value, label }
+      paintViz()
+      paintList()
+    })
+    document.getElementById('filter').addEventListener('click', (e) => { if (e.target.closest('button')) { pick = null; paintViz(); paintList() } })
+    document.getElementById('vizSeg').addEventListener('click', (e) => { const b = e.target.closest('[data-viz]'); if (b) location.hash = b.dataset.viz })
+    document.getElementById('typeSeg').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-type]')
+      if (!b) return
+      type = b.dataset.type
+      b.parentElement.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)))
+      paintList()
+    })
+
+    Mock.shell({
+      tab: 'news', name: '뉴스 탭',
+      states: [{ hash: 'bubble', label: '이야기 버블' }, { hash: 'names', label: '내 종목 이름 구름' }, { hash: 'words', label: '워드 클라우드' }],
+      onState: (parts) => {
+        mode = ['bubble', 'names', 'words'].includes(parts[0]) ? parts[0] : 'bubble'
+        pick = null
+        document.querySelectorAll('[data-viz]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.viz === mode)))
+        paintViz()
+        paintList()
+      },
+    })
+    window.addEventListener('resize', paintViz)
+  </script>
+</body>
+</html>
