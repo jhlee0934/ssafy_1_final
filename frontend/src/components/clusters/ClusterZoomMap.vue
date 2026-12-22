@@ -1,8 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import { CLUSTER_ZOOM_HINT, bubbleTitle, formatPct, memberTitle, regionCount, regionTitle, signedChange, volStepName } from '../../copy.js'
-import { PARENT_ZOOM, STYLE_ZOOM, hazeSpots, heldKeys, mapLayers, mapLevel, memberSpots, openPath, shiftBy, shiftDot, skyStep, wrap, driftAt, dotLook, warmSpots, keepInside, starField } from '../../clusters.js'
+import { PARENT_ZOOM, STYLE_ZOOM, hazeSpots, heldKeys, guestSpot, mapLayers, mapLevel, memberSpots, openPath, starFocus, shiftBy, shiftDot, skyStep, wrap, driftAt, dotLook, warmSpots, keepInside, starField } from '../../clusters.js'
 import { mix } from '../../portfolio.js'
 import { shortName } from '../../stocks.js'
 
@@ -16,9 +15,15 @@ const props = defineProps({
   held: { type: Map, default: () => new Map() },
   // 떠 있는 패널이 가린 가장자리(px). 고른 묶음은 가리지 않은 빈자리 가운데로 옮긴다
   inset: { type: Object, default: () => ({ l: 0, r: 0, t: 0, b: 0 }) },
+  // 고른 종목(명세서 5.2 /stocks): { market, symbol, name, clusterId, role, fit, cap }. clusterId가 없으면 지도에 없는 종목이라 전체 보기로 둔다
+  star: { type: Object, default: null },
+  // 목록 행에 마우스를 올린 종목이 든 하위 묶음 id. 지도에서 어디인지 궤도로 알린다
+  hover: { type: String, default: null },
+  // 사이드바를 표로 넓게 펴면 지도가 거의 가려져 확대 단추를 감춘다
+  controls: { type: Boolean, default: true },
 })
-const emit = defineEmits(['select'])
-const router = useRouter()
+// open: 종목 점 누르기, clear: 묶음 밖 빈 곳 누르기. 주소는 화면이 만든다(묶음 걸러 보기·필터를 남겨야 한다)
+const emit = defineEmits(['select', 'open', 'clear'])
 
 // SVG 속성에 쓸 실제 색 값. styles.css의 변수에서 읽는다
 const root = getComputedStyle(document.documentElement)
@@ -118,11 +123,23 @@ function zoomButton(factor) {
 
 const byId = computed(() => new Map(props.map.clusters.map((c) => [c.id, c])))
 let ready = false
+const starKey = computed(() => (props.star ? `${props.star.market}:${props.star.symbol}` : null))
+const isStar = (m) => `${m.market}:${m.symbol}` === starKey.value
+// 고른 종목의 점: 대표 종목이면 그 자리, 대표 종목 밖 소속이면 끼워 넣은 자리(clusters.js guestSpot)
+const starSpot = (c) => memberSpots(c).find(isStar) ?? guestSpot(c, props.star)
 function focusSelected(animate) {
-  const c = byId.value.get(props.selected)
+  const sc = props.star && byId.value.get(props.star.clusterId)
+  if (sc) {
+    const f = starFocus(sc, starSpot(sc), { w: freeW.value, h: freeH.value }, NAME_CLUSTER_PX)
+    const k = clampK(f.k)
+    return go({ k, tx: props.inset.l + freeW.value / 2 - k * f.x, ty: props.inset.t + freeH.value / 2 - k * f.y }, animate)
+  }
+  // 지도에 없는 종목을 골랐으면 가짜 별을 만들지 않고, 걸러 보던 묶음이 있어도 전체 보기로 둔다
+  const c = props.star ? null : byId.value.get(props.selected)
   go(c ? clusterView(c) : fitView(), animate)
 }
-watch(() => props.selected, () => { if (ready) focusSelected(true) })
+// clusterId까지 보는 까닭: 대표 종목 밖 소속은 종목 상세 응답이 와야 묶음을 알아 그때 다시 맞춘다
+watch(() => [props.selected, starKey.value, props.star?.clusterId].join(), () => { if (ready) focusSelected(true) })
 // 패널을 접거나 펴면 빈자리가 바뀌므로 고른 묶음을 다시 그 가운데로
 watch(() => [props.inset.l, props.inset.r, props.inset.t, props.inset.b].join(), () => { if (ready) focusSelected(true) })
 // 이미 고른 묶음을 다시 고르면 주소가 그대로라 위 감시가 돌지 않는다. 화면이 이것으로 다시 맞춘다
@@ -189,7 +206,11 @@ const pickCluster = (c) => { if (!moved) emit('select', c.id) }
 const openRegion = (r) => {
   if (!moved) go(clusterView(r, fitK.value * (r.kind === 'style' ? STYLE_ZOOM : PARENT_ZOOM) * 1.05))
 }
-const openStock = (m) => { if (!moved) router.push(`/stocks/${m.market}/${m.symbol}`) }
+const openStock = (m) => { if (!moved) emit('open', { market: m.market, symbol: m.symbol }) }
+// 묶음·영역·종목 점·확대 단추 상자가 아닌 곳을 누르면 알린다. 끌어서 옮긴 뒤 손을 뗀 것은 누르기로 치지 않는다
+function onBlank(e) {
+  if (!moved && !e.target.closest?.('.cluster, .region, .member, .zoom')) emit('clear')
+}
 
 // 떠다님 시계(초). 초당 30번만 올린다: 6~12초 주기의 느린 움직임이라 더 자주 다시 그려도 눈에 차이가 없고 계산만 는다.
 // 가장 가까운 점이 화면 기준 4px(선이 따라오므로 점에서 떨어지지 않는다), 먼 점은 dotLook의 sway만큼 덜. 8px는 너무 출렁였다(사용자 피드백 2026-12-21).
@@ -306,7 +327,7 @@ function lift(c) {
 // 3단 지도(명세서 5.2): 배율로 스타일 → 상위 → 하위 단계를 정하고, 고른 하위 묶음이 든 스타일·상위는 배율과 상관없이 연다
 // level은 문턱을 넘을 때만 값이 바뀌므로, 끌기·확대 프레임마다 다시 계산하는 것은 아래 '화면 안' 거르기뿐이다
 const level = computed(() => mapLevel(view.k, fitK.value))
-const path = computed(() => openPath(props.map, props.selected))
+const path = computed(() => openPath(props.map, props.star?.clusterId ?? props.selected))
 const layers = computed(() => mapLayers(props.map, level.value, path.value))
 // pad: 반지름 비율 여유. 열린 묶음의 종목 점은 깊이 몫만큼 원 밖으로 나올 수 있어 그만큼 일찍 그린다(가장자리에서 점이 갑자기 사라지지 않게)
 const onScreen = (c, pad = 0) => {
@@ -323,7 +344,7 @@ const ghosts = computed(() => ghostAll.value.map(lift).filter(onScreen))
 const regionAll = computed(() => layers.value.regions.map((r) => ({ ...r, held: r.inside.some((id) => mine.value.get(id)?.size) })))
 const regions = computed(() => regionAll.value.filter(onScreen).map((r) => {
   const px = r.r * view.k
-  return { ...r, px, lines: px < 30 ? [] : [...wrap2(r.name, Math.max(px * 2, 90)), px >= 46 && regionCount(r.kind, r.kids.length)].filter(Boolean) }
+  return { ...r, px, hl: !!props.hover && r.inside.includes(props.hover), lines: px < 30 ? [] : [...wrap2(r.name, Math.max(px * 2, 90)), px >= 46 && regionCount(r.kind, r.kids.length)].filter(Boolean) }
 }))
 // 상위 단계에서는 열린 스타일의 테두리와 이름을 옅게 남겨 어느 스타일의 상위인지 보이게 한다
 const frames = computed(() => layers.value.frames.filter(onScreen))
@@ -348,14 +369,21 @@ const shown = computed(() => {
     const keys = mine.value.get(c.id)
     const held = keys?.size ?? 0
     const riskShare = props.held.get(c.id)?.riskShare ?? null
-    const detail = px >= DETAIL_PX
+    // 고른 종목이 든 묶음은 배율 문턱에 걸려도 점을 또렷하게 그린다(별이 흐린 점으로 묻히지 않게)
+    const starHere = !!props.star && c.id === props.star.clusterId
+    const detail = px >= DETAIL_PX || starHere
     const isMine = (m) => keys?.has(`${m.market}:${m.symbol}`) ?? false
-    const spots = detail ? memberSpots(c).map((m) => {
+    const base = detail ? memberSpots(c) : null
+    // 끼워 넣은 점은 맨 뒤에 붙인다: 선(segsOf)이 종목 번호로 이어 앞 순서가 바뀌면 안 된다
+    const members = detail && starHere && !base.some(isStar) ? [...base, guestSpot(c, props.star)] : base
+    const spots = detail ? members.map((m) => {
       const own = isMine(m)
-      const look = dotLook(m.z, own)
+      const chosen = starHere && isStar(m)
+      // 고른 종목은 내 종목처럼 깊이로 흐려지거나 번지지 않는다(먼 점이면 궤도 안이 비어 보였다)
+      const look = dotLook(m.z, own || chosen)
       const r = m.r * look.scale
       const at = keepInside(shiftDot(m, DEPTH_CLUSTER * c.z, DEPTH_DOT * m.z, DOT_CAP * c.r, view, center.value), s, 0.95 * c.r - r)
-      return { ...m, ...look, ...at, r, held: own }
+      return { ...m, ...look, ...at, r, held: own, chosen }
     }) : hazeOf(c, isMine)
     const names = detail && px >= NAME_CLUSTER_PX
     // 색만으로 전하지 않는다(명세서 5.5): 원이 넉넉하면 중심 종목과 변동성 단계, 더 넉넉하면 어제 등락을 쓰고, 내 묶음은 위험 기여를 쓴다
@@ -385,19 +413,24 @@ const labels = computed(() => [...layered.value.flatMap((c) => {
 })), ...frames.value.map((s) => ({ key: `f-${s.id}`, x: s.x, y: s.y - s.r - unit(10), text: s.name, size: unit(FONT + 1), weight: 700, fill: MUTED }))])
 
 // 종목 이름이 서로 겹치면 뒤의 것을 감춘다. 내 종목을 먼저, 그다음 큰 점부터 자리를 잡는다(화면 px로 잰다)
+// 고른 종목의 이름은 별 둘레 궤도(반지름의 1.3배 + 8px) 밖에 쓰려고 이만큼 내린다
+const STAR_NAME_DROP = 18
 function placeNames(spots, on) {
-  if (!on) return spots
+  if (!on && !spots.some((m) => m.chosen)) return spots
   const k = view.k
   const boxes = []
-  const order = [...spots.keys()].sort((a, b) => (spots[b].held - spots[a].held) || spots[b].r - spots[a].r)
+  const rank = (m) => (m.chosen ? 2 : 0) + (m.held ? 1 : 0)
+  const order = [...spots.keys()].sort((a, b) => (rank(spots[b]) - rank(spots[a])) || spots[b].r - spots[a].r)
   for (const i of order) {
     const m = spots[i]
-    if (!m.held && m.r * k < NAME_DOT_PX) continue
-    const text = clip(shortName(m.name, m.market) || m.symbol, 120)
+    // 고른 종목의 이름은 묶음이 작아도, 다른 이름과 겹쳐도 쓴다
+    if (!m.chosen && (!on || (!m.held && m.r * k < NAME_DOT_PX))) continue
+    const text = clip(shortName(m.name, m.market) || m.symbol, m.chosen ? 200 : 120)
     if (!text) continue
     const w = [...text].reduce((t, ch) => t + charWidth(ch) * ((FONT - 1) / FONT), 0) + 4
-    const box = { l: m.x * k - w / 2, r: m.x * k + w / 2, t: (m.y + m.r) * k + 1, b: (m.y + m.r) * k + FONT + 4 }
-    if (boxes.some((o) => box.l < o.r && box.r > o.l && box.t < o.b && box.b > o.t)) continue
+    const drop = m.chosen ? STAR_NAME_DROP : 0
+    const box = { l: m.x * k - w / 2, r: m.x * k + w / 2, t: (m.y + m.r) * k + 1 + drop, b: (m.y + m.r) * k + FONT + 4 + drop }
+    if (!m.chosen && boxes.some((o) => box.l < o.r && box.r > o.l && box.t < o.b && box.b > o.t)) continue
     boxes.push(box)
     spots[i] = { ...m, label: text }
   }
@@ -423,7 +456,7 @@ const drawn = computed(() => layered.value.map((c) => {
 </script>
 
 <template>
-  <div ref="box" class="space" @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp">
+  <div ref="box" class="space" @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp" @click="onBlank">
     <!-- 키보드·화면 낭독기로는 패널의 고르기 상자로 같은 묶음을 고른다 -->
     <svg v-if="size.w" :width="size.w" :height="size.h" aria-hidden="true">
       <defs>
@@ -491,7 +524,7 @@ const drawn = computed(() => layered.value.map((c) => {
           <title>{{ regionTitle(r.kind, r) }}</title>
           <circle v-if="r.held" :cx="r.x" :cy="r.y" :r="r.r" fill="none" :stroke="GLOW" stroke-width="5" opacity="0.35" filter="url(#cm-glow)" vector-effect="non-scaling-stroke" />
           <!-- 테두리 안 전체를 누를 수 있게 투명하게 채운다 -->
-          <circle :cx="r.x" :cy="r.y" :r="r.r" fill="transparent" :stroke="r.held ? GLOW : MUTED" :stroke-opacity="r.held ? 0.9 : 0.45"
+          <circle :cx="r.x" :cy="r.y" :r="r.r" fill="transparent" :stroke="r.hl ? WHITE : r.held ? GLOW : MUTED" :stroke-opacity="r.hl || r.held ? 0.9 : 0.45"
                   :stroke-width="r.kind === 'style' ? 1.5 : 1" :stroke-dasharray="r.kind === 'style' ? null : '4 4'" vector-effect="non-scaling-stroke" />
         </g>
         <g v-for="c in drawn" :key="c.id" class="cluster" @click="pickCluster(c)">
@@ -514,7 +547,7 @@ const drawn = computed(() => layered.value.map((c) => {
               <circle v-if="m.held" :cx="m.x" :cy="m.y" :r="Math.max(m.r, unit(2.5))" :fill="WHITE" class="haze" />
             </template>
           </g>
-          <circle v-if="c.picked" class="orbit" :cx="c.x" :cy="c.y" :r="c.r + unit(9)" fill="none" :stroke="WHITE" stroke-width="1"
+          <circle v-if="(c.picked && !star) || c.id === hover" class="orbit" :cx="c.x" :cy="c.y" :r="c.r + unit(9)" fill="none" :stroke="WHITE" stroke-width="1"
                   stroke-dasharray="2 5" vector-effect="non-scaling-stroke" />
           <template v-if="c.detail">
             <line v-for="(s, i) in c.segs" :key="`l${i}`" :x1="s.x1" :y1="s.y1" :x2="s.x2" :y2="s.y2" :stroke="WHITE"
@@ -541,8 +574,11 @@ const drawn = computed(() => layered.value.map((c) => {
                   <ellipse :rx="unit(0.45)" :ry="unit(m.spark * 4.5)" :fill="m.held ? WHITE : c.spark" />
                 </g>
               </g>
-              <text v-if="m.label" :x="m.x" :y="m.y + m.r + unit(FONT + 1)" :font-size="unit(FONT - 1)"
-                    :font-weight="m.held ? 700 : 400" :fill="m.held ? WHITE : MUTED" :stroke="BG" :stroke-width="unit(3)" paint-order="stroke"
+              <!-- 고른 종목: 묶음을 고를 때 쓰는 점선 궤도를 별 크기로 줄여 두른다 -->
+              <circle v-if="m.chosen" class="star-orbit" :cx="m.x" :cy="m.y" :r="m.r * 1.3 + unit(8)" fill="none" :stroke="WHITE" stroke-width="1.2"
+                      stroke-dasharray="2 4" vector-effect="non-scaling-stroke" />
+              <text v-if="m.label" :x="m.x" :y="m.y + m.r + unit(FONT + 1 + (m.chosen ? STAR_NAME_DROP : 0))" :font-size="unit(m.chosen ? FONT + 1 : FONT - 1)"
+                    :font-weight="m.held || m.chosen ? 700 : 400" :fill="m.held || m.chosen ? WHITE : MUTED" :stroke="BG" :stroke-width="unit(3)" paint-order="stroke"
                     text-anchor="middle" class="label">{{ m.label }}</text>
             </g>
           </template>
@@ -551,7 +587,7 @@ const drawn = computed(() => layered.value.map((c) => {
               :stroke="BG" :stroke-width="unit(3)" paint-order="stroke" text-anchor="middle" class="label">{{ l.text }}</text>
       </g>
     </svg>
-    <div class="zoom" :style="{ right: `${inset.r + 16}px`, bottom: `${inset.b + 16}px` }" role="group" aria-label="지도 확대">
+    <div v-if="controls" class="zoom" :style="{ right: `${inset.r + 16}px`, bottom: `${inset.b + 16}px` }" role="group" aria-label="지도 확대">
       <button type="button" @click="zoomButton(1.6)">확대</button>
       <button type="button" @click="zoomButton(1 / 1.6)">축소</button>
       <button type="button" @click="go(fitView())">전체</button>
@@ -565,7 +601,7 @@ const drawn = computed(() => layered.value.map((c) => {
 .space:active { cursor: grabbing; }
 svg { display: block; }
 .cluster, .member { cursor: pointer; }
-.haze, .label, .ghost, .halo, .spark, .spark-at { pointer-events: none; }
+.haze, .label, .ghost, .halo, .spark, .spark-at, .star-orbit { pointer-events: none; }
 .region { cursor: zoom-in; }
 .dot { transition: opacity 150ms; }
 /* 먼 점은 깊이 때문에 이미 흐리므로(--fade) 고정값 0.8이 아니라 자기 밝기의 0.8배로 옅어져야 올린 표시가 보인다 */
@@ -584,6 +620,7 @@ svg { display: block; }
 .pulse { transform-box: fill-box; transform-origin: center; animation: pulse 2.4s ease-out infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .orbit { transform-box: fill-box; transform-origin: center; animation: spin 40s linear infinite; }
+.star-orbit { transform-box: fill-box; transform-origin: center; animation: spin 14s linear infinite; }
 /* 가만히 있을 때 종목 점의 반짝임과 흐린 점 묶음의 느린 밝기 변화(JMC-102). 주기·지연은 점마다 --tw·--br로 다르다. 떠다님은 drawn이 계산한다 */
 /* 85%까지만 어두워지면 반짝임이 보이지 않았다(사용자 피드백 2026-12-21). 색상은 그대로라 어두워져도 다른 단계 색으로 읽히지 않는다 */
 @keyframes glint { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
@@ -598,7 +635,9 @@ svg { display: block; }
 /* 십자 빛: 빛 번짐과 같은 박자로 길어졌다 짧아진다. 원점(종목 자리)을 중심으로 커진다 */
 @keyframes flare { 0%, 100% { transform: scale(0.55); opacity: 0.35; } 50% { transform: scale(1); opacity: 0.9; } }
 .flare { animation: flare var(--hw) ease-in-out var(--hwd) infinite; }
-@media (prefers-reduced-motion: reduce) { .tw, .pulse, .orbit, .glint, .breathe, .halo, .flare { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .tw, .pulse, .orbit, .star-orbit, .glint, .breathe, .halo, .flare { animation: none; } }
+/* 오른쪽 사이드바가 빈자리를 줄여, 좁은 창에서는 안내 글이 왼쪽 아래 범례와 겹친다 */
+@media (max-width: 80rem) { .hint { display: none; } }
 /* 휴대폰: 단추를 세로로, 누르는 곳 44px */
 @media (max-width: 48rem) {
   .zoom { flex-direction: column; }

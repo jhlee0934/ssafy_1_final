@@ -15,8 +15,7 @@ const sigma = computed(() => props.forecast.sigma_ann ?? null)
 </script>
 
 <template>
-  <section class="section ruled" aria-labelledby="biz-title">
-    <h2 id="biz-title">업황·실적</h2>
+  <div class="section">
     <dl>
       <div class="row">
         <dt><Term k="op_income_yoy" /></dt>
@@ -37,7 +36,7 @@ const sigma = computed(() => props.forecast.sigma_ann ?? null)
       <template v-if="s">업종 비교 기준일 {{ s.as_of }}</template>
       <template v-else-if="forecast.as_of">예측 기준일 {{ forecast.as_of }}</template>
     </p>
-  </section>
+  </div>
 </template>
 
 <style scoped>

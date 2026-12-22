@@ -107,5 +107,32 @@ test('listError: 없는 쪽·잘못된 쪽 번호는 첫 쪽으로, 나머지는
   assert.deepEqual(listError(404, { page: 'abc' }), { firstPage: true })
   assert.equal(listError(400, { grade: '9' }).message, '목록 조건이 올바르지 않습니다.')
   assert.equal(listError(503, {}).message, '위험 점수 배치 결과가 아직 없습니다.')
-  assert.equal(listError(403, { watch: '1' }).login, true)
+})
+
+// 종목 탭 통합(JMC-111)
+import { clearedQuery, holdingRows, paneMode, scopeOf, scopeQuery, stockTo } from './stocks.js'
+
+test('종목 탭 주소 상태: 상세·넓게·범위·빈 곳 누르기', () => {
+  assert.equal(paneMode({ market: 'kr', symbol: '005930' }, { wide: '1' }), 'detail')
+  assert.equal(paneMode({}, { wide: '1' }), 'wide')
+  assert.equal(paneMode({}, {}), 'list')
+  assert.equal(scopeOf({ mine: '1', watch: '1' }), 'mine')
+  assert.equal(scopeOf({ watch: '1' }), 'fav')
+  assert.equal(scopeOf({}), 'all')
+  assert.deepEqual(scopeQuery({ watch: '1', page: '3', c: 'g-1' }, 'mine'), { c: 'g-1', mine: '1' })
+  assert.deepEqual(scopeQuery({ mine: '1', sort: 'score' }, 'all'), { sort: 'score' })
+  assert.deepEqual(clearedQuery({ c: 'g-1', page: '2', sort: 'score' }), { sort: 'score' })
+  assert.deepEqual(stockTo({ market: 'us', symbol: 'BRK.B' }, { c: 'g-1' }), { path: '/stocks/us/BRK.B', query: { c: 'g-1' } })
+})
+
+test('holdingRows: 평가 결과의 종목 행만, 결과가 없으면 빈 목록', () => {
+  assert.deepEqual(holdingRows(null), [])
+  const result = { assets: [{ market: 'kr', symbol: '005930', name: '삼성전자', score: 38 }, { cash_currency: 'KRW', name: '원화 현금' }, { market: 'us', symbol: 'TLT', name: 'TLT' }] }
+  assert.deepEqual(holdingRows(result), [
+    { market: 'kr', symbol: '005930', name: '삼성전자', total: 38, held: true },
+    { market: 'us', symbol: 'TLT', name: 'TLT', total: null, held: true },
+  ])
+  // 평가 결과가 없으면 편집 표의 종목 행을 점수 없이 준다(현금 행은 뺀다)
+  assert.deepEqual(holdingRows(null, [{ key: 'kr:005930', market: 'kr', symbol: '005930', name: '삼성전자', quantity: '3' }, { key: 'cash:KRW', cash_currency: 'KRW', quantity: '1000' }]),
+    [{ market: 'kr', symbol: '005930', name: '삼성전자', total: null, held: true }])
 })

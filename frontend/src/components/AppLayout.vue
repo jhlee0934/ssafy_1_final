@@ -16,16 +16,16 @@ const route = useRoute()
 const serverUp = ref(null)
 const drawer = ref(null)
 
-// 명세서 5.2 공통: 세 탭. 성과는 포트폴리오 탭에, 종목 묶음 지도는 종목 탭에 든다(also)
+// 명세서 5.2 공통: 세 탭. 성과는 포트폴리오 탭에 든다
 const menu = [
   { to: '/portfolio', label: '포트폴리오' },
-  { to: '/stocks', label: '종목', also: '/clusters' },
+  { to: '/stocks', label: '종목' },
   { to: '/feed', label: '뉴스' },
 ]
 // 머리 띠·서랍은 로그인한 화면에만 둔다. 첫 이동이 끝나기 전(로그인 확인을 기다리는 동안)에는 경로가 비어 있어 guestOnly를 모른다:
 // 그때 그리면 로그인 화면이 뜨기 전에 머리 띠가 잠깐 보였다 사라진다
 const shell = computed(() => route.matched.length > 0 && !route.meta.guestOnly)
-const isOn = (m) => route.path.startsWith(m.to) || (!!m.also && route.path.startsWith(m.also))
+const isOn = (m) => route.path.startsWith(m.to)
 
 // 알림은 로그인한 사람에게만 온다(명세서 4.5). 로그인·로그아웃·탈퇴 모두 auth.user가 바뀌는 것으로 잡는다
 watch(() => auth.user?.email, (email) => (email ? alerts.start() : alerts.stop()), { immediate: true })

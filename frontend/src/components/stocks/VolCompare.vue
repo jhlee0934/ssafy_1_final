@@ -18,7 +18,7 @@ const at = (v) => `${((v / max.value) * 100).toFixed(1)}%`
 
 <template>
   <section v-if="sigma !== null" class="section" aria-labelledby="vol-title">
-    <h2 id="vol-title"><Term k="volatility">출렁임</Term></h2>
+    <h3 id="vol-title"><Term k="volatility">출렁임</Term></h3>
     <div class="line" role="img"
       :aria-label="`1년 예측 변동성 ${formatPct(sigma)}${median !== null ? `, 같은 업종 가운데값 ${formatPct(median)}` : ''}`">
       <span class="rail"></span>

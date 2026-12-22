@@ -4,13 +4,11 @@ import { useAuthStore } from '../stores/auth.js'
 import { useFavoritesStore } from '../stores/favorites.js'
 
 // 종목 즐겨찾기 별(목록 행·종목 화면 머리). 빈 별을 누르면 바로 담기고 색이 찬다.
-// 로그인하지 않았으면 누를 때 need-login을 보내고, 부르는 쪽(종목 화면)이 로그인 화면으로 보낸다. 목록은 로그인했을 때만 별을 그린다
 const props = defineProps({
   market: { type: String, required: true },
   symbol: { type: String, required: true },
   name: { type: String, default: '' },
 })
-const emit = defineEmits(['need-login'])
 const auth = useAuthStore()
 const fav = useFavoritesStore()
 // 별이 여럿이어도 스토어가 한 번만 받는다
@@ -23,7 +21,6 @@ const tip = computed(() => `${label.value}${on.value ? ' 해제' : '에 추가'}
 const pop = ref(0)
 
 function press() {
-  if (!auth.user) return emit('need-login')
   pop.value += 1
   fav.toggle(props.market, props.symbol)
 }

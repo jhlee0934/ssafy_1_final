@@ -23,3 +23,13 @@ test('safeNext는 같은 사이트 경로만 따른다', () => {
   assert.equal(safeNext('https://evil.com'), '/portfolio')
   assert.equal(safeNext(undefined), '/portfolio')
 })
+
+// 종목 탭 통합(JMC-111)
+import { clustersRedirect, dcaRedirect } from './guard.js'
+
+test('옛 주소: 종목 묶음과 적립식 탭은 종목 탭으로 온다', () => {
+  assert.deepEqual(clustersRedirect({ query: { c: 'g-52' } }), { path: '/stocks', query: { c: 'g-52' } })
+  assert.deepEqual(clustersRedirect({ query: {} }), { path: '/stocks', query: {} })
+  assert.deepEqual(dcaRedirect({ query: { tab: 'dca', market: 'us', symbol: 'BRK.B' } }), { path: '/stocks/us/BRK.B' })
+  assert.equal(dcaRedirect({ query: { tab: 'sim' } }), true)
+})

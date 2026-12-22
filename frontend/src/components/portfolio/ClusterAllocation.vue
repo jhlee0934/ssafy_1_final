@@ -19,7 +19,7 @@ const rows = computed(() => bars.value.ids.map((id, i) => ({
   risk: bars.value.risk[i],
   over: !bars.value.exempt[i] && bars.value.risk[i] > bars.value.limit + 1e-9,
   held: props.result.assets.filter((a) => a.cluster_id === id && !a.cash_currency).map(assetLabel).join(', '),
-  link: id.startsWith('g-') ? { path: '/clusters', query: { c: id } } : null,
+  link: id.startsWith('g-') ? { path: '/stocks', query: { c: id } } : null,
 })))
 </script>
 
@@ -27,7 +27,7 @@ const rows = computed(() => bars.value.ids.map((id, i) => ({
   <section v-if="result.clusters.length" class="section" aria-labelledby="cluster-alloc-title">
     <div class="section-head">
       <h2 id="cluster-alloc-title">군집별 배분</h2>
-      <RouterLink to="/clusters" class="link more">종목 묶음에서 보기</RouterLink>
+      <RouterLink to="/stocks" class="link more">종목 탭 지도에서 보기</RouterLink>
     </div>
     <div class="bars head caption" aria-hidden="true">
       <span>비중</span><span><Term k="risk_share">위험 기여</Term></span>

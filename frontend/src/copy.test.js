@@ -341,7 +341,7 @@ test('군집 화면 문장', async () => {
   assert.deepEqual([0, -0.0004, 0.0004, -0.0006].map(c.signedChange), ['0.0%', '0.0%', '0.0%', '-0.1%'])
   assert.equal(c.memberTitle({ name: '삼성전자', role: 'hub', held: true, cap: 4.12e14, fit: 0.414 }), '삼성전자 · 시가총액 412조 원 · 대표성 0.41 · 중심 · 보유')
   assert.equal(c.memberTitle({ name: 'Micron', role: 'core', held: false, cap: null }), 'Micron')
-  const all = [c.CLUSTER_INTRO, c.CLUSTER_SCOPE_NOTE, c.CLUSTER_UNAVAILABLE, c.CLUSTER_LOGIN_HINT, c.FALLBACK_BRANCH_NOTE,
+  const all = [c.CLUSTER_INTRO, c.CLUSTER_SCOPE_NOTE, c.CLUSTER_UNAVAILABLE, c.FALLBACK_BRANCH_NOTE,
     c.CLUSTER_MAP_NOTE, c.CLUSTER_ZOOM_HINT, ...c.clusterStats({ sigma: 0.5, sigma_n: 1, change_1d: 0, change_1d_n: 1, score: 50, score_n: 1 }).flatMap((x) => [x.label, x.note]), c.heldRiskText(0.1), c.membersNote(1, 2), ...Object.values(c.ROLE_NAMES)].join(' ')
   for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
 })
@@ -451,7 +451,7 @@ test('편집 서랍 문구: 위험 종목 경고, 저장값, 달러', () => {
 
 test('적립식 문구에 판정어가 없다', async () => {
   const c = await import('./copy.js')
-  const all = [c.DCA_LIMIT_NOTE, c.DCA_PICK, ...c.DCA_MODES.map((m) => m.label),
+  const all = [c.DCA_LIMIT_NOTE, ...c.DCA_MODES.map((m) => m.label),
     c.dcaCaption({ paid_krw: 3000000, gain: 0.12, shares: 84, cash_krw: 0, start: '2020-01-02', as_of: '2026-12-15', buys: 84 }), c.DCA_NO_SHARE].join(' ')
   for (const w of [...c.BANNED_WORDS, ...c.MARKETING_WORDS]) assert.ok(!all.includes(w), w)
   assert.match(c.dcaCaption({ paid_krw: 3000000, gain: -0.05, shares: 84, cash_krw: 0, start: '2020-01-02', as_of: '2026-12-15', buys: 84 }), /−5\.0%/)
@@ -557,4 +557,30 @@ test('종 단추 이름은 읽지 않은 개수를 싣는다(0이면 이름만)'
   const { bellLabel } = await import('./copy.js')
   assert.equal(bellLabel(0), '알림')
   assert.equal(bellLabel(3), '알림, 읽지 않음 3개')
+})
+
+// 종목 탭 통합(JMC-111)
+import {
+  BANNED_WORDS as BANNED, COMMENTARY_LOADING, COMMENTARY_TITLE, MINE_EMPTY, NOT_COMPUTED as NOT_COMPUTED_TEXT, OFF_MAP_TITLE, PANE_BACK, PANE_NARROW, PANE_WIDE,
+  PICKED_CLUSTER_NOTE, SCOPES, STAR_LEGEND, STOCKS_TITLE, businessGist, commentaryEmptyText, commentarySourceText, dcaAnswerText, dcaAskText, factorsGist, formatKrwKo as krwKo, levelGist, offMapText,
+} from './copy.js'
+
+test('종목 탭 문구: 한 줄 요약과 AI 해설 까닭', () => {
+  assert.equal(factorsGist({ s_vol: 86.4, s_drawdown: 82, s_liquidity: null, s_financial: 78 }), '변동 86 · 하락 82 · 유동성 없음 · 재무 78')
+  assert.equal(factorsGist(null), NOT_COMPUTED_TEXT)
+  assert.equal(levelGist({ per: 9.84, pbr: 1.26 }, false), 'PER 9.8배 · PBR 1.3배')
+  assert.equal(levelGist({ per: null }, false), NOT_COMPUTED_TEXT)
+  assert.equal(levelGist(null, true), 'ETF는 산출하지 않음')
+  assert.equal(businessGist(null), NOT_COMPUTED_TEXT)
+  assert.ok(businessGist({ op_income_yoy: 1.12 }).includes('+112.0%'))
+  assert.equal(dcaAskText({ start: '2020-01', mode: 'amount', amount: 300000 }), `2020-01부터 매월 ${krwKo(300000)}씩 샀다면`)
+  assert.equal(dcaAskText({ start: '2020-01', mode: 'share', amount: 300000 }), '2020-01부터 매월 1주씩 샀다면')
+  assert.ok(dcaAnswerText({ final_krw: 45000000, paid_krw: 25200000, gain: 0.79 }).includes('+79.0%'))
+  assert.notEqual(commentaryEmptyText({ reason: 'no_score' }), commentaryEmptyText({ reason: 'unavailable' }))
+  assert.equal(commentaryEmptyText(null), commentaryEmptyText({ reason: 'unavailable' }))
+  assert.ok(commentarySourceText({ source: 'llm', as_of: '2026-12-19' }).includes('2026-12-19'))
+  const all = [STOCKS_TITLE, PANE_WIDE, PANE_NARROW, PANE_BACK, MINE_EMPTY, PICKED_CLUSTER_NOTE, OFF_MAP_TITLE, STAR_LEGEND, COMMENTARY_TITLE, COMMENTARY_LOADING,
+    ...SCOPES.map((s) => s.label), ...['sector', 'outside', 'no_clusters'].map(offMapText), commentaryEmptyText({ reason: 'no_score' }), commentaryEmptyText(null),
+    commentarySourceText({ source: 'llm', as_of: '2026-12-19' }), commentarySourceText({ source: 'rule', as_of: '2026-12-19' })].join(' ')
+  for (const w of BANNED) assert.ok(!all.includes(w), w)
 })
