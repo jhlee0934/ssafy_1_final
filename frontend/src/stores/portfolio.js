@@ -41,9 +41,9 @@ export const usePortfolioStore = defineStore('portfolio', {
     currentId: null,
     // 지금 표(rows)가 속한 포트폴리오. 받기·저장이 성공할 때만 바뀐다. currentId와 다르면 저장하지 않는다(save)
     rowsId: null,
-    // 시장 심리 전환 알림을 눌러 온 포트폴리오(명세서 5.3). 누르면 읽음이 되어 '읽지 않은 전환 알림' 강조가 꺼지므로 따로 남긴다.
-    // 주소나 컴포넌트에 두면 다시 받는 동안(loading) 트리맵째 내려가면서 잃는다
-    fromSentimentId: null,
+    // 방금 누른 포트폴리오 알림(명세서 5.3 알림 띠). 누르면 읽음이 되어 띠에서 내려가므로 따로 남긴다.
+    // 알림 서랍에서 눌러 다른 화면·포트폴리오에서 넘어와도 이어지게 컴포넌트가 아닌 여기에 둔다
+    pickedAlertId: null,
     rows: [],
     saved: [],
     result: null,
@@ -97,14 +97,14 @@ export const usePortfolioStore = defineStore('portfolio', {
       if (!body.evaluation && this.rows.length) this.evaluateNow()
     },
     setCurrent(id) {
-      this.currentId = id
       // 다른 포트폴리오를 고르면 버린다. 되돌아와도 다시 켜지지 않는다
-      if (id !== this.fromSentimentId) this.fromSentimentId = null
+      if (id !== this.currentId) this.pickedAlertId = null
+      this.currentId = id
       if (id == null) storage()?.removeItem(CURRENT_KEY)
       else storage()?.setItem(CURRENT_KEY, String(id))
     },
-    markFromSentiment(id) {
-      if (id === this.currentId) this.fromSentimentId = id
+    markPicked(portfolioId, alertId) {
+      if (portfolioId === this.currentId) this.pickedAlertId = alertId
     },
     // 종목 화면의 '넣을 포트폴리오' 상자용. 주 화면을 열기 전이라 표는 건드리지 않는다
     // keepCurrent: 주 화면이 표를 보이는 중에 부를 때(알림 서랍). 보던 포트폴리오가 다른 기기에서 지워졌어도 currentId를 옮기지 않는다:

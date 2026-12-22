@@ -5,13 +5,12 @@ import {
   ASSET_GROUP_NAMES, GRADE_NAMES, TREEMAP_HIDDEN, TREEMAP_TEXT,
   allocBasisText, assetLabel, nextCheckLine, checkLabel, checkPlaces, formatKrwKo, formatPct, formatQuantity, gradeOf, groupLabel, statusCountText,
 } from '../../copy.js'
-import { ASSET_GROUPS, assetGroup, assetKey, assetSlice, cellColors, cellHasMark, markCount, proposalView, toNumber } from '../../portfolio.js'
+import { ASSET_GROUPS, assetGroup, assetKey, assetSlice, cellColors, cellHasMark, mapHeight, markCount, popPlace, proposalView, toNumber } from '../../portfolio.js'
 import { useAuthStore } from '../../stores/auth.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
 import { cssVar } from '../../theme.js'
 import Icon from '../Icon.vue'
 import AddAssetPop from './AddAssetPop.vue'
-import AllocationNote from './AllocationNote.vue'
 import ChangeTable from './ChangeTable.vue'
 
 // 보유 종목 트리맵(2차 개편). 넓이는 비중, 색은 종목 위험 등급(현금은 빈 칸 회색).
@@ -20,7 +19,8 @@ import ChangeTable from './ChangeTable.vue'
 // 평가 결과가 없으면(종목이 없음) 빈 자산군 칸만 그린다. 점검 항목은 그 칸의 느낌표로 보인다. 자산군 칸의 +로 종목·현금을 더한다.
 // 칸 글자는 이름만 둔다(넓이가 비율, 색이 등급이라). 마우스를 올리면(휴대폰은 누르면) 칸 아래에 종목 정보 창,
 // 누르면(휴대폰은 꾹 누르면) 수량 입력 창이 뜨고 입력하는 즉시 칸 넓이가 바뀐다(사용자 피드백 2026-12-21)
-const props = defineProps({ result: { type: Object, default: null }, profileName: { type: String, required: true } })
+// fill: 두 칸으로 놓는 넓은 화면(64rem 이상)에서 판이 남은 창 높이를 채운다(사용자 결정 2026-12-22)
+const props = defineProps({ result: { type: Object, default: null }, profileName: { type: String, required: true }, fill: { type: Boolean, default: false } })
 const router = useRouter()
 const store = usePortfolioStore()
 const auth = useAuthStore()
@@ -61,7 +61,20 @@ const etfKeys = computed(() => new Set([...store.rows, ...store.saved].filter((r
 const box = ref(null)
 const width = ref(640)
 let observer = null
+// 채울 높이: 판 위쪽부터 창 아래까지에서 범례 한 줄 자리(64px)를 뺀다. 판의 위쪽 자리는 판 높이에 기대지 않아 되돌이가 없다
+const LEGEND_ROOM = 64
+const wideScreen = window.matchMedia('(min-width: 64rem)')
+const room = ref(null)
+function measure() {
+  room.value = props.fill && wideScreen.matches && box.value
+    ? window.innerHeight - (box.value.getBoundingClientRect().top + window.scrollY) - LEGEND_ROOM : null
+}
+// 위의 알림 띠를 펴면 판은 크기가 그대로고 자리만 밀린다. 판을 보는 observer로는 알 수 없어 문서 높이를 본다
+const pageObserver = new ResizeObserver(measure)
 onMounted(() => {
+  measure()
+  pageObserver.observe(document.body)
+  window.addEventListener('resize', measure)
   observer = new ResizeObserver(([e]) => { width.value = Math.max(240, Math.round(e.contentRect.width)) })
   observer.observe(box.value)
   window.addEventListener('keydown', onKey)
@@ -69,6 +82,8 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   observer?.disconnect()
+  pageObserver.disconnect()
+  window.removeEventListener('resize', measure)
   window.removeEventListener('keydown', onKey)
   document.removeEventListener('pointerdown', onOutside)
   clearTimeout(animTimer)
@@ -77,14 +92,10 @@ onBeforeUnmount(() => {
   store.setInlineKey(null)
   cancelAnimationFrame(goalFrame)
 })
-// 좁은 화면은 정사각에 가깝게, 넓은 화면은 가로로 긴 판
 // 자산군 보기는 넓으면 좌우로, 좁으면(휴대폰) 위아래로 나눈다(사용자 피드백 2026-12-21).
 // 위아래로 나누면 칸마다 높이가 모자라 판을 높인다
 const narrow = computed(() => width.value < 480)
-const height = computed(() => {
-  if (narrow.value) return 480
-  return Math.round(Math.min(380, Math.max(260, width.value * 0.54)))
-})
+const height = computed(() => mapHeight(width.value, room.value))
 // 몫이 0인 자산군 칸은 이름·'0.0%'·느낌표가 겨우 들어가는 만큼만 둔다(사용자 피드백 2026-12-21).
 // 좌우로 나누면 셋을 위아래로 쌓아 '0.0%'(약 30px)에 좌우 여백 8px, 위아래로 나누면 한 줄 높이
 const thin = computed(() => (narrow.value ? 24 : 46))
@@ -318,7 +329,9 @@ const aria = (c) => `${c.label}, 비중 ${formatPct(liveWeight(c.a))}, 위험 �
 const below = (c) => {
   const pct = (v, of) => `${((v / of) * 100).toFixed(2)}%`
   const side = c.x + 256 <= width.value ? { left: pct(c.x, width.value) } : { right: '0%' }
-  return { ...side, top: pct(c.y + c.h, height.value) }
+  // 남은 창 높이를 채운 판이 아니면(좁은 화면) 아래에 이어지는 내용이 있어 늘 칸 아래에 둔다
+  const [[at, y]] = Object.entries(room.value == null ? { top: c.y + c.h } : popPlace(c, height.value))
+  return { ...side, [at]: pct(y, height.value) }
 }
 // 정보 창: 마우스는 올린 동안, 손가락은 누를 때마다 켜고 끈다. 느낌표 목록이나 수량 입력 창이 떠 있으면 띄우지 않는다
 const info = ref(null)
@@ -464,7 +477,6 @@ function goStock(link) {
           <span aria-hidden="true">{{ checkCount }}</span><Icon name="alert" :size="16" /><span class="sr-only">{{ statusCountText(checkCount) }}</span>
         </p>
       </div>
-      <AllocationNote />
     </div>
     <div ref="box" class="box">
       <svg :viewBox="`0 0 ${width} ${height}`" :width="width" :height="height" role="group" aria-label="보유 종목 트리맵" :class="{ animate }">
@@ -651,6 +663,7 @@ function goStock(link) {
 /* 칸 아래 정보 창·수량 입력 창(떠 있는 요소라 그림자, 명세서 5.5) */
 .cell-pop { position: absolute; z-index: 10; width: max-content; min-width: 12rem; max-width: min(16rem, 90vw); margin-top: 0.25rem; padding: 0.5rem 0.75rem;
   background: var(--background); border: 1px solid var(--border); box-shadow: var(--shadow-pop); font-size: var(--fs-sm); line-height: 1.45; }
+.cell-pop[style*='bottom'] { margin-bottom: 0.25rem; }
 .cell-pop:not(.edit-pop) { pointer-events: none; }
 .pop-name { margin: 0 0 0.25rem; font-weight: 700; }
 .pop-ticker { margin-left: 0.25rem; font-weight: 400; color: var(--text-muted); }

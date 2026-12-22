@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ALERT_TABS, alertTarget, inTab, switchesInPlace } from './inbox.js'
+import { ALERT_TABS, alertTarget, inTab, stripAlerts, switchesInPlace } from './inbox.js'
 
 const a = (type, payload) => ({ id: 1, type, payload, created_at: '2026-12-10T00:00:00Z', read_at: null })
 
@@ -37,7 +37,23 @@ test('주 화면이 다른 포트폴리오를 보이는 중이면 그 자리에�
   assert.equal(switchesInPlace('portfolio', 2, 1), true)
   // 같은 포트폴리오면 표가 이미 맞다
   assert.equal(switchesInPlace('portfolio', 1, 1), false)
-  // 다른 화면에서는 주 화면이 새로 뜨면서 받는다(성과 화면도 경로 이름이 다르다)
+  // 다른 화면에서는 주 화면이 새로 뜨면서 받는다(성과 보기는 주 화면과 같은 경로 이름이다)
   assert.equal(switchesInPlace('stocks', 2, 1), false)
-  assert.equal(switchesInPlace('performance', 2, 1), false)
+})
+
+test('알림 띠: 이 포트폴리오의 점검·변화·심리 알림만, 읽지 않은 가장 새 것이 위', () => {
+  const n = (id, type, pid, read) => ({ id, type, payload: { portfolio_id: pid }, read_at: read ? 'x' : null })
+  const items = [n(9, 'surge', 1), n(8, 'urgent', 2), n(7, 'checkup', 1, true), n(6, 'urgent', 1), n(5, 'sentiment', 1)]
+  const s = stripAlerts(items, 1)
+  assert.equal(s.top.id, 6)
+  assert.deepEqual(s.older.map((x) => x.id), [7, 5])
+  // 방금 누른 알림은 읽음이 되어도 위에 남는다
+  assert.equal(stripAlerts(items, 1, 7).top.id, 7)
+  // 다른 포트폴리오의 알림 id면 무시한다
+  assert.equal(stripAlerts(items, 1, 8).top.id, 6)
+  const read = stripAlerts([n(7, 'checkup', 1, true)], 1)
+  assert.equal(read.top, null)
+  assert.equal(read.older.length, 1)
+  assert.deepEqual(stripAlerts(items, null), { top: null, older: [] })
+  assert.deepEqual(stripAlerts([{ id: 1, type: 'urgent', payload: null, read_at: null }], 1), { top: null, older: [] })
 })

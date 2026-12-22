@@ -2,7 +2,7 @@ import test, { mock } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   assetGroup, assetSlice, cellHasMark, changeRows, markCount, proposalView, withoutZeroRows, editedKeys, nestedSquarify, squarify,
-  CSV_TEMPLATE, applyProposalRows, assetKey, clusterBars, debounce, evaluatePayload, latest, parseAmount,
+  CSV_TEMPLATE, applyProposalRows, assetKey, clusterBars, debounce, evaluatePayload, latest, mapHeight, parseAmount, popPlace,
   cellColors, contrast, mix, receipt, rowChanges, sameHoldings, savePayload, toHolding, toRow, withoutExcluded, zoneOf,
 } from './portfolio.js'
 
@@ -387,4 +387,18 @@ test('assetGroup은 백엔드 asset_group과 같은 규칙', () => {
   assert.equal(assetGroup({ asset_class: 'bond' }), 'bond')
   assert.equal(assetGroup({ asset_class: 'commodity' }), 'stock')
   assert.equal(assetGroup({ asset_class: 'equity' }), 'stock')
+})
+
+test('mapHeight: 좁으면 480, 채우면 남은 높이(최소 420), 아니면 폭에 맞춘 높이', () => {
+  assert.equal(mapHeight(400, 900), 480)
+  assert.equal(mapHeight(1000, 610.4), 610)
+  assert.equal(mapHeight(1000, 200), 420)
+  assert.equal(mapHeight(1000, null), 380)
+  assert.equal(mapHeight(480, null), 260)
+})
+
+test('popPlace: 칸 아래 → 칸 위 → 칸 안 순으로, 판 아래 끝을 넘지 않는 자리', () => {
+  assert.deepEqual(popPlace({ y: 0, h: 100 }, 500), { top: 100 })
+  assert.deepEqual(popPlace({ y: 300, h: 200 }, 500), { bottom: 200 })
+  assert.deepEqual(popPlace({ y: 20, h: 480 }, 500), { bottom: 0 })
 })

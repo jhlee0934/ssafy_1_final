@@ -424,3 +424,18 @@ export function changeRows(before, after, keys, saved, rows) {
   }
   return out
 }
+
+// 트리맵 판 높이. room은 넓은 화면에서 채울 남은 창 높이이고, 없으면(null) 폭에 맞춘다.
+// 좁은 판은 자산군을 위아래로 나눠 칸마다 높이가 모자라므로 높인다
+export function mapHeight(width, room) {
+  if (width < 480) return 480
+  if (room != null) return Math.max(420, Math.round(room))
+  return Math.round(Math.min(380, Math.max(260, width * 0.54)))
+}
+
+// 남은 창 높이를 채우는 트리맵에서 칸 창(정보·수량 입력, 높이 약 220px)의 자리. 판 아래 끝이 곧 창 아래 끝이라
+// 칸 아래에 자리가 없으면 창 밖으로 잘린다. 그때는 칸 위에, 위에도 없으면 칸 안쪽 아래에 붙인다
+export function popPlace(c, height, need = 220) {
+  if (height - c.y - c.h >= need) return { top: c.y + c.h }
+  return { bottom: height - (c.y >= need ? c.y : c.y + c.h) }
+}
