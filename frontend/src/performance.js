@@ -61,11 +61,7 @@ export function pickSim(sims, seed, months) {
   return (sims ?? []).find((s) => s.seed_krw === seed && s.check_months === months) ?? null
 }
 
-// 종목 화면의 '매월 샀다면' 바로가기. 주소에 실어야 로그인 화면을 거쳐도(?next=) 종목이 남는다
-export function dcaLink({ market, symbol }) {
-  return { path: '/portfolio/performance', query: { tab: 'dca', market, symbol } }
-}
-
+// 적립식이 성과 화면의 탭이던 때의 주소(?tab=dca&market=&symbol=)에서 종목을 읽는다. 라우터가 그 종목 상세로 보낸다
 export function dcaFromQuery(query) {
   const { tab, market, symbol } = query ?? {}
   if (tab !== 'dca' || typeof market !== 'string' || typeof symbol !== 'string' || !market || !symbol) return null

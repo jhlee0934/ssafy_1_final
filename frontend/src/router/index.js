@@ -4,7 +4,7 @@ import LoginView from '../views/LoginView.vue'
 import MeView from '../views/MeView.vue'
 import PlaceholderView from '../views/PlaceholderView.vue'
 import SignupView from '../views/SignupView.vue'
-import { resolveRoute } from './guard.js'
+import { clustersRedirect, dcaRedirect, resolveRoute } from './guard.js'
 
 // 명세서 5.2의 화면 목록. 화면 카드가 component를 실제 화면으로 바꾼다
 const routes = [
@@ -15,10 +15,10 @@ const routes = [
   { path: '/me', name: 'me', component: MeView, meta: { title: '내 정보' } },
   // 차트(echarts)가 첫 묶음에 들어가지 않게 화면에 들어갈 때 받는다
   { path: '/portfolio', name: 'portfolio', component: () => import('../views/PortfolioView.vue'), meta: { title: '포트폴리오' } },
-  { path: '/portfolio/performance', name: 'performance', component: () => import('../views/PerformanceView.vue'), meta: { title: '성과' } },
-  { path: '/stocks', name: 'stocks', component: () => import('../views/StockListView.vue'), meta: { title: '전체 종목' } },
-  { path: '/stocks/:market/:symbol', name: 'stock', component: () => import('../views/StockDashboardView.vue'), meta: { title: '종목 대시보드' } },
-  { path: '/clusters', name: 'clusters', component: () => import('../views/ClusterView.vue'), meta: { title: '종목 묶음', bleed: true } },
+  { path: '/portfolio/performance', name: 'performance', component: () => import('../views/PerformanceView.vue'), meta: { title: '성과' }, beforeEnter: dcaRedirect },
+  // 선택 매개변수 한 줄: 목록 ↔ 종목 상세를 오갈 때 같은 화면 인스턴스가 남아 지도가 다시 만들어지지 않는다
+  { path: '/stocks/:market?/:symbol?', name: 'stocks', component: () => import('../views/StocksView.vue'), meta: { title: '종목', bleed: true } },
+  { path: '/clusters', redirect: clustersRedirect },
   { path: '/feed', name: 'feed', component: () => import('../views/FeedView.vue'), meta: { title: '뉴스·공시' } },
   // 알림 내역 화면은 머리 띠의 서랍으로 옮겼다. 옛 주소만 주 화면으로 보낸다(사용자 결정 2026-12-22)
   { path: '/alerts', redirect: '/portfolio' },

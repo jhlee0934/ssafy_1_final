@@ -20,8 +20,7 @@ const missing = computed(() => METRICS.some((m) => f.value?.[m.key] === null || 
 </script>
 
 <template>
-  <section class="section ruled" aria-labelledby="level-title">
-    <h2 id="level-title">가격 수준</h2>
+  <div class="section">
     <div v-for="m in METRICS" :key="m.key" class="metric">
       <p class="metric-head"><Term :k="m.term" /> <strong>{{ f?.[m.key] != null ? f[m.key].toFixed(1) : NOT_COMPUTED }}</strong></p>
       <template v-if="f?.[m.key] != null">
@@ -40,7 +39,7 @@ const missing = computed(() => METRICS.some((m) => f.value?.[m.key] === null || 
     </p>
     <p v-if="cyclical" class="note muted">{{ CYCLICAL_NOTE }}</p>
     <p v-if="f?.as_of" class="caption">기준일 {{ f.as_of }}</p>
-  </section>
+  </div>
 </template>
 
 <style scoped>

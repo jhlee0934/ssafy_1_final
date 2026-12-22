@@ -1,5 +1,5 @@
 import { factText } from './rationale.js'
-import { shortName, trendMonths } from './stocks.js'
+import { BRANCHES, shortName, trendMonths } from './stocks.js'
 
 // 화면 문장 틀은 이 파일 한 곳에 모은다(명세서 5.5). 판정어를 쓰지 않는다: copy.test.js가 검사한다
 
@@ -539,7 +539,6 @@ export const DCA_MODES = [
   { value: 'amount', label: '매월 정액' },
 ]
 export const DCA_AMOUNTS = [100000, 300000, 500000, 1000000]
-export const DCA_PICK = '종목을 고르면 매월 첫 거래일 종가로 샀다고 다시 계산합니다.'
 export const DCA_LIMIT_NOTE = '현재 상장 종목만으로 다시 계산한 결과라 그사이 상장폐지된 종목은 고를 수 없고, 배당·수수료·세금은 넣지 않았습니다. 과거 결과이며 앞으로의 수익을 뜻하지 않습니다.'
 // 정액이 한 주 값보다 적으면 평가액 대부분이 현금이다. 보유 주식 수와 현금을 밝혀 종목 결과로 읽히지 않게 한다
 export function dcaCaption({ paid_krw, gain, shares, cash_krw, start, as_of, buys }) {
@@ -662,7 +661,6 @@ export const CLUSTER_INTRO = '시장 지수의 영향을 걷어 낸 뒤에도 �
 // 제안서 '군집의 한계': 군집은 시장 요인을 뺀 구조라 시장 전체 하락은 막지 못한다
 export const CLUSTER_SCOPE_NOTE = '시장 전체가 함께 내리는 위험은 묶음을 나눠도 줄지 않습니다. 그 위험은 포트폴리오의 예상 변동성에 담깁니다.'
 export const CLUSTER_UNAVAILABLE = '군집 계산 결과가 아직 없습니다.'
-export const CLUSTER_LOGIN_HINT = '로그인하면 내 종목이 든 묶음을 표시합니다.'
 export const FALLBACK_BRANCH_NOTE = '군집에 들지 못한 종목은 업종으로 묶어 보여 줍니다.'
 // 핵심 소속(core)은 꼬리표를 달지 않는다
 export const ROLE_NAMES = { hub: '중심', weak: '약한 소속' }
@@ -699,7 +697,6 @@ export function clusterStats(c) {
 }
 // 위험 기여 띠에서 묶음 몫을 뺀 나머지(명세서 5.2): 채권·현금과 지도에 없는 종목의 몫
 export const OFF_MAP_SHARE = '이 지도에 없는 자산(채권·현금·묶음 밖 종목)'
-export const STOCK_CLUSTER_LINK = '종목 묶음 지도에서 보기'
 
 export function heldRiskText(riskShare) {
   return `내 포트폴리오 위험 기여 ${formatPct(riskShare)}`
@@ -712,10 +709,8 @@ export const CLUSTER_MAP_NOTE = '처음에는 같이 움직이는 상위 묶음�
 export const CLUSTER_ZOOM_HINT = '확대하면 스타일 → 상위 → 묶음 순으로 열림 · 끌어서 이동'
 // 종목 묶음 지도(2차 개편) 패널 문구
 export const CLUSTER_MAP_LEAD = '가까울수록 수익률이 비슷하게 움직인 묶음입니다. 원 크기는 종목 수, 색은 소속 종목 예측 변동성 중앙값입니다.'
-export const CLUSTER_PICK_HINT = '지도의 원을 누르거나 묶음 고르기 상자에서 묶음을 고르세요.'
 export const CLUSTER_MINE_LEGEND = '내 종목이 든 묶음'
 export const CLUSTER_COLOR_LEGEND = '색: 예측 변동성(연, 중앙값)'
-export const CLUSTER_PICKED_LEGEND = '고른 묶음'
 export const CLUSTER_CURATION_TITLE = '분산 후보 · 다른 묶음의 종목'
 export const CLUSTER_CURATION_NOTE = '조정안의 분산 후보와 같은 기준으로, 내 종목이 없는 묶음에서 고른 종목입니다.'
 
@@ -769,7 +764,6 @@ export const SCREEN_TEXT = {
   disclosuresEmpty: '최근 공시가 없습니다.',
   stocksEmpty: '조건에 맞는 종목이 없습니다. 시장·유형·업종·등급 조건을 바꿔 보세요.',
   watchEmpty: '조건에 맞는 즐겨찾기 종목이 없습니다. 종목 이름 옆 별을 누르면 즐겨찾기에 담깁니다.',
-  watchLogin: '즐겨찾기 종목만 보려면 로그인해 주세요.',
   scoreLegend: '는 같은 시장 종목 안에서 매긴 0~100점이고, 막대는 가격 변동·하락·유동성·재무 세부 요인입니다.',
   myRiskShare: '내 포트폴리오 위험 기여',
   withEdits: '(저장 전 편집 포함)',
@@ -874,4 +868,52 @@ export function feedSummaryLines(s) {
     lines.push(`최근 ${s.event_days}일 주의 공시: ${s.events.map((e) => `${shortName(e.name ?? e.symbol, e.market)} ${eventName(e.event_type)}(${md(e.filed_at)})`).join(', ')}`)
   }
   return lines
+}
+
+// 종목 탭(명세서 5.2 /stocks, 5.4): 지도 배경 위 사이드바의 목록·종목 상세
+export const STOCKS_TITLE = '종목'
+export const PANE_WIDE = '표로 넓게'
+export const PANE_NARROW = '좁게'
+export const PANE_BACK = '목록'
+export const SCOPES = [{ value: 'all', label: '전체' }, { value: 'mine', label: '내 종목' }, { value: 'fav', label: '즐겨찾기' }]
+export const MINE_EMPTY = '포트폴리오에 담은 종목이 없습니다.'
+export const PICKED_CLUSTER_NOTE = '이 묶음의 시가총액 상위 종목입니다. 지도의 빈 곳을 누르면 전체 목록으로 돌아갑니다.'
+export const STAR_LEGEND = '고른 종목·묶음'
+export const OFF_MAP_TITLE = '이 종목은 지도에 없습니다'
+
+// 명세서 4.3 cluster_reason: 묶음이 없는 까닭. 가짜 별을 만들지 않고 지도를 전체 보기로 둔 것을 함께 알린다
+export function offMapText(reason) {
+  if (reason === 'sector') return '같이 움직이는 묶음에 들지 못해 업종으로만 묶인 종목입니다. 지도는 전체 보기로 두었습니다.'
+  if (reason === 'no_clusters') return CLUSTER_UNAVAILABLE
+  return '시장 지수 ETF·채권·업종이 없는 종목은 종목 묶음에 넣지 않습니다. 지도는 전체 보기로 두었습니다.'
+}
+
+// AI 해설(명세서 4.3 commentary). 문장은 서버가 금지어를 거른 채 준다. 여기는 칸 이름과 문장이 없을 때의 까닭뿐이다
+export const COMMENTARY_TITLE = 'AI 해설'
+export const COMMENTARY_LOADING = '해설 만드는 중…'
+export function commentaryEmptyText(c) {
+  return c?.reason === 'no_score' ? '위험 점수가 없는 종목이라 해설을 만들지 않았습니다.' : '지금은 해설을 만들 수 없습니다. 아래 수치를 확인하세요.'
+}
+export function commentarySourceText(c) {
+  return `위험 점수 ${c.as_of} 기준 · ${c.source === 'llm' ? 'AI가 쓴 글이니 아래 수치를 확인하세요' : '정해 둔 문장으로 만든 해설입니다'}`
+}
+
+// 접힌 칸 제목 옆 한 줄 요약(명세서 5.4). 펴지 않아도 그 칸의 값이 보이게 한다
+export function factorsGist(score) {
+  if (!score) return NOT_COMPUTED
+  return BRANCHES.map((b) => `${b.short} ${score[b.key] == null ? '없음' : displayScore(score[b.key])}`).join(' · ')
+}
+export function levelGist(fund, isEtf) {
+  if (isEtf) return 'ETF는 산출하지 않음'
+  if (fund?.per == null) return NOT_COMPUTED
+  return `PER ${fund.per.toFixed(1)}배${fund.pbr != null ? ` · PBR ${fund.pbr.toFixed(1)}배` : ''}`
+}
+export const businessGist = (fund) => (fund?.op_income_yoy != null ? opIncomeText(fund.op_income_yoy) : NOT_COMPUTED)
+
+// '매월 샀다면' 한 줄 결과(명세서 5.4): 조건을 묻는 줄과 답하는 줄
+export function dcaAskText({ start, mode, amount }) {
+  return `${start}부터 매월 ${mode === 'share' ? '1주' : formatKrwKo(amount)}씩 샀다면`
+}
+export function dcaAnswerText({ final_krw, paid_krw, gain }) {
+  return `평가액 ${formatKrwKo(final_krw)} · 낸 돈 ${formatKrwKo(paid_krw)} 대비 ${signedPct(gain)}`
 }

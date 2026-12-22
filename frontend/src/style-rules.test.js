@@ -34,9 +34,9 @@ function hits(re, pick = () => true) {
   return out
 }
 
-// 2차 개편에서 완화한 예외: 종목 묶음 지도는 어두운 우주 판이라 반투명 영역(방사형 그라데이션)·흐린 종목 점·유리 패널(블러)과
+// 2차 개편에서 완화한 예외: 종목 탭의 묶음 지도(지도 컴포넌트와 그 위 유리 패널을 둔 화면)는 어두운 우주 판이라 반투명 영역(방사형 그라데이션)·흐린 종목 점·유리 패널(블러)과
 // 별 반짝임·내 묶음 고리·고른 묶음 궤도 애니메이션, 깊이별 이동과 종목 점 반짝임·빛 번짐·광점·십자 빛·겹침 블룸·떠다님(JMC-102)을 쓴다(사용자 요청, 명세서 5.5). 그 두 파일 밖에서는 여전히 금지다
-const SPACE_MAP = new Set(['components/clusters/ClusterZoomMap.vue', 'views/ClusterView.vue'])
+const SPACE_MAP = new Set(['components/clusters/ClusterZoomMap.vue', 'views/StocksView.vue'])
 // 트리맵 칸의 옅은 윤기(선형 그라데이션)도 예외다(사용자 요청 2026-12-11). 블러는 여전히 금지다
 const SHEEN = new Set(['components/portfolio/HoldingsTreemap.vue'])
 // 알림 서랍은 지도 위에서만 유리 패널(블러)로 보인다(사용자 결정 2026-12-22). 그라데이션은 여전히 금지다

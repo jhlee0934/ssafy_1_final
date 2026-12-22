@@ -11,9 +11,9 @@ import { useAuthStore } from '../../stores/auth.js'
 const props = defineProps({
   market: { type: String, required: true },
   symbol: { type: String, required: true },
-  // 명세서 4.3 digest 응답(대시보드가 받는다). 없거나 늦으면 요약 줄만 빠진다
+  // 명세서 4.3 digest 응답(종목 상세가 받는다). 없거나 늦으면 요약 줄만 빠진다
   digest: { type: Object, default: null },
-  // 명세서 4.3 news-summary(대시보드가 로그인했을 때만 받는다). 'loading' | 응답 | null(비로그인이면 칸이 없다)
+  // 명세서 4.3 news-summary(종목 상세가 받는다). 'loading' | 응답 | null(로그인 정보가 오기 전, 칸이 없다)
   newsSummary: { type: [Object, String], default: null },
 })
 const auth = useAuthStore()
@@ -44,8 +44,7 @@ const open = (n) => logOpen(!!auth.user, { event: 'open_news', market: props.mar
 </script>
 
 <template>
-  <section class="section ruled" aria-labelledby="news-title">
-    <h2 id="news-title">최근 뉴스</h2>
+  <div class="section">
     <p v-if="newsSummary === 'loading'" class="ai-loading" role="status">{{ NEWS_SUMMARY_LOADING }}</p>
     <div v-else-if="newsSummary?.summary" class="ai">
       <ul class="ai-text">
@@ -77,7 +76,7 @@ const open = (n) => logOpen(!!auth.user, { event: 'open_news', market: props.mar
       </li>
     </ul>
     <button v-if="items?.length > FIRST && !all" type="button" class="more link" @click="all = true">뉴스 {{ items.length }}건 모두 보기</button>
-  </section>
+  </div>
 </template>
 
 <style scoped>

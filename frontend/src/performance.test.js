@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { appliedDates, dcaFromQuery, dcaLink, dcaQuery, drawdownAreas, monthOptions, periodFrom, pickSim, profileSims, simChoices } from './performance.js'
+import { appliedDates, dcaFromQuery, dcaQuery, drawdownAreas, monthOptions, periodFrom, pickSim, profileSims, simChoices } from './performance.js'
 
 test('periodFrom: 개월 수만큼 앞, 달 끝은 그 달 마지막 날로 묶는다', () => {
   assert.equal(periodFrom('2026-12-04', 6), '2026-06-04')
@@ -50,11 +50,8 @@ test('simChoices·pickSim', () => {
   assert.equal(pickSim(SIMS, 50000000, 6), null)
 })
 
-test('dcaLink·dcaFromQuery: 종목 화면에서 적립식 탭으로 종목을 실어 보낸다', () => {
-  const link = dcaLink({ market: 'us', symbol: 'BRK.B', name: '버크셔' })
-  assert.deepEqual(link, { path: '/portfolio/performance', query: { tab: 'dca', market: 'us', symbol: 'BRK.B' } })
-  assert.deepEqual(dcaFromQuery(link.query), { market: 'us', symbol: 'BRK.B' })
-  // 탭이 다르거나 종목이 빠지면 미리 고르지 않는다
+test('dcaFromQuery: 옛 적립식 주소에서 종목을 읽는다', () => {
+  assert.deepEqual(dcaFromQuery({ tab: 'dca', market: 'us', symbol: 'BRK.B' }), { market: 'us', symbol: 'BRK.B' })
   assert.equal(dcaFromQuery({ market: 'kr', symbol: '005930' }), null)
   assert.equal(dcaFromQuery({ tab: 'dca', market: 'kr' }), null)
   assert.equal(dcaFromQuery({ tab: 'dca', market: ['kr', 'us'], symbol: '005930' }), null)

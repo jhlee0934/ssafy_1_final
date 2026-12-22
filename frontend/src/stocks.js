@@ -91,6 +91,32 @@ export function listParams(query) {
   return p
 }
 
+// 종목 탭(명세서 5.2 /stocks): 화면 상태를 주소에서 읽는다. c(고른 묶음)·wide(표로 넓게)·mine(내 종목)은 목록 API에 보내지 않는 화면 키다
+export const paneMode = (params, query) => (params.market && params.symbol ? 'detail' : query.wide === '1' ? 'wide' : 'list')
+export const scopeOf = (query) => (query.mine === '1' ? 'mine' : query.watch === '1' ? 'fav' : 'all')
+
+// 범위를 바꾸면 쪽 번호는 첫 쪽으로 돌아간다
+export function scopeQuery(query, scope) {
+  const { mine: _m, watch: _w, page: _p, ...rest } = query
+  return scope === 'mine' ? { ...rest, mine: '1' } : scope === 'fav' ? { ...rest, watch: '1' } : rest
+}
+
+// 지도의 빈 곳을 눌렀을 때: 묶음 걸러 보기를 풀고 첫 쪽으로
+export function clearedQuery(query) {
+  const { c: _c, page: _p, ...rest } = query
+  return rest
+}
+
+// 상세로 갈 때 주소의 조건을 그대로 싣는다: '목록'으로 돌아오면 보던 묶음·필터가 남는다
+export const stockTo = (s, query) => ({ path: `/stocks/${s.market}/${s.symbol}`, query })
+
+// '내 종목' 범위의 목록 행. 평가 결과의 종목 행(현금 제외)이고 total은 그 행의 종목 위험 점수(명세서 4.3 evaluate의 score).
+// 평가 결과가 없으면(평가 실패, 평가할 수 없는 종목이 든 저장본) 편집 표의 종목 행을 점수 없이 보인다: 보유가 있는데 '없음'이라고 단정하지 않는다
+export function holdingRows(result, rows = []) {
+  return (result ? result.assets : rows).filter((a) => a.market)
+    .map((a) => ({ market: a.market, symbol: a.symbol, name: a.name, total: a.score ?? null, held: true }))
+}
+
 // 명세서 5.4: 희석성 공시 페널티는 s_event가 아니라 '총점 − 네 갈래 평균'으로 밝힌다(총점은 100에서 잘린다)
 export function penaltyPoints(score) {
   if (!score) return null
@@ -116,8 +142,5 @@ export function listError(status, query) {
   if (status === 404 && query.page !== undefined) return { firstPage: true }
   if (status === 503) return { message: '위험 점수 배치 결과가 아직 없습니다.' }
   if (status === 400) return { message: '목록 조건이 올바르지 않습니다.' }
-  // 즐겨찾기만 보기는 로그인이 필요하다(로그아웃한 채 그 주소로 들어온 경우)
-  // 문장은 copy.js(SCREEN_TEXT.watchLogin)에 있다. copy.js가 이 파일을 불러 여기서 부르면 순환이 되므로 화면이 바꿔 쓴다
-  if (status === 403 && query.watch) return { message: null, login: true }
   return { message: null }
 }

@@ -457,3 +457,35 @@ test('starField는 판 넓이에 비례한 별을 늘 같은 자리에 두고 �
     assert.ok(s.o >= 0.25 && s.o <= 0.9)
   })
 })
+
+// 종목 탭 통합(JMC-111)
+import { guestSpot, memberIndex, starFocus } from './clusters.js'
+
+test('memberIndex: 트리 대표 종목 → 하위 묶음 id', () => {
+  const tree = { parents: [{ id: 'gp-1', children: [{ id: 'g-1', members: [{ market: 'kr', symbol: '005930' }] }, { id: 'g-2', members: [{ market: 'us', symbol: 'NVDA' }] }] }] }
+  assert.deepEqual([...memberIndex(tree)], [['kr:005930', 'g-1'], ['us:NVDA', 'g-2']])
+})
+
+test('starFocus: 빈자리가 넉넉하면 묶음 중심에서 별 쪽으로 60%만 옮기고, 좁으면 별을 가운데에 두고 이름이 보이는 배율까지 당긴다', () => {
+  const c = { x: 10, y: 20, r: 5 }
+  const spot = { x: 13, y: 24 }
+  const wide = starFocus(c, spot, { w: 1000, h: 800 }, 130)
+  assert.deepEqual([wide.x, wide.y, wide.k].map((v) => +v.toFixed(3)), [11.8, 22.4, 70.4])
+  const narrow = starFocus(c, spot, { w: 300, h: 250 }, 130)
+  assert.deepEqual([narrow.x, narrow.y, narrow.k].map((v) => +v.toFixed(3)), [13, 24, 27.2])
+})
+
+test('guestSpot: 대표 종목 밖 소속 종목의 점은 묶음 원 안이고 같은 입력이면 같은 자리다', () => {
+  const c = { id: 'g-1', x: 100, y: 50, r: 10, links: [], members: [
+    { market: 'kr', symbol: 'A', role: 'hub', fit: 0.5, cap: 100 }, { market: 'kr', symbol: 'B', role: 'core', fit: 0.4, cap: 50 }, { market: 'kr', symbol: 'C', role: 'core', fit: 0.3, cap: 25 }] }
+  const near = guestSpot(c, { market: 'kr', symbol: 'Z', role: 'core', fit: 0.5, cap: 10 })
+  const far = guestSpot(c, { market: 'kr', symbol: 'Z', role: 'weak', fit: 0.05, cap: 10 })
+  const etf = guestSpot(c, { market: 'kr', symbol: 'E', role: 'etf', fit: null, cap: null })
+  for (const s of [near, far, etf]) {
+    assert.ok(Number.isFinite(s.x) && Number.isFinite(s.y) && s.r > 0)
+    assert.ok(Math.hypot(s.x - c.x, s.y - c.y) <= 0.95 * c.r - s.r + 1e-9)
+    assert.equal(s.guest, true)
+  }
+  assert.ok(Math.hypot(near.x - c.x, near.y - c.y) < Math.hypot(far.x - c.x, far.y - c.y))
+  assert.deepEqual(guestSpot(c, { market: 'kr', symbol: 'Z', role: 'weak', fit: 0.05, cap: 10 }), far)
+})

@@ -332,15 +332,52 @@ const spotCache = new WeakMap()
 export function memberSpots(c) {
   if (!spotCache.has(c)) {
     const spots = placeMembers(c.members, c.links, c.r)
-    spotCache.set(c, c.members.map((m, k) => {
-      const key = `${m.market}:${m.symbol}`
-      // 빛 번짐(--hw)은 점 반짝임(--tw)과 박자를 달리해 점과 둘레가 같이 깜빡이지 않게 한다
-      const idle = { '--tw': secs(4 + 5 * seedUnit(key, 1)), '--twd': secs(-9 * seedUnit(key, 2)), '--hw': secs(2.5 + 3 * seedUnit(key, 7)), '--hwd': secs(-5.5 * seedUnit(key, 8)) }
-      const wob = { px: 6 + 6 * seedUnit(key, 3), py: 6 + 6 * seedUnit(key, 5), ax: 2 * Math.PI * seedUnit(key, 4), ay: 2 * Math.PI * seedUnit(key, 6) }
-      return { ...m, x: c.x + spots[k].x, y: c.y + spots[k].y, r: spots[k].r, z: depthOf(key), idle, wob }
-    }))
+    spotCache.set(c, c.members.map((m, k) => ({ ...m, x: c.x + spots[k].x, y: c.y + spots[k].y, r: spots[k].r, ...spotExtras(key(m)) })))
   }
   return spotCache.get(c)
+}
+
+// 종목 점의 깊이와 가만히 있을 때의 박자. 종목 키로만 정해져 대표 종목 점과 끼워 넣은 점(guestSpot)이 같은 식을 쓴다
+function spotExtras(k) {
+  // 빛 번짐(--hw)은 점 반짝임(--tw)과 박자를 달리해 점과 둘레가 같이 깜빡이지 않게 한다
+  const idle = { '--tw': secs(4 + 5 * seedUnit(k, 1)), '--twd': secs(-9 * seedUnit(k, 2)), '--hw': secs(2.5 + 3 * seedUnit(k, 7)), '--hwd': secs(-5.5 * seedUnit(k, 8)) }
+  const wob = { px: 6 + 6 * seedUnit(k, 3), py: 6 + 6 * seedUnit(k, 5), ax: 2 * Math.PI * seedUnit(k, 4), ay: 2 * Math.PI * seedUnit(k, 6) }
+  return { z: depthOf(k), idle, wob }
+}
+
+// 대표 종목(트리 members, 시가총액 상위 20) 밖 소속 종목의 점. 트리에 좌표 재료가 없어 종목 상세의 role·fit·cap으로 놓는다(명세서 4.3).
+// 대표 종목 자리는 그대로 두고 빈 곳에 끼워 넣는다: 다시 배치하면 종목을 고를 때마다 묶음 그림이 바뀐다
+export function guestSpot(c, m) {
+  const k = key(m)
+  const spots = memberSpots(c)
+  const maxCap = Math.max(0, ...c.members.map((x) => x.cap ?? 0))
+  // 크기는 placeMembers와 같은 식. 대표 종목보다 큰 값이 와도 가장 큰 점을 넘지 않게 1에서 자른다
+  const r = 0.2 * c.r * Math.max(0.3, maxCap && m.cap ? Math.min(1, Math.sqrt(m.cap / maxCap)) : 0)
+  // 대표성이 높을수록 가운데에 가깝다(fit 0.5 이상이면 0.45r, 0이면 0.85r). 원 가장자리 한계는 placeMembers와 같다
+  const d = Math.min(c.r * (0.45 + 0.4 * (1 - Math.min(Math.max((m.fit ?? 0) / 0.5, 0), 1))), 0.95 * c.r - r)
+  const start = 2 * Math.PI * seedUnit(k, 9)
+  let best = null
+  for (let i = 0; i < 24; i++) {
+    const a = start + (i * Math.PI) / 12
+    const p = { x: c.x + d * Math.cos(a), y: c.y + d * Math.sin(a) }
+    const room = Math.min(Infinity, ...spots.map((s) => Math.hypot(s.x - p.x, s.y - p.y) - s.r))
+    if (!best || room > best.room) best = { ...p, room }
+  }
+  return { ...m, x: best.x, y: best.y, r, guest: true, ...spotExtras(k) }
+}
+
+// 종목 클로즈업(사용자 결정 2026-12-22): 묶음 전체가 보이는 배율보다 조금 당기고 가운데를 묶음 중심에서 별 쪽으로 60% 옮긴다.
+// 휴대폰처럼 빈자리가 좁아 그 배율로는 종목 이름이 안 보이면, 묶음 전체는 포기하고 이름이 보이는 배율까지 당겨 별을 가운데에 둔다
+export function starFocus(c, spot, free, namePx) {
+  const whole = (Math.min(free.w, free.h) * 0.44) / c.r
+  const pull = whole * c.r >= namePx ? 0.6 : 1
+  return { x: c.x + (spot.x - c.x) * pull, y: c.y + (spot.y - c.y) * pull, k: Math.max(whole, (namePx + 6) / c.r) }
+}
+
+// 트리 대표 종목 → 그 종목이 든 하위 묶음 id. 목록 행에 마우스를 올렸을 때 지도에서 강조할 묶음과,
+// 종목 상세 응답을 기다리지 않고 먼저 다가갈 묶음을 찾는다
+export function memberIndex(tree) {
+  return new Map(tree.parents.flatMap((p) => p.children.flatMap((c) => c.members.map((m) => [key(m), c.id]))))
 }
 
 // 줌아웃 지도의 흐릿한 종목 점. 확대했을 때와 같은 자리·크기(memberSpots)를 쓴다: 해바라기 배치를 따로 쓰니 확대 전후 그림이
