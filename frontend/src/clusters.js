@@ -197,6 +197,33 @@ function placeGroup(items, sim) {
   return { placed, r }
 }
 
+// 스타일 영역과 사분면 축 사이 여백(지도 단위)
+export const QUAD_GAP = 4
+// 사분면 칸: 0 왼쪽 위, 1 오른쪽 위, 2 오른쪽 아래, 3 왼쪽 아래. 맞은편은 (0,2)·(1,3)
+const QUADS = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+
+function permutations(xs) {
+  return xs.length <= 1 ? [xs] : xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p]))
+}
+
+// 스타일 묶음(많아야 4개, 명세서 3.5의 K_STYLE)을 사분면에 하나씩 놓는다(사용자 결정 2026-12-22: 첫 화면에서 네 성격이 나뉘어 보이게).
+// 맞은편 쌍의 비슷함 합이 가장 작은 배치를 골라 비슷한 스타일끼리 옆 칸에 둔다. 큰 스타일부터 칸 0·1·2·3 순으로 훑어 같은 비용이면 먼저 나온 배치라
+// 가장 큰 스타일이 왼쪽 위이고 같은 트리면 늘 같은 그림이다. 영역 중심을 대각선 위 r + 여백에 두어 원이 축을 넘지 않는다
+function placeQuadrants(groups, sim) {
+  const order = [...groups.keys()].sort((a, b) => groups[b].r - groups[a].r || a - b)
+  const slots = [0, 1, 2, 3]
+  let best = null
+  for (const perm of permutations(slots)) {
+    const at = new Map(order.map((g, k) => [perm[k], g]))
+    const cost = [[0, 2], [1, 3]].reduce((a, [p, q]) => a + (at.has(p) && at.has(q) ? sim(at.get(p), at.get(q)) : 0), 0)
+    if (!best || cost < best.cost - 1e-12) best = { cost, at }
+  }
+  return [...best.at].map(([slot, i]) => {
+    const d = groups[i].r + QUAD_GAP
+    return { i, x: QUADS[slot][0] * d, y: QUADS[slot][1] * d, r: groups[i].r }
+  })
+}
+
 // 묶음 지도: 하위 원을 상위마다, 상위를 스타일마다, 스타일을 판 위에 놓는다(3단 확대, 명세서 5.2).
 // 같은 상위 안 하위끼리와, 상위·스타일끼리는 near 상관(묶음 쌍의 최대값)이 높을수록 가깝다
 export function clusterMap(tree) {
@@ -234,9 +261,10 @@ export function clusterMap(tree) {
     const { placed, r } = placeGroup(members, (i, j) => between(members[i].idx, members[j].idx))
     return { key, members, placed, r, idx: members.flatMap((g) => g.idx) }
   })
-  const top = groups.length > 1
-    ? placeGroup(groups, (i, j) => between(groups[i].idx, groups[j].idx)).placed
-    : [{ i: 0, x: 0, y: 0, r: groups[0].r }]
+  const top = groups.length > 1 && groups.every((g) => g.key)
+    ? placeQuadrants(groups, (i, j) => between(groups[i].idx, groups[j].idx))
+    : groups.length > 1 ? placeGroup(groups, (i, j) => between(groups[i].idx, groups[j].idx)).placed
+      : [{ i: 0, x: 0, y: 0, r: groups[0].r }]
 
   const clusters = []
   const parentOut = []
@@ -316,15 +344,6 @@ export function driftAt(w, t, amp) {
   return { x: a * Math.sin((2 * Math.PI * t) / w.px + w.ax), y: a * Math.sin((2 * Math.PI * t) / w.py + w.ay) }
 }
 
-// 배경 별이 쌓아 갈 이동(화면 px). view.tx를 그대로 쓰지 않는다: 커서 자리에서 확대하면 tx가 크게 바뀌어 별이 쓸려 간다.
-// 화면 가운데에 놓인 지도 지점이 옮겨 간 만큼만 더하므로 끌면 끈 만큼, 가운데 기준 확대에는 그대로다
-export function skyStep(sky, prev, next, center) {
-  const w = (v, c, t) => (c - t) / v.k
-  return { x: sky.x + (w(prev, center.x, prev.tx) - w(next, center.x, next.tx)) * next.k, y: sky.y + (w(prev, center.y, prev.ty) - w(next, center.y, next.ty)) * next.k }
-}
-
-export const wrap = (v, n) => (n > 0 ? ((v % n) + n) % n : 0)
-
 // 종목 점 자리는 묶음을 확대해 그릴 때만 계산하고 기억한다. 묶음 49개를 처음에 다 하면 0.2초쯤 걸려 화면이 멈춘다
 const spotCache = new WeakMap()
 
@@ -332,17 +351,26 @@ const spotCache = new WeakMap()
 export function memberSpots(c) {
   if (!spotCache.has(c)) {
     const spots = placeMembers(c.members, c.links, c.r)
-    spotCache.set(c, c.members.map((m, k) => ({ ...m, x: c.x + spots[k].x, y: c.y + spots[k].y, r: spots[k].r, ...spotExtras(key(m)) })))
+    spotCache.set(c, c.members.map((m, k) => ({ ...m, x: c.x + spots[k].x, y: c.y + spots[k].y, r: spots[k].r, ...spotExtras(key(m)), z: ballDepth(m, spots[k].x, spots[k].y, c.r) })))
   }
   return spotCache.get(c)
 }
 
-// 종목 점의 깊이와 가만히 있을 때의 박자. 종목 키로만 정해져 대표 종목 점과 끼워 넣은 점(guestSpot)이 같은 식을 쓴다
+// 종목 점 깊이(명세서 5.2, 사용자 결정 2026-12-22): 묶음을 공으로 보고 점을 그 표면에 놓는다. 평면 자리(상관 배치)는 그대로 두고
+// 깊이만 중심에서의 거리로 정해 테두리는 0, 가운데는 앞(+1)이나 뒤(−1). 종목마다 따로 뽑던 깊이는 이웃 점이 제각각 움직여 점 구름처럼 보였다.
+// 앞뒤는 종목 키로 고정한다. 중심 종목은 가운데라 뒤로 가면 가장 흐려지므로 앞에 둔다. dx·dy는 묶음 중심에서의 거리, 0.95r은 배치 한계
+export function ballDepth(m, dx, dy, r) {
+  const rho = Math.min(1, Math.hypot(dx, dy) / (0.95 * r))
+  const front = m.role === 'hub' || seedUnit(key(m), 11) < 0.5
+  return (front ? 1 : -1) * Math.sqrt(1 - rho * rho)
+}
+
+// 가만히 있을 때의 박자. 종목 키로만 정해져 대표 종목 점과 끼워 넣은 점(guestSpot)이 같은 식을 쓴다
 function spotExtras(k) {
   // 빛 번짐(--hw)은 점 반짝임(--tw)과 박자를 달리해 점과 둘레가 같이 깜빡이지 않게 한다
   const idle = { '--tw': secs(4 + 5 * seedUnit(k, 1)), '--twd': secs(-9 * seedUnit(k, 2)), '--hw': secs(2.5 + 3 * seedUnit(k, 7)), '--hwd': secs(-5.5 * seedUnit(k, 8)) }
   const wob = { px: 6 + 6 * seedUnit(k, 3), py: 6 + 6 * seedUnit(k, 5), ax: 2 * Math.PI * seedUnit(k, 4), ay: 2 * Math.PI * seedUnit(k, 6) }
-  return { z: depthOf(k), idle, wob }
+  return { idle, wob }
 }
 
 // 대표 종목(트리 members, 시가총액 상위 20) 밖 소속 종목의 점. 트리에 좌표 재료가 없어 종목 상세의 role·fit·cap으로 놓는다(명세서 4.3).
@@ -363,7 +391,7 @@ export function guestSpot(c, m) {
     const room = Math.min(Infinity, ...spots.map((s) => Math.hypot(s.x - p.x, s.y - p.y) - s.r))
     if (!best || room > best.room) best = { ...p, room }
   }
-  return { ...m, x: best.x, y: best.y, r, guest: true, ...spotExtras(k) }
+  return { ...m, x: best.x, y: best.y, r, guest: true, ...spotExtras(k), z: ballDepth(m, best.x - c.x, best.y - c.y, c.r) }
 }
 
 // 종목 클로즈업(사용자 결정 2026-12-22): 묶음 전체가 보이는 배율보다 조금 당기고 가운데를 묶음 중심에서 별 쪽으로 60% 옮긴다.
@@ -393,7 +421,8 @@ export function hazeSpots(c) {
     hazeCache.set(c, c.members.map((m, i) => {
       const d = 0.78 * c.r * Math.sqrt((i + 0.5) / n)
       const r = 0.16 * c.r * Math.max(0.3, maxCap && m.cap ? Math.sqrt(m.cap / maxCap) : 0)
-      return { market: m.market, symbol: m.symbol, x: c.x + d * Math.cos(i * golden), y: c.y + d * Math.sin(i * golden), r, z: depthOf(`${m.market}:${m.symbol}`) }
+      const [dx, dy] = [d * Math.cos(i * golden), d * Math.sin(i * golden)]
+      return { market: m.market, symbol: m.symbol, x: c.x + dx, y: c.y + dy, r, z: ballDepth(m, dx, dy, c.r) }
     }))
   }
   return hazeCache.get(c)
@@ -423,10 +452,11 @@ export function strongLinks(links, n) {
 // 모든 점이 한 평면에 붙어 보였고, 반지름 ±10%·밝기 50%·먼 3분의 1만 번짐도 약했다(사용자 피드백 2026-12-21).
 // 크기는 반지름 ±13%까지만(점 넓이가 시가총액을 뜻한다). 내 종목은 흐려지거나 번지지 않는다.
 // spark는 선이 닿는 종목 자리의 광점 반지름(화면 px), flare는 십자 빛을 그릴지다(가까운 점과 내 종목만, 사용자 피드백 2026-12-21)
+// 번짐(soft)은 z < −0.25부터: 공 표면 깊이(ballDepth)에서 테두리 점은 z가 0 근처라, 부호만으로 가르면 나란한 두 점이 다른 모양이 된다
 export function dotLook(z, held = false) {
   const near = (z + 1) / 2
   return {
-    scale: 1 + 0.13 * z, fade: held ? 1 : 0.38 + 0.62 * near, sway: 0.3 + 0.7 * near, soft: !held && z < 0,
+    scale: 1 + 0.13 * z, fade: held ? 1 : 0.38 + 0.62 * near, sway: 0.3 + 0.7 * near, soft: !held && z < -0.25,
     spark: 1.1 + 0.9 * near, flare: held || z > 0.25,
   }
 }

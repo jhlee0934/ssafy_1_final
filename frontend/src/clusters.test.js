@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { clusterMap, findCluster, mapLayers, mapLevel, openPath, hazeSpots, heldKeys, memberSpots, heldByCluster, heldClusters, heldStatus, memberRows, pickedItems, shouldLoadHoldings, seedUnit, shiftBy, shiftDot, skyStep, wrap, driftAt, strongLinks, dotLook, warmSpots, keepInside, starField } from './clusters.js'
+import { clusterMap, findCluster, mapLayers, mapLevel, openPath, hazeSpots, heldKeys, memberSpots, heldByCluster, heldClusters, heldStatus, memberRows, pickedItems, shouldLoadHoldings, seedUnit, shiftBy, shiftDot, driftAt, strongLinks, dotLook, warmSpots, keepInside, starField, ballDepth } from './clusters.js'
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 
@@ -110,6 +110,40 @@ test('clusterMap groups children inside their parent and parents inside their st
   for (const r of map.styles) assert.ok(r.x - r.r >= map.minX - 1e-9 && r.x + r.r <= map.maxX + 1e-9 && r.y - r.r >= map.minY - 1e-9 && r.y + r.r <= map.maxY + 1e-9)
 })
 
+// 스타일마다 상위 하나·하위 하나. sizes는 스타일 크기 순서, near는 [하위 id, 상관] 쌍
+const quadTree = (sizes, near = {}) => ({
+  styles: sizes.map((_, i) => ({ id: `gs-${i + 1}`, name: `스타일${i + 1}`, size: 0, parents: [`gp-${i + 1}`] })),
+  parents: sizes.map((n, i) => ({ id: `gp-${i + 1}`, name: `상위${i + 1}`, size: 0, style: `gs-${i + 1}`,
+    children: [child(`g-${i + 1}`, n, { near: (near[`g-${i + 1}`] ?? []).map(([id, corr]) => ({ id, corr })) })] })),
+  fallback: [],
+})
+const quad = (s) => `${Math.sign(s.x)},${Math.sign(s.y)}`
+
+test('clusterMap: 스타일 넷은 사분면에 하나씩, 축을 넘지 않는다', () => {
+  const map = clusterMap(quadTree([100, 64, 36, 16]))
+  for (const s of map.styles) assert.ok(Math.abs(s.x) >= s.r && Math.abs(s.y) >= s.r, s.id)
+  assert.equal(new Set(map.styles.map(quad)).size, 4)
+  assert.equal(quad(map.styles.find((s) => s.id === 'gs-1')), '-1,-1')
+  assert.deepEqual(clusterMap(quadTree([100, 64, 36, 16])), map)
+})
+
+test('clusterMap: 비슷한 스타일끼리 옆 칸, 맞은편에는 덜 비슷한 스타일', () => {
+  // 1·3이 비슷하고 2·4가 비슷하다. 크기 순서대로 칸 0~3에 놓으면 두 쌍이 다 맞은편이 된다
+  const map = clusterMap(quadTree([100, 64, 36, 16], { 'g-1': [['g-3', 0.3]], 'g-2': [['g-4', 0.3]] }))
+  const at = Object.fromEntries(map.styles.map((s) => [s.id, quad(s)]))
+  const opposite = (a, b) => at[a].split(',').every((v, i) => v === String(-Number(at[b].split(',')[i])))
+  assert.ok(!opposite('gs-1', 'gs-3'))
+  assert.ok(!opposite('gs-2', 'gs-4'))
+})
+
+test('clusterMap: 스타일 둘은 위쪽 두 칸, 셋은 한 칸을 비운다', () => {
+  const two = clusterMap(quadTree([100, 64]))
+  assert.deepEqual(two.styles.map(quad), ['-1,-1', '1,-1'])
+  const three = clusterMap(quadTree([100, 64, 36]))
+  assert.equal(new Set(three.styles.map(quad)).size, 3)
+  for (const s of three.styles) assert.ok(Math.abs(s.x) >= s.r && Math.abs(s.y) >= s.r, s.id)
+})
+
 test('clusterMap without styles', () => {
   const map = clusterMap({ ...STYLED, styles: [], parents: STYLED.parents.map((x) => ({ ...x, style: null })) })
   assert.deepEqual(map.styles, [])
@@ -213,7 +247,7 @@ test('hazeSpots: 자리를 계산한 묶음은 확대했을 때와 같은 점을
   const spots = memberSpots(a)
   assert.notEqual(before, spots)  // 계산 전에는 해바라기 배치
   assert.equal(hazeSpots(a), spots)
-  for (const s of hazeSpots(a)) assert.ok(s.z >= -1 && s.z < 1)
+  for (const s of hazeSpots(a)) assert.ok(s.z >= -1 && s.z <= 1)
 })
 
 test('warmSpots: 시간이 남은 동안만 계산하고 남은 묶음 수를 준다', () => {
@@ -246,6 +280,9 @@ test('dotLook: 먼 점일수록 작고 흐리고 덜 떠다니며, 내 종목은
   assert.ok(far.sway < near.sway && far.sway > 0)
   assert.equal(far.soft, true)
   assert.equal(near.soft, false)
+  // 공 테두리 점은 깊이가 0 근처라 부호만으로 번진 면과 또렷한 면이 갈리지 않는다(십자 빛 문턱 0.25와 대칭)
+  assert.equal(dotLook(-0.1).soft, false)
+  assert.equal(dotLook(-0.3).soft, true)
   assert.equal(dotLook(-1, true).fade, 1)
   assert.equal(dotLook(-1, true).soft, false)
   // 광점은 가까울수록 크고, 십자 빛은 가까운 점과 내 종목만
@@ -364,20 +401,6 @@ test('shiftBy: 화면 가운데의 점은 그대로, 가장자리로 갈수록 �
   assert.deepEqual(shiftBy({ x: 350, y: 37 }, 0, view, center), { x: 350, y: 37 })
 })
 
-test('skyStep: 끌면 끈 만큼 쌓이고, 화면 가운데에서 확대하면 그대로다', () => {
-  const C = { x: 500, y: 400 }
-  assert.deepEqual(skyStep({ x: 0, y: 0 }, { tx: 100, ty: 50, k: 2 }, { tx: 160, ty: 20, k: 2 }, C), { x: 60, y: -30 })
-  // 가운데 고정 2배 확대: tx' = cx − (cx − tx)·2
-  assert.deepEqual(skyStep({ x: 7, y: 7 }, { tx: 100, ty: 50, k: 2 }, { tx: -300, ty: -300, k: 4 }, C), { x: 7, y: 7 })
-})
-
-test('wrap: 0 이상 n 미만으로 접고, 크기가 0이면 0이다', () => {
-  assert.equal(wrap(5, 100), 5)
-  assert.equal(wrap(-5, 100), 95)
-  assert.equal(wrap(205, 100), 5)
-  assert.equal(wrap(5, 0), 0)
-})
-
 test('clusterMap·memberSpots: 깊이와 움직임 주기가 범위 안이고 다시 불러도 같다', () => {
   const secs = (v) => Math.abs(parseFloat(v))
   const map = clusterMap(TREE)
@@ -391,7 +414,7 @@ test('clusterMap·memberSpots: 깊이와 움직임 주기가 범위 안이고 �
   const spots = memberSpots(c)
   assert.equal(spots.length, 2)
   for (const m of spots) {
-    assert.ok(m.z >= -1 && m.z < 1)
+    assert.ok(m.z >= -1 && m.z <= 1)
     assert.ok(secs(m.idle['--tw']) >= 4 && secs(m.idle['--tw']) <= 9)
     assert.ok(m.idle['--twd'].startsWith('-'))
     // 떠다님은 CSS가 아니라 driftAt으로 계산한다(선 끝이 점을 따라가게). 주기 6~12초
@@ -488,4 +511,30 @@ test('guestSpot: 대표 종목 밖 소속 종목의 점은 묶음 원 안이고 
   }
   assert.ok(Math.hypot(near.x - c.x, near.y - c.y) < Math.hypot(far.x - c.x, far.y - c.y))
   assert.deepEqual(guestSpot(c, { market: 'kr', symbol: 'Z', role: 'weak', fit: 0.05, cap: 10 }), far)
+})
+
+test('ballDepth: 종목 점을 공 표면에 놓아 테두리는 0, 가운데는 앞이나 뒤 끝이고 중심 종목은 앞이다', () => {
+  const core = { market: 'kr', symbol: 'X', role: 'core' }
+  // 배치 한계(0.95r)에 닿은 점은 공의 테두리라 깊이가 없다
+  assert.equal(ballDepth(core, 95, 0, 100), 0)
+  assert.equal(Math.abs(ballDepth(core, 0, 0, 100)), 1)
+  assert.equal(ballDepth({ ...core, role: 'hub' }, 0, 0, 100), 1)
+  // 절반 거리면 √(1 − 0.5²). 앞뒤는 종목마다 정해져 다시 불러도 같다
+  const half = ballDepth(core, 0, 47.5, 100)
+  assert.ok(Math.abs(Math.abs(half) - Math.sqrt(0.75)) < 1e-9)
+  assert.equal(ballDepth(core, 47.5, 0, 100), half)
+  // 앞뒤가 고루 나뉜다
+  const signs = Array.from({ length: 200 }, (_, i) => Math.sign(ballDepth({ market: 'kr', symbol: `S${i}` }, 10, 0, 100)))
+  const front = signs.filter((v) => v > 0).length
+  assert.ok(front > 70 && front < 130)
+})
+
+test('memberSpots: 깊이는 묶음 중심에서의 거리를 따른다(가운데 점이 가장자리 점보다 깊이 폭이 크다)', () => {
+  const a = byId(clusterMap(flat(child('a', 50, { members: MEMBERS })))).a
+  const spots = memberSpots(a)
+  for (const m of spots) {
+    const rho = Math.min(1, Math.hypot(m.x - a.x, m.y - a.y) / (0.95 * a.r))
+    assert.ok(Math.abs(Math.abs(m.z) - Math.sqrt(1 - rho * rho)) < 1e-9)
+  }
+  assert.equal(spots[0].z, 1)  // 중심 종목은 가운데이고 앞
 })

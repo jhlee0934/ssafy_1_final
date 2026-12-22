@@ -52,6 +52,8 @@
   --map-star: #dfe8ff;
   --map-neb-1: #2f5fb3;
   --map-neb-2: #32856c;
+  /* 성운의 회청색 먼지 구름. 등급·자산군 색보다 채도가 낮아 데이터 색으로 읽히지 않는다 */
+  --map-neb-3: #5d6f86;
   --map-none: #eef1f4;
   --map-white: #ffffff;
 
