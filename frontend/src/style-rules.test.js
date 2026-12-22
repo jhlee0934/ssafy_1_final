@@ -152,3 +152,9 @@ test('글자 토큰은 바탕 위 대비 4.5:1 이상이다', () => {
 test('테마는 한 벌이다', () => {
   assert.deepEqual(hits(/data-theme|prefers-color-scheme/), [])
 })
+
+test('v-html·innerHTML은 API가 이스케이프한 검색 강조에만 쓴다', () => {
+  // 명세서 4.3: highlight는 API가 이름을 이스케이프한 뒤 <em>만 넣은 값이다. 다른 값을 HTML로 그리면 종목명·기사 제목이 그대로 실행된다
+  const used = hits(/v-html="|innerHTML\s*=/).map((h) => h.replace(/:\d+ /, ' '))
+  assert.deepEqual(used, ['components/SearchBox.vue <span v-if="item.highlight" class="name" v-html="item.highlight" />'])
+})

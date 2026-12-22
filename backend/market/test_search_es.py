@@ -42,6 +42,7 @@ DOCS = [
     _doc("114260", "KODEX 국고채3년", ["KODEX ㄱㄱㅊ3ㄴ"], 20, is_etf=True, asset_class="bond"),
     _doc("BRK.B", "Berkshire Hathaway Inc. Class B", None, 7, market="us"),
     _doc("SWKS", "Skyworks Solutions, Inc.", None, 1, market="us"),
+    _doc("SPY", "SPDR S&P 500 ETF Trust", None, 30, is_etf=True, market="us"),
 ]
 
 
@@ -121,7 +122,29 @@ class SearchQualityTests(SimpleTestCase):
         assert search.search("삼성", None, index=old)[0]["symbol"] == "005930"
 
     def test_row_shape(self):
-        assert set(search.search("삼성전자", None, index=self.index)[0]) == set(search.FIELDS)
+        assert set(search.search("삼성전자", None, index=self.index)[0]) == {*search.FIELDS, "highlight"}
+
+    def highlights(self, q):
+        return {r["symbol"]: r["highlight"] for r in search.search(q, None, index=self.index)}
+
+    def test_highlight_marks_matched_word(self):
+        assert self.highlights("전자")["005930"] == "삼성<em>전자</em>"
+        assert self.highlights("하이닉스")["000660"] == "SK<em>하이닉스</em>"
+
+    def test_highlight_typing_prefix(self):
+        # '삼성전'은 형태소가 맞지 않아 ES가 강조를 주지 않는다. 접두어로 대신한다
+        assert self.highlights("삼성전")["005930"] == "<em>삼성전</em>자"
+        assert self.highlights("sk하이")["000660"] == "<em>SK하이</em>닉스"
+
+    def test_highlight_short_latin_word_only_where_es_matched(self):
+        assert self.highlights("s")["SPY"] == "SPDR <em>S</em>&amp;P 500 ETF Trust"
+        assert self.highlights("berkshire")["BRK.B"] == "<em>Berkshire</em> Hathaway Inc. Class B"
+
+    def test_no_highlight_when_only_other_fields_match(self):
+        # 초성·코드·법인명으로만 맞으면 화면 이름에 강조할 자리가 없다
+        assert self.highlights("ㅅㅅㅈㅈ")["005930"] is None
+        assert self.highlights("005930")["005930"] is None
+        assert self.highlights("네이버")["035420"] is None
 
     def test_special_characters_are_plain_text(self):
         assert self.symbols("삼성*")[0] == "005930" and isinstance(self.symbols('"'), list)
@@ -129,6 +152,45 @@ class SearchQualityTests(SimpleTestCase):
     def test_missing_index_is_unavailable(self):
         with self.assertRaisesMessage(search.SearchUnavailable, "검색 색인이 아직 없습니다."):
             search.search("삼성", None, index=f"{self.index}-none")
+
+
+def _m(fragment, market="kr", q=""):
+    """[ ]로 표시한 ES 강조 조각으로 mark를 부른다. 예: '삼성[전자]'."""
+    name, spans = search.unmark(fragment.replace("[", search.HL_PRE).replace("]", search.HL_POST))
+    return search.mark(name, market, spans, q)
+
+
+class MarkTests(SimpleTestCase):
+    def test_escapes_name_and_keeps_only_em(self):
+        # 화면은 이 값을 HTML로 그리므로(명세서 4.3) 종목명 속 태그는 글자로 남아야 한다
+        assert _m("<script>x</script>[전자]") == "&lt;script&gt;x&lt;/script&gt;<em>전자</em>"
+        assert _m("[AT]&[T] Inc.", "us") == "<em>AT</em>&amp;<em>T</em> Inc."
+
+    def test_only_es_positions_are_marked(self):
+        # 낱말을 이름에서 다시 찾지 않는다: 'S'가 'Trust'의 s에, 'Class A'의 A가 등급 표기 '(A)'에 맞으면 안 된다
+        assert _m("SPDR [S]&P 500 ETF Trust", "us") == "SPDR <em>S</em>&amp;P 500 ETF Trust"
+        assert _m("Anthropic, PBC - Class [A] Common Stock", "us") is None
+        assert _m("[Bank] of America Corporation Common Stock", "us") == "<em>Bank</em> of America Corporation"
+
+    def test_positions_shift_with_short_name(self):
+        assert _m("(주)삼성[전자]") == "삼성<em>전자</em>"
+        assert _m("[Alphabet] Inc. - Class C Capital Stock", "us") == "<em>Alphabet</em> Inc. (C)"
+
+    def test_overlapping_positions(self):
+        name, _ = search.unmark("삼성전자")
+        assert search.mark(name, "kr", [(0, 4), (2, 4)], "") == "<em>삼성전자</em>"
+
+    def test_prefix_when_es_gives_nothing(self):
+        assert _m("Apple Inc. - Common Stock", "us", "app") == "<em>App</em>le Inc."
+        # 가운데 공백은 양쪽 다 건너뛴다
+        assert _m("삼성전자", q="삼성 전") == "<em>삼성전</em>자"
+        assert _m("KODEX 200", q="kodex2") == "<em>KODEX 2</em>00"
+        # 소문자로 바꾸면 길이가 달라지는 글자가 있어도 자리가 어긋나지 않는다
+        assert _m("İstanbul Fund", "us", "i") is None
+
+    def test_no_position_is_none(self):
+        assert _m("삼성전자", q="ㅅㅅ") is None
+        assert search.mark(None, "kr", [], "삼성") is None
 
 
 class SearchServerErrorTests(SimpleTestCase):
