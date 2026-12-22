@@ -3,6 +3,7 @@ import { ApiError, api } from '../api.js'
 import { applyProposalRows, withoutZeroRows, assetKey, debounce, evaluatePayload, latest, parseAmount, sameHoldings, savePayload, toNumber, toRow, withoutExcluded } from '../portfolio.js'
 import { SAVE_STALE } from '../copy.js'
 import { useAuthStore } from './auth.js'
+import { useBuilderStore } from './builder.js'
 
 const QUANTITY_MISSING = '수량을 넣어 주세요.'
 // 조정안을 반영하면 0주 행이나 0원 현금 행이 남는다(명세서 4.3). 반영 안내는 조정안과 함께 지워지므로 행 오류로 이유를 알린다
@@ -84,6 +85,7 @@ export const usePortfolioStore = defineStore('portfolio', {
       this.updatedAt = body.updated_at
       this.error = null
       this.fromProposal = false
+      useBuilderStore().keepFor(this.rowsId, this.saved.length > 0)
       if (keepRows) {
         this.changed()
         return

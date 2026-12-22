@@ -3,7 +3,7 @@ from django.test import SimpleTestCase
 
 from risk.calc import TOL, group_risk_share, portfolio_risk
 from risk.profiles import BAND, PROFILES
-from risk.proposal import ROUND_MARGIN, _worst, concentrate, grow, to_quantities, trim
+from risk.proposal import ROUND_MARGIN, _worst, concentrate, grow, preserve, to_quantities, trim
 
 NEUTRAL, STABLE = PROFILES["neutral"], PROFILES["stable"]
 
@@ -23,6 +23,29 @@ W = np.array([0.5, 0.5, 0.0])
 S = np.array([0.25, 0.25, 0.0])
 C = corr_matrix(3)
 SIGMA_P = 0.25 * np.sqrt(0.65)
+
+
+class PreserveTests(SimpleTestCase):
+    def test_halves_the_cut_and_takes_it_back_from_growers(self):
+        # A 60→20(절반이면 40), B 30→30, 지수 0→15, 현금 10→35. 되돌린 20은 늘어난 40(15+25)에서 비례로 뺀다
+        v = preserve(np.array([60.0, 30, 0, 10]), np.array([20.0, 30, 15, 35]), {0: 1.0, 1: 1.0}, {0, 1}, 3)
+        np.testing.assert_allclose(v, [40, 30, 7.5, 22.5])
+
+    def test_keeps_one_share_and_never_exceeds_start(self):
+        # 한 주 값 50인 A는 절반(30)이 아니라 한 주(50)를 남긴다. 한 주보다 적게 가진 B는 가진 만큼만 남긴다
+        v = preserve(np.array([60.0, 20, 0]), np.array([0.0, 0, 80]), {0: 50.0, 1: 50.0}, {0, 1}, 2)
+        np.testing.assert_allclose(v, [50, 20, 10])
+
+    def test_cells_outside_floor_keep_the_full_cut(self):
+        np.testing.assert_allclose(preserve(np.array([60.0, 40]), np.array([20.0, 80]), {}, {0}, 1), [20, 80])
+
+    def test_my_stocks_never_grow(self):
+        # A 60→20(절반이면 40), B 30→70은 30 그대로. 되돌린 20보다 막은 40이 커서 남은 20은 원화 현금에 둔다
+        v = preserve(np.array([60.0, 30, 10]), np.array([20.0, 70, 10]), {0: 1.0, 1: 1.0}, {0, 1}, 2)
+        np.testing.assert_allclose(v, [40, 30, 30])
+        # 막은 몫(10)이 되돌린 몫(20)보다 작으면 모자란 10은 늘어난 지수 칸에서 뺀다
+        v = preserve(np.array([60.0, 30, 0, 10]), np.array([20.0, 40, 30, 10]), {0: 1.0, 1: 1.0}, {0, 1}, 3)
+        np.testing.assert_allclose(v, [40, 30, 20, 10])
 
 
 def ALL_STOCK(n):

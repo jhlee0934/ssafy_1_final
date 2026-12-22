@@ -1,10 +1,12 @@
 <script setup>
 import { nextTick, ref } from 'vue'
 import Icon from '../Icon.vue'
-import { confirmLeave } from '../../leave.js'
+import { confirmBuilderLeave, confirmLeave } from '../../leave.js'
+import { useBuilderStore } from '../../stores/builder.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
 
 const store = usePortfolioStore()
+const builder = useBuilderStore()
 // 'create' | 'rename' | null. 이름 칸 하나를 두 일에 같이 쓴다
 const mode = ref(null)
 const name = ref('')
@@ -12,8 +14,9 @@ const nameError = ref('')
 const busy = ref(false)
 const nameInput = ref(null)
 
-// 표를 고친 채로 다른 포트폴리오를 열면 고친 내용이 사라진다. 화면 이동과 같은 '저장 / 저장 안 함 / 취소' 창으로 묻는다
-const leaveOk = () => confirmLeave(store)
+// 표를 고친 채로 다른 포트폴리오를 열면 고친 내용이 사라진다. 화면 이동과 같은 '저장 / 저장 안 함 / 취소' 창으로 묻는다.
+// 하던 처음 구성도 다른 포트폴리오를 열면 버려지므로(builder.keepFor) 함께 묻는다
+const leaveOk = async () => (await confirmLeave(store)) && confirmBuilderLeave(builder)
 
 async function onSelect(e) {
   const id = Number(e.target.value)
@@ -37,9 +40,15 @@ async function submit() {
   busy.value = true
   nameError.value = ''
   try {
-    if (mode.value === 'create') await store.createPortfolio(name.value)
-    else await store.renamePortfolio(name.value)
+    const creating = mode.value === 'create'
+    if (creating) {
+      await store.createPortfolio(name.value)
+    } else await store.renamePortfolio(name.value)
     mode.value = null
+    if (creating) {
+      await nextTick()
+      document.getElementById('seed-amount')?.focus()
+    }
   } catch (e) {
     nameError.value = e.fields?.name?.[0] ?? e.detail
   } finally {

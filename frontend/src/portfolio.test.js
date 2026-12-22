@@ -1,8 +1,8 @@
 import test, { mock } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  assetGroup, assetSlice, cellHasMark, changeRows, markCount, proposalView, withoutZeroRows, editedKeys, nestedSquarify, squarify,
-  CSV_TEMPLATE, applyProposalRows, assetKey, clusterBars, debounce, evaluatePayload, latest, mapHeight, parseAmount, popPlace,
+  SLOT_KEY, assetGroup, assetSlice, cellHasMark, changeRows, markCount, proposalView, withoutZeroRows, editedKeys, nestedSquarify, squarify,
+  CSV_TEMPLATE, applyProposalRows, assetKey, clusterBars, debounce, evaluatePayload, latest, mapHeight, parseAmount, popPlace, blendProposalRows, rowMoves,
   cellColors, contrast, mix, receipt, rowChanges, sameHoldings, savePayload, toHolding, toRow, withoutExcluded, zoneOf,
 } from './portfolio.js'
 
@@ -296,11 +296,35 @@ test('rowChanges: 바뀐 칸은 저장값, 새 행·뺀 행은 따로', () => {
 const BASE = { stock: 0.55, bond: 0.3, cash: 0.15 }
 const near = (a, b) => Math.abs(a - b) < 1e-6
 
-test('assetSlice: 종목이 없으면 세 칸을 똑같이 나누고, goal은 기준 비율로 나눈 칸이다', () => {
+test('assetSlice: 종목이 없으면 기준 비율대로, 기준도 없으면 똑같이 나눈다', () => {
   const { frames, cells, goal } = assetSlice([], BASE, 300, 200)
   assert.equal(cells.length, 0)
-  assert.deepEqual(frames.map((f) => [f.key, f.x, f.w]), [['stock', 0, 100], ['bond', 100, 100], ['cash', 200, 100]])
+  assert.deepEqual(frames.map((f) => [f.key, Math.round(f.x), Math.round(f.w)]), [['stock', 0, 165], ['bond', 165, 90], ['cash', 255, 45]])
+  for (const none of [undefined, {}, { stock: 0, bond: 0, cash: 0 }]) {
+    assert.deepEqual(assetSlice([], none, 300, 200).frames.map((f) => [f.key, f.x, f.w]), [['stock', 0, 100], ['bond', 100, 100], ['cash', 200, 100]])
+  }
   assert.deepEqual(goal.map((g) => [g.key, Math.round(g.x), Math.round(g.w), g.h]), [['stock', 0, 165, 200], ['bond', 165, 90, 200], ['cash', 255, 45, 200]])
+})
+
+test('assetSlice: 처음 구성(budget)은 정한 비율로 나누고 담지 않은 주식 몫을 빈 칸으로 남긴다', () => {
+  const ratios = { stock: 55, bond: 30, cash: 15 }
+  const cart = [{ key: 'kr:005930', value: 1_375_000, group: 'stock', etf: false }, { key: 'kr:114260', value: 2_900_000, group: 'bond', etf: true }]
+  const { frames, cells, edges } = assetSlice(cart, BASE, 1000, 400, { budget: { ratios, unallocatedStockKrw: 4_125_000 } })
+  assert.deepEqual(frames.map((f) => [f.key, f.level, Math.round(f.w)]), [['stock', 1, 550], ['bond', 1, 300], ['cash', 1, 150]], '담은 금액이 아니라 비율이고 하위 칸이 없다')
+  assert.deepEqual(edges.map((e) => [e.key, Math.round(e.at)]), [['stock', 550], ['cash', 850]])
+  const [slot, own] = [SLOT_KEY, 'kr:005930'].map((k) => cells.find((c) => c.key === k))
+  assert.ok(near((slot.w * slot.h) / (own.w * own.h), 3), '빈 칸과 담은 칸의 넓이는 금액 비율')
+  const full = assetSlice(cart, BASE, 1000, 400, { budget: { ratios, unallocatedStockKrw: 0 } })
+  assert.ok(!full.cells.some((c) => c.key === SLOT_KEY), '다 담으면 빈 칸이 없다')
+  assert.deepEqual(assetSlice(cart, BASE, 1000, 400).edges, [])
+})
+
+test('assetSlice: 이름과 비율이 한 줄에 안 들어가는 좁은 바깥 칸은 띠를 높인다(tight)', () => {
+  const items = [{ key: 'kr:005930', value: 90, group: 'stock' }, { key: 'cash:KRW', value: 10, group: 'cash' }]
+  const { frames, cells } = assetSlice(items, BASE, 700, 300, { thin: 46 })
+  const cash = frames.find((f) => f.key === 'cash')
+  assert.ok(cash.tight && !cash.head && !frames.find((f) => f.key === 'stock').tight)
+  assert.ok(cells.find((c) => c.key === 'cash:KRW').y >= 58, '종목 칸이 두 줄 글자를 덮지 않는다')
 })
 
 test('assetSlice: 종목이 있으면 바깥 칸은 지금 비율이고, 주식 칸만 주식·ETF로 감싼다', () => {
@@ -395,6 +419,34 @@ test('mapHeight: 좁으면 480, 채우면 남은 높이(최소 420), 아니면 �
   assert.equal(mapHeight(1000, 200), 420)
   assert.equal(mapHeight(1000, null), 380)
   assert.equal(mapHeight(480, null), 260)
+})
+
+const own = (symbol, quantity, price_krw) => ({ key: `kr:${symbol}`, market: 'kr', symbol, quantity, price_krw })
+const after = (symbol, q0, q1, price) => ({ market: 'kr', symbol, name: symbol, currency: 'KRW', is_etf: false, asset_class: 'equity', quantity_before: q0, quantity_after: q1, diff_krw: (q1 - q0) * price })
+const sumOf = (rows) => rows.reduce((t, r) => t + (r.cash_currency ? r.quantity : r.price_krw * r.quantity), 0)
+
+test('blendProposalRows: 0이면 내 구성, 1이면 조정안, 사이는 정수 주이고 총액이 같다', () => {
+  const before = [own('A', 10, 50_000), own('B', 1, 300_000), { key: 'cash:KRW', cash_currency: 'KRW', quantity: 200_000 }]
+  const next = [after('A', 10, 4, 50_000), after('B', 1, 0, 300_000), after('C', 0, 7, 100_000), { cash_currency: 'KRW', quantity_after: 100_000 }]
+  const q = (rows) => Object.fromEntries(rows.map((r) => [r.symbol ?? 'cash', r.quantity]))
+  assert.deepEqual(q(blendProposalRows(before, next, 0, 1_000_000)), { A: 10, B: 1, cash: 200_000 })
+  assert.deepEqual(q(blendProposalRows(before, next, 1, 1_000_000)), { A: 4, C: 7, cash: 100_000 })
+  for (const alpha of [0, 0.25, 0.5, 0.75, 1]) {
+    const rows = blendProposalRows(before, next, alpha, 1_000_000)
+    assert.equal(sumOf(rows), 1_000_000)
+    assert.ok(rows.every((r) => Number.isInteger(r.quantity) && r.quantity > 0))
+  }
+})
+
+test('blendProposalRows: 비싼 종목이 함께 올림돼 돈이 모자라면 한 주씩 되돌린다', () => {
+  const before = [{ key: 'cash:KRW', cash_currency: 'KRW', quantity: 1_000_000 }]
+  const rows = blendProposalRows(before, [after('A', 0, 1, 600_000), after('B', 0, 1, 500_000)], 0.5, 1_000_000)
+  assert.deepEqual(rows.map((r) => r.symbol ?? r.quantity), ['B', 500_000])
+})
+
+test('rowMoves: 바뀐 자산만 수량과 금액으로', () => {
+  const m = rowMoves([own('A', 10, 100), own('B', 1, 100)], [own('A', 8, 100), own('B', 1, 100), { key: 'cash:KRW', cash_currency: 'KRW', quantity: 200 }])
+  assert.deepEqual(m.map((x) => [x.key, x.before, x.after, x.krw]), [['kr:A', 10, 8, -200], ['cash:KRW', 0, 200, 200]])
 })
 
 test('popPlace: 칸 아래 → 칸 위 → 칸 안 순으로, 판 아래 끝을 넘지 않는 자리', () => {

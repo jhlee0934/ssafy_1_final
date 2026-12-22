@@ -57,6 +57,7 @@ export const ROW_REMOVED = '저장하면 빠짐'
 // 저장하지 않고 나갈 때(명세서 5.3). 저장이 실패하면 화면에 남는다
 export const LEAVE_TITLE = '저장하지 않은 변경이 있습니다'
 export const LEAVE_BODY = '보유 종목 편집에서 바꾼 내용을 저장할까요?'
+export const LEAVE_BUILDER_BODY = '처음 구성에서 만든 내용을 저장할까요? 담지 않은 주식 예산은 현금으로 저장됩니다.'
 export const LEAVE_ACTIONS = { cancel: '취소', discard: '저장 안 함', save: '저장' }
 export const SAVE_BLOCKED = '저장할 수 없는 칸이 있습니다. 보유 종목 편집을 확인해 주세요.'
 // 화면의 표가 지금 고른 포트폴리오의 것이 아닐 때(표 받기 실패 뒤). 저장하면 다른 포트폴리오를 덮어쓰므로 막는다
@@ -239,6 +240,66 @@ export const LOADING = '불러오는 중'
 // 주 화면 주인공 숫자(명세서 5.3의 3번). 예상 월 손실(95% VaR)
 export const HERO_LOSS_LABEL = '월간 예상 최대 손실'
 export const HERO_LOSS_NOTE = '신뢰수준 95% · 한 달 손실이 이 금액을 넘을 확률 5%'
+// 처음 구성(명세서 5.3). 자동으로 담는 것은 기준을 밝히고 바꿀 수 있음을 함께 쓴다. '추천'이 판정으로 읽히지 않게 기본값이라고 한정한다
+export const BUILDER_TEXT = {
+  seedTitle: '투자할 금액으로 처음 구성하기',
+  seedLead: '금액을 넣으면 투자성향의 기준 비율로 주식·채권·현금을 나눕니다. 비율은 경계를 끌어 바꿀 수 있습니다.',
+  seedError: '10만 원부터 1조 원까지 숫자로 넣어 주세요.',
+  bypass: '이미 가진 종목이 있으면',
+  edgeBlocked: '담긴 주식 금액 이하로는 줄일 수 없습니다',
+  bondBadge: '기본 추천(변경 가능)',
+  bondNone: '담지 않음(현금으로)',
+  bondQuoteError: '채권 시세를 받지 못해 채권 몫은 현금으로 둡니다.',
+  splitShort: '담은 종목을 한 주씩 담기에도 주식 예산이 모자랍니다.',
+  ratioSaveError: '포트폴리오는 저장했지만 기준 비율은 저장하지 못했습니다. 내 정보에서 다시 바꿔 주세요.',
+  done: '포트폴리오에 담기',
+  filling: '군집 분산 후보로 비중 계산 중',
+  cartEmpty: '묶음의 소속 종목이나 목록에서 종목을 담으세요. 묶음을 옮겨도 담은 종목은 그대로 있습니다.',
+  notStock: '이 칸에는 주식과 주식 ETF만 담습니다. 채권은 포트폴리오 화면에서 고릅니다.',
+  quoteError: '시세를 받지 못해 담지 못했습니다.',
+  fillNone: '남은 예산으로 자동으로 더 담을 종목이 없습니다. 남은 돈은 현금으로 둡니다.',
+  fillError: '자동 구성을 계산하지 못했습니다. 잠시 뒤 다시 눌러 주세요.',
+  pick: '담기',
+  picked: '담김(해제)',
+  saveRatios: '이 비율을 내 정보의 기준 비율로도 저장',
+  mine: '내 구성',
+  morphing: '조정안으로 바꾸는 중',
+  hoverHint: '칸에 마우스를 올리면 두 구성에서 같은 종목을 함께 표시합니다.',
+  diagnose: '포트폴리오 진단하기',
+  diagnosing: '위험 구조 진단 및 조정안 계산 중',
+  diagnoseError: '진단을 계산하지 못했습니다. 잠시 뒤 다시 눌러 주세요.',
+  choiceReject: '내 구성 유지',
+  choiceRejectNote: '바꾸지 않고 저장합니다. 담지 않은 주식 예산은 현금으로 둡니다.',
+  choiceCompromise: '절충안 · 내 종목 유지',
+  choiceCompromiseNote: '내가 고른 종목을 남기고, 새 개별 종목 없이 지수 ETF·채권·현금으로만 맞춥니다.',
+  choiceDefault: '기본 추천',
+  choiceFull: '조정안 전체 적용',
+  choiceFullNote: '분산 카드와 지수 ETF까지 넣어 기준 비율에 맞춥니다.',
+  noMoves: '한 주 단위로 맞추면 이 안에서 바뀌는 수량이 없습니다. 강도를 높이면 바뀔 수 있습니다.',
+  compromiseWhy: '고른 종목은 원래 줄일 금액의 절반까지만 줄이고 한 주는 남깁니다. 위험 종목은 이 제한을 두지 않습니다.',
+  tooDear: (item) => `${shortName(item.name, item.market) || item.symbol} 한 주(${formatKrwKo(item.price_krw)})가 남은 금액보다 비쌉니다.`,
+}
+// 바뀐 자산 한 줄: '삼성전자 10주 → 8주 · −1,220,000원'. 현금은 수량이 금액이라 앞뒤 금액만 쓴다
+export function moveText({ item, before, after, krw }) {
+  const diff = `${krw > 0 ? '+' : ''}${formatKrwKo(krw)}`
+  if (item.cash_currency) return `원화 현금 ${formatKrwKo(before)} → ${formatKrwKo(after)} · ${diff}`
+  return `${assetLabel(item)} ${formatQuantity(before)}주 → ${formatQuantity(after)}주 · ${diff}`
+}
+// 비율의 차이(0.012 → '+1.2%p')
+export function pointDiff(d) {
+  const v = Math.round(d * 1000) / 10
+  return `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}%p`
+}
+export const allocLine = (label, x) => `${label}: 주식 ${Math.round(x.stock * 100)}% · 채권 ${Math.round(x.bond * 100)}% · 현금 ${Math.round(x.cash * 100)}%`
+export const autoFillLabel = (count, left) => (count ? (left ? `나머지 ${formatKrwKo(left)} 자동 채우기` : '자동 채우기') : '성향·분산 기준 자동 구성')
+export const overBudgetText = (krw) => `주식 예산을 ${formatKrwKo(krw)} 초과합니다(현금에서 충당).`
+export const stockSlotText = (krw) => `주식 채우기 · 남은 ${formatKrwKo(krw)}`
+// 저장하면 현금이 얼마가 되는지. 주식을 예산보다 많이 담았으면 현금에서 나간 금액을 쓴다
+export function settleText({ unallocated, over, cash }) {
+  if (over > 0) return `주식 예산을 넘는 ${formatKrwKo(over)}은 현금에서 나가 원화 현금은 ${formatKrwKo(cash)}으로 저장됩니다.`
+  if (unallocated > 0) return `주식을 담지 않은 ${formatKrwKo(unallocated)}이 원화 현금에 합쳐져 총 ${formatKrwKo(cash)}으로 저장됩니다.`
+  return `원화 현금은 ${formatKrwKo(cash)}으로 저장됩니다.`
+}
 export const PORTFOLIO_EMPTY = '보유 종목 편집에서 종목을 더하거나 CSV를 올리면 예상 변동성이 계산됩니다.'
 export const ASSET_GROUP_NAMES = { stock: '주식', bond: '채권', cash: '현금', 'stock-stock': '주식', 'stock-etf': 'ETF' }
 export const CHANGE_LABELS = {

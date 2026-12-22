@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { CLUSTER_ADD_NOTE, CLUSTER_STATS_TITLE, ROLE_NAMES, clusterAddPicked, clusterStats, formatPct, membersNote, volStep } from '../../copy.js'
+import { BUILDER_TEXT, CLUSTER_ADD_NOTE, CLUSTER_STATS_TITLE, ROLE_NAMES, clusterAddPicked, clusterStats, formatKrwKo, formatPct, membersNote, volStep } from '../../copy.js'
 import { memberRows, pickedItems } from '../../clusters.js'
 import { shortName } from '../../stocks.js'
 
@@ -11,10 +11,13 @@ const props = defineProps({
   asOf: { type: String, default: '' },
   // 보유를 불러오는 중이면 담기를 막는다: 끝난 load가 담아 둔 종목을 넣은 뒤 주 화면의 load가 저장본으로 덮어 사라진다
   busy: { type: Boolean, default: false },
+  // 처음 구성(mode=builder)의 장바구니에 담긴 키. 있으면 고르는 즉시 담기고, 묶음을 옮겨도 남는다
+  cart: { type: Set, default: null },
 })
 
 // open: 종목 이름 누르기. 주소는 화면이 만든다(고른 묶음을 남긴 채 상세로 가야 '목록'으로 돌아올 때 이 묶음이 남는다)
-const emit = defineEmits(['add', 'open'])
+// toggle: 처음 구성에서 종목 하나 담기·빼기
+const emit = defineEmits(['add', 'open', 'toggle'])
 
 const rows = computed(() => (props.found ? memberRows(props.found.child, props.held) : null))
 const keyOf = (s) => `${s.market}:${s.symbol}`
@@ -63,13 +66,16 @@ const label = (s) => shortName(s.name, s.market) || s.symbol
       <ul class="members">
         <li v-for="m in rows.members" :key="keyOf(m)">
           <!-- 이미 가진 종목은 담아도 표에 더해지지 않으므로(add가 건너뛴다) 고를 수 없게 둔다 -->
-          <input v-model="picked" type="checkbox" class="pick" :value="keyOf(m)" :disabled="m.held" :aria-label="`${label(m)} 고르기`" />
+          <button v-if="cart" type="button" class="button small secondary" :aria-pressed="cart.has(keyOf(m))" :aria-label="`${label(m)} ${BUILDER_TEXT.pick}`"
+            @click="emit('toggle', m)">{{ cart.has(keyOf(m)) ? '빼기' : BUILDER_TEXT.pick }}</button>
+          <input v-else v-model="picked" type="checkbox" class="pick" :value="keyOf(m)" :disabled="m.held" :aria-label="`${label(m)} 고르기`" />
           <button type="button" class="name-btn" @click="emit('open', m)">{{ label(m) }}</button>
           <span v-if="ROLE_NAMES[m.role]" class="chip">{{ ROLE_NAMES[m.role] }}</span>
-          <span v-if="m.held" class="chip held">보유</span>
+          <span v-if="m.held" class="chip held">{{ cart ? '담음' : '보유' }}</span>
+          <span v-if="cart && m.price_krw" class="price">{{ formatKrwKo(m.price_krw) }}</span>
         </li>
       </ul>
-      <div class="add">
+      <div v-if="!cart" class="add">
         <button type="button" class="button small secondary" :disabled="!items.length || busy" @click="emit('add', items)">{{ clusterAddPicked(items.length) }}</button>
         <p class="sub">{{ CLUSTER_ADD_NOTE }}</p>
       </div>
@@ -107,6 +113,7 @@ const label = (s) => shortName(s.name, s.market) || s.symbol
 .members { margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); border-top: 1px solid var(--border); }
 .members li { display: flex; align-items: center; gap: var(--space-1); padding: 0.375rem 0; border-bottom: 1px solid var(--border); }
 .chip.held { background: var(--text); color: var(--surface); }
+.price { margin-left: auto; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pick { margin: 0; width: 1rem; height: 1rem; flex: none; }
 .name-btn { padding: 0; border: 0; background: none; font: inherit; color: var(--text); cursor: pointer; text-align: left; transition: color 150ms; }
 .name-btn:hover { color: var(--accent); }

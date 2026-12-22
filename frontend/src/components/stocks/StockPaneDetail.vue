@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { api } from '../../api.js'
 import Disclaimer from '../Disclaimer.vue'
 import Num from '../Num.vue'
+import SmoothFold from '../SmoothFold.vue'
 import StarButton from '../StarButton.vue'
 import Term from '../Term.vue'
 import AiCommentary from './AiCommentary.vue'
@@ -16,7 +17,7 @@ import PriceLevelCard from './PriceLevelCard.vue'
 import RiskScoreCard from './RiskScoreCard.vue'
 import VolCompare from './VolCompare.vue'
 import {
-  LOADING, MARKET_NAMES, NOT_COMPUTED, OFF_MAP_TITLE, PANE_BACK, SCREEN_TEXT, SUSPENDED_PRICE_NOTE, businessGist, disclosureDigestText, displayScore, factorsGist,
+  BUILDER_TEXT, LOADING, MARKET_NAMES, NOT_COMPUTED, OFF_MAP_TITLE, PANE_BACK, SCREEN_TEXT, SUSPENDED_PRICE_NOTE, businessGist, disclosureDigestText, displayScore, factorsGist,
   formatKrw, formatPrice, gradeName, gradeOf, kstDate, levelGist, newsDigestText, offMapText, priceRangeText, suspendedText, trendText,
 } from '../../copy.js'
 import { logOpen } from '../../events.js'
@@ -31,9 +32,12 @@ import { usePortfolioStore } from '../../stores/portfolio.js'
 const props = defineProps({
   market: { type: String, required: true },
   symbol: { type: String, required: true },
+  // 처음 구성(mode=builder)의 장바구니 키. 있으면 '넣어 보기' 대신 담기 단추를 둔다: 표에 바로 넣으면 하던 구성이 가려진다
+  cart: { type: Set, default: null },
 })
 // loaded: 상세 응답(없으면 null). 화면이 지도의 별과 창 제목에 쓴다. pick: 이 종목이 든 묶음으로 목록 걸러 보기
-const emit = defineEmits(['loaded', 'back', 'pick'])
+const emit = defineEmits(['loaded', 'back', 'pick', 'toggle'])
+const inCart = computed(() => !!props.cart?.has(`${inst.value?.market}:${inst.value?.symbol}`))
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -151,6 +155,8 @@ function tryInPortfolio() {
     <div class="pane-head">
       <div class="head-row">
         <button type="button" class="button small secondary" @click="emit('back')">{{ PANE_BACK }}</button>
+        <button v-if="cart && inst" type="button" class="button small pick" :class="{ secondary: inCart }" :aria-pressed="inCart"
+          @click="emit('toggle', inst)">{{ inCart ? BUILDER_TEXT.picked : BUILDER_TEXT.pick }}</button>
         <StarButton v-if="inst" :market="inst.market" :symbol="inst.symbol" :name="title" />
       </div>
       <template v-if="detail">
@@ -197,8 +203,8 @@ function tryInPortfolio() {
         <DcaFold :stock="{ market: inst.market, symbol: inst.symbol, name: inst.name }" />
 
         <div class="folds">
-          <details class="fold" @toggle="open.price = $event.target.open">
-            <summary><span class="sum-row"><span class="fold-name">주가와 <Term k="ma200" /></span><span class="gist">{{ trend ?? priceText ?? '' }}</span></span></summary>
+          <SmoothFold @toggle="open.price = $event">
+            <template #summary><span class="sum-row"><span class="fold-name">주가와 <Term k="ma200" /></span><span class="gist">{{ trend ?? priceText ?? '' }}</span></span></template>
             <div class="fold-body">
               <p v-if="priceText" class="cap"><span class="price"><Num :text="priceText" /></span><template v-if="priceDate"> · {{ priceDate }} {{ suspended ? '기준가' : '종가' }}</template></p>
               <p v-if="prices === 'error'" class="empty">{{ SCREEN_TEXT.pricesError }}</p>
@@ -209,28 +215,28 @@ function tryInPortfolio() {
               <p><Term k="price_range" />: {{ detail.forecast.price_range ? priceRangeText(detail.forecast.price_range, inst.currency, usdkrw) : NOT_COMPUTED }}</p>
               <p v-if="priceAsOf" class="cap">{{ priceAsOf }}</p>
             </div>
-          </details>
+          </SmoothFold>
 
-          <details class="fold">
-            <summary><span class="sum-row"><span class="fold-name"><Term k="risk_factors">세부 요인</Term></span><span class="gist">{{ factorsGist(detail.score) }}</span></span></summary>
+          <SmoothFold>
+            <template #summary><span class="sum-row"><span class="fold-name"><Term k="risk_factors">세부 요인</Term></span><span class="gist">{{ factorsGist(detail.score) }}</span></span></template>
             <div class="fold-body"><RiskScoreCard :score="detail.score" :market="inst.market" /></div>
-          </details>
+          </SmoothFold>
 
-          <details class="fold">
-            <summary><span class="sum-row"><span class="fold-name">가격 수준</span><span class="gist">{{ levelGist(fund, inst.is_etf) }}</span></span></summary>
+          <SmoothFold>
+            <template #summary><span class="sum-row"><span class="fold-name">가격 수준</span><span class="gist">{{ levelGist(fund, inst.is_etf) }}</span></span></template>
             <div class="fold-body"><PriceLevelCard :fundamentals="fund" :sector="inst.sector" /></div>
-          </details>
+          </SmoothFold>
 
-          <details class="fold">
-            <summary><span class="sum-row"><span class="fold-name">업황·실적</span><span class="gist">{{ businessGist(fund) }}</span></span></summary>
+          <SmoothFold>
+            <template #summary><span class="sum-row"><span class="fold-name">업황·실적</span><span class="gist">{{ businessGist(fund) }}</span></span></template>
             <div class="fold-body">
               <VolCompare :name="title" :forecast="detail.forecast" :sector-stats="detail.sector_stats" />
               <BusinessCard :fundamentals="fund" :forecast="detail.forecast" :sector-stats="detail.sector_stats" />
             </div>
-          </details>
+          </SmoothFold>
 
-          <details class="fold">
-            <summary><span class="sum-row"><span class="fold-name">공시</span><span class="gist">{{ digest ? disclosureDigestText(digest.disclosures) : '' }}</span></span></summary>
+          <SmoothFold>
+            <template #summary><span class="sum-row"><span class="fold-name">공시</span><span class="gist">{{ digest ? disclosureDigestText(digest.disclosures) : '' }}</span></span></template>
             <div class="fold-body">
               <p v-if="disclosures === 'error'" class="empty">{{ SCREEN_TEXT.disclosuresError }}</p>
               <p v-else-if="!disclosures?.length" class="empty">{{ SCREEN_TEXT.disclosuresEmpty }}</p>
@@ -247,19 +253,19 @@ function tryInPortfolio() {
                 공시 {{ disclosures.length }}건 모두 보기
               </button>
             </div>
-          </details>
+          </SmoothFold>
 
-          <details class="fold">
-            <summary><span class="sum-row"><span class="fold-name">뉴스</span><span class="gist">{{ digest ? (newsDigestText(digest.news, digest.as_of) ?? '') : '' }}</span></span></summary>
+          <SmoothFold>
+            <template #summary><span class="sum-row"><span class="fold-name">뉴스</span><span class="gist">{{ digest ? (newsDigestText(digest.news, digest.as_of) ?? '') : '' }}</span></span></template>
             <div class="fold-body"><NewsCard :market="inst.market" :symbol="inst.symbol" :digest="digest" :news-summary="newsSummary" /></div>
-          </details>
+          </SmoothFold>
         </div>
 
         <Disclaimer />
       </div>
     </div>
 
-    <div v-if="detail" class="pane-foot">
+    <div v-if="detail && !cart" class="pane-foot">
       <label v-if="portfolio.portfolios.length > 1" class="target">
         <span class="cap">넣을 포트폴리오</span>
         <select v-model.number="target">
@@ -275,6 +281,7 @@ function tryInPortfolio() {
 <style scoped>
 .view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .pane-head { display: flex; flex-direction: column; gap: var(--space-1); padding: 1rem 1.25rem 0.75rem; border-bottom: 1px solid var(--border); }
+.pick { margin-left: auto; }
 .pane-body { flex: 1; min-height: 0; overflow-y: auto; padding: 1rem 1.25rem; }
 .pane-foot { display: flex; align-items: flex-end; gap: var(--space-2); padding: 0.75rem 1.25rem; border-top: 1px solid var(--border); }
 .pane-foot .button { flex: 1; }
@@ -294,10 +301,8 @@ function tryInPortfolio() {
 .nb { white-space: nowrap; }
 
 .folds { border-bottom: 1px solid var(--border); }
-.fold { border-top: 1px solid var(--border); }
-.fold > summary { padding: 0.625rem 0; cursor: pointer; }
-/* 삼각 표시 옆에 이름과 한 줄 요약을 양 끝으로 둔다 */
-.sum-row { display: inline-flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); width: calc(100% - 1.25rem); vertical-align: top; }
+/* 화살표 옆에 이름과 한 줄 요약을 양 끝으로 둔다 */
+.sum-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); width: 100%; }
 .fold-name { font-weight: 600; white-space: nowrap; }
 .gist { min-width: 0; font-size: var(--fs-sm); color: var(--text-muted); text-align: right; }
 .fold-body { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 0 0.875rem; }

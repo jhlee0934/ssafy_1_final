@@ -4,7 +4,7 @@ from datetime import date
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 
-from market.models import Cluster, ClusterMeta, Instrument, PriceDaily, RiskScore, VolForecast
+from market.models import Cluster, ClusterMeta, FxDaily, Instrument, PriceDaily, RiskScore, VolForecast
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 AS_OF = date(2026, 12, 4)
@@ -76,9 +76,9 @@ class ClusterTreeTests(TestCase):
     def test_tree_members_follow_top_order(self):
         c = self.tree()["parents"][0]["children"][0]
         # 대표성(fit)·원화 시가총액(cap)은 그대로 싣고, 이 열 전에 적재한 행은 null이다
-        assert c["members"] == [{"market": "us", "symbol": "MU", "name": "Micron", "role": "core", "fit": None, "cap": None},
+        assert c["members"] == [{"market": "us", "symbol": "MU", "name": "Micron", "role": "core", "fit": None, "cap": None, "price_krw": None},
                                 {"market": "kr", "symbol": "005930", "name": "삼성전자", "role": "hub", "fit": 0.42,
-                                 "cap": 4.2e14}]
+                                 "cap": 4.2e14, "price_krw": None}]
 
     def test_tree_child_links_and_near(self):
         # 명세서 4.3: links의 a·b는 members 번호, near는 비슷한 다른 하위 군집. 없으면 빈 목록
@@ -114,6 +114,18 @@ class ClusterTreeTests(TestCase):
         c = self.tree()["parents"][0]["children"][1]
         assert (c["id"], c["score"], c["score_n"]) == ("g-5", None, 0)
         assert (c["sigma"], c["sigma_n"], c["change_1d"], c["change_1d_n"]) == (None, 0, None, 0)
+
+    def test_tree_members_have_price_krw(self):
+        # 기준일(국내 12-04, 미국 12-03) 이하 마지막 종가를 원화로. 시세가 없는 종목은 null이다
+        s, m = (Instrument.objects.get(symbol=x) for x in ("005930", "MU"))
+        for i, day in [(s, AS_OF), (m, date(2026, 12, 3))]:
+            VolForecast.objects.create(instrument=i, as_of=day, sigma_ann=0.3, method="har@1")
+        PriceDaily.objects.bulk_create([PriceDaily(instrument=s, date=AS_OF, close=70_000),
+                                        PriceDaily(instrument=m, date=date(2026, 12, 3), close=100)])
+        FxDaily.objects.create(date=date(2026, 12, 3), usdkrw=1_400)
+        g3, g5 = self.tree()["parents"][0]["children"]
+        assert {x["symbol"]: x["price_krw"] for x in g3["members"]} == {"005930": 70_000, "MU": 140_000}
+        assert g5["members"][0]["price_krw"] is None
 
     def test_tree_child_sigma_and_change_are_medians(self):
         s, h, m, e = (Instrument.objects.get(symbol=x) for x in ("005930", "000660", "MU", "SOXX"))

@@ -457,6 +457,37 @@ class FillModeApiTests(ProposalApiBase):
         index_rows = [a for a in b["assets"] if a.get("symbol") == "069500"]
         assert len(index_rows) == 1 and index_rows[0]["quantity_after"] > index_rows[0]["quantity_before"] == 10, b
 
+    def test_preserve_holdings_keeps_my_stocks(self):
+        # 후보가 있어도 카드를 쓰지 않고, 가진 주식은 전체 조정안보다 적게 덜며 한 종목도 사라지지 않는다
+        self.four_candidates()
+        self.kr("A", sigma=0.6)
+        self.kr("B")
+        rows = [stock("A", 600), stock("B", 200), bond(100_000), krw(100_000)]
+        full = self.rows(self.body(rows, fill_mode="core"))
+        b = self.body(rows, fill_mode="hybrid", preserve_holdings=True)
+        kept = self.rows(b)
+        assert full["A"]["quantity_after"] < 600
+        for s, q0 in (("A", 600), ("B", 200)):
+            cut, half = q0 - full[s]["quantity_after"], q0 - kept[s]["quantity_after"]
+            assert kept[s]["quantity_after"] >= 1 and half <= max(cut, 0) / 2 + 1, (s, cut, half)
+        assert b["cards"] == [] and abs(sum(a["diff_krw"] for a in b["assets"])) <= len(b["assets"])
+
+    def test_preserve_holdings_forces_core(self):
+        self.four_candidates()
+        b = self.body(self.short_rows(), fill_mode="hybrid", preserve_holdings=True)
+        assert b["fill_mode"] == "core" and b["cards"] == []
+
+    def test_base_allocation_applies_to_this_call_only(self):
+        ratios = {"stock": 20, "bond": 30, "cash": 50}
+        b = self.body(self.short_rows(), fill_mode="core", base_allocation=ratios)
+        self.assertAlmostEqual(b["allocation"]["base"]["stock"], 0.2)
+        assert abs(b["allocation"]["after"]["stock"] - 0.2) < 0.02
+        self.assertAlmostEqual(self.body(self.short_rows())["allocation"]["base"]["stock"], 0.55)
+
+    def test_base_allocation_must_sum_to_100(self):
+        r = self.post(self.short_rows(), base_allocation={"stock": 20, "bond": 30, "cash": 40})
+        assert r.status_code == 400 and "base_allocation" in r.json()["fields"], r.json()
+
     def test_core_ignores_invalid_cards(self):
         b = self.body(self.short_rows(), fill_mode="core", cards=[{"market": "kr", "symbol": "ZZZ"}])
         assert b["fill_mode"] == "core" and b["cards"] == []

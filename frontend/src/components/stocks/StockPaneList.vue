@@ -8,7 +8,7 @@ import GradeLabel from '../GradeLabel.vue'
 import SearchBox from '../SearchBox.vue'
 import StockWideTable from './StockWideTable.vue'
 import {
-  CLUSTER_CURATION_NOTE, CLUSTER_CURATION_TITLE, CLUSTER_INTRO, CLUSTER_MAP_LEAD, CLUSTER_MAP_NOTE, CLUSTER_SCOPE_NOTE, FALLBACK_BRANCH_NOTE, LOADING, MARKET_NAMES,
+  BUILDER_TEXT, CLUSTER_CURATION_NOTE, CLUSTER_CURATION_TITLE, CLUSTER_INTRO, CLUSTER_MAP_LEAD, CLUSTER_MAP_NOTE, CLUSTER_SCOPE_NOTE, FALLBACK_BRANCH_NOTE, LOADING, MARKET_NAMES,
   MINE_EMPTY, PANE_NARROW, PANE_WIDE, PICKED_CLUSTER_NOTE, SCOPES, SCREEN_TEXT, STOCKS_TITLE, clusterOption, displayScore, gradeOf, timeText,
 } from '../../copy.js'
 import { latest } from '../../portfolio.js'
@@ -30,8 +30,10 @@ const props = defineProps({
   wide: { type: Boolean, default: false },
   // 목록이 보이는 중인지. 상세 상태에서는 v-show로 감춰져 있다
   active: { type: Boolean, default: true },
+  // 처음 구성(mode=builder)의 장바구니 키. 있으면 행마다 담기 단추를 두고 넓은 표·'내 종목'은 감춘다(담을 수 없는 자리다)
+  cart: { type: Set, default: null },
 })
-const emit = defineEmits(['open', 'hover', 'pick', 'wide', 'add'])
+const emit = defineEmits(['open', 'hover', 'pick', 'wide', 'add', 'toggle'])
 
 const PAGE_SIZE = 50 // 명세서 4.3 /instruments 페이지 크기
 const SORTS = [
@@ -49,6 +51,7 @@ const portfolio = usePortfolioStore()
 onUnmounted(() => { fav.error = null })
 
 const scope = computed(() => scopeOf(route.query))
+const scopes = computed(() => (props.cart ? SCOPES.filter((s) => s.value !== 'mine') : SCOPES))
 const data = ref(null)
 const error = ref(null)
 const loading = ref(false)
@@ -103,6 +106,13 @@ const mine = computed(() => holdingRows(portfolio.result, portfolio.rows))
 const rows = computed(() => (scope.value === 'mine' ? mine.value : data.value?.results ?? []))
 const heldSet = computed(() => new Set([...props.held.values()].flatMap((h) => h.assets.map((a) => `${a.market}:${a.symbol}`))))
 const isHeld = (r) => r.held || heldSet.value.has(`${r.market}:${r.symbol}`)
+// 처음 시작하는 사용자(처음 구성 또는 보유 없음): 위험 점수가 낮은 상위 3종목에 흐르는 빛 강조를 둔다(매수 신호 없이 위험 등급 기준)
+const isStarter = computed(() => Boolean(props.cart) || (!portfolio.loading && !portfolio.rows.length))
+const starterKeys = computed(() => {
+  if (!isStarter.value || scope.value === 'mine') return new Set()
+  return new Set(rows.value.filter((r) => r.total != null && gradeOf(r.total) <= 2 && !isHeld(r)).slice(0, 3).map((r) => `${r.market}:${r.symbol}`))
+})
+const isStarterPick = (r) => starterKeys.value.has(`${r.market}:${r.symbol}`)
 const sectorOf = (r) => (r.is_etf ? 'ETF' : r.sector ?? null)
 const count = computed(() => (props.found ? props.found.child.size : scope.value === 'mine' ? mine.value.length : data.value?.count ?? null))
 const page = computed(() => Number(route.query.page) || 1)
@@ -124,8 +134,8 @@ const setScope = (s) => router.replace({ query: scopeQuery(route.query, s) })
 const goPage = (n) => router.push({ query: { ...route.query, page: n > 1 ? n : undefined } })
 // 목록 조건만 지운다. 고른 묶음·넓게 보기는 목록 조건이 아니라 남긴다
 function resetFilters() {
-  const { c, wide } = route.query
-  router.replace({ query: { c, wide } })
+  const { c, wide, mode } = route.query
+  router.replace({ query: { c, wide, mode } })
 }
 
 // 위험 기여는 포트폴리오마다 따로 계산한 값이라 지금 고른 포트폴리오 기준임을 밝힌다
@@ -143,13 +153,13 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
       <div class="head-row">
         <h1 id="stocks-title">{{ STOCKS_TITLE }} <span v-if="count != null" class="n">{{ count.toLocaleString('ko-KR') }}</span></h1>
         <!-- 묶음을 고른 동안은 표로 펼 목록이 없다(대표 종목 스무 개뿐) -->
-        <button v-if="!found" type="button" class="button small secondary" @click="emit('wide', !wide)">{{ wide ? PANE_NARROW : PANE_WIDE }}</button>
+        <button v-if="!found && !cart" type="button" class="button small secondary" @click="emit('wide', !wide)">{{ wide ? PANE_NARROW : PANE_WIDE }}</button>
       </div>
       <!-- 목록 API에 이름 검색이 없어 목록을 거르지 않고, 고르면 바로 그 종목 상세를 연다 -->
       <SearchBox label="종목 검색" @select="emit('open', $event)" />
       <div v-if="!found" class="tools">
         <div class="seg" role="group" aria-label="보기 범위">
-          <button v-for="s in SCOPES" :key="s.value" type="button" :aria-pressed="scope === s.value" @click="setScope(s.value)">{{ s.label }}</button>
+          <button v-for="s in scopes" :key="s.value" type="button" :aria-pressed="scope === s.value" @click="setScope(s.value)">{{ s.label }}</button>
         </div>
         <label v-if="!wide && scope !== 'mine'"><span class="sr-only">정렬</span>
           <select :value="sortValue" @change="setSort($event.target.value)">
@@ -173,7 +183,7 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
       <p v-if="fav.error" class="form-error" role="alert">{{ fav.error }}</p>
 
       <template v-if="found">
-        <ClusterDetail :found="found" :as-of="treeAsOf" :held="held.get(found.child.id)" :busy="portfolio.loading" @add="emit('add', $event)" @open="emit('open', $event)" />
+        <ClusterDetail :found="found" :as-of="treeAsOf" :held="held.get(found.child.id)" :busy="portfolio.loading" :cart="cart" @toggle="emit('toggle', $event)" @add="emit('add', $event)" @open="emit('open', $event)" />
         <details v-if="candidates.length" class="fold">
           <summary>{{ CLUSTER_CURATION_TITLE }}</summary>
           <ul class="cands">
@@ -188,7 +198,7 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
       </template>
 
       <template v-else>
-        <MyClusterShares v-if="!wide" :chips="chips" :state="heldState" :error="portfolio.error" :portfolio-label="portfolioLabel" @pick="emit('pick', $event)" />
+        <MyClusterShares v-if="!wide && !cart" :chips="chips" :state="heldState" :error="portfolio.error" :portfolio-label="portfolioLabel" @pick="emit('pick', $event)" />
 
         <template v-if="scope === 'mine'">
           <p v-if="portfolio.loading && !mine.length" class="empty row-pad" role="status">{{ LOADING }}</p>
@@ -210,10 +220,10 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
         <StockWideTable v-if="wide && scope !== 'mine' && data" :data="data" :loading="loading" :ranking="ranking" @open="emit('open', $event)" />
         <!-- 목록을 벗어나면 지도의 묶음 강조를 푼다 -->
         <ul v-else-if="rows.length" class="slist" :aria-busy="loading" @pointerleave="emit('hover', null)">
-          <li v-for="r in rows" :key="`${r.market}:${r.symbol}`">
+          <li v-for="(r, idx) in rows" :key="`${r.market}:${r.symbol}`" :class="{ pickable: cart, 'starter-hl': isStarterPick(r) }" :style="isStarterPick(r) ? { '--sd': `${(idx % 3) * 0.7}s` } : null">
             <button type="button" class="srow" @click="emit('open', r)" @pointerenter="emit('hover', r)" @focus="emit('hover', r)" @blur="emit('hover', null)">
               <span class="who">
-                <span class="nm">{{ label(r) }}<span v-if="isHeld(r)" class="chip">보유</span></span>
+                <span class="nm">{{ label(r) }}<span v-if="isHeld(r)" class="chip">{{ cart ? '담음' : '보유' }}</span><span v-else-if="isStarterPick(r)" class="chip starter-chip">위험 낮음</span></span>
                 <span class="meta">{{ MARKET_NAMES[r.market] }} · {{ r.symbol }}<template v-if="sectorOf(r)"> · {{ sectorOf(r) }}</template></span>
               </span>
               <!-- 점 색은 종목 위험 등급이다(지도의 묶음 색은 변동성 단계). 색에는 늘 등급 이름을 함께 쓴다(명세서 5.5) -->
@@ -222,6 +232,8 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
                 <span v-else class="cap">점수 없음</span>
               </span>
             </button>
+            <button v-if="cart" type="button" class="button small secondary" :aria-pressed="cart.has(`${r.market}:${r.symbol}`)" :aria-label="`${label(r)} ${BUILDER_TEXT.pick}`"
+              @click="emit('toggle', r)">{{ cart.has(`${r.market}:${r.symbol}`) ? '빼기' : BUILDER_TEXT.pick }}</button>
           </li>
         </ul>
 
@@ -282,7 +294,22 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
 /* 압축 목록: 한 줄에 이름·시장·코드·업종, 오른쪽에 등급 점과 이름·점수. 나머지 열은 '표로 넓게'에서 본다 */
 .slist { list-style: none; margin: 0; padding: 0; }
 .slist[aria-busy='true'] { opacity: 0.6; }
-.slist li { border-bottom: 1px solid var(--border); }
+.slist li { position: relative; border-bottom: 1px solid var(--border); overflow: hidden; }
+/* 처음 시작하는 사용자의 위험 등급이 낮은 참고 종목: 흐르는 빛 하이라이팅(명세서 5.5 예외) */
+.slist li.starter-hl { border-left: 2px solid var(--accent); padding-left: 0.5rem; background: rgb(156 192 255 / 0.05); }
+.slist li.starter-hl::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(108deg, transparent 22%, rgb(156 192 255 / 0.16) 48%, rgb(255 255 255 / 0.1) 52%, transparent 78%);
+  transform: translateX(-110%);
+  animation: light-sweep 3.8s ease-in-out var(--sd, 0s) infinite;
+}
+.starter-chip { border-color: var(--accent); color: var(--accent); }
+@keyframes light-sweep {
+  0%, 35% { transform: translateX(-110%); opacity: 0; }
+  55% { opacity: 1; }
+  85%, 100% { transform: translateX(120%); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .slist li.starter-hl::after { animation: none; } }
 .srow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; width: 100%; min-height: 3.25rem; padding: 0.5rem 0;
   border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background-color 150ms; }
 .srow:hover, .srow:focus-visible { background: var(--background); }
@@ -292,6 +319,7 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
 .meta { font-size: var(--fs-sm); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .grade { display: inline-flex; align-items: center; gap: 0.375rem; font-size: var(--fs-sm); white-space: nowrap; }
 .grade b { min-width: 1.4rem; text-align: right; }
+.slist .pickable { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); }
 .row-skel { height: 2.75rem; margin-top: 2px; }
 .pager { display: flex; align-items: center; gap: var(--space-3); padding-top: 0.75rem; font-size: var(--fs-sm); }
 
