@@ -1,5 +1,6 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { formatSeed, parseSeed } from '../../builder.js'
 import { BUILDER_TEXT, assetLabel, formatKrwKo, formatQuantity, settleText } from '../../copy.js'
 import { assetKey } from '../../portfolio.js'
 import { useAuthStore } from '../../stores/auth.js'
@@ -20,8 +21,39 @@ watch(() => builder.saveRatiosToProfile, () => builder.persist())
 const blocked = ref(false)
 const budget = computed(() => ({
   ratios: builder.ratios, amounts: builder.budget, unallocatedStockKrw: builder.unallocatedStockKrw, minStock: builder.minStockPct, blocked: blocked.value,
+  maxQty: Object.fromEntries(builder.cart.map((i) => [i.key, builder.resizeMax(i)])),
+  from: builder.resizedFrom,
 }))
+// 담은 주식은 장바구니에서 빼고, 채권 칸은 '담지 않음'으로 바꾼다(아래 상자에서 다시 고를 수 있다)
+const onDiscard = (key) => (builder.has(key) ? builder.remove(key) : builder.setBond(null))
 const onRatio = ({ edge, pct }) => { blocked.value = builder.setEdge(edge, pct) }
+// 금액만 고치는 칸. 담은 종목과 비율은 그대로 둔다(설계 2026-12-23-treemap-resize)
+const seedText = ref(null)
+const seedError = ref(null)
+const seedInput = ref(null)
+const seedButton = ref(null)
+async function openSeed() {
+  seedText.value = builder.seedKrw.toLocaleString('ko-KR')
+  seedError.value = null
+  await nextTick()
+  seedInput.value?.select()
+}
+async function closeSeed() {
+  builder.error = null
+  seedText.value = null
+  await nextTick()
+  seedButton.value?.focus()
+}
+function onSeed(e) {
+  seedText.value = formatSeed(e.target.value)
+  e.target.value = seedText.value
+}
+function submitSeed() {
+  builder.error = null
+  const seed = parseSeed(seedText.value)
+  seedError.value = seed === null ? BUILDER_TEXT.seedError : null
+  if (seed !== null && (seed === builder.seedKrw || builder.setSeed(seed))) closeSeed()
+}
 const bond = computed(() => builder.starterBonds[0] ?? null)
 const note = computed(() => settleText({ unallocated: builder.unallocatedStockKrw, over: builder.overStockKrw, cash: builder.finalCashKrw }))
 const comparing = computed(() => ['morphing', 'split'].includes(builder.comparePhase))
@@ -43,9 +75,19 @@ const ratiosChanged = computed(() => {
   </div>
   <div v-else class="stage">
     <HoldingsTreemap embedded fill :reserve="190" title="처음 구성" :result="builder.mapResult" :budget="budget" :profile-name="profileName"
-      @ratio="onRatio" @explore="emit('explore', $event)">
+      @ratio="onRatio" @explore="emit('explore', $event)"
+      @resize="builder.resize($event.key, $event.quantity, $event.base)" @discard="onDiscard">
       <template #head>
-        <span class="caption">총 {{ formatKrwKo(builder.seedKrw) }} <button type="button" class="link inline" @click="builder.reset()">금액 다시 넣기</button></span>
+        <form v-if="seedText !== null" class="seed-edit" novalidate @submit.prevent="submitSeed" @keydown.esc="closeSeed">
+          <label for="seed-edit" class="sr-only">투자할 금액</label>
+          <input id="seed-edit" ref="seedInput" class="input" type="text" inputmode="numeric" autocomplete="off" :value="seedText"
+            :aria-invalid="seedError ? 'true' : undefined" :aria-describedby="seedError ? 'seed-edit-error' : undefined" @input="onSeed" />
+          <span>원</span>
+          <button type="submit" class="button small">바꾸기</button>
+          <button type="button" class="button small secondary" @click="closeSeed">취소</button>
+          <span v-if="seedError" id="seed-edit-error" class="form-error" role="alert">{{ seedError }}</span>
+        </form>
+        <span v-else class="caption">총 {{ formatKrwKo(builder.seedKrw) }} <button ref="seedButton" type="button" class="link inline" @click="openSeed">금액 고치기</button></span>
       </template>
     </HoldingsTreemap>
     <div class="row">
@@ -58,6 +100,7 @@ const ratiosChanged = computed(() => {
       </select>
       <span class="caption">{{ bond ? `${formatQuantity(bond.quantity)}주 · ${formatKrwKo(builder.allocatedBondKrw)}` : '0주' }}</span>
     </div>
+    <p v-if="builder.notice" class="caption" role="status">{{ builder.notice }}</p>
     <p v-if="builder.error" class="form-error" role="alert">{{ builder.error }}</p>
     <div class="save">
       <div>
@@ -74,6 +117,8 @@ const ratiosChanged = computed(() => {
 
 <style scoped>
 .stage { display: flex; flex-direction: column; gap: var(--space-3); }
+.seed-edit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.seed-edit .input { width: 11rem; text-align: right; font-variant-numeric: tabular-nums; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) 0.75rem; }
 .row label { font-weight: 600; font-size: var(--fs-sm); }
 .row select { max-width: 100%; }

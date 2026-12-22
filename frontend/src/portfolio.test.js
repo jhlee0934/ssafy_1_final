@@ -2,7 +2,7 @@ import test, { mock } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   SLOT_KEY, assetGroup, assetSlice, cellHasMark, changeRows, markCount, proposalView, withoutZeroRows, editedKeys, nestedSquarify, squarify,
-  CSV_TEMPLATE, applyProposalRows, assetKey, clusterBars, debounce, evaluatePayload, latest, mapHeight, parseAmount, popPlace, blendProposalRows, rowMoves,
+  CSV_TEMPLATE, portfolioCsv, dragQuantity, resizePreview, resizeQuantity, applyProposalRows, assetKey, clusterBars, debounce, evaluatePayload, latest, mapHeight, parseAmount, popPlace, blendProposalRows, rowMoves,
   cellColors, contrast, mix, receipt, rowChanges, sameHoldings, savePayload, toHolding, toRow, withoutExcluded, zoneOf,
 } from './portfolio.js'
 
@@ -453,4 +453,74 @@ test('popPlace: 칸 아래 → 칸 위 → 칸 안 순으로, 판 아래 끝을 
   assert.deepEqual(popPlace({ y: 0, h: 100 }, 500), { top: 100 })
   assert.deepEqual(popPlace({ y: 300, h: 200 }, 500), { bottom: 200 })
   assert.deepEqual(popPlace({ y: 20, h: 480 }, 500), { bottom: 0 })
+})
+
+test('portfolioCsv: 템플릿과 같은 형식이고 수량을 못 읽는 행은 빼며 남는 행이 없으면 null', () => {
+  const rows = [row(SAMSUNG, '1,000', { avg_price: '70,000' }), row({ ...SAMSUNG, symbol: '000660' }, ''), row({ ...SAMSUNG, market: 'us', symbol: 'AAPL' }, 2.5), toRow({ cash_currency: 'KRW', quantity: 500 })]
+  assert.equal(portfolioCsv(rows), 'market,symbol,quantity,avg_price\nkr,005930,1000,70000\nus,AAPL,2.5,\ncash,KRW,500,\n')
+  assert.equal(portfolioCsv([row(SAMSUNG, '')]), null)
+  assert.equal(portfolioCsv([]), null)
+})
+
+test('squarify: plan을 주면 값의 순서가 뒤집혀도 자리를 지키고 넓이는 값에 비례한다', () => {
+  const plan = new Map()
+  const of = (a, b, c) => [{ key: 'a', value: a }, { key: 'b', value: b }, { key: 'c', value: c }]
+  squarify(of(5, 3, 2), 200, 100, plan, 's')
+  const cells = squarify([...of(1, 3, 6), { key: 'new', value: 2 }], 200, 100, plan, 's')
+  assert.deepEqual(cells.map((c) => c.key), ['a', 'b', 'c', 'new'])
+  for (const [k, v] of [['a', 1], ['b', 3], ['c', 6], ['new', 2]]) {
+    const c = cells.find((x) => x.key === k)
+    assert.ok(Math.abs(c.w * c.h - (v / 12) * 20000) < 1e-6)
+    assert.ok(c.x >= -1e-9 && c.y >= -1e-9 && c.x + c.w <= 200 + 1e-6 && c.y + c.h <= 100 + 1e-6)
+  }
+})
+
+test('resizeQuantity: 변이 손에 가장 가까운 정수, 1주와 최대에서 멈추고 안 변하는 변에서도 튀지 않는다', () => {
+  const at = { sizeAt: (q) => q * 10, size: 100, from: 10, max: 50 }
+  assert.equal(resizeQuantity({ ...at, target: 124 }), 12)
+  assert.equal(resizeQuantity({ ...at, target: 126 }), 13)
+  assert.equal(resizeQuantity({ ...at, target: 5 }), 1)
+  assert.equal(resizeQuantity({ ...at, target: -30 }), 1)
+  assert.equal(resizeQuantity({ ...at, target: 900 }), 50)
+  assert.ok(resizeQuantity({ ...at, sizeAt: () => 100, target: 110, max: 1e6 }) <= 14)
+  assert.equal(resizeQuantity({ ...at, sizeAt: (q) => q * 40, from: 2.5, target: 118 }), 3)
+})
+
+test('resizePreview: 저장된 포트폴리오는 총액이, 처음 구성은 채권 몫이 그대로다', () => {
+  const sum = (r) => r.items.reduce((t, i) => t + i.value, 0)
+  const move = { key: 'a', price: 10, from: 5 }
+  const a = { key: 'a', value: 50, group: 'stock' }
+  assert.equal(sum(resizePreview([a, { key: 'cash:KRW', value: 30, group: 'cash' }], null, move, 7)), 80)
+  assert.equal(sum(resizePreview([a], null, move, 2)), 50)
+  const budget = { ratios: { stock: 50, bond: 30, cash: 20 }, amounts: { stock: 100, bond: 60, cash: 40 }, unallocatedStockKrw: 10 }
+  const next = resizePreview([a], budget, move, 8).budget
+  assert.deepEqual(next.ratios, { stock: 60, bond: 30, cash: 10 })
+  assert.equal(next.unallocatedStockKrw, 0)
+  // 주식 몫 40에 50을 담았으면 1주(10) 줄여도 빈 칸이 없고 비율도 그대로다
+  const over = { ratios: { stock: 20, bond: 30, cash: 50 }, amounts: { stock: 40, bond: 60, cash: 100 }, unallocatedStockKrw: 0 }
+  assert.deepEqual(resizePreview([a], over, move, 4).budget, over)
+  assert.equal(resizePreview([a], over, move, 3).budget.unallocatedStockKrw, 10)
+})
+
+test('dragQuantity: 1주보다 적거나 소수인 수량도 줄이다 늘지 않고, 살 수 있을 때만 늘어난다', () => {
+  const drag = (from, max, target, unit) => dragQuantity({ sizeAt: (q) => (q * 100) / from, size: 100, from, max, target, unit })
+  assert.deepEqual(drag(0.5, 0.5, 80), { quantity: 0.5, blocked: false })
+  assert.deepEqual(drag(0.5, 0.5, 150), { quantity: 0.5, blocked: true })
+  assert.deepEqual(drag(0.5, 3, 200), { quantity: 1, blocked: false })
+  assert.deepEqual(drag(2.5, 2.9, 150), { quantity: 2.5, blocked: true })
+  assert.deepEqual(drag(2.5, 3, 125), { quantity: 3, blocked: true })
+  assert.deepEqual(drag(2.6, 9, 98), { quantity: 2.6, blocked: false })
+  assert.deepEqual(drag(10, 12, 300), { quantity: 12, blocked: true })
+  assert.deepEqual(drag(100, 1000, 113, 5), { quantity: 115, blocked: false })
+})
+
+test('assetSlice: 아주 작은 자산군도 least보다 짧아지지 않고 판을 빈틈없이 채운다', () => {
+  const items = [{ key: 'kr:005930', value: 940_000, group: 'stock' }, { key: 'kr:114260', value: 57_000, group: 'bond' }, { key: 'cash:KRW', value: 3000, group: 'cash' }]
+  const top = (o) => assetSlice(items, BASE, 700, 400, { thin: 46, least: 46, ...o }).frames.filter((f) => f.level === 1)
+  // 현금을 46px로 떼면 채권(5.7%)도 46px 아래로 내려가 함께 떼야 한다
+  assert.deepEqual(top().map((f) => [f.key, Math.round(f.w), f.thin]), [['stock', 608, false], ['bond', 46, false], ['cash', 46, false]])
+  assert.ok(top()[2].tight, '이름·비율·단추를 위아래로 쌓는다')
+  const col = top({ dir: 'col', least: 50 })
+  assert.ok(near(col[2].h, 50) && col[2].head, '위아래로 나누면 이름 띠가 들어간다')
+  assert.ok(near(col.reduce((t, f) => t + f.h, 0), 400))
 })

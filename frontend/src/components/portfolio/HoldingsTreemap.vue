@@ -1,11 +1,11 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   ASSET_GROUP_NAMES, BUILDER_TEXT, GRADE_NAMES, TREEMAP_HIDDEN, TREEMAP_TEXT, stockSlotText,
-  allocBasisText, assetLabel, nextCheckLine, checkLabel, checkPlaces, formatKrwKo, formatPct, formatQuantity, gradeOf, groupLabel, statusCountText,
+  allocBasisText, assetLabel, nextCheckLine, checkLabel, checkPlaces, formatKrwKo, formatPct, formatQuantity, gradeOf, groupLabel, statusCountText, resizeText, shortMoney, TOSS_TEXT,
 } from '../../copy.js'
-import { ASSET_GROUPS, SLOT_KEY, assetGroup, assetKey, assetSlice, cellColors, cellHasMark, mapHeight, markCount, popPlace, proposalView, toNumber } from '../../portfolio.js'
+import { ASSET_GROUPS, KRW_CASH, SLOT_KEY, assetGroup, assetKey, assetSlice, cellColors, cellHasMark, mapHeight, markCount, dragQuantity, popPlace, proposalView, resizePreview, toNumber } from '../../portfolio.js'
 import { useAuthStore } from '../../stores/auth.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
 import { cssVar } from '../../theme.js'
@@ -22,7 +22,7 @@ import ChangeTable from './ChangeTable.vue'
 // 누르면(휴대폰은 꾹 누르면) 수량 입력 창이 뜨고 입력하는 즉시 칸 넓이가 바뀐다(사용자 피드백 2026-12-21)
 // fill: 두 칸으로 놓는 넓은 화면(64rem 이상)에서 판이 남은 창 높이를 채운다(사용자 결정 2026-12-22)
 // embedded: 처음 구성·진단 비교(명세서 5.3)처럼 편집 표가 아닌 구성(result)만 그린다. 단추·수량 입력·점검 느낌표를 두지 않는다
-// budget: 처음 구성의 { ratios(정수 %), amounts(원), unallocatedStockKrw, minStock }. 바깥 칸을 이 비율로 나누고 경계를 끌 수 있다
+// budget: 처음 구성의 { ratios(정수 %), amounts(원), unallocatedStockKrw, minStock, maxQty(끌 수 있는 종목 키 → 최대 주 수), from(크기를 바꾼 종목 키 → 바꾸기 전 주 수) }. 바깥 칸을 이 비율로 나누고 경계를 끌 수 있다
 // reserve: fill일 때 판 아래에 남겨 둘 높이(px). highlight: 비교하는 다른 트리맵에서 올린 칸의 키
 const props = defineProps({
   result: { type: Object, default: null }, profileName: { type: String, required: true }, fill: { type: Boolean, default: false },
@@ -30,8 +30,8 @@ const props = defineProps({
   // 채울 높이: 판 위쪽부터 창 아래까지에서 범례 한 줄 자리(64px)를 뺀다
   reserve: { type: Number, default: 64 }, highlight: { type: String, default: null },
 })
-// explore: 주식 빈 칸 누르기(그 칸의 DOMRect). ratio: 경계 끌기({ edge, pct }). hover: 마우스를 올린 칸의 키(내리면 null)
-const emit = defineEmits(['explore', 'ratio', 'hover'])
+// explore: 주식 빈 칸 누르기(그 칸의 DOMRect). ratio: 경계 끌기({ edge, pct }). resize: 처음 구성의 칸 끌기({ key, quantity, ratios: 끌기 전 비율 }). discard: 처음 구성의 칸 버리기(키). hover: 마우스를 올린 칸의 키(내리면 null)
+const emit = defineEmits(['explore', 'ratio', 'hover', 'resize', 'discard'])
 // 비교 화면에는 트리맵이 둘이라 제목 id가 겹치지 않게 한다
 const titleId = props.embedded ? useId() : 'holdings-map-title'
 const router = useRouter()
@@ -58,7 +58,13 @@ const res = computed(() => (propView.value ? proposalResult.value : savedView.va
 const lastSeen = new Map()
 watch(() => props.result, (r) => { for (const a of r?.assets ?? []) lastSeen.set(assetKey(a), a) }, { immediate: true })
 const assets = computed(() => {
-  const list = res.value?.assets ?? []
+  let list = res.value?.assets ?? []
+  // 칸을 줄여 새로 생긴 원화 현금은 재계산이 오기 전(끄는 동안은 오지 않는다)이라 결과에 없다. 빼고 그리면 총액이 줄어 보인다
+  const won = !readOnly.value && res.value ? toNumber(store.rows.find((r) => r.key === KRW_CASH)?.quantity) : null
+  if (won > 0 && !list.some((a) => assetKey(a) === KRW_CASH)) {
+    const total = list.reduce((t, a) => t + a.value_krw, won)
+    list = [...list, { cash_currency: 'KRW', asset_class: 'cash', quantity: won, value_krw: won, weight: won / total, score: null }]
+  }
   const key = edit.value
   if (readOnly.value || !key || list.some((a) => assetKey(a) === key) || !lastSeen.has(key)) return list
   return [...list, lastSeen.get(key)]
@@ -101,6 +107,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('scroll', closeInfo)
   document.removeEventListener('pointerdown', onOutside)
   clearTimeout(animTimer)
+  clearTimeout(springTimer)
+  clearTimeout(tossTimer)
   clearTimeout(pressTimer)
   clearTimeout(goalTimer)
   store.setInlineKey(null)
@@ -113,14 +121,19 @@ const height = computed(() => mapHeight(width.value, room.value))
 // 몫이 0인 자산군 칸은 이름·'0.0%'·느낌표가 겨우 들어가는 만큼만 둔다(사용자 피드백 2026-12-21).
 // 좌우로 나누면 셋을 위아래로 쌓아 '0.0%'(약 30px)에 좌우 여백 8px, 위아래로 나누면 한 줄 높이
 const thin = computed(() => (narrow.value ? 24 : 46))
+// 0이 아닌 자산군의 최소 길이. 위아래로 나누면 이름 띠(20px)와 그 아래 칸이 함께 들어가야 해 더 길다(portfolio.js frameInner)
+const least = computed(() => (narrow.value ? 50 : 46))
 
 // 배치가 바뀔 때만 칸이 미끄러져 옮겨 간다. 창 너비가 바뀔 때까지 움직이면 칸이 판을 늦게 따라와 늘 켜 두지 않는다
 const animate = ref(false)
 const dragging = ref(null)
+// 끄는 중인 칸의 시작 값(아래 '칸 끌기')과 고정한 줄 나눔
+const sizing = shallowRef(null)
+const plan = shallowRef(null)
 let animTimer = 0
 function settle() {
-  // 경계를 끄는 동안 미끄러지면 칸이 손을 늦게 따라온다
-  if (dragging.value) return
+  // 경계나 칸을 끄는 동안 미끄러지면 칸이 손을 늦게 따라온다
+  if (dragging.value || sizing.value) return
   animate.value = true
   clearTimeout(animTimer)
   animTimer = setTimeout(() => { animate.value = false }, 700)
@@ -159,7 +172,14 @@ const items = computed(() => assets.value.map((a) => {
 // '주식' 하위 칸 안을 군집으로 묶을지(사용자 피드백 2026-12-21). 단추는 그 하위 칸 띠 오른쪽 끝에 있다
 const byCluster = ref(false)
 watch(byCluster, settle)
-const layout = computed(() => assetSlice(items.value, base.value, width.value, height.value, { dir: narrow.value ? 'col' : 'row', thin: thin.value, byCluster: byCluster.value, budget: props.budget }))
+const layoutOf = (list, budget) => assetSlice(list, base.value, width.value, height.value, { dir: narrow.value ? 'col' : 'row', thin: thin.value, least: least.value, byCluster: byCluster.value, budget, plan: plan.value })
+// 칸을 끄는 동안은 정수 주 사이의 늘어짐(sizing.visual)까지 담은 배치를 그린다. 이웃 칸도 함께 밀려 겹치거나 벌어지지 않는다
+const layout = computed(() => {
+  const s = sizing.value
+  if (s?.visual == null) return layoutOf(items.value, props.budget)
+  const next = resizePreview(s.items, s.budget, s, s.visual)
+  return layoutOf(next.items, next.budget)
+})
 // 조정안 보기에는 점검 항목을 달지 않는다(조정 뒤 남는 항목은 조정안 상세에 있다)
 const checks = computed(() => (res.value && !props.embedded && !propView.value ? checkPlaces(res.value, props.profileName) : null))
 const cellChecks = (c) => checks.value?.assets.get(c.key) ?? []
@@ -187,6 +207,11 @@ function togglePin(kind, key) {
 }
 function onKey(e) {
   if (e.key !== 'Escape') return
+  if (sizing.value) {
+    applySize(sizing.value.from)
+    endSize()
+  }
+  dropBack()
   pin.value = null
   edit.value = null
   adding.value = null
@@ -224,11 +249,11 @@ const SHEEN_LIFT = 0.12
 // 그래서 1·5등급 칸은 범례 견본보다 살짝 어둡다. 등급 색은 두 모드에서 같아(명세서 5.5) 한 번만 고른다.
 // 현금·점수 없음 칸은 모드마다 다른 빈 칸 색이라 보통 글자색
 const GRADE_CELL = [1, 2, 3, 4, 5].map((g) => cellColors(cssVar(`--grade-${g}`), SHEEN_LIFT))
-const cells = computed(() => layout.value.cells.filter((c) => c.key !== SLOT_KEY).map((c) => {
+const cells = computed(() => layout.value.cells.filter((c) => byKey.value.has(c.key)).map((c) => {
   const a = byKey.value.get(c.key)
   const g = a.cash_currency ? null : gradeOf(a.score)
   const look = g ? GRADE_CELL[g - 1] : { bg: 'var(--track)', fg: 'var(--text)' }
-  return { ...c, a, g, look, label: assetLabel(a), link: a.market ? `/stocks/${a.market}/${a.symbol}` : null }
+  return { ...c, a, g, look, label: assetLabel(a), link: a.market ? `/stocks/${a.market}/${a.symbol}` : null, tight: layout.value.frames.some((f) => f.tight && f.key === assetGroup(a)) }
 }))
 const frames = computed(() => {
   const total = items.value.reduce((t, i) => t + Math.max(0, i.value), 0)
@@ -382,10 +407,185 @@ function onEdgeKey(e, edge) {
   emit('ratio', { edge: edge.key, pct: edge.pct + step * (e.shiftKey ? 5 : 1) })
 }
 
+// 칸 끌기(설계 2026-12-23-treemap-resize): 칸 안쪽 변을 끌면 그 칸의 수량이 정수 주로 바뀐다. 끄는 동안 줄 나눔을 고정(plan)하고
+// 놓으면 다시 정렬한다. 손가락은 스크롤·꾹 누르기와 겹쳐 끌지 않고 수량 입력 창을 쓴다
+const GRIPS = [
+  { side: 'left', axis: 'w', sign: -1 }, { side: 'right', axis: 'w', sign: 1 }, { side: 'top', axis: 'h', sign: -1 }, { side: 'bottom', axis: 'h', sign: 1 },
+]
+const gripRect = (c, side) => {
+  const [tw, th] = [Math.min(8, c.w / 4), Math.min(8, c.h / 4)]
+  return side === 'left' || side === 'right'
+    ? { x: side === 'left' ? 0 : c.w - tw, y: 0, width: tw, height: c.h }
+    : { x: tw, y: side === 'top' ? 0 : c.h - th, width: c.w - 2 * tw, height: th }
+}
+const quantityOf = (c) => (props.embedded ? c.a.quantity : rowQty.value.get(c.key))
+const resizable = (c) => (props.embedded ? props.budget?.maxQty?.[c.key] != null
+  : !readOnly.value && !c.a.cash_currency && c.a.value_krw > 0 && c.a.quantity > 0 && quantityOf(c) > 0)
+// 1주가 이보다 작게 움직이면 끊어지는 것이 보이지 않아 여러 주씩 옮긴다
+const STEP_PX = 6
+const sizeBase = (c) => {
+  const price = c.a.value_krw / c.a.quantity
+  const from = quantityOf(c)
+  const cash = toNumber(store.rows.find((r) => r.key === KRW_CASH)?.quantity) ?? 0
+  const max = props.embedded ? props.budget.maxQty[c.key] : Math.floor(from + cash / price)
+  return { key: c.key, price, from, cash, max, ratios: props.budget?.ratios, quantity: from, blocked: false }
+}
+function commitSize(s, quantity) {
+  if (props.embedded) emit('resize', { key: s.key, quantity, base: { quantity: s.from, ratios: s.ratios } })
+  else store.resize(s.key, quantity, { quantity: s.from, cash: s.cash, price: s.price })
+}
+function applySize(quantity, blocked = false, visual = null) {
+  const s = sizing.value
+  if (quantity !== s.quantity) commitSize(s, quantity)
+  if (quantity !== s.quantity || blocked !== s.blocked || visual !== s.visual) sizing.value = { ...s, quantity, blocked, visual }
+}
+// 끌고 난 뒤 따라오는 click이 수량 입력 창을 열지 않게 한다
+let sized = false
+
+// 놓은 뒤에도 끌 때와 같은 움직임(svg.notch)으로 제자리를 찾는다
+const SPRING_MS = 260
+const springy = ref(false)
+let springTimer = 0
+function spring() {
+  springy.value = true
+  clearTimeout(springTimer)
+  springTimer = setTimeout(() => { springy.value = false }, SPRING_MS)
+}
+
+// 칸 버리기(사용자 요청 2026-12-23): 마우스로 칸 가운데를 잡아 판 밖에 놓으면 그 종목을 뺀다. 칸째로 손을 따라오고
+// 손이 판을 벗어나면 절반만 따라와 당겨지는 느낌을 주다가, TOSS_OUT만큼 벗어나는 순간 손끝으로 튀어나가고 '삭제하기'가 보인다.
+// 칸은 겹침 순서와 판 밖 잘림 때문에 화면 전체를 덮는 svg(.fly)에 따로 그리고 제자리 칸은 감춘다
+const TOSS_OUT = 44
+const removable = (c) => !c.a.cash_currency && (props.embedded ? !!props.budget : !readOnly.value)
+const toss = ref(null)
+let grab = null
+let tossTimer = 0
+let popAt = 0
+const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi))
+function onGrabMove(e) {
+  const [dx, dy] = [e.clientX - grab.x, e.clientY - grab.y]
+  if (!toss.value && Math.hypot(dx, dy) <= 8) return
+  if (!toss.value) {
+    sized = true
+    info.value = null
+    keyed.value = null
+  }
+  const { c } = grab
+  const r = box.value.getBoundingClientRect()
+  // 창 끝까지 자리가 좁은 쪽(왼쪽 여백 등)은 그 절반만 벗어나도 나간 것으로 본다. 그러지 않으면 그쪽으로는 버릴 수 없다
+  // 창 너비는 스크롤바를 뺀 값(clientWidth)으로 잰다. innerWidth로 재면 스크롤바 바로 앞에서만 나간다
+  const wide = document.documentElement.clientWidth
+  const gap = (space) => Math.min(TOSS_OUT, Math.max(0, space) / 2)
+  const out = e.clientX < r.left - gap(r.left) || e.clientX > r.right + gap(wide - r.right)
+    || e.clientY < r.top - gap(r.top) || e.clientY > r.bottom + gap(window.innerHeight - r.bottom)
+  // 튀는 곡선은 경계를 넘나드는 순간에만 쓴다. 계속 쓰면 손을 늦게 따라온다
+  const now = performance.now()
+  if (out !== !!toss.value?.out) popAt = now
+  const pop = now - popAt < SPRING_MS
+  if (out) {
+    // 큰 칸이 그대로 나오면 화면을 덮으므로 '삭제하기'가 읽히는 크기로 줄이고 손끝에 가운데를 맞춘다. 판이 창 끝까지 찬 화면에서도
+    // 문구가 잘리지 않게 창 안에 둔다
+    const [w, h] = [clamp(c.w, 170, 260), clamp(c.h, 100, 180)]
+    toss.value = { c, out, pop, w, h, x: clamp(e.clientX - w / 2, 4, wide - w - 4), y: clamp(e.clientY - h / 2, 4, window.innerHeight - h - 4) }
+    return
+  }
+  const pull = (at, from, lo, hi) => { const held = clamp(at, lo, hi); return held - from + (at - held) / 2 }
+  toss.value = { c, out, pop, w: c.w, h: c.h, x: r.left + c.x + pull(e.clientX, grab.x, r.left, r.right), y: r.top + c.y + pull(e.clientY, grab.y, r.top, r.bottom) }
+}
+// 버리지 않고 놓으면 제자리로 당겨져 돌아간 뒤 사라진다
+function dropBack() {
+  const t = toss.value
+  grab = null
+  if (!t || t.back) return
+  const r = box.value.getBoundingClientRect()
+  toss.value = { ...t, out: false, pop: true, back: true, w: t.c.w, h: t.c.h, x: r.left + t.c.x, y: r.top + t.c.y }
+  clearTimeout(tossTimer)
+  tossTimer = setTimeout(() => { toss.value = null }, SPRING_MS)
+}
+function onGrabUp() {
+  const { c } = grab
+  if (!toss.value?.out) return dropBack()
+  grab = null
+  toss.value = null
+  spring()
+  if (props.embedded) emit('discard', c.key)
+  else store.discard(c.key, liveValue(c.a))
+}
+function onGripDown(e, c, grip) {
+  if (e.pointerType === 'touch' || e.button !== 0) return
+  e.preventDefault()
+  e.currentTarget.setPointerCapture(e.pointerId)
+  // 끈 뒤 화살표로 한 주씩 다듬는다
+  e.currentTarget.parentNode.focus({ preventScroll: true })
+  sized = false
+  info.value = null
+  edit.value = null
+  adding.value = null
+  pin.value = null
+  keyed.value = null
+  animate.value = false
+  plan.value = new Map()
+  // 지금 배치로 줄 나눔을 적어 둔다
+  layoutOf(items.value, props.budget)
+  const s = sizeBase(c)
+  const size = c[grip.axis]
+  sizing.value = { ...s, ...grip, size, x: e.clientX, y: e.clientY, items: items.value, budget: props.budget, unit: Math.max(1, Math.ceil((STEP_PX * s.from) / size)) }
+}
+function onGripMove(e) {
+  const s = sizing.value
+  if (!s) return
+  const d = s.sign * (s.axis === 'w' ? e.clientX - s.x : e.clientY - s.y)
+  if (Math.abs(d) < 3) return applySize(s.from)
+  sized = true
+  const target = s.size + d
+  const sizeAt = (q) => {
+    const next = resizePreview(s.items, s.budget, s, q)
+    return layoutOf(next.items, next.budget).cells.find((x) => x.key === s.key)?.[s.axis] ?? 0
+  }
+  const { quantity: q, blocked } = dragQuantity({ sizeAt, size: s.size, target, from: s.from, max: s.max, unit: s.unit })
+  // 다음 주로 넘어가기 전까지는 손을 조금만(35%) 따라가며 버틴다. 넘어가는 순간 나머지를 한꺼번에 움직여 툭 끊긴다
+  const size = sizeAt(q)
+  const perShare = Math.max(Math.abs(sizeAt(q + s.unit) - size) / s.unit, (s.size / s.from) * 0.3)
+  // 1주나 현금 한도에서 막히면 더 갈 주가 없어도 10px까지는 늘어나 막혔음을 느끼게 한다
+  const most = Math.max(s.unit * 0.4, blocked || q <= 1 ? (10 * s.from) / s.size : 0)
+  applySize(q, blocked, Math.max(Math.min(0.3, s.from / 2), q + clamp(((target - size) * 0.35) / perShare, -most, most)))
+}
+function endSize() {
+  if (!sizing.value) return
+  sizing.value = null
+  plan.value = null
+  spring()
+  settle()
+}
+const onGripClick = (e) => { if (sized) e.stopPropagation() }
+// 화살표로 한 주씩(Shift는 10주). 바꾼 뒤 초점을 옮길 때까지 말풍선을 남긴다
+const keyed = ref(null)
+function onCellKey(e, c) {
+  const dir = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key]
+  if (!dir || !resizable(c) || sizing.value) return
+  e.preventDefault()
+  info.value = null
+  const s = sizeBase(c)
+  const step = e.shiftKey ? 10 : 1
+  const want = dir > 0 ? Math.floor(s.from + step) : Math.max(1, Math.ceil(s.from - step))
+  const q = dir > 0 ? Math.max(s.from, Math.min(want, Math.floor(s.max))) : Math.min(s.from, want)
+  if (q !== s.from) {
+    spring()
+    commitSize(s, q)
+  }
+  keyed.value = { key: c.key, blocked: q < want }
+}
+const sizeTip = computed(() => {
+  const at = sizing.value ?? keyed.value
+  const c = at && cells.value.find((x) => x.key === at.key)
+  if (!c) return null
+  return { text: resizeText(quantityOf(c), liveWeight(c.a), at.blocked), style: below(c) }
+})
+
 const gradeText = (c) => (c.a.cash_currency ? TREEMAP_TEXT.cash : c.g ? GRADE_NAMES[c.g - 1] : TREEMAP_TEXT.noScore)
 // 이름은 칸이 넉넉할 때만 칸 폭에 맞게 자른다(13px 굵은 글자: 한글 약 13px, 그 밖 약 7.5px)
 const fits = (c) => c.w > 50 && c.h > 30
-const charW = (ch) => (/[ㄱ-힣]/.test(ch) ? 13 : 7.5)
+const charW = (ch) => (/[ㄱ-힣→]/.test(ch) ? 13 : 7.5)
 const clipTo = (text, w) => {
   let [used, out] = [0, '']
   for (const ch of text) {
@@ -395,12 +595,42 @@ const clipTo = (text, w) => {
   }
   return out
 }
-const clip = (c, mark = 0) => clipTo(c.label, c.w - 18 - mark)
+// 현금 칸은 통화 기호가 종목명, 금액이 주 수 자리에 온다(사용자 요청 2026-12-23)
+const nameOf = (c) => (c.a.cash_currency ? (c.a.cash_currency === 'KRW' ? '₩' : '$') : c.label)
+const clip = (c, mark = 0) => clipTo(nameOf(c), c.w - 18 - mark)
 const liveWeight = (a) => (props.budget && a.weight != null ? a.weight : liveTotal.value > 0 ? liveValue(a) / liveTotal.value : 0)
-const bondNote = (c) => (c.a.isDefault && c.h > 50 ? clipTo(BUILDER_TEXT.bondBadge, c.w - 18) : null)
+// 칸의 주 수(현금은 만·억 단위로 줄인 금액). 이름 아래 줄에 쓰고, 낮은 칸은 이름 옆에 자리가 남을 때만 쓴다
+const heldQty = (c) => (props.embedded || propView.value ? c.a.quantity : rowQty.value.get(c.key))
+const amountText = (c, q) => (c.a.cash_currency ? shortMoney(q) : `${formatQuantity(q)}주`)
+const heldText = (c) => (heldQty(c) > 0 ? amountText(c, heldQty(c)) : null)
+const savedQty = computed(() => new Map(store.saved.map((r) => [r.key, toNumber(r.quantity)])))
+// 저장하기 전까지 보일 바꾸기 전 수량. 저장된 포트폴리오는 저장본, 처음 구성은 칸을 처음 조절하기 전 값이다. 안 바뀌었으면 null
+const movedFrom = (c) => {
+  const from = props.embedded ? props.budget?.from?.[c.key] : readOnly.value ? null : savedQty.value.get(c.key)
+  return from > 0 && from !== heldQty(c) ? from : null
+}
+const textW = (text) => [...text].reduce((t, ch) => t + charW(ch), 0)
+const heldAt = (c) => {
+  const now = heldText(c)
+  if (!now) return null
+  // 좁아서 이름도 못 쓰는 칸(폭이 최소인 현금)은 가운데에 맞춘다
+  if (!fits(c)) return c.h > 30 && textW(now) <= c.w - 2 ? { text: now, x: (c.w - textW(now)) / 2, y: c.h > 48 ? 40 : 22 } : null
+  const from = movedFrom(c)
+  const before = from === null ? null : amountText(c, from)
+  // 줄인 금액이 같으면(137만 → 137만) 바뀐 것이 보이지 않아 지금 값만 쓴다
+  const moved = before !== null && before !== now ? (heldQty(c) > from ? 'up' : 'down') : null
+  const low = c.h <= 48
+  const x = low ? 10 + textW(nameOf(c)) + (moved ? 14 : 8) : moved ? 16 : 10
+  const room = c.w - x - (moved ? 14 : 8) - (low && cellChecks(c).length ? 20 : 0)
+  const text = (moved ? [`${before} → ${now}`, now] : [now]).find((t) => textW(t) <= room)
+  // 자를 때 쓰는 어림값(charW)은 넉넉해 알약에 쓰면 오른쪽이 남는다. 빈칸·쉼표를 좁게 세고 글자를 가운데에 맞춘다
+  const w = text && [...text].reduce((t, ch) => t + (/[ ,.]/.test(ch) ? 3.6 : charW(ch)), 0)
+  return text ? { text, x, y: low ? 22 : 41, moved, w } : null
+}
+const bondNote = (c) => (c.a.isDefault && c.h > 68 ? clipTo(BUILDER_TEXT.bondBadge, c.w - 18) : null)
 const enter = (e, c) => { if (e.pointerType === 'mouse') { info.value = c.key; emit('hover', c.key) } }
 const leave = (e, c) => { if (e.pointerType === 'mouse') { if (info.value === c.key) info.value = null; emit('hover', null) } }
-const aria = (c) => `${c.label}, 비중 ${formatPct(liveWeight(c.a))}, ${c.a.risk_share == null ? '' : `위험 기여 ${formatPct(c.a.risk_share)}, `}${gradeText(c)}${cellChecks(c).length ? `, ${checkLabel(cellChecks(c).length)}` : ''}`
+const aria = (c) => `${c.label}, ${heldText(c) ? `${heldText(c)}, ` : ''}비중 ${formatPct(liveWeight(c.a))}, ${c.a.risk_share == null ? '' : `위험 기여 ${formatPct(c.a.risk_share)}, `}${gradeText(c)}${cellChecks(c).length ? `, ${checkLabel(cellChecks(c).length)}` : ''}`
 
 // 칸 아래 창(정보·수량 입력)의 자리. 창 폭(약 16rem ≈ 256px)이 칸 왼쪽 끝에서 오른쪽으로 들어가면 칸 왼쪽에 맞추고,
 // 아니면 판 오른쪽 끝에 맞춘다
@@ -417,7 +647,7 @@ const info = ref(null)
 const closeInfo = () => { info.value = null }
 watch(() => props.result, closeInfo)
 const infoCell = computed(() => {
-  if (!info.value || openMark.value || edit.value || adding.value) return null
+  if (!info.value || openMark.value || edit.value || adding.value || sizing.value || keyed.value || toss.value) return null
   const c = cells.value.find((x) => x.key === info.value)
   if (!c) return null
   const a = c.a
@@ -431,7 +661,7 @@ const infoCell = computed(() => {
   // 조정안 보기는 수량 변화를 보인다. 위험 기여는 조정 뒤 값이 응답에 없어 두지 않는다
   if (a.proposal) rows.unshift(['조정', `${formatQuantity(a.proposal.quantity_before)} → ${formatQuantity(a.proposal.quantity_after)}${unit}`])
   // 현금은 변동성이 없어 위험 기여·예상 변동성을 두지 않는다(사용자 피드백 2026-12-21)
-  if (a.quantity > 0 && props.embedded && !a.cash_currency && !a.proposal) rows.push(['수량', `${formatQuantity(a.quantity)}${unit}`])
+  if (!a.cash_currency && !a.proposal && heldText(c)) rows.unshift(['수량', movedFrom(c) === null ? heldText(c) : `${formatQuantity(movedFrom(c))}주 → ${heldText(c)}`])
   if (!a.cash_currency && !a.proposal && a.risk_share != null) rows.push(['위험 기여', formatPct(a.risk_share)])
   if (!a.cash_currency && a.sigma != null) rows.push(['예상 변동성(연)', formatPct(a.sigma)])
   // 느낌표를 그리지 못한 작은 칸은 점검 항목을 이 창에 보인다.
@@ -494,15 +724,30 @@ const PRESS_MS = 500
 let pressTimer = 0
 let press = null
 function onDown(e, c) {
-  if (e.pointerType !== 'touch') { press = null; return }
+  if (e.pointerType !== 'touch') {
+    press = null
+    // 변 손잡이가 먼저 받은 누르기가 여기까지 올라온다
+    if (sizing.value) return
+    sized = false
+    if (e.button !== 0 || !removable(c)) return
+    clearTimeout(tossTimer)
+    toss.value = null
+    grab = { c, x: e.clientX, y: e.clientY }
+    e.currentTarget.setPointerCapture(e.pointerId)
+    return
+  }
   press = { key: c.key, x: e.clientX, y: e.clientY, long: false }
   clearTimeout(pressTimer)
   pressTimer = setTimeout(() => { press.long = true; openEdit(c) }, PRESS_MS)
 }
-function onMove(e) {
+function onMove(e, c) {
+  if (grab) return onGrabMove(e)
+  // 끄는 동안 칸이 마우스 밑에서 옮겨 가면 들어옴·나감이 어긋나 다른 칸의 정보 창이 남거나 안 뜬다. 움직일 때마다 맞춘다
+  if (e.pointerType === 'mouse' && !e.buttons && info.value !== c.key) enter(e, c)
   if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) { clearTimeout(pressTimer); press = null }
 }
 function onUp(e, c) {
+  if (grab) return onGrabUp()
   if (e.pointerType !== 'touch' || !press) return
   clearTimeout(pressTimer)
   if (!press.long) info.value = info.value === c.key ? null : c.key
@@ -510,8 +755,10 @@ function onUp(e, c) {
 function onCancel() {
   clearTimeout(pressTimer)
   press = null
+  dropBack()
 }
 function onClick(c) {
+  if (sized) { sized = false; return }
   if (press) { press = null; return }
   openEdit(c)
 }
@@ -561,8 +808,8 @@ function goStock(link) {
         </p>
       </div>
     </div>
-    <div ref="box" class="box">
-      <svg :viewBox="`0 0 ${width} ${height}`" :width="width" :height="height" role="group" :aria-label="`${title} 트리맵`" :class="{ animate }">
+    <div ref="box" class="box" @pointerleave="$event.pointerType === 'mouse' && closeInfo()">
+      <svg :viewBox="`0 0 ${width} ${height}`" :width="width" :height="height" role="group" :aria-label="`${title} 트리맵`" :class="{ animate, notch: sizing || springy }">
         <defs>
           <!-- 칸 위에 얹는 옅은 윤기. 위는 밝게, 아래는 살짝 어둡게(사용자 요청, 명세서 5.5의 예외) -->
           <linearGradient id="tm-sheen" x1="0" y1="0" x2="0" y2="1">
@@ -594,17 +841,27 @@ function goStock(link) {
           <rect v-for="f in frames.filter((x) => x.marks.length)" :key="`hm-${f.key}`" class="hit" :x="markAt('frame', f).x - 13.5" :y="markAt('frame', f).y - 13.5" width="44" height="44"
             @click.stop="togglePin('frame', f.key)" />
         </g>
-        <g v-for="c in cells" :key="c.key" class="cell" :class="{ editing: edit === c.key || highlight === c.key }" :style="{ transform: `translate(${c.x}px, ${c.y}px)` }"
-          role="button" tabindex="0" :aria-label="embedded ? aria(c) : `${aria(c)}, 수량 고치기`" :aria-expanded="embedded ? undefined : edit === c.key"
+        <g v-for="c in cells" :key="c.key" class="cell" :class="{ editing: edit === c.key || highlight === c.key, tossed: toss?.c.key === c.key, tight: c.tight }" :style="{ transform: `translate(${c.x}px, ${c.y}px)` }"
+          role="button" tabindex="0" :aria-label="embedded ? aria(c) : `${aria(c)}, 수량 고치기`" :aria-keyshortcuts="resizable(c) ? 'ArrowUp ArrowDown ArrowLeft ArrowRight' : undefined" :aria-expanded="embedded ? undefined : edit === c.key"
           @pointerenter="enter($event, c)" @pointerleave="leave($event, c)"
-          @pointerdown="onDown($event, c)" @pointermove="onMove" @pointerup="onUp($event, c)" @pointercancel="onCancel"
-          @click="onClick(c)" @keydown.enter.prevent="openEdit(c)" @keydown.space.prevent="openEdit(c)" @contextmenu.prevent>
+          @pointerdown="onDown($event, c)" @pointermove="onMove($event, c)" @pointerup="onUp($event, c)" @pointercancel="onCancel"
+          @click="onClick(c)" @keydown.enter.prevent="openEdit(c)" @keydown.space.prevent="openEdit(c)" @keydown="onCellKey($event, c)" @blur="keyed = null" @contextmenu.prevent>
           <rect class="body" x="1" y="1" rx="5" v-bind="dims(c)" :style="{ ...size(c), fill: c.look.bg, stroke: c.g === 3 ? 'var(--grade-3-ring)' : 'none' }" />
           <rect class="sheen" x="1" y="1" rx="5" v-bind="dims(c)" :style="size(c)" />
           <image v-for="l in [logoOf(c)].filter(Boolean)" :key="l.url" class="logo" :href="l.url" :width="l.size" :height="l.size" :style="{ transform: `translate(${l.x}px, ${l.y}px)` }"
             @error="noLogo.add(l.url)" />
           <text v-if="fits(c)" x="10" y="22" class="name" :style="{ fill: c.look.fg }">{{ clip(c, cellChecks(c).length ? 20 : 0) }}</text>
-          <text v-if="fits(c) && bondNote(c)" x="10" y="40" class="badge" :style="{ fill: c.look.fg }">{{ bondNote(c) }}</text>
+          <text v-else-if="c.a.cash_currency && c.h > 48" :x="c.w / 2" y="22" text-anchor="middle" class="name" :style="{ fill: c.look.fg }">{{ nameOf(c) }}</text>
+          <template v-for="h in [heldAt(c)].filter(Boolean)" :key="h.moved">
+            <!-- 바뀐 수량은 등급 색 위에서도 읽히게 어두운 알약 위에 쓴다 -->
+            <rect v-if="h.moved" class="pill" :class="h.moved" :x="h.x - 7" :y="h.y - 14" :width="h.w + 14" height="19" rx="9.5" />
+            <text :x="h.moved ? h.x + h.w / 2 : h.x" :y="h.y" :text-anchor="h.moved ? 'middle' : 'start'" class="held" :class="h.moved" :style="h.moved ? null : { fill: c.look.fg }">{{ h.text }}</text>
+          </template>
+          <text v-if="fits(c) && bondNote(c)" x="10" y="58" class="badge" :style="{ fill: c.look.fg }">{{ bondNote(c) }}</text>
+          <template v-if="resizable(c)">
+            <rect v-for="g in GRIPS" :key="g.side" class="grip" :class="[g.axis, { on: sizing?.key === c.key && sizing.side === g.side }]" v-bind="gripRect(c, g.side)"
+              @pointerdown="onGripDown($event, c, g)" @pointermove="onGripMove" @pointerup="endSize" @pointercancel="endSize" @lostpointercapture="endSize" @click="onGripClick" />
+          </template>
           <!-- 점검 느낌표. 누르기가 수량 입력 창·정보 창으로 번지지 않게 막는다. 아주 작은 칸은 칸 이름(aria)에만 개수를 둔다 -->
           <g v-if="cellMark(c)" class="mark" :transform="`translate(${c.w - 21} 4)`"
             role="button" tabindex="0" :aria-label="`${c.label} ${checkLabel(cellChecks(c).length)}`" :aria-expanded="openMark === markId('cell', c.key)"
@@ -657,6 +914,21 @@ function goStock(link) {
         @lostpointercapture="dragging = null" @keydown="onEdgeKey($event, e)" @focus="focusedEdge = e.key" @blur="focusedEdge = null">
         <span class="edge-tip" v-if="dragging === e.key || focusedEdge === e.key">{{ budget.blocked ? BUILDER_TEXT.edgeBlocked : e.text }}</span>
       </div>
+      <svg v-if="toss" class="fly" :class="{ out: toss.out, pop: toss.pop }" aria-hidden="true">
+        <g class="fly-cell" :style="{ transform: `translate(${toss.x}px, ${toss.y}px)` }">
+          <rect class="fly-body" x="1" y="1" rx="5" :style="{ ...size(toss), fill: toss.c.look.bg }" />
+          <rect class="fly-sheen" x="1" y="1" rx="5" :style="size(toss)" />
+          <text v-if="toss.out || fits(toss.c)" x="10" y="22" class="name" :style="{ fill: toss.c.look.fg }">{{ clipTo(toss.c.label, toss.w - 18) }}</text>
+          <text v-if="toss.h > 48 && toss.w > 50" x="10" y="40" class="held" :style="{ fill: toss.c.look.fg }">{{ heldText(toss.c) }}</text>
+          <g v-if="toss.out" :transform="`translate(${toss.w / 2} ${toss.h - 32})`">
+            <rect class="fly-label" x="-76" y="-20" width="152" height="42" rx="8" />
+            <text y="-3" text-anchor="middle" class="fly-remove">{{ TOSS_TEXT.remove }}</text>
+            <text y="14" text-anchor="middle" class="fly-note">{{ embedded ? TOSS_TEXT.toBudget : TOSS_TEXT.toCash }}</text>
+          </g>
+        </g>
+      </svg>
+      <p class="sr-only" role="status">{{ toss && !toss.back ? (toss.out ? TOSS_TEXT.remove : TOSS_TEXT.hint) : '' }}</p>
+      <p v-if="sizeTip" class="cell-pop size-tip" :style="sizeTip.style" role="status">{{ sizeTip.text }}</p>
       <ul v-if="pop" class="check-pop map-pop" :style="pop.style" role="list">
         <li v-for="t in pop.list" :key="t">{{ t }}</li>
       </ul>
@@ -794,6 +1066,41 @@ function goStock(link) {
 svg.animate .cell, svg.animate .frame, svg.animate .slot { transition: transform 450ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 svg.animate rect { transition: width 450ms cubic-bezier(0.2, 0.8, 0.2, 1), height 450ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 @media (prefers-reduced-motion: reduce) { svg.animate .cell, svg.animate .frame, svg.animate .slot, svg.animate rect { transition: none; } }
+/* 칸을 끄는 동안: 한 주가 바뀌면 새 크기를 아주 조금만 지나쳤다가 한 번에 붙는다. 되풀이해 출렁이지 않는다(사용자 요청 2026-12-23, 명세서 5.5의 예외).
+   종목 칸만 튕긴다 */
+svg.notch .cell, svg.notch .slot { transition: transform 240ms cubic-bezier(0.25, 1.35, 0.45, 1); }
+svg.notch .cell rect, svg.notch .slot rect { transition: width 240ms cubic-bezier(0.25, 1.35, 0.45, 1), height 240ms cubic-bezier(0.25, 1.35, 0.45, 1); }
+/* 자산군 칸의 머리글은 글자라 바로 새 자리로 간다. 칸이 뒤늦게 따라오면 옆 머리글이나 종목 칸 글자와 잠깐 겹친다(사용자 피드백 2026-12-23).
+   그래서 끄는 동안 자산군 칸은 바로 옮기고, 머리글이 세 줄로 높아지는 좁은 자산군(tight)의 종목 칸도 미끄러지지 않는다 */
+svg.notch .cell.tight, svg.animate .cell.tight { transition: none; }
+/* 버리는 칸: 손에 붙어 다니고, 경계를 넘을 때와 돌아올 때 같은 곡선으로 튄다 */
+.box > .fly { position: fixed; inset: 0; z-index: 30; width: 100vw; height: 100vh; pointer-events: none; }
+.fly-cell { transition: transform 60ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.fly.pop .fly-cell { transition: transform 240ms cubic-bezier(0.25, 1.35, 0.45, 1); }
+.fly-body, .fly-sheen { transition: width 240ms cubic-bezier(0.25, 1.35, 0.45, 1), height 240ms cubic-bezier(0.25, 1.35, 0.45, 1); }
+.fly-body { stroke: var(--ink); stroke-width: 2; }
+.fly.out .fly-body { stroke: var(--danger); stroke-width: 3; }
+.fly-sheen { fill: url(#tm-sheen); }
+.fly-label { fill: var(--surface); stroke: var(--danger); stroke-width: 1; }
+.fly-remove { font-size: var(--fs-sm); font-weight: 700; fill: var(--danger); }
+.fly-note { font-size: var(--fs-sm); fill: var(--text-muted); }
+@media (prefers-reduced-motion: reduce) {
+  svg.notch .cell, svg.notch .slot, svg.notch .cell rect, svg.notch .slot rect { transition: none; }
+  .fly .fly-cell, .fly.pop .fly-cell, .fly .fly-body, .fly .fly-sheen { transition: none; }
+}
+.grip { fill: transparent; }
+.grip.w { cursor: ew-resize; }
+.grip.h { cursor: ns-resize; }
+.grip:hover, .grip.on { fill: var(--ink); fill-opacity: 0.55; }
+.cell.tossed { opacity: 0; }
+.held { font-size: var(--fs-sm); }
+.held.up, .held.down { font-weight: 700; }
+.held.up { fill: var(--rise); }
+.held.down { fill: var(--fall); }
+.pill { fill: var(--surface); stroke-width: 1; pointer-events: none; }
+.pill.up { stroke: var(--rise); }
+.pill.down { stroke: var(--fall); }
+.size-tip { min-width: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
 .body { transition: opacity 150ms; }
 .sheen { fill: url(#tm-sheen); stroke: rgb(255 255 255 / 0.35); stroke-width: 1; pointer-events: none; }
 .logo { clip-path: inset(0 round 4px); pointer-events: none; }

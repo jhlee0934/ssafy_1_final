@@ -64,6 +64,8 @@ export const SAVE_BLOCKED = '저장할 수 없는 칸이 있습니다. 보유 �
 export const SAVE_STALE = '보유 자산을 불러오지 못해 저장하지 않았습니다. 새로고침한 뒤 다시 시도해 주세요.'
 export const UNDO_LABEL = '되돌리기'
 export const RESTORE_LABEL = '되살리기'
+// 현금을 직접 늘리라고 권하지 않는다: 직접 고친 현금은 지키는 규칙이라 되돌릴 때 빠지지 않아 총액이 는다
+export const RESTORE_SHORT = '원화 현금이 모자라 되돌리지 않았습니다. 끌어서 늘린 다른 종목을 먼저 되돌리거나, 서랍을 닫고 트리맵의 되돌리기로 전체를 되돌려 주세요.'
 
 // 비율(0.152)을 받아 소수 첫째 자리 퍼센트로 쓴다
 export function formatPct(ratio) {
@@ -250,6 +252,8 @@ export const BUILDER_TEXT = {
   bondBadge: '기본 추천(변경 가능)',
   bondNone: '담지 않음(현금으로)',
   bondQuoteError: '채권 시세를 받지 못해 채권 몫은 현금으로 둡니다.',
+  seedShort: '담은 종목을 한 주씩 담기에도 주식 몫이 모자라 금액을 바꾸지 않았습니다.',
+  seedCut: '새 금액의 주식 몫에 맞춰 담은 종목의 수량을 줄였습니다.',
   splitShort: '담은 종목을 한 주씩 담기에도 주식 예산이 모자랍니다.',
   ratioSaveError: '포트폴리오는 저장했지만 기준 비율은 저장하지 못했습니다. 내 정보에서 다시 바꿔 주세요.',
   done: '포트폴리오에 담기',
@@ -300,6 +304,15 @@ export function settleText({ unallocated, over, cash }) {
   if (unallocated > 0) return `주식을 담지 않은 ${formatKrwKo(unallocated)}이 원화 현금에 합쳐져 총 ${formatKrwKo(cash)}으로 저장됩니다.`
   return `원화 현금은 ${formatKrwKo(cash)}으로 저장됩니다.`
 }
+// 트리맵 현금 칸의 짧은 금액: 가장 큰 단위만 쓰고 그 아래는 버린다(전체 금액은 정보 창에 있다). 1만이 안 되면 그대로 쓴다
+export function shortMoney(v) {
+  const [size, name] = [[1e12, '조'], [1e8, '억'], [1e4, '만'], [1, '']].find(([n]) => v >= n) ?? [1, '']
+  return `${Math.floor(v / size).toLocaleString('ko-KR')}${name}`
+}
+// 트리맵 칸을 끄는 동안의 말풍선(설계 2026-12-23-treemap-resize)
+export const resizeText = (quantity, weight, blocked) => `${formatQuantity(quantity)}주 · ${formatPct(weight)}${blocked ? ' · 쓸 수 있는 원화 현금이 없습니다' : ''}`
+// 칸을 판 밖으로 끌어 버릴 때의 문구. hint는 화면 낭독기만 읽는다
+export const TOSS_TEXT = { hint: '판 밖으로 끌면 삭제', remove: '삭제하기', toCash: '평가액은 현금으로', toBudget: '구성에서 뺍니다' }
 export const PORTFOLIO_EMPTY = '보유 종목 편집에서 종목을 더하거나 CSV를 올리면 예상 변동성이 계산됩니다.'
 export const ASSET_GROUP_NAMES = { stock: '주식', bond: '채권', cash: '현금', 'stock-stock': '주식', 'stock-etf': 'ETF' }
 export const CHANGE_LABELS = {

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { BUILDER_TEXT } from '../../copy.js'
-import { parseSeed } from '../../builder.js'
+import { formatSeed, parseSeed } from '../../builder.js'
 
 // 빈 포트폴리오의 첫 단계(명세서 5.3 '처음 구성'): 투자할 금액. 이미 가진 종목이 있으면 바로 편집 서랍·CSV로 간다
 defineProps({ busy: { type: Boolean, default: false } })
@@ -13,10 +13,8 @@ const tried = ref(false)
 const seed = computed(() => parseSeed(text.value))
 const showError = computed(() => tried.value && seed.value === null)
 
-// 숫자만 남겨 천 단위 쉼표를 붙인다. 글자가 섞이면 고칠 수 있게 그대로 두고 오류로 알린다
 function onInput(e) {
-  const digits = e.target.value.replace(/[,\s]/g, '')
-  text.value = /^\d{1,15}$/.test(digits) ? Number(digits).toLocaleString('ko-KR') : e.target.value
+  text.value = formatSeed(e.target.value)
   e.target.value = text.value
 }
 function preset(man) {

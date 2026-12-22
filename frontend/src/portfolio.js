@@ -12,6 +12,8 @@ export function assetKey(item) {
   return item.cash_currency ? `cash:${item.cash_currency}` : `${item.market}:${item.symbol}`
 }
 
+export const KRW_CASH = 'cash:KRW'
+
 const blank = (v) => (v === null || v === undefined ? '' : v)
 
 // GET /portfolio·CSV·검색 결과 항목을 편집 행으로 바꾼다. 입력칸 값이라 빈칸은 ''로 둔다
@@ -203,7 +205,16 @@ export function cellColors(bg, lift = 0) {
 }
 
 // backend portfolio/csv_import.py가 읽는 형식(명세서 4.3)
-export const CSV_TEMPLATE = 'market,symbol,quantity,avg_price\nkr,005930,10,70000\nus,AAPL,5,190\ncash,KRW,1000000,\n'
+const CSV_HEAD = 'market,symbol,quantity,avg_price\n'
+export const CSV_TEMPLATE = `${CSV_HEAD}kr,005930,10,70000\nus,AAPL,5,190\ncash,KRW,1000000,\n`
+
+// 지금 표를 같은 형식으로 쓴다(그대로 다시 올릴 수 있다). 수량을 못 읽는 행은 올릴 때 오류가 되므로 빼고, 남는 행이 없으면 null
+export function portfolioCsv(rows) {
+  const lines = rows.filter((r) => parseAmount(r.quantity) !== null).map((r) => (r.cash_currency
+    ? `cash,${r.cash_currency},${parseAmount(r.quantity)},`
+    : `${r.market},${r.symbol},${parseAmount(r.quantity)},${toNumber(r.avg_price) ?? ''}`))
+  return lines.length ? `${CSV_HEAD}${lines.join('\n')}\n` : null
+}
 
 // 명세서 5.3의 6번 집중 진단 막대. 쏠림이 큰 묶음부터 보이게 위험 기여 내림차순
 // 명세서 3.6: 시장 전체 지수 ETF 묶음은 묶음 한도를 보지 않는다(서버 경고도 내지 않는다)
@@ -273,8 +284,10 @@ export function withoutExcluded(holdings, excludedKeys, assets) {
 
 // 보유 종목 트리맵 칸 배치(squarified, Bruls 외 2000). 값이 큰 것부터 짧은 변을 따라 한 줄씩 채우되,
 // 칸을 하나 더 넣어 가장 길쭉한 칸의 비율이 나빠지면 줄을 닫는다. 값이 0 이하인 항목은 그리지 않는다(위험 기여는 음수일 수 있다)
-export function squarify(items, width, height) {
+// plan(Map)을 주면 처음 부를 때의 줄 나눔을 id로 적어 두고 다음부터 그대로 쓴다: 칸을 끄는 동안 다시 정렬하면 잡은 변이 손에서 달아난다
+export function squarify(items, width, height, plan = null, id = '') {
   const list = items.filter((i) => i.value > 0).sort((a, b) => b.value - a.value)
+  const held = plan?.get(id)
   const total = list.reduce((t, i) => t + i.value, 0)
   const out = []
   if (!total || width <= 0 || height <= 0) return out
@@ -285,13 +298,10 @@ export function squarify(items, width, height) {
     const areas = row.map((r) => r.area)
     return Math.max((side * side * Math.max(...areas)) / (sum * sum), (sum * sum) / (side * side * Math.min(...areas)))
   }
-  while (rest.length) {
-    const side = Math.min(w, h)
-    let n = 1
-    while (n < rest.length && worst(rest.slice(0, n + 1), side) <= worst(rest.slice(0, n), side)) n++
-    const row = rest.slice(0, n)
+  const rows = []
+  const put = (row, upright) => {
     const sum = row.reduce((t, r) => t + r.area, 0)
-    if (w >= h) {
+    if (upright) {
       const cw = sum / h
       let cy = y
       for (const r of row) { out.push({ key: r.key, x, y: cy, w: cw, h: r.area / cw }); cy += r.area / cw }
@@ -302,8 +312,27 @@ export function squarify(items, width, height) {
       for (const r of row) { out.push({ key: r.key, x: cx, y, w: r.area / rh, h: rh }); cx += r.area / rh }
       y += rh; h -= rh
     }
+    rows.push({ keys: row.map((r) => r.key), upright })
+  }
+  if (held) {
+    const by = new Map(rest.map((r) => [r.key, r]))
+    for (const r of held) {
+      const row = r.keys.filter((k) => by.has(k)).map((k) => by.get(k))
+      row.forEach((c) => by.delete(c.key))
+      if (row.length) put(row, r.upright)
+    }
+    // 끄는 동안 새로 생긴 칸(줄인 만큼 다시 생긴 빈 칸)은 마지막 줄에 둔다
+    if (by.size) put([...by.values()], w >= h)
+    return out
+  }
+  while (rest.length) {
+    const side = Math.min(w, h)
+    let n = 1
+    while (n < rest.length && worst(rest.slice(0, n + 1), side) <= worst(rest.slice(0, n), side)) n++
+    put(rest.slice(0, n), w >= h)
     rest = rest.slice(n)
   }
+  plan?.set(id, rows)
   return out
 }
 
@@ -319,15 +348,15 @@ function frameInner(f, pad, head, minW = 64) {
 }
 const shift = (list, box, extra) => list.map((c) => ({ ...c, x: box.x + c.x, y: box.y + c.y, ...extra }))
 
-export function nestedSquarify(groups, width, height, { pad = 3, head = 20 } = {}) {
+export function nestedSquarify(groups, width, height, { pad = 3, head = 20, plan = null, id = '' } = {}) {
   const sums = groups.map((g) => ({ key: g.id, value: g.items.reduce((t, i) => t + Math.max(0, i.value), 0) }))
   const byId = new Map(groups.map((g) => [g.id, g]))
   const frames = []
   const cells = []
-  for (const f of squarify(sums, width, height)) {
+  for (const f of squarify(sums, width, height, plan, id)) {
     const inner = frameInner(f, pad, head)
     frames.push({ ...f, head: inner.head })
-    cells.push(...shift(squarify(byId.get(f.key).items, inner.w, inner.h), inner, { group: f.key }))
+    cells.push(...shift(squarify(byId.get(f.key).items, inner.w, inner.h, plan, `${id}/${f.key}`), inner, { group: f.key }))
   }
   return { frames, cells }
 }
@@ -342,6 +371,7 @@ export const ASSET_GROUPS = ['stock', 'bond', 'cash']
 
 // 자산군 트리맵(사용자 피드백 2026-12-21). 바깥 칸(주식·채권·현금, 늘 셋 다)을 지금 비율(넓이 값의 합)대로 한 방향(dir 'row' 좌우, 'col' 위아래)으로만 나눈다.
 // 지금 0인 자산군은 thin 길이의 좁은 칸으로 남기고(이름·0%·느낌표 자리), 나머지가 남은 길이를 비율대로 나눈다.
+// 0이 아닌 자산군은 least보다 짧아지지 않는다.
 // 종목이 하나도 없으면 기준 비율(target)대로 나누고, 그것도 없으면 똑같이 나눈다. goal은 같은 판을 기준 비율(target)로 나눈 칸이다(느낌표를 올리면 가상 상자로 보인다).
 // 주식 칸은 종목이 생기면 '주식'·'ETF' 하위 칸(stock-stock·stock-etf, 있는 쪽만)으로 감싼다.
 // byCluster면 '주식' 하위 칸 안을 다시 군집(item.cluster)별 칸(level 3)으로 묶는다(사용자 피드백 2026-12-21, ETF 칸은 그대로).
@@ -351,7 +381,7 @@ export const ASSET_GROUPS = ['stock', 'bond', 'cash']
 // items: { key, value, group: 'stock'|'bond'|'cash', etf: boolean, cluster }, target: { stock, bond, cash } 0~1. frames의 level은 바깥 1, 하위 2, 군집 3
 export const SLOT_KEY = 'slot:stock-empty'
 const TIGHT = { min: 40, max: 92, height: 120 }
-export function assetSlice(items, target, width, height, { dir = 'row', thin = 8, pad = 3, head = 20, tightHead = 58, byCluster = false, budget = null } = {}) {
+export function assetSlice(items, target, width, height, { dir = 'row', thin = 8, least = 0, pad = 3, head = 20, tightHead = 58, byCluster = false, budget = null, plan = null } = {}) {
   const row = dir === 'row'
   const along = row ? width : height
   const rect = (start, len) => (row ? { x: start, y: 0, w: len, h: height } : { x: 0, y: start, w: width, h: len })
@@ -359,10 +389,20 @@ export function assetSlice(items, target, width, height, { dir = 'row', thin = 8
   const slice = (share) => {
     const sum = ASSET_GROUPS.reduce((t, g) => t + share(g), 0)
     const empty = ASSET_GROUPS.filter((g) => !(share(g) > 0))
-    const rest = along - empty.length * thin
+    // 0은 아니어도 아주 작은 자산군(칸을 끌고 남은 현금 몇천 원)은 비율대로면 0px에 가까워 이름·단추가 경계를 벗어난다.
+    // least 길이를 먼저 떼고 나머지가 남은 길이를 나눈다. 떼고 나면 새로 작아지는 자산군이 있을 수 있어 늘지 않을 때까지 되풀이한다
+    const small = new Set()
+    const free = () => ASSET_GROUPS.filter((g) => !empty.includes(g) && !small.has(g))
+    let rest = along - empty.length * thin
+    let pool = sum
+    for (;;) {
+      const next = free().filter((g) => (share(g) / pool) * rest < least)
+      if (!next.length || next.length === free().length) break
+      for (const g of next) { small.add(g); rest -= least; pool -= share(g) }
+    }
     let at = 0
     return ASSET_GROUPS.map((g) => {
-      const len = empty.includes(g) ? thin : (share(g) / sum) * rest
+      const len = empty.includes(g) ? thin : small.has(g) ? least : (share(g) / pool) * rest
       const r = { key: g, share: share(g) / (sum || 1), thin: empty.includes(g), ...rect(at, len) }
       at += len
       return r
@@ -383,13 +423,13 @@ export function assetSlice(items, target, width, height, { dir = 'row', thin = 8
     const mine = items.filter((i) => i.group === g)
     if (budget && g === 'stock' && budget.unallocatedStockKrw > 0) mine.push({ key: SLOT_KEY, value: budget.unallocatedStockKrw })
     if (budget || g !== 'stock' || !(sums.stock > 0)) {
-      cells.push(...shift(squarify(mine, inner.w, inner.h), inner, { group: g }))
+      cells.push(...shift(squarify(mine, inner.w, inner.h, plan, g), inner, { group: g }))
       continue
     }
     const subs = [['stock-stock', false], ['stock-etf', true]]
       .map(([id, etf]) => ({ id, items: mine.filter((i) => !!i.etf === etf) }))
       .filter((s2) => s2.items.some((i) => i.value > 0))
-    const nested = nestedSquarify(subs, inner.w, inner.h, { pad, head })
+    const nested = nestedSquarify(subs, inner.w, inner.h, { pad, head, plan, id: g })
     frames.push(...shift(nested.frames, inner, { level: 2 }))
     for (const sub of nested.frames) {
       const mineSub = nested.cells.filter((c) => c.group === sub.key)
@@ -400,7 +440,7 @@ export function assetSlice(items, target, width, height, { dir = 'row', thin = 8
       const box = frameInner(sub, pad, head)
       const stocks = subs.find((x) => x.id === sub.key).items
       const ids = [...new Set(stocks.map((i) => i.cluster))]
-      const groups = nestedSquarify(ids.map((id) => ({ id, items: stocks.filter((i) => i.cluster === id) })), box.w, box.h, { pad, head })
+      const groups = nestedSquarify(ids.map((id) => ({ id, items: stocks.filter((i) => i.cluster === id) })), box.w, box.h, { pad, head, plan, id: 'cluster' })
       frames.push(...shift(shift(groups.frames, box, { level: 3 }), inner))
       cells.push(...shift(shift(groups.cells, box), inner))
     }
@@ -408,6 +448,54 @@ export function assetSlice(items, target, width, height, { dir = 'row', thin = 8
   const [a, b, c] = now.map((f) => (row ? { at: f.x, len: f.w } : { at: f.y, len: f.h }))
   const edges = budget ? [{ key: 'stock', at: a.at + a.len }, { key: 'cash', at: Math.min(b.at + b.len, c.at) }] : []
   return { frames, cells, goal, edges }
+}
+
+// 트리맵 칸 끌기(설계 2026-12-23-treemap-resize): 잡은 변의 길이가 target(px)에 가장 가까운 정수 수량.
+// sizeAt(q)는 줄 나눔을 고정한 배치에서 그 수량일 때의 변 길이라 수량이 늘면 줄지 않는다.
+// 판을 끝까지 채운 변처럼 수량을 바꿔도 거의 안 변하는 길이에서는 답이 한없이 튀므로, 넓이 변화를 끈 비율의 1~3제곱 안으로 묶는다
+export function resizeQuantity({ sizeAt, size, target, from, max }) {
+  const rate = Math.max(target, 1) / size
+  const [a, b] = [from * rate, from * rate ** 3].sort((x, y) => x - y)
+  const top = Math.max(1, Math.floor(max))
+  const lo = Math.min(top, Math.max(1, Math.round(a)))
+  const hi = Math.min(top, Math.max(1, Math.round(b)))
+  let [l, r] = [lo, hi]
+  while (l < r) {
+    const mid = Math.floor((l + r) / 2)
+    if (sizeAt(mid) < target) l = mid + 1
+    else r = mid
+  }
+  return l > lo && target - sizeAt(l - 1) < sizeAt(l) - target ? l - 1 : l
+}
+
+// 끄는 손(target)에 맞는 수량과 막힘 여부. unit: 한 번에 옮길 주 수.
+// 1주보다 적게 가진 종목(미국 소수점 주식)도 줄이다 늘거나, 현금 없이 1주로 올라가지 않는다
+export function dragQuantity({ sizeAt, size, target, from, max, unit = 1 }) {
+  const grow = target > size
+  const top = Math.max(from, Math.floor(max))
+  let q = resizeQuantity({ sizeAt, size, target, from, max })
+  if (unit > 1 && q > 1 && q < top) q = Math.max(1, Math.round(from) + Math.round((q - from) / unit) * unit)
+  q = grow ? Math.min(top, Math.max(from, q)) : Math.min(from, q)
+  return { quantity: q, blocked: grow && q >= top }
+}
+
+// 한 종목의 수량을 바꿨을 때 트리맵이 그릴 값(스토어를 바꾸지 않고 변 길이를 재려고 쓴다). 돈의 규칙은 스토어의 resize와 같다:
+// 저장된 포트폴리오는 원화 현금이 차액을 받고, 처음 구성은 빈 칸을 먼저 쓰고 모자라면 주식 비율이 현금 비율에서 늘어난다
+export function resizePreview(items, budget, { key, price, from }, quantity) {
+  const cost = (quantity - from) * price
+  const next = items.map((i) => (i.key === key ? { ...i, value: quantity * price } : i))
+  if (budget) {
+    const seed = budget.amounts.stock + budget.amounts.bond + budget.amounts.cash
+    const over = Math.max(0, cost - budget.unallocatedStockKrw)
+    // 이미 주식 몫보다 많이 담았으면 줄여도 넘친 만큼은 빈 칸이 생기지 않는다
+    const spare = budget.unallocatedStockKrw - Math.max(0, items.reduce((t, i) => t + (i.group === 'stock' ? i.value : 0), 0) - budget.amounts.stock)
+    const stock = Math.min(budget.ratios.stock + (over / seed) * 100, 100 - budget.ratios.bond)
+    const ratios = { stock, bond: budget.ratios.bond, cash: 100 - budget.ratios.bond - stock }
+    return { items: next, budget: { ...budget, ratios, unallocatedStockKrw: Math.max(0, spare - cost) } }
+  }
+  const cash = next.find((i) => i.key === KRW_CASH)
+  if (!cash) return { items: [...next, { key: KRW_CASH, value: Math.max(0, -cost), group: 'cash', etf: false, cluster: 'etc' }], budget }
+  return { items: next.map((i) => (i === cash ? { ...i, value: Math.max(0, i.value - cost) } : i)), budget }
 }
 
 // 저장본과 지금 표에서 수량이 다른(더했거나 뺀 것 포함) 행의 키

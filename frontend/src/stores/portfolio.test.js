@@ -453,3 +453,89 @@ test('눌러 온 알림 표시는 그 포트폴리오에만 남고 다른 것을
   store.setCurrent(1)
   assert.equal(store.pickedAlertId, null)
 })
+
+test('칸 끌기: 원화 현금이 차액을 받고, 0원이면 행을 지우며, 되돌리면 처음 값이다', () => {
+  const store = fresh(async () => json(200, { assets: [], warnings: [] }))
+  store.add(stock('000001', 2.5))
+  store.addCash('KRW')
+  store.update('cash:KRW', { quantity: '1,000' })
+  const base = { quantity: 2.5, cash: 1000, price: 200.4 }
+  const read = () => store.rows.map((r) => [r.key, r.quantity])
+  store.resize('kr:000001', 5, base)
+  assert.deepEqual(read(), [['kr:000001', 5], ['cash:KRW', 499]])
+  store.resize('kr:000001', 2.5, base)
+  assert.deepEqual(read(), [['kr:000001', 2.5], ['cash:KRW', 1000]])
+  store.resize('kr:000001', 5, { quantity: 2.5, cash: 500, price: 200 })
+  assert.deepEqual(read(), [['kr:000001', 5]])
+  assert.ok(store.canSave)
+  store.resize('kr:000001', 1, { quantity: 5, cash: 0, price: 200 })
+  assert.deepEqual(read(), [['kr:000001', 1], ['cash:KRW', 800]])
+})
+
+test('칸 버리기: 행을 지우고 평가액을 원화 현금이 받는다', () => {
+  const store = fresh(async () => json(200, { assets: [], warnings: [] }))
+  store.add(stock('000001', 2))
+  store.add(stock('000002', 1))
+  store.discard('kr:000001', 1000.4)
+  assert.deepEqual(store.rows.map((r) => [r.key, r.quantity]), [['kr:000002', 1], ['cash:KRW', 1000]])
+  store.discard('kr:000002', 500)
+  assert.deepEqual(store.rows.map((r) => [r.key, r.quantity]), [['cash:KRW', 1500]])
+})
+
+test('한 종목 되돌리기: 끌거나 버리며 현금이 주고받은 돈까지 되돌려 총액이 부풀지 않는다', () => {
+  const store = fresh(async () => json(200, { assets: [], warnings: [] }))
+  store.applySaved({ id: 1, holdings: [stock('000001', 4), stock('000002', 1), { cash_currency: 'KRW', quantity: 500 }], evaluation: { assets: [] }, updated_at: null })
+  const read = () => Object.fromEntries(store.rows.map((r) => [r.key, Number(r.quantity)]))
+  const start = read()
+  const saved = (key) => store.saved.find((r) => r.key === key)
+  store.discard('kr:000001', 400)
+  assert.equal(read()['cash:KRW'], 900)
+  store.restore(saved('kr:000001'))
+  assert.deepEqual(read(), start)
+  // 두 번 끌고(현금을 다 써 행이 사라짐) 버린 뒤 되살려도 같다
+  store.resize('kr:000001', 6, { quantity: 4, cash: 500, price: 100 })
+  store.resize('kr:000001', 9, { quantity: 6, cash: 300, price: 100 })
+  assert.equal(read()['cash:KRW'], undefined)
+  store.discard('kr:000001', 900)
+  store.restore(saved('kr:000001'))
+  assert.deepEqual(read(), start)
+  // 현금을 직접 고쳤으면 그 값을 지킨다
+  store.discard('kr:000001', 400)
+  store.update('cash:KRW', { quantity: 700 })
+  store.restore(saved('kr:000001'))
+  assert.deepEqual(read(), { ...start, 'cash:KRW': 700 })
+})
+
+test('한 종목 되돌리기: A를 줄여 B를 늘렸으면 어느 순서로 되돌려도 총액이 그대로다', () => {
+  const store = fresh(async () => json(200, { assets: [], warnings: [] }))
+  const read = () => Object.fromEntries(store.rows.map((r) => [r.key, Number(r.quantity)]))
+  const total = () => { const q = read(); return ((q['kr:A'] ?? 0) + (q['kr:B'] ?? 0)) * 100 + (q['cash:KRW'] ?? 0) }
+  const restore = (key) => store.restore(store.saved.find((r) => r.key === key))
+  const shrink = { resize: () => store.resize('kr:A', 1, { quantity: 4, cash: 50, price: 100 }), discard: () => store.discard('kr:A', 400) }
+  for (const how of ['resize', 'discard']) {
+    for (const order of [['kr:A', 'kr:B'], ['kr:B', 'kr:A']]) {
+      store.applySaved({ id: 1, holdings: [stock('A', 4), stock('B', 1), { cash_currency: 'KRW', quantity: 50 }], evaluation: { assets: [] }, updated_at: null })
+      const start = read()
+      shrink[how]()
+      store.resize('kr:B', 4, { quantity: 1, cash: read()['cash:KRW'], price: 100 })
+      const before = read()
+      if (order[0] === 'kr:A') {
+        // B에 쓴 돈이 돌아오기 전이라 막히고 표는 그대로다
+        assert.equal(restore('kr:A'), null)
+        assert.equal(store.restoreShort, 'kr:A')
+        assert.deepEqual(read(), before)
+        // 안내 문구가 권하는 다른 길: 전체 되돌리기
+        store.revert()
+        assert.equal(store.restoreShort, null)
+        assert.deepEqual(read(), start)
+        shrink[how]()
+        store.resize('kr:B', 4, { quantity: 1, cash: read()['cash:KRW'], price: 100 })
+      }
+      restore('kr:B')
+      assert.equal(store.restoreShort, null)
+      assert.equal(total(), 550)
+      assert.equal(restore('kr:A'), 'kr:A')
+      assert.deepEqual(read(), start)
+    }
+  }
+})
