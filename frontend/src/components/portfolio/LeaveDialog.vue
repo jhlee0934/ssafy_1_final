@@ -29,8 +29,8 @@ const onClose = () => answerLeave('cancel')
 </template>
 
 <style scoped>
-.leave { max-width: min(26rem, calc(100vw - 2rem)); padding: 1.25rem 1.375rem; border: 1px solid var(--ink); background: var(--surface); color: var(--text); }
-.leave::backdrop { background: rgb(10 13 20 / 0.18); }
+.leave { max-width: min(26rem, calc(100vw - 2rem)); padding: 1.25rem 1.375rem; border: 1px solid var(--ink); background: var(--background); color: var(--text); }
+.leave::backdrop { background: rgb(0 0 0 / 0.55); }
 .leave h2 { margin: 0 0 var(--space-2); font-size: var(--fs-md); }
 .leave p { margin: 0 0 var(--space-4); }
 .actions { display: flex; justify-content: flex-end; gap: var(--space-2); }

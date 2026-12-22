@@ -5,13 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>파고 PAGO</title>
-    <!-- 첫 그림 전에 다크 모드를 정해 밝은 화면이 잠깐 비치지 않게 한다(theme.js의 resolveTheme와 같은 규칙) -->
-    <script>
-      try {
-        var t = localStorage.getItem('theme')
-        document.documentElement.dataset.theme = t === 'light' || t === 'dark' ? t : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-      } catch (e) {}
-    </script>
   </head>
   <body>
     <div id="app"></div>

@@ -1,6 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed } from 'vue'
 import { SCREEN_TEXT } from '../../copy.js'
 import { useAlertsStore } from '../../stores/alerts.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
@@ -9,19 +8,10 @@ import { usePortfolioStore } from '../../stores/portfolio.js'
 // (사용자 피드백 2026-12-21: 막대 설명 문구는 두지 않는다)
 const store = usePortfolioStore()
 const alerts = useAlertsStore()
-const route = useRoute()
-const router = useRouter()
 
-// 전환 알림이 난 동안 강조한다(설계 4.8). 알림 내역에서 그 알림을 눌러 오면 이미 읽음이라 주소(?from=sentiment&p=id)로도 켠다.
-// 주소의 값은 처음 한 번만 담고 주소에서 지운다: 남겨 두면 새로고침해도 강조가 다시 켜진다.
-// 담은 값도 다른 포트폴리오를 고르면 버린다(p가 가리킨 포트폴리오에만 해당한다)
-const fromAlert = ref(route.query.from === 'sentiment' ? Number(route.query.p) : null)
-if (route.query.from !== undefined || route.query.p !== undefined) {
-  const { from: _from, p: _p, ...rest } = route.query
-  router.replace({ query: rest })
-}
-watch(() => store.currentId, (id) => { if (id !== fromAlert.value) fromAlert.value = null })
-const switched = computed(() => (fromAlert.value !== null && fromAlert.value === store.currentId) || alerts.items.some((a) => a.type === 'sentiment' && !a.read_at))
+// 전환 알림이 난 동안 강조한다(설계 4.8). 알림 서랍에서 그 알림을 눌러 오면 이미 읽음이라 스토어의 표시(fromSentimentId)로도 켠다.
+// 이 컴포넌트는 다시 받는 동안 내려갔다 다시 뜨므로 표시를 여기 두지 않는다
+const switched = computed(() => (store.fromSentimentId !== null && store.fromSentimentId === store.currentId) || alerts.items.some((a) => a.type === 'sentiment' && !a.read_at))
 </script>
 
 <template>

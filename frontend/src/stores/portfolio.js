@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ApiError, api } from '../api.js'
 import { applyProposalRows, withoutZeroRows, assetKey, debounce, evaluatePayload, latest, parseAmount, sameHoldings, savePayload, toNumber, toRow, withoutExcluded } from '../portfolio.js'
+import { SAVE_STALE } from '../copy.js'
 import { useAuthStore } from './auth.js'
 
 const QUANTITY_MISSING = '수량을 넣어 주세요.'
@@ -38,6 +39,11 @@ export const usePortfolioStore = defineStore('portfolio', {
     // 명세서 4.2: 계정마다 이름 붙인 포트폴리오 여러 개. currentId가 편집·평가·조정안의 대상이다
     portfolios: [],
     currentId: null,
+    // 지금 표(rows)가 속한 포트폴리오. 받기·저장이 성공할 때만 바뀐다. currentId와 다르면 저장하지 않는다(save)
+    rowsId: null,
+    // 시장 심리 전환 알림을 눌러 온 포트폴리오(명세서 5.3). 누르면 읽음이 되어 '읽지 않은 전환 알림' 강조가 꺼지므로 따로 남긴다.
+    // 주소나 컴포넌트에 두면 다시 받는 동안(loading) 트리맵째 내려가면서 잃는다
+    fromSentimentId: null,
     rows: [],
     saved: [],
     result: null,
@@ -73,6 +79,7 @@ export const usePortfolioStore = defineStore('portfolio', {
     // keepRows: 저장을 기다리는 동안 표를 고쳤으면 그 입력을 응답으로 덮지 않고 "저장하지 않은 변경"으로 남긴다
     applySaved(body, keepRows = false) {
       this.saved = body.holdings.map(toRow)
+      this.rowsId = body.id ?? null
       this.savedResult = body.evaluation
       this.updatedAt = body.updated_at
       this.error = null
@@ -91,13 +98,20 @@ export const usePortfolioStore = defineStore('portfolio', {
     },
     setCurrent(id) {
       this.currentId = id
+      // 다른 포트폴리오를 고르면 버린다. 되돌아와도 다시 켜지지 않는다
+      if (id !== this.fromSentimentId) this.fromSentimentId = null
       if (id == null) storage()?.removeItem(CURRENT_KEY)
       else storage()?.setItem(CURRENT_KEY, String(id))
     },
+    markFromSentiment(id) {
+      if (id === this.currentId) this.fromSentimentId = id
+    },
     // 종목 화면의 '넣을 포트폴리오' 상자용. 주 화면을 열기 전이라 표는 건드리지 않는다
-    async loadList() {
+    // keepCurrent: 주 화면이 표를 보이는 중에 부를 때(알림 서랍). 보던 포트폴리오가 다른 기기에서 지워졌어도 currentId를 옮기지 않는다:
+    // 옮기면 화면의 표가 그 포트폴리오에 저장된다. 그대로 두면 저장은 404 오류로 끝난다
+    async loadList(keepCurrent = false) {
       this.portfolios = await api('/portfolios')
-      if (!this.portfolios.some((p) => p.id === this.currentId)) {
+      if (!keepCurrent && !this.portfolios.some((p) => p.id === this.currentId)) {
         const id = rememberedId()
         this.currentId = this.portfolios.some((p) => p.id === id) ? id : this.portfolios[0]?.id ?? null
       }
@@ -236,6 +250,11 @@ export const usePortfolioStore = defineStore('portfolio', {
       }
     },
     async save() {
+      // 다른 포트폴리오를 고른 뒤 표 받기가 실패하면(502 등) 앞 포트폴리오의 표가 화면에 남는다. 그 표를 새 대상에 저장하지 않는다
+      if (this.rowsId !== (this.currentId ?? null)) {
+        this.error = SAVE_STALE
+        return
+      }
       const holdings = savePayload(this.rows)
       if (holdings === null) return
       // 응답을 기다리는 동안 행을 지울 수 있으므로 보낸 순서의 키를 미리 잡아 둔다

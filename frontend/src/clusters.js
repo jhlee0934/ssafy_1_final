@@ -445,3 +445,27 @@ export function pickedItems(members, keys) {
   return members.filter((m) => want.has(key(m)) && !m.held)
     .map(({ market, symbol, name }) => ({ market, symbol, name, currency: market === 'kr' ? 'KRW' : 'USD', is_etf: false, asset_class: 'equity' }))
 }
+
+// 씨앗을 고정한 난수(mulberry32). 별·물결처럼 다시 그려도 같은 자리에 있어야 하는 장식에 쓴다
+export function seeded(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+// 별: 판 크기에 비례한 수를 늘 같은 자리에. 다섯에 하나만 반짝인다. 종목 묶음 지도와 로그인·가입 화면이 같이 쓴다
+export function starField(w, h) {
+  const rnd = seeded(7)
+  const n = Math.round(Math.min(260, (w * h) / 3600))
+  return Array.from({ length: n }, (_, i) => {
+    const r = [0.5, 0.6, 0.7, 0.9, 1.1, 1.4][Math.floor(rnd() * 6)]
+    return {
+      // 작은 별이 먼 층: 지도를 끈 거리의 5% / 10% / 18%만 따라 움직인다(JMC-102)
+      x: rnd() * w, y: rnd() * h, r, f: r <= 0.6 ? 0.05 : r <= 0.9 ? 0.1 : 0.18, o: 0.25 + rnd() * 0.65,
+      tw: i % 5 === 0 ? { animationDelay: `-${(rnd() * 6).toFixed(1)}s`, animationDuration: `${(3 + rnd() * 4).toFixed(1)}s` } : null,
+    }
+  })
+}

@@ -3,12 +3,13 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import AttentionStrip from '../components/stocks/AttentionStrip.vue'
+import SearchBox from '../components/SearchBox.vue'
 import BranchBars from '../components/stocks/BranchBars.vue'
 import GradeLabel from '../components/GradeLabel.vue'
 import SentimentStrip from '../components/SentimentStrip.vue'
 import StarButton from '../components/StarButton.vue'
 import Term from '../components/Term.vue'
-import { SCREEN_TEXT, FLAG_TEXT, GRADE_NAMES, LOADING, US_PRICE_BRANCH_NOTE, displayScore, formatKrw, largeKrw, gradeOf } from '../copy.js'
+import { SCREEN_TEXT, STOCK_CLUSTER_LINK, FLAG_TEXT, GRADE_NAMES, LOADING, US_PRICE_BRANCH_NOTE, displayScore, formatKrw, largeKrw, gradeOf } from '../copy.js'
 import { latest } from '../portfolio.js'
 import { useAuthStore } from '../stores/auth.js'
 import { useFavoritesStore } from '../stores/favorites.js'
@@ -107,6 +108,11 @@ watch(() => route.query, load, { immediate: true })
     <header class="head">
       <h1 id="stocks-title">전체 종목</h1>
       <p v-if="data" class="muted">{{ data.count.toLocaleString('ko-KR') }}개 · 기준일 {{ asOfText }}</p>
+      <!-- 임시: 머리 띠에서 검색창과 '종목 묶음'이 빠져 여기서 찾고 간다. 종목 탭 개편(다음 카드)이 지도와 사이드바 검색을 합치면 지운다 -->
+      <div class="bridge">
+        <SearchBox class="find" label="종목 검색" @select="(i) => router.push(`/stocks/${i.market}/${i.symbol}`)" />
+        <RouterLink to="/clusters" class="link">{{ STOCK_CLUSTER_LINK }}</RouterLink>
+      </div>
     </header>
 
     <SentimentStrip />
@@ -223,6 +229,9 @@ watch(() => route.query, load, { immediate: true })
 .head { display: flex; align-items: baseline; gap: var(--space-3); flex-wrap: wrap; }
 .head h1 { margin: 0; }
 .head p { margin: 0; }
+.bridge { margin-left: auto; display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.bridge .find { width: 16rem; }
+@media (max-width: 48rem) { .bridge { width: 100%; margin-left: 0; } .bridge .find { flex: 1 1 100%; width: auto; } .bridge a { display: inline-flex; align-items: center; min-height: 2.75rem; } }
 .filters { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .filters { align-items: flex-end; }
 .filters label, .sort-pick { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--fs-sm); color: var(--text-muted); }

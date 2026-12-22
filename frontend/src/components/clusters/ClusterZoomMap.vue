@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { CLUSTER_ZOOM_HINT, bubbleTitle, formatPct, memberTitle, regionCount, regionTitle, signedChange, volStepName } from '../../copy.js'
-import { PARENT_ZOOM, STYLE_ZOOM, hazeSpots, heldKeys, mapLayers, mapLevel, memberSpots, openPath, shiftBy, shiftDot, skyStep, wrap, driftAt, dotLook, warmSpots, keepInside } from '../../clusters.js'
+import { PARENT_ZOOM, STYLE_ZOOM, hazeSpots, heldKeys, mapLayers, mapLevel, memberSpots, openPath, shiftBy, shiftDot, skyStep, wrap, driftAt, dotLook, warmSpots, keepInside, starField } from '../../clusters.js'
 import { mix } from '../../portfolio.js'
 import { shortName } from '../../stocks.js'
 
@@ -27,11 +27,11 @@ const GRADE_COLORS = [1, 2, 3, 4, 5].map((g) => css(`--grade-${g}`))
 // 점수 없는 묶음은 등급 색이 아닌 회색
 const NO_SCORE = css('--map-none')
 const WHITE = css('--map-white')
-const INK = css('--map-ink')
-const MUTED = css('--map-muted')
-const GLOW = css('--map-glow')
+const INK = css('--text')
+const MUTED = css('--text-muted')
+const GLOW = css('--accent')
 const STAR = css('--map-star')
-const BG = css('--map-bg')
+const BG = css('--surface')
 const NEB = [css('--map-neb-1'), css('--map-neb-2')]
 
 // 묶음 원이 화면에서 이 반지름(px)을 넘으면 흐린 점 대신 선으로 이은 소속 종목을 또렷하게 그린다
@@ -245,27 +245,7 @@ onBeforeUnmount(() => {
   stopIdle(warmTimer)
 })
 
-// 별: 판 크기에 비례한 수를 늘 같은 자리에(씨앗 고정 난수). 다섯에 하나만 반짝인다
-function seeded(seed) {
-  return () => {
-    seed = (seed + 0x6d2b79f5) | 0
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-const stars = computed(() => {
-  const rnd = seeded(7)
-  const n = Math.round(Math.min(260, (size.w * size.h) / 3600))
-  return Array.from({ length: n }, (_, i) => {
-    const r = [0.5, 0.6, 0.7, 0.9, 1.1, 1.4][Math.floor(rnd() * 6)]
-    return {
-      // 작은 별이 먼 층: 지도를 끈 거리의 5% / 10% / 18%만 따라 움직인다(JMC-102)
-      x: rnd() * size.w, y: rnd() * size.h, r, f: r <= 0.6 ? 0.05 : r <= 0.9 ? 0.1 : 0.18, o: 0.25 + rnd() * 0.65,
-      tw: i % 5 === 0 ? { animationDelay: `-${(rnd() * 6).toFixed(1)}s`, animationDuration: `${(3 + rnd() * 4).toFixed(1)}s` } : null,
-    }
-  })
-})
+const stars = computed(() => starField(size.w, size.h))
 
 // 배경이 쌓아 온 이동(화면 px). 별은 판 밖으로 나가면 반대편에서 이어지고, 성운은 가장 먼 층(3%)이라 판 크기의 ±8%에서 멈춘다.
 // 성운은 따로 쌓는다: 별 이동에서 잘라 내면 멀리 끈 뒤 돌아올 때 그만큼 되돌릴 때까지 성운이 멈춰 있다
@@ -581,7 +561,7 @@ const drawn = computed(() => layered.value.map((c) => {
 </template>
 
 <style scoped>
-.space { position: absolute; inset: 0; overflow: hidden; background: var(--map-bg); touch-action: none; cursor: grab; user-select: none; }
+.space { position: absolute; inset: 0; overflow: hidden; background: var(--surface); touch-action: none; cursor: grab; user-select: none; }
 .space:active { cursor: grabbing; }
 svg { display: block; }
 .cluster, .member { cursor: pointer; }
@@ -592,12 +572,12 @@ svg { display: block; }
 .member:hover .dot { opacity: calc(var(--fade, 1) * 0.8); }
 /* 떠 있는 유리 패널. 어두운 판 위라 반투명 배경에 블러를 둔다(명세서 5.5의 예외) */
 .zoom { position: absolute; z-index: 3; display: flex; align-items: center; gap: 0.375rem; padding: 0.375rem; background: var(--map-panel);
-  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--map-line); color: var(--map-ink); }
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--map-line); color: var(--text); }
 .zoom button { min-height: 2.25rem; padding: 0 0.75rem; white-space: nowrap; border: 1px solid rgb(255 255 255 / 0.28); background: rgb(255 255 255 / 0.04);
-  color: var(--map-ink); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; transition: background-color 150ms; }
+  color: var(--text); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; transition: background-color 150ms; }
 .zoom button:hover { background: rgb(255 255 255 / 0.12); }
-.zoom button:focus-visible { outline: 2px solid var(--map-glow); outline-offset: 1px; }
-.hint { padding: 0 0.5rem; font-size: var(--fs-sm); color: var(--map-muted); }
+.zoom button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.hint { padding: 0 0.5rem; font-size: var(--fs-sm); color: var(--text-muted); }
 @keyframes tw { 0%, 100% { opacity: 0.15; } 50% { opacity: 0.95; } }
 .tw { animation: tw 5s ease-in-out infinite; }
 @keyframes pulse { 0% { transform: scale(1); opacity: 0.85; } 100% { transform: scale(1.35); opacity: 0; } }

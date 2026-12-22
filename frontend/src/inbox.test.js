@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ALERT_TABS, alertTarget, inTab } from './inbox.js'
+import { ALERT_TABS, alertTarget, inTab, switchesInPlace } from './inbox.js'
 
 const a = (type, payload) => ({ id: 1, type, payload, created_at: '2026-12-10T00:00:00Z', read_at: null })
 
@@ -31,4 +31,13 @@ test('필드가 빠지면 null', () => {
   assert.equal(alertTarget(a('disclosure', {})), null)
   assert.equal(alertTarget(a('mystery', { portfolio_id: 1 })), null)
   assert.equal(alertTarget({ id: 1, type: 'surge', payload: null }), null)
+})
+
+test('주 화면이 다른 포트폴리오를 보이는 중이면 그 자리에서 다시 받는다', () => {
+  assert.equal(switchesInPlace('portfolio', 2, 1), true)
+  // 같은 포트폴리오면 표가 이미 맞다
+  assert.equal(switchesInPlace('portfolio', 1, 1), false)
+  // 다른 화면에서는 주 화면이 새로 뜨면서 받는다(성과 화면도 경로 이름이 다르다)
+  assert.equal(switchesInPlace('stocks', 2, 1), false)
+  assert.equal(switchesInPlace('performance', 2, 1), false)
 })

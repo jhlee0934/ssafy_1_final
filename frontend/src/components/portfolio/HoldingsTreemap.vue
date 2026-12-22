@@ -650,7 +650,7 @@ function goStock(link) {
 .cell.editing .body { stroke: var(--ink) !important; stroke-width: 2; }
 /* 칸 아래 정보 창·수량 입력 창(떠 있는 요소라 그림자, 명세서 5.5) */
 .cell-pop { position: absolute; z-index: 10; width: max-content; min-width: 12rem; max-width: min(16rem, 90vw); margin-top: 0.25rem; padding: 0.5rem 0.75rem;
-  background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-pop); font-size: var(--fs-sm); line-height: 1.45; }
+  background: var(--background); border: 1px solid var(--border); box-shadow: var(--shadow-pop); font-size: var(--fs-sm); line-height: 1.45; }
 .cell-pop:not(.edit-pop) { pointer-events: none; }
 .pop-name { margin: 0 0 0.25rem; font-weight: 700; }
 .pop-ticker { margin-left: 0.25rem; font-weight: 400; color: var(--text-muted); }

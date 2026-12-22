@@ -1,8 +1,9 @@
 /* 디자인 기준(명세서 5.5). 화면은 여기 변수와 공통 클래스를 쓰고, 화면에만 있는 배치만 scoped CSS에 둔다.
-   구조는 여백 → 1px 선 → 배경 단차 순으로 나눈다. 모서리는 둥글리지 않는다(원형 점만 예외, 2차 개편) */
+   구조는 여백 → 1px 선 → 배경 단차 순으로 나눈다. 모서리는 둥글리지 않는다(원형 점만 예외, 2차 개편).
+   다크 단일 테마(B안, 사용자 결정 2026-12-22): 글자·면·선·강조를 종목 묶음 지도의 색에 맞췄다. 밝은 테마는 없다 */
 :root {
   /* 등급 색(명세서 5.5): 초록(낮음)→베이지(보통)→빨강(높음) 발산형. 색만으로 전달하지 않고 언제나 등급 이름 글자와 함께 쓴다.
-     오류·주의 같은 상태 색으로 쓰지 않는다. 보통(3)은 흰 바탕에서 옅어 --grade-3-ring 테두리를 함께 그린다 */
+     오류·주의 같은 상태 색으로 쓰지 않는다. 보통(3)은 --grade-3-ring 테두리를 함께 그린다 */
   --grade-1: #32856c;
   --grade-2: #78bfa1;
   --grade-3: #e9ddc4;
@@ -10,47 +11,44 @@
   --grade-4: #e89960;
   --grade-5: #c04732;
 
-  --text: #1f2328;
-  /* 주 버튼·고른 단추·굵은 선의 면. 글자색(--text)보다 한 단계 짙어 면으로 쓸 때 또렷하다. 다크 모드에서는 밝은 면이 된다 */
-  --ink: #0a0d14;
-  --ink-hover: #1f2328;
-  /* --ink 면 위의 글자 */
-  --on-ink: #ffffff;
-  /* 머리 띠는 두 모드 모두 어둡다. 흐린 글자는 대비 7:1 이상 */
-  --header-bg: #0a0d14;
-  --header-line: #0a0d14;
+  --text: #e8ecf2;
+  /* 주 버튼·고른 단추·굵은 선의 면. 어두운 바탕이라 밝은 면이고 그 위 글자(--on-ink)가 어둡다 */
+  --ink: #e8ecf2;
+  --ink-hover: #c9d0da;
+  --on-ink: #03050a;
+  /* 머리 띠는 바탕과 같은 면이고 아래 1px 선으로 나눈다. 흐린 글자는 대비 7:1 이상 */
+  --header-bg: #03050a;
+  --header-line: #222935;
   --header-text: #ffffff;
-  --header-muted: #a3acb9;
-  --text-muted: #656d76;
-  --border: #d8dee4;
-  --surface: #ffffff;
-  --background: #f6f8fa;
+  --header-muted: #9aa6b6;
+  --text-muted: #9aa6b6;
+  --border: #222935;
+  --surface: #03050a;
+  /* 배경 단차이자 떠 있는 면(서랍·드롭다운·토스트)의 색. 어두운 바탕에서는 그림자만으로 떠 보이지 않아 한 단계 밝은 면에 1px 선을 두른다 */
+  --background: #0b0f18;
   /* 파랑은 '이 화면의 주인공'(나·이 방식·지금 보는 종목)과 링크에만 쓴다 */
-  --accent: #2f5fb3;
+  --accent: #9cc0ff;
   /* 즐겨찾기 별(사용자 요청 2026-12-15). 등급·상태 색과 겹치지 않는 노랑이고 별 말고는 쓰지 않는다 */
-  --star: #e0a100;
-  --accent-strong: #1f4a96;
-  --accent-soft: #dbe6f6;
-  --on-accent: #ffffff;
+  --star: #f2c14e;
+  --accent-strong: #c4daff;
+  --accent-soft: #16233c;
+  --on-accent: #03050a;
   /* 비교 기준(KODEX 200, 조정 전 '지금')은 회색 하나. 막대·선이 들어갈 빈 칸은 --track */
-  --compare: #8c959f;
-  --track: #eef1f4;
-  /* 자산군은 파랑 진하기 세 단계(위험 순서: 주식이 가장 진함). 청록·자주 같은 새 색은 등급 색과 구분되지 않아 쓰지 않는다 */
-  --asset-stock: #1f4a96;
+  --compare: #7d8794;
+  --track: #1a202b;
+  /* 자산군은 파랑 진하기 세 단계(위험 순서: 주식이 가장 진함). 청록·자주 같은 새 색은 등급 색과 구분되지 않아 쓰지 않는다.
+     주식 파랑은 어두운 바탕에 묻히지 않을 만큼만 진하다(흰 글자 대비 6:1) */
+  --asset-stock: #2f5fb3;
   --asset-bond: #4f82d2;
   --asset-cash: #93b3e6;
 
-  /* 데이터 색(등급·자산군) 면 위의 글자. 데이터 색은 두 모드에서 같아 글자색도 고정이다 */
+  /* 데이터 색(등급·자산군) 면 위의 글자 */
   --on-fill-dark: #1f2328;
   --on-fill-light: #ffffff;
 
-  /* 종목 묶음 지도(2차 개편)의 어두운 우주 판. 이 화면에만 쓴다. 글자는 판 위 반투명 패널에서도 4.5:1을 넘는다 */
-  --map-bg: #03050a;
+  /* 종목 묶음 지도·로그인 화면의 우주 판에만 쓰는 값. 판의 바탕·글자·강조는 --surface·--text·--text-muted·--accent와 같아 따로 두지 않는다 */
   --map-panel: rgb(9 12 20 / 0.78);
   --map-line: rgb(255 255 255 / 0.14);
-  --map-ink: #e8ecf2;
-  --map-muted: #9aa6b6;
-  --map-glow: #9cc0ff;
   --map-star: #dfe8ff;
   --map-neb-1: #2f5fb3;
   --map-neb-2: #32856c;
@@ -58,19 +56,19 @@
   --map-white: #ffffff;
 
   /* 늘어남·줄어듦. 한국 시장 관례대로 빨강·파랑이고 늘 부호(+/−)와 함께 쓴다(트리맵 편집의 바뀐 값, 사용자 요청 2026-12-11) */
-  --rise: #c62828;
-  --fall: #1f5fd1;
+  --rise: #ff7a70;
+  --fall: #6ea8ff;
 
   /* 오류 글자색. 등급 색과 섞이지 않게 따로 둔다 */
-  --danger: #b42318;
-  --danger-bg: #fdecea;
+  --danger: #ff8a80;
+  --danger-bg: #3b1d1b;
   /* 트리맵 기준 비율 가상 상자의 테두리. 등급 1의 초록(#32856c)과 헷갈리지 않게 더 밝고 맑은 초록 */
-  --goal: #16a34a;
-  --warn-bg: #fff7ed;
-  /* 요약의 투자 성향 글자색(사용자 피드백 2026-12-21). 위험을 덜 받는 쪽부터 초록·주황·빨강이고 흰 바탕 글자 대비 4.5:1 이상 */
-  --profile-stable: #2f7a5f;
-  --profile-neutral: #b45309;
-  --profile-aggressive: #b42318;
+  --goal: #4ade80;
+  --warn-bg: #33280f;
+  /* 요약의 투자 성향 글자색(사용자 피드백 2026-12-21). 위험을 덜 받는 쪽부터 초록·주황·빨강이고 바탕 위 글자 대비 4.5:1 이상 */
+  --profile-stable: #6fcf9f;
+  --profile-neutral: #f5a85b;
+  --profile-aggressive: #ff8a80;
 
   /* 간격은 4px 배수 네 단계만 쓴다 */
   --space-1: 0.25rem;
@@ -84,50 +82,15 @@
   --fs-lg: 3rem;
 
   /* 그림자는 떠 있는 요소(드롭다운, 토스트, 툴팁)에만 쓴다 */
-  --shadow-pop: 0 6px 20px rgb(0 0 0 / 0.08);
+  --shadow-pop: 0 6px 20px rgb(0 0 0 / 0.5);
 
-  color-scheme: light;
-  font-family: 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
+  color-scheme: dark;
+  font-family: 'Pretendard Variable', 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
   font-size: var(--fs-md);
   line-height: 1.5;
   color: var(--text);
   background: var(--surface);
   font-variant-numeric: tabular-nums;
-}
-
-/* 다크 모드(사용자 요청 2026-12-11). 저장한 선택이 없으면 시스템 설정을 따른다(theme.js, index.html).
-   글자·면·선·강조만 바꾸고 등급·자산군 같은 데이터 색은 두 모드에서 같게 둔다(같은 색이 같은 뜻). 글자는 --surface 위 4.5:1 이상 */
-:root[data-theme='dark'] {
-  color-scheme: dark;
-  --text: #e6e9ee;
-  --text-muted: #9aa4b1;
-  --ink: #e6e9ee;
-  --ink-hover: #c4cad3;
-  --on-ink: #0a0d14;
-  --header-bg: #05070b;
-  --header-line: #232a34;
-  --border: #2b323c;
-  --surface: #0f131a;
-  --background: #161b23;
-  --accent: #7aa7f0;
-  --star: #f2c14e;
-  --accent-strong: #a8c4f5;
-  --accent-soft: #1f2f4a;
-  --on-accent: #0a0d14;
-  --compare: #7d8794;
-  --track: #232a34;
-  /* 주식 파랑은 어두운 바탕에서 묻혀 한 단계 밝힌다(흰 글자 대비 6:1 유지) */
-  --asset-stock: #2f5fb3;
-  --rise: #ff7a70;
-  --fall: #6ea8ff;
-  --danger: #ff8a80;
-  --danger-bg: #3b1d1b;
-  --goal: #4ade80;
-  --warn-bg: #33280f;
-  --profile-stable: #6fcf9f;
-  --profile-neutral: #f5a85b;
-  --profile-aggressive: #ff8a80;
-  --shadow-pop: 0 6px 20px rgb(0 0 0 / 0.5);
 }
 
 * { box-sizing: border-box; }
@@ -149,7 +112,6 @@ select, .input {
 :is(a, button, input, select, textarea, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* 가입·로그인·내 정보 폼 공통 */
-.form-page { max-width: 28rem; margin: 2rem auto; }
 .form { display: flex; flex-direction: column; gap: var(--space-3); }
 .form label { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--fs-sm); }
 .form input:not([type='radio']):not([type='checkbox']) {
@@ -174,7 +136,7 @@ select, .input {
   border: 0; border-radius: 50%; background: none; color: var(--danger); cursor: pointer; }
 .check-mark:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .check-pop { z-index: 10; width: max-content; max-width: min(18rem, 80vw); margin: 0; padding: 0.375rem 0.625rem; list-style: none;
-  background: var(--surface); border: 1px solid var(--danger); font-size: var(--fs-sm); font-weight: 400; line-height: 1.45;
+  background: var(--background); border: 1px solid var(--danger); font-size: var(--fs-sm); font-weight: 400; line-height: 1.45;
   color: var(--text); text-align: left; white-space: normal; box-shadow: var(--shadow-pop); }
 .check-pop li + li { margin-top: 0.25rem; padding-top: 0.25rem; border-top: 1px solid var(--border); }
 .button.danger { background: var(--danger); border-color: var(--danger); }

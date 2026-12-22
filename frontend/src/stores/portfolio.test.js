@@ -288,6 +288,60 @@ test('loadList: 기억해 둔 포트폴리오가 목록에 있으면 그것을, 
   assert.equal(store.rows.length, 1)
 })
 
+test('loadList(true): 표를 보이는 중이면 보던 포트폴리오가 지워졌어도 저장 대상을 옮기지 않는다', async () => {
+  const puts = []
+  let gone = false
+  const store = fresh(async (url, init) => {
+    if (init?.method === 'PUT') { puts.push(url); return json(404, { detail: 'x' }) }
+    if (url.endsWith('/portfolios')) return json(200, gone ? [{ id: 3, name: 'a' }] : [{ id: 3, name: 'a' }, { id: 9, name: 'b' }])
+    return json(200, { id: 9, holdings: [], evaluation: { assets: [], warnings: [] } })
+  })
+  await store.load(9)
+  store.add(stock('005930', '1'))
+  // 다른 기기에서 9를 지웠다
+  gone = true
+  await store.loadList(true)
+  assert.equal(store.currentId, 9)
+  assert.equal(store.portfolios.length, 1)
+  // 화면의 표는 9의 것이다. 목록의 첫 포트폴리오(3)에 저장되면 안 된다
+  await store.save()
+  assert.equal(puts.length, 1)
+  assert.match(puts[0], /[?&]portfolio=9$/)
+  // 저장하지 못한 까닭이 화면에 남는다(서랍이 이것을 보고 닫힌다)
+  assert.ok(store.error)
+  assert.equal(store.dirty, true)
+})
+
+test('다른 포트폴리오를 고른 뒤 표 받기가 실패하면 앞 표를 그 포트폴리오에 저장하지 않는다', async () => {
+  const puts = []
+  let failLoad = false
+  const store = fresh(async (url, init) => {
+    if (init?.method === 'PUT') { puts.push(url); return json(200, { id: 2, holdings: [], evaluation: null }) }
+    if (url.endsWith('/portfolios')) return json(200, [{ id: 1, name: 'a' }, { id: 2, name: 'b' }])
+    if (failLoad) return json(502, { detail: 'x' })
+    return json(200, { id: 1, holdings: [{ ...stock('005930', '10'), avg_price: null, stop_price: null }], evaluation: { assets: [], warnings: [] } })
+  })
+  await store.load(1)
+  assert.equal(store.rows.length, 1)
+  // 다른 화면에서 2번 포트폴리오의 알림을 누른 길: 대상부터 바뀌고 주 화면이 표를 받는다
+  store.setCurrent(2)
+  failLoad = true
+  await store.load()
+  assert.equal(store.currentId, 2)
+  assert.equal(store.rows.length, 1)
+  store.update(store.rows[0].key, { quantity: '11' })
+  await store.save()
+  assert.deepEqual(puts, [])
+  assert.ok(store.error)
+  // 다시 받으면 저장할 수 있다
+  failLoad = false
+  await store.load(1)
+  store.update(store.rows[0].key, { quantity: '12' })
+  await store.save()
+  assert.equal(puts.length, 1)
+  assert.match(puts[0], /[?&]portfolio=1$/)
+})
+
 const PROPOSAL = (extra = {}) => ({ cards: [], alternatives: [], assets: [], steps: [], remaining: [], risky: [], ...extra })
 
 test('카드를 빼면 남은 카드 목록으로 다시 부르고, 표를 고치면 고른 카드가 사라진다', async () => {
@@ -380,4 +434,22 @@ test('입력 창을 닫아도 보낼 행이 남아 있으면 결과를 그대로
   store.setInlineKey('kr:005930')
   store.setInlineKey(null)
   assert.ok(store.result)
+})
+
+test('전환 알림을 눌러 왔다는 표시는 그 포트폴리오에만 남고 다른 것을 고르면 버린다', () => {
+  const store = fresh(async () => json(200, {}))
+  store.setCurrent(1)
+  // 지금 보는 포트폴리오가 아니면 남기지 않는다(다시 받기가 실패해 앞 포트폴리오가 남은 경우)
+  store.markFromSentiment(2)
+  assert.equal(store.fromSentimentId, null)
+  store.markFromSentiment(1)
+  assert.equal(store.fromSentimentId, 1)
+  // 같은 포트폴리오를 다시 받아도(load가 setCurrent를 부른다) 남는다
+  store.setCurrent(1)
+  assert.equal(store.fromSentimentId, 1)
+  store.setCurrent(2)
+  assert.equal(store.fromSentimentId, null)
+  // 되돌아와도 다시 켜지지 않는다
+  store.setCurrent(1)
+  assert.equal(store.fromSentimentId, null)
 })

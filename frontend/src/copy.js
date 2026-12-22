@@ -59,6 +59,8 @@ export const LEAVE_TITLE = '저장하지 않은 변경이 있습니다'
 export const LEAVE_BODY = '보유 종목 편집에서 바꾼 내용을 저장할까요?'
 export const LEAVE_ACTIONS = { cancel: '취소', discard: '저장 안 함', save: '저장' }
 export const SAVE_BLOCKED = '저장할 수 없는 칸이 있습니다. 보유 종목 편집을 확인해 주세요.'
+// 화면의 표가 지금 고른 포트폴리오의 것이 아닐 때(표 받기 실패 뒤). 저장하면 다른 포트폴리오를 덮어쓰므로 막는다
+export const SAVE_STALE = '보유 자산을 불러오지 못해 저장하지 않았습니다. 새로고침한 뒤 다시 시도해 주세요.'
 export const UNDO_LABEL = '되돌리기'
 export const RESTORE_LABEL = '되살리기'
 
@@ -246,8 +248,6 @@ export const CHANGE_LABELS = {
 export const CHANGE_NOTE = '저장 전 값입니다. 빨강은 늘어난 값, 파랑은 줄어든 값입니다.'
 // 트리맵에서 비중이 0이라 그리지 않은 자산 수
 export const TREEMAP_HIDDEN = (n) => `비중이 0인 ${n}개는 그리지 않았습니다.`
-// 머리 띠의 화면 밝기 단추. 누르면 바뀔 모드를 동사로 적는다
-export const THEME_TOGGLE = { light: '어둡게', dark: '밝게' }
 export const HOLDINGS_ERROR_NOTE = '보유 종목 편집에 확인할 칸이 있습니다.'
 
 // 한 달 뒤 평가액 범위처럼 두 금액을 나란히 쓸 때 만 원 단위로 줄인다(정확한 값은 막대 설명에)
@@ -579,6 +579,7 @@ export function tradeText(t) {
   return `${t.name?.trim() || t.symbol} ${formatQuantity(t.quantity_before)}주 → ${formatQuantity(t.quantity_after)}주`
 }
 
+export const PERF_LINK = '성과 보기'
 export const PERF_INTRO = '저장한 보유 이력으로 매일의 평가액을 다시 계산합니다. 입출금은 빼고 수익률을 셉니다.'
 export const PERF_CHART_NOTE = '회색 음영은 고점보다 5% 넘게 내려간 구간입니다.'
 export const SIM_CHART_NOTE = '점선 세로줄은 조정안을 반영한 점검일, 회색 음영은 고점보다 5% 넘게 내려간 구간입니다.'
@@ -627,13 +628,8 @@ export function timeText(iso, { now = new Date(), dateOnly = false } = {}) {
 }
 
 export const HOME_TAGLINE = '주가 대신 변동성을 예측해 포트폴리오 위험을 등급·비율·원화 금액으로 보여 줍니다'
-export const HOME_FEATURES = [
-  { title: '위험 표시', text: '종목 위험 등급, 앞으로 20거래일 가격 범위, "95% 확률로 한 달 손실 X원 이내"' },
-  { title: '직접 조절', text: '종목을 넣고 빼거나 비중을 바꾸면 예상 변동성과 월간 예상 최대 손실을 다시 계산합니다' },
-  { title: '분산 점검', text: '함께 움직이는 묶음에 위험 기여가 몰리면 짚고, 다른 묶음의 종목을 후보로 보여 줍니다' },
-  { title: '성과 비교', text: '평가액 차트와 코스피 200·S&P 500 대비 변동성·최대 낙폭' },
-  { title: '알림', text: '장중 급변, 손절선 도달, 보유 종목의 새 공시, 점검일' },
-]
+export const BRAND_MEANING = '파고(波高): 파도의 높이'
+export const LOGIN_REQUIRED_NOTE = '파고의 모든 화면은 로그인한 뒤에 보입니다.'
 export const HOME_PRINCIPLES = [
   { title: '판정 대신 사실', text: '사고팔 신호나 가격 판정을 내지 않고, 위험을 등급·비율·원화 금액으로 보여 줍니다' },
   { title: '한 값 대신 범위', text: '"20일 뒤 X원" 대신 일어날 수 있는 가격 범위를 보여 줍니다' },
@@ -656,6 +652,9 @@ export const FEED_LIST_ORDER = '관련도 순'
 export const ALERTS_EMPTY = '아직 받은 알림이 없습니다. 보유 종목의 장중 급변·손절선 도달, 보유·관심 종목의 새 공시, 점검일, 확인이 필요한 변화, 시장 심리 전환이 있으면 여기에 쌓입니다.'
 export const ALERTS_LOAD_FAILED = '알림을 불러오지 못했습니다. 다시 시도하고 있습니다.'
 export const ALERTS_TAB_EMPTY = '이 종류의 알림이 없습니다.'
+// 단추의 aria-label은 안쪽 글자(배지)를 가리므로 개수를 이름에 직접 싣는다
+export const bellLabel = (n) => (n ? `알림, 읽지 않음 ${n}개` : '알림')
+export const ALERTS_DRAWER_NOTE = '최근 50건까지 보입니다. 누르면 읽음이 되고 해당 화면으로 갑니다.'
 export const PORTFOLIO_GONE = '이 포트폴리오는 지워졌습니다.'
 
 // 군집 탐색 화면(명세서 5.2 /clusters). 묶음은 '같이 움직이는 종목'으로 설명하고 분산 권유로 쓰지 않는다(5.3의 6번)
