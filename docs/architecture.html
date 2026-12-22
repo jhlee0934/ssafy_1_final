@@ -366,7 +366,7 @@ ul.plain { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 15
         <li>Django가 인증, 포트폴리오·리밸런싱 계산 API를 제공한다.</li>
         <li>Django Channels(WebSocket)로 알림을 브라우저에 푸시한다.</li>
         <li>Elasticsearch가 한글 종목명 자동완성과 뉴스·공시 검색을 맡는다.</li>
-        <li>Kibana로 수집 실패율, Kafka 처리 지연, 알림 발송 건수를 본다.</li>
+        <li>Kibana로 수집 실패율, Kafka 처리 지연, 급변·손절선 감지 건수를 본다.</li>
       </ol>
     </article>
   </div>
@@ -387,7 +387,7 @@ ul.plain { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 15
         <tr><td>Spark <span class="tag t-batch">배치</span></td><td>전 종목·수년치 일별 시세로 변동성 모델 학습·예측, 공분산 행렬, 분산 보완 종목 후보 계산</td><td>종목 수 × 종목 수 공분산과 워크포워드 반복 학습은 단일 머신 Pandas로 감당하기 어려움</td></tr>
         <tr><td>Elasticsearch <span class="tag t-serve">서비스</span></td><td>한글 종목명 자동완성(nori 형태소 분석, 초성 검색), 뉴스·공시 검색과 추천 후보 조회, 서비스 로그 저장</td><td>한글 검색과 관련도 점수 기반 정렬</td></tr>
         <tr><td>Airflow <span class="tag t-batch">배치</span></td><td>일별·주별·분기 배치와 1시간 단위 뉴스 수집 DAG 관리</td><td>작업 간 의존성, 실패 재시도, 실행 이력 관리</td></tr>
-        <tr><td>Kibana <span class="tag t-serve">운영</span></td><td>수집 실패율, Kafka 처리 지연, 알림 발송 건수를 보는 개발자 대시보드</td><td>Elasticsearch에 쌓인 로그를 바로 시각화</td></tr>
+        <tr><td>Kibana <span class="tag t-serve">운영</span></td><td>수집 실패율, Kafka 처리 지연, 급변·손절선 감지 건수를 보는 개발자 대시보드</td><td>Elasticsearch에 쌓인 로그를 바로 시각화</td></tr>
         <tr><td>Hadoop (HDFS) <span class="tag t-batch">배치</span></td><td>원천 API 응답과 가공 데이터를 날짜별로 보관, Spark의 입력</td><td>재계산이 필요할 때 원천부터 다시 돌릴 수 있는 데이터 레이크</td></tr>
       </tbody>
     </table>

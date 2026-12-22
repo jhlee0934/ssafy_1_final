@@ -2,8 +2,12 @@
 import csv
 from datetime import timedelta
 
-# 명세서 2.4: 모든 태스크는 재시도 2회
-DEFAULT_ARGS = {"retries": 2, "retry_delay": timedelta(minutes=5)}
+import pipeline_log
+
+# 명세서 2.4: 모든 태스크는 재시도 2회. 명세서 2.7: 실행마다 pipeline-log에 남긴다
+DEFAULT_ARGS = {"retries": 2, "retry_delay": timedelta(minutes=5),
+                "on_success_callback": pipeline_log.on_success, "on_failure_callback": pipeline_log.on_failure,
+                "on_retry_callback": pipeline_log.on_retry}
 MARKETS = ("kr", "us")
 MARKET_TZ = {"kr": "Asia/Seoul", "us": "America/New_York"}
 COLLECT = "/opt/project/pipelines/collect"

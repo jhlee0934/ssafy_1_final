@@ -50,13 +50,13 @@
 
 ### 2.1 인프라 (`infra/`)
 
-`infra/docker-compose.yml` 하나에 프로필 셋을 둔다. 고정한 버전: Airflow 2.10.5(Python 3.11), PySpark 3.5.4, OpenJDK 17, Hadoop 3.3.6, PostgreSQL 16, PostgreSQL JDBC 42.7.4, Kafka 3.9.0(`apache/kafka`), Flink 1.20.1(PyFlink 같은 버전, Kafka 커넥터 3.3.0-1.20). `batch`·`service`·`realtime` 프로필이 정의돼 있고, kibana는 7단계에 더한다.
+`infra/docker-compose.yml` 하나에 프로필 셋을 둔다. 고정한 버전: Airflow 2.10.5(Python 3.11), PySpark 3.5.4, OpenJDK 17, Hadoop 3.3.6, PostgreSQL 16, PostgreSQL JDBC 42.7.4, Kafka 3.9.0(`apache/kafka`), Flink 1.20.1(PyFlink 같은 버전, Kafka 커넥터 3.3.0-1.20). `batch`·`service`·`realtime` 프로필이 정의돼 있다.
 
 | 프로필 | 서비스 | 비고 |
 | --- | --- | --- |
-| `service` | postgres, redis, backend(Django ASGI), frontend(Vite 개발 서버 또는 nginx 정적 파일), elasticsearch, kibana | redis는 Channels 레이어와 Django 캐시 |
+| `service` | postgres, redis, backend(Django ASGI), frontend(Vite 개발 서버 또는 nginx 정적 파일), elasticsearch, kibana, kibana-init(대시보드를 불러오고 종료) | redis는 Channels 레이어와 Django 캐시. Kibana는 개발자용이라 `127.0.0.1:5601`에만 열고 운영 오버레이에서도 바깥에 내보내지 않는다 |
 | `batch` | airflow(webserver, scheduler), namenode, datanode, spark(master, worker 1) | postgres는 `batch`에도 속해 함께 뜬다. 색인 적재에는 `service`의 elasticsearch가 떠 있어야 한다 |
-| `realtime` | kafka(KRaft, 브로커 1), kafka-init(토픽 생성 후 종료), flink-jobmanager, flink-taskmanager, flink-alert-job(알림 잡이 없으면 제출하고 끝난다), 프로듀서 kis-ws·dart-poll, alerts-consumer(`manage.py consume_alerts`, 백엔드 이미지, 4.5) | postgres와 redis도 함께 뜬다(kis-ws가 보유·관심 종목을 읽고, alerts-consumer가 알림을 저장하고 채널 레이어로 보낸다). Kafka는 컨테이너끼리 `kafka:9092`, 호스트에서 `127.0.0.1:9094`(`localhost`는 IPv6로 먼저 붙으려다 실패한다). Flink 화면은 호스트 8082(8081은 spark-master). Flink 이미지는 `infra/flink/Dockerfile`(PyFlink와 Kafka 커넥터를 더한다). 프로듀서는 Airflow 이미지를 그대로 쓴다 |
+| `realtime` | kafka(KRaft, 브로커 1), kafka-init(토픽 생성 후 종료), flink-jobmanager, flink-taskmanager, flink-alert-job(알림 잡이 없으면 제출하고 끝난다), 프로듀서 kis-ws·dart-poll, alerts-consumer(`manage.py consume_alerts`, 백엔드 이미지, 4.5), es-sink(2.7, ES가 없으면 커밋하지 않고 다시 시도) | postgres와 redis도 함께 뜬다(kis-ws가 보유·관심 종목을 읽고, alerts-consumer가 알림을 저장하고 채널 레이어로 보낸다). Kafka는 컨테이너끼리 `kafka:9092`, 호스트에서 `127.0.0.1:9094`(`localhost`는 IPv6로 먼저 붙으려다 실패한다). Flink 화면은 호스트 8082(8081은 spark-master). Flink 이미지는 `infra/flink/Dockerfile`(PyFlink와 Kafka 커넥터를 더한다). 프로듀서는 Airflow 이미지를 그대로 쓴다 |
 
 - backend는 뜰 때 `migrate`를 적용하고 daphne로 호스트 8001번(컨테이너 8000, 호스트 8000은 Windows가 예약하는 경우가 있다)을, frontend는 Vite 개발 서버로 5173번을 연다. 둘 다 코드 폴더를 붙여 고치면 바로 반영된다(frontend는 Windows 바인드 마운트라 폴링).
 - Elasticsearch 이미지는 nori 플러그인을 설치한 것을 `infra/elasticsearch/Dockerfile`로 만든다. Kibana는 같은 버전. 개발용 단일 노드이고 보안(인증·TLS)을 꺼서 9200번을 `127.0.0.1`에만 연다. 색인 매핑은 `infra/elasticsearch/*.json`이고(2.7), airflow와 backend에 읽기 전용으로 붙인다. 접속 주소는 환경변수 `ELASTICSEARCH_URL`(컨테이너 안 `http://elasticsearch:9200`)이다.
@@ -179,7 +179,7 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 | `rule.stoploss` | Django | `market, symbol, user_key, stop_price`(해제는 `null`) | compact, 키에 `:{user_key}`를 덧붙인다 |
 | `alert.event` | Flink | `alert_id, type(surge/stoploss), market, currency, symbol, user_key, ts, price, day_return, sigma_daily, multiple, rv_intraday, stop_price, replay` | 보존 7일 |
 | `price.stat` | Flink | `market, symbol, ts, price, day_return, rv_intraday` (5분마다) | 보존 1일 |
-| `user.event` | Django | `user_key, event, market, symbol, doc_id, ts` | 보존 7일 |
+| `user.event` | Django | `id, user_key, event, market, symbol, doc_id, ts`(`id`는 `feed_userevent` 행 id) | 보존 7일 |
 
 **프로듀서** (`pipelines/stream/`, 상시 실행)
 
@@ -224,13 +224,14 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 | `instrument` | 종목 1개 | `index_es.py` | 매핑은 `infra/elasticsearch/instrument.json`. `name`: nori 분석 + edge n-gram 하위 필드, `legal_name`: 국내 주식의 DART 법인명(검색 전용, 응답에는 없다)에 `name`과 같은 분석·하위 필드, `name_chosung`: `name`과 `legal_name`의 초성 배열(색인할 때 파이썬으로 만든다, 한글이 없는 이름은 빼고 둘 다 없으면 비운다)에 edge n-gram, `symbol`: keyword + edge n-gram, `value_rank`(거래대금 순위, 정렬 보조). 접두어·초성은 공백을 지우고 소문자로 맞춘다. 초성은 이름 맨 앞부터만 맞는다(`ㅎㅇㄴㅅ`으로는 SK하이닉스가 나오지 않는다). 국내 `name`은 DART 종목명(`SK하이닉스`, `NAVER`)이고, 법인명에 붙는 `(주)`·`㈜`·`주식회사`는 `legal_name`의 검색 분석과 초성에서 뺀다(두 이름 모두 앞뒤 공백을 지운다). 종목명에 한글이 없는 종목(`NAVER`)은 `네이버`·`ㄴㅇㅂ`이 `legal_name`으로만 맞는다. 같은 그룹이 종목명은 라틴(SK하이닉스), 법인명은 한글 음역(에스케이하이닉스)으로 갈리므로, `name.alias`·`legal_name.alias` 하위 필드는 그룹 이름 19개(sk·lg·kt·cj·gs·ls·kb·hd·hdc·hl·dl·dn·nh·kcc·kg·sd·sm·yg·jyp)를 한글 음역으로 바꿔 색인·검색한다(음역은 단어 경계를 보지 않아 Skyworks 같은 미국 종목명에도 걸리므로 이 두 필드는 국내 종목에만 맞춘다). 검색은 별칭 `instrument`를 읽는다 |
 | `news` | 기사 1건 | `index_es.py news` | 매핑 `infra/elasticsearch/news.json`. `title`, `description`: nori. `market`, `symbol`, `doc_id`: keyword. `published_at`: date. `title_hit`: boolean(제목에 그 종목의 비교 이름이 있는지, 2.2 규칙을 제목에만 적용. 색인할 때 넣고(색인은 문서를 통째로 바꾼다), 칸이 생기기 전 기사는 회차마다 칸이 없는 것만 채운다. 매핑에 칸이 늘면 기존 색인에 더한다. 서비스 DB 종목 이름 표가 비면 채우지 않고 멈춘다. 시장 브리핑만 쓴다). 별칭 없이 한 색인에 덮어쓰고(`_id` = `market:symbol:doc_id`, 한 기사가 두 종목에 걸리면 종목마다 문서), 매 회차 30일 지난 기사를 지운다 |
 | `disclosure` | 공시 1건 | `index_es.py disclosure`, `es_sink.py` | 매핑 `infra/elasticsearch/disclosure.json`. `title`: nori. `market`, `symbol`, `event_type`, `form`, `source_id`: keyword. `filed_at`: date. 서비스 DB `batch_disclosure` 최근 1년(위험과 관계없는 `424B2`·`424B3`·`FWP`는 뺀다. 희석성 공모 `424B1`·`424B4`·`424B5`는 남긴다)을 `daily_us`의 `load_service_db` 뒤 곁가지 `index_disclosure`가 새 색인으로 만들고 별칭을 옮긴다(`_id` = `market:symbol:source_id`) |
-| `user-event` | 활동 1건 | `es_sink.py` | 전부 keyword·date |
-| `alert-event` | 알림 1건 | `es_sink.py` | 전부 keyword·date·숫자 |
-| `pipeline-log` | 태스크 실행 1건 | Airflow 콜백 | `dag, task, market, status, rows, seconds, error, ts` |
+| `user-event` | 활동 1건 | `es_sink.py` | 매핑 `infra/elasticsearch/user-event.json`. 전부 keyword·date. `_id` = 메시지의 `id`(Kafka 오프셋은 볼륨을 지우면 0부터 다시 시작해 옛 문서를 덮으므로 쓰지 않는다) |
+| `alert-event` | 알림 1건 | `es_sink.py` | 매핑 `alert-event.json`. keyword·date·숫자, `replay` boolean. `_id` = `alert_id` |
+| `price-stat` | 5분 통계 1건 | `es_sink.py` | 매핑 `price-stat.json`. keyword·date·숫자. `_id` = `market:symbol:ts` |
+| `pipeline-log` | 태스크 실행 1건 | Airflow 콜백(`pipelines/dags/pipeline_log.py`, `DEFAULT_ARGS`에 성공·실패·재시도 셋) | 매핑 `pipeline-log.json`. `dag, task, market, status, rows, seconds, error, ts`. `status`는 `success`/`failed`/`up_for_retry`, `market`은 DAG 이름이 `_kr`/`_us`로 끝날 때만, `rows`는 태스크 출력 마지막 줄에 `rows=N`이 있을 때만(BashOperator라 행 수를 따로 받지 못한다). 기록 실패는 경고만 남기고 태스크 결과를 바꾸지 않는다(ES 클라이언트는 재시도하지 않고 5초에 끊는다) |
 
 - `instrument`의 `value_rank`: 시장별 기준일(거래량 있는 마지막 날) 전 365일 안, 거래량 > 0인 최근 20거래일 평균 거래대금의 시장 안 순위(1이 가장 크다). 이 기간에 일봉이 없는 종목은 evaluate가 받지 않으므로(4.3) 색인하지 않는다. 검색 점수는 가장 잘 맞은 필드 하나의 가중치다(종목코드·티커 일치 10, 코드·이름(종목명·법인명) 접두어·초성·그룹 음역(국내 종목만) 4, 이름 형태소 1. `dis_max` + `constant_score`). 맞은 필드 수나 길이·빈도로 점수가 갈리지 않으므로 점수가 같으면 `value_rank`가 순서를 정한다. 한 시장이라도 문서가 0건이면 색인 잡은 별칭을 옮기지 않고 실패한다.
-- `pipelines/stream/es_sink.py`는 `user.event`, `alert.event`, `disclosure.new`, `price.stat`을 읽어 색인에 넣는 컨슈머 하나다.
-- Kibana 대시보드(`infra/kibana/`에 내보낸 파일을 둔다): 수집 실패율(`pipeline-log`), 처리 지연(`alert-event`의 `ts`와 색인 시각 차이), 알림 발송 건수, 사용자 활동.
+- `pipelines/stream/es_sink.py`는 `user.event`, `alert.event`, `disclosure.new`, `price.stat`을 읽어 색인에 넣는 컨슈머 하나다(그룹 `es-sink`, 처음엔 가장 오래된 것부터). 묶어서 넣은 뒤에 오프셋을 커밋하고, 위 `_id` 규칙이라 다시 읽어도 문서가 늘지 않는다. 형식이 틀린 메시지(`id` 없는 `user.event`, 문자열·정수가 아닌 `_id` 포함)는 건수와 토픽을 로그에 남기고 넘어간다. 색인이 거부한 문서 중 매핑 오류 같은 4xx는 건수와 앞 5건을 남기고 넘어가고, 429·5xx(다시 넣으면 들어간다)가 하나라도 있으면 커밋하지 않고 다시 읽는다. Kafka 오류 메시지는 따로 세어 남기고, 오류만 받은 묶음은 커밋하지 않는다. 공시를 뺀 문서에 싱크가 넣은 시각 `indexed_at`을 더한다(공시 매핑은 strict이고 배치 문서와 모양이 같아야 한다). 공시는 별칭 `disclosure`에 같은 `_id`로 넣어 다음 날 배치 재색인이 덮는다. `user-event`·`alert-event`·`price-stat`은 같은 매핑의 색인 템플릿을 등록하고(색인이 지워진 뒤 bulk가 자동 생성해도 매핑이 붙는다) 없으면 만든다. 보존 정리는 하지 않는다. `disclosure` 별칭이 아직 없으면(배치 `index_disclosure`가 한 번도 돌지 않음) 공시는 넣지 않는다. 넣으면 ES가 같은 이름의 일반 색인을 만들어 배치 재색인이 매일 실패한다.
+- Kibana 대시보드 넷: 수집 실패율(`pipeline-log`의 DAG별 결과 비율(재시도 `up_for_retry`는 뺀다)·실패 수·실행 시간·최근 실패 목록), 처리 지연(`alert-event`의 런타임 필드 `lag_seconds = indexed_at − ts`, 시간별 중앙값·최댓값과 유형별 중앙값), 급변·손절선 감지 건수(유형별, 실제·리플레이별. Flink 감지 건수라 급변은 종목·날·방향마다 1건(보유자 수와 무관), 손절선은 사용자마다 1건이다. 손절선이 지워져 Django가 버린 건도 들어가고, 공시·점검일·급한 변화·심리 전환 알림은 이 색인을 거치지 않는다), 사용자 활동(이벤트별, 많이 연 종목 상위 10). 시간 필드는 모두 `ts`, 기본 기간은 최근 7일. `infra/kibana/build_dashboards.py`가 Kibana API로 만들고 내보낸 `infra/kibana/dashboards.ndjson`을 `kibana-init`이 뜰 때마다 덮어써 불러온다(대시보드는 ES의 `.kibana` 색인에 있어, 화면에서 고친 것은 다음 불러오기에 덮인다).
 
 ---
 
@@ -682,7 +683,7 @@ SPY 이력이 모자라면 미국 Δ를 누르지 않는다. 평소·현재σ는
 | `GET /simulations/dca?market=&symbol=&start=&mode=&amount=&benchmark=` | 3.8 적립식 시뮬레이션(아래). 로그인 없이 호출, 요청 때 계산. `start`는 `YYYY-MM`, `mode`는 `share / amount`, `amount`는 `amount`일 때만 1만~1억 원 정수. 종목이 없으면 400 `fields.symbol`, 형식이 틀리면 400 `fields`(`mode`·`start`·`amount`), 고른 달부터 그 종목 시세가 없으면 400 `fields.start`, 종목 표에 없으면 404, 첫 매수일에 벤치마크 시세가 없으면 503 |
 | `GET /feed` | 개인화 뉴스·공시(4.4). 로그인 필요. 응답 `{results: [{type: news / disclosure, market, symbol, name, title, description, url, published_at, doc_id, score}], fallback, summary, method: "feed@1"}`(`summary`는 4.4 피드 요약, 보유·즐겨찾기가 없으면 `null`). 최대 30건. ES가 꺼지면 503 |
 | `GET /ranking/attention` | 관심도 랭킹(4.4). 로그인 없이 호출 가능. 응답 `{results: [{market, symbol, name, count_24h, ratio}], as_of, method: "attention@1"}`(`as_of`는 집계 창의 끝, KST ISO). ES가 꺼지면 503 |
-| `POST /events` | 활동 로그. 로그인 필요. 본문 `{event: open_news / open_disclosure, market, symbol, doc_id?}` → 201 `{}`, 없는 종목·모르는 event는 400 `fields`. 지금은 `feed_userevent` 표에 저장만 하고, 2.6(Kafka)이 생기면 서버가 `user_key`를 붙여 `user.event`로도 보낸다 |
+| `POST /events` | 활동 로그. 로그인 필요. 본문 `{event: open_news / open_disclosure, market, symbol, doc_id?}` → 201 `{}`, 없는 종목·모르는 event는 400 `fields`. `feed_userevent` 표에 저장하고, 커밋 뒤 서버가 `user_key`와 행 `id`를 붙여 `user.event`(2.6)로도 보낸다. 보내기 실패는 응답을 바꾸지 않는다(Kafka가 없는 `service` 프로필에서도 201). 피드의 누른 횟수(4.4)는 표에서 센다 |
 | `GET /alerts`, `PATCH /alerts/{id}` | 알림 내역, 읽음 처리. `GET`은 로그인 사용자의 최근 알림 배열 `[{id, type, payload, created_at, read_at}]`(`created_at` 내림차순, 최대 50건). 한 건의 모양은 WebSocket 메시지와 같다(4.5). `PATCH`는 본문 없이 `read_at`을 지금으로 채우고 그 한 건을 돌려준다(이미 읽은 건은 처음 읽은 시각 그대로, 남의 알림은 404) |
 
 `GET /instruments/{market}/{symbol}/digest` 응답:

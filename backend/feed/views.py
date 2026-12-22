@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models import Count
 from rest_framework import serializers, status
 from rest_framework.decorators import api_view, permission_classes
@@ -9,6 +10,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 
+from alerts import kafka
 from feed import commentary, es, summary, topics
 from feed.models import UserEvent
 from feed.scoring import cap_per_symbol, dedupe, holding_weights, key, symbol_weights
@@ -269,13 +271,17 @@ class EventSerializer(serializers.Serializer):
 def events(request):
     s = EventSerializer(data=request.data)
     s.is_valid(raise_exception=True)
-    # 명세서 4.3: user.event 발행은 JMC-60(Kafka) 뒤. 그전에는 저장만 한다
-    UserEvent.objects.create(user=request.user, **s.validated_data)
+    e = UserEvent.objects.create(user=request.user, **s.validated_data)
+    # id는 ES user-event의 _id다(명세서 2.7). Kafka 오프셋은 볼륨을 지우면 다시 0부터라 쓰지 않는다
+    value = {"id": e.pk, "user_key": request.user.user_key, "event": e.event, "market": e.market, "symbol": e.symbol,
+             "doc_id": e.doc_id or None, "ts": e.ts.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    # 명세서 2.6·4.3: 저장이 롤백되면 보내지 않는다. Kafka가 없는 service 프로필에서도 send가 실패를 삼켜 201이다
+    transaction.on_commit(lambda: kafka.send("user.event", f"{e.market}:{e.symbol}", value))
     return Response({}, status=status.HTTP_201_CREATED)
 
 
 def clicks(user) -> dict[str, int]:
-    # 명세서 4.4: 누른 횟수는 최근 30일, 10분 캐시. JMC-60(user-event 색인) 전까지 DB에서 센다
+    # 명세서 4.4: 누른 횟수는 최근 30일, 10분 캐시. user-event 색인이 아니라 DB에서 센다(색인은 Kibana용)
     cache_key = f"feed:clicks:{user.pk}"
     got = cache.get(cache_key)
     if got is None:

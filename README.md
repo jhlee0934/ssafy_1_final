@@ -14,7 +14,7 @@ backend/            Django: 인증, 포트폴리오·리밸런싱 API, Channels(
 frontend/           Vue: 트리맵, 종목 대시보드, 추천 목록, 실시간 알림
 pipelines/
   collect/          출처별 수집 스크립트 (KRX, KIS, DART, ECOS, SEC, FRED, 네이버)
-  stream/           Kafka 프로듀서: KIS 실시간 체결, DART 신규 공시 폴링, 틱 리플레이
+  stream/           Kafka 프로듀서(KIS 실시간 체결, DART 신규 공시 폴링, 틱 리플레이)와 ES 싱크(es_sink)
   dags/             Airflow DAG (collect 스크립트를 태스크로 감싼다)
   spark/            배치: 변동성 예측, 공분산, 위험 점수, 분산 보완 후보
   flink/            실시간: 장중 실현 변동성, 급변·손절선 감지, 알림 이벤트
@@ -62,7 +62,7 @@ data/               수집 데이터와 산출물 (git 제외)
    | 웹 화면 (Vite 개발 서버) | http://localhost:5173 |
    | API 상태 | http://localhost:8001/api/health |
 
-   실시간 경로(Kafka·Flink, KIS 실시간 체결가 `kis-ws`, DART 신규 공시 `dart-poll`)는 `realtime` 프로필로 띄운다. 장이 닫힌 시간에는 녹화한 틱(`data/tick/kr/YYYYMMDD.jsonl.gz`)을 리플레이로 다시 보낸다(명세서 2.6). `realtime`을 올리면 Flink 알림 잡(`pipelines/flink/alert_job.py`)이 자동으로 제출되고, Flink 화면은 http://127.0.0.1:8082 이다.
+   실시간 경로(Kafka·Flink, KIS 실시간 체결가 `kis-ws`, DART 신규 공시 `dart-poll`)는 `realtime` 프로필로 띄운다. 장이 닫힌 시간에는 녹화한 틱(`data/tick/kr/YYYYMMDD.jsonl.gz`)을 리플레이로 다시 보낸다(명세서 2.6). `realtime`을 올리면 Flink 알림 잡(`pipelines/flink/alert_job.py`)이 자동으로 제출되고, Flink 화면은 http://127.0.0.1:8082 이다. `es-sink`가 실시간 토픽을 ES 색인에 넣고, `service` 프로필의 Kibana(http://127.0.0.1:5601)에서 개발자 대시보드 넷(수집 실패율·처리 지연·급변·손절선 감지 건수·사용자 활동)을 본다. 대시보드는 `kibana-init`이 뜰 때 `infra/kibana/dashboards.ndjson`을 불러와 만들고, 고칠 때는 `infra/kibana/build_dashboards.py`를 고쳐 다시 돌린다(명세서 2.7).
 
    ```bash
    docker compose -f infra/docker-compose.yml --env-file .env --profile realtime up -d --build
