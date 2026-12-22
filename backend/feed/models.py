@@ -1,4 +1,4 @@
-"""활동 로그(명세서 4.3 POST /events). JMC-60 전까지 피드의 누른 횟수를 여기서 센다."""
+"""활동 로그(명세서 4.3 POST /events). 피드의 누른 횟수를 여기서 센다. 같은 활동은 user.event로도 나간다."""
 from django.conf import settings
 from django.db import models
 

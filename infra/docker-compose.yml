@@ -2,8 +2,8 @@
 #   docker compose -f infra/docker-compose.yml --env-file .env --profile batch up -d --build
 #   docker compose -f infra/docker-compose.yml --env-file .env --profile service up -d --build
 #   docker compose -f infra/docker-compose.yml --env-file .env --profile realtime up -d --build
-# service는 postgres·redis·backend·frontend·elasticsearch까지 있다. kibana는 7단계에 더한다(명세서 2.1, 6장).
-# realtime은 kafka·flink와 상시 프로듀서(kis-ws, dart-poll)다. kis-ws가 보유·관심 종목을 읽으므로 postgres도 함께 뜬다.
+# service는 postgres·redis·backend·frontend·elasticsearch·kibana(개발자 대시보드, 127.0.0.1:5601)다(명세서 2.1·2.7).
+# realtime은 kafka·flink와 상시 프로듀서(kis-ws, dart-poll), ES 싱크(es-sink)다. kis-ws가 보유·관심 종목을 읽으므로 postgres도 함께 뜬다.
 # 색인 적재(index_es)는 batch의 airflow가 service의 elasticsearch에 쓰므로 두 프로필을 함께 띄운다.
 name: jmc
 
@@ -205,6 +205,36 @@ services:
       timeout: 10s
       retries: 18
       start_period: 30s
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.17.4
+    profiles: [service]
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    # 개발자용 대시보드다. 바깥(터널)에 내보내지 않고 이 PC에서만 연다
+    ports:
+      - "127.0.0.1:5601:5601"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:5601/api/status | grep -q '\"level\":\"available\"'"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+
+  # 대시보드는 Kibana 볼륨이 아니라 ES의 .kibana 색인에 있다. 저장소의 내보낸 파일을 뜰 때마다 덮어써 같은 대시보드를 만든다
+  kibana-init:
+    image: curlimages/curl:8.11.1
+    profiles: [service]
+    entrypoint: ["sh", "/opt/kibana/import.sh"]
+    volumes:
+      - ./kibana:/opt/kibana:ro
+    restart: "no"
+    depends_on:
+      kibana:
+        condition: service_healthy
 
   namenode:
     <<: *hadoop
@@ -445,6 +475,30 @@ services:
     healthcheck:
       # 장중 10분, 장 밖 5분마다 갱신한다(streamlib.heartbeat)
       test: ["CMD-SHELL", "find /tmp/dart_poll.alive -mmin -15 | grep -q ."]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  # 명세서 2.7: user.event·alert.event·disclosure.new·price.stat을 ES 색인에 넣는다(Kibana 대시보드 재료)
+  es-sink:
+    <<: *stream
+    entrypoint: ["python", "es_sink.py"]
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+    volumes:
+      - ../pipelines:/opt/project/pipelines:ro
+      - ../.env:/opt/project/.env:ro
+      # 없는 색인을 만들 때 매핑 파일을 읽는다
+      - ./elasticsearch:/opt/project/infra/elasticsearch:ro
+    # elasticsearch(service 프로필)에는 depends_on을 걸지 않는다. realtime만 띄우면 없고, 그동안 싱크는 커밋하지 않고 다시 시도한다
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    healthcheck:
+      # ES가 꺼져 다시 시도하는 동안에도 갱신한다. 멈춘 것만 잡는다
+      test: ["CMD-SHELL", "find /tmp/es_sink.alive -mmin -5 | grep -q ."]
       interval: 60s
       timeout: 5s
       retries: 3

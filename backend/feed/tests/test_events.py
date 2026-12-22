@@ -1,3 +1,5 @@
+from unittest import mock
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 
@@ -32,3 +34,19 @@ class EventTests(TestCase):
         r = self.post({"event": "open_news", "market": "kr", "symbol": "999999"})
         assert r.status_code == 400 and "symbol" in r.json()["fields"]
         assert not UserEvent.objects.exists()
+
+    def test_publishes_user_event_after_commit(self):
+        self.client.force_login(self.user)
+        with mock.patch("feed.views.kafka.send") as send, self.captureOnCommitCallbacks(execute=True):
+            r = self.post({"event": "open_news", "market": "kr", "symbol": "005930", "doc_id": "abc"})
+        assert r.status_code == 201
+        topic, key, value = send.call_args.args
+        assert (topic, key) == ("user.event", "kr:005930")
+        assert value == {"id": UserEvent.objects.get().pk, "user_key": self.user.user_key, "event": "open_news", "market": "kr", "symbol": "005930",
+                         "doc_id": "abc", "ts": UserEvent.objects.get().ts.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+    def test_saves_event_when_kafka_send_fails(self):
+        self.client.force_login(self.user)
+        with mock.patch("feed.views.kafka.send", return_value=False), self.captureOnCommitCallbacks(execute=True):
+            r = self.post({"event": "open_disclosure", "market": "kr", "symbol": "005930"})
+        assert r.status_code == 201 and UserEvent.objects.count() == 1
