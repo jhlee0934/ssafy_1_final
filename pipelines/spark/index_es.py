@@ -2,7 +2,7 @@
 
     spark-submit --master $SPARK_MASTER_URL /opt/project/pipelines/spark/index_es.py   # instrument(silver)
     spark-submit /opt/project/pipelines/spark/index_es.py news [--hours 24]           # news(data/raw/*/news)
-    spark-submit /opt/project/pipelines/spark/index_es.py disclosure                  # disclosure(서비스 DB)
+    spark-submit /opt/project/pipelines/spark/index_es.py disclosure [--full]         # disclosure(서비스 DB, 바뀐 것만)
     python index_es.py news_prune [--apply]   # 이미 넣은 news에서 종목명이 없는 기사를 센다(--apply면 지운다)
 
 두 시장 문서를 합쳐 1만 건 안팎이라 Spark 커넥터 없이 드라이버로 모아 파이썬 클라이언트로 넣는다.
@@ -11,6 +11,7 @@
 import argparse
 import csv
 import gzip
+import hashlib
 import json
 import os
 import re
@@ -94,7 +95,8 @@ def documents(instrument: DataFrame, prices: DataFrame, as_of: str) -> list[dict
 
 
 def publish(es: Elasticsearch, docs: list[dict], alias: str = "instrument", stamp: str | None = None,
-            mapping: Path = MAPPING_PATH, doc_key=lambda d: f"{d['market']}:{d['symbol']}") -> str:
+            mapping: Path = MAPPING_PATH, doc_key=lambda d: f"{d['market']}:{d['symbol']}",
+            meta: dict | None = None) -> str:
     # 빈 색인으로 별칭을 옮기면 검색이 통째로 비므로 만들기 전에 멈춘다
     if not docs:
         raise ValueError("색인할 문서가 없다")
@@ -109,7 +111,10 @@ def publish(es: Elasticsearch, docs: list[dict], alias: str = "instrument", stam
             f"의도한 감소(유니버스 규칙 변경 등)면 별칭 {alias}와 그 색인을 지운 뒤 다시 돌린다"
         )
     new = f"{alias}-{stamp or datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
-    es.indices.create(index=new, **json.loads(mapping.read_text(encoding="utf-8")))
+    body = json.loads(mapping.read_text(encoding="utf-8"))
+    if meta:
+        body["mappings"]["_meta"] = meta
+    es.indices.create(index=new, **body)
     try:
         helpers.bulk(es, ({"_index": new, "_id": doc_key(d), "_source": d} for d in docs))
         es.indices.refresh(index=new)
@@ -160,13 +165,18 @@ def upsert_news(es: Elasticsearch, docs: list[dict], index: str = "news", keep_d
     return ok
 
 
-def disclosure_docs(conn, days: int = DISCLOSURE_DAYS) -> list[dict]:
+# 색인 대상 조건. 문서를 고를 때와 건수를 맞춰 볼 때 같은 조건을 쓴다
+DISCLOSURE_WHERE = "d.filed_at >= now() - make_interval(days => %s) AND COALESCE(d.form, '') <> ALL(%s)"
+
+
+def disclosure_docs(conn, days: int = DISCLOSURE_DAYS, since: str | None = None) -> list[dict]:
+    """since를 주면 그 시각부터 넣거나 바뀐 공시만."""
+    changed, params = ("AND d.updated_at >= %s", [since]) if since else ("", [])
     with conn.cursor() as cur:
-        cur.execute("""
+        cur.execute(f"""
             SELECT i.market, i.symbol, d.title, d.form, d.event_type, d.source_id, d.url, d.filed_at
             FROM batch_disclosure d JOIN batch_instrument i ON i.id = d.instrument_id
-            WHERE d.filed_at >= now() - make_interval(days => %s)
-              AND COALESCE(d.form, '') <> ALL(%s)""", (days, sorted(NOISE_FORMS)))
+            WHERE {DISCLOSURE_WHERE} {changed}""", (days, sorted(NOISE_FORMS), *params))
         cols = [c.name for c in cur.description]
         return [{**dict(zip(cols, r)), "filed_at": r[-1].isoformat()} for r in cur.fetchall()]
 
@@ -291,18 +301,68 @@ def main_news_prune(apply: bool) -> None:
     print(f"index_es news_prune {prune_news(es, instrument_names(), apply=apply)}")
 
 
-def main_disclosure() -> None:
+def _disclosure_key(d: dict) -> str:
+    return f"{d['market']}:{d['symbol']}:{d['source_id']}"
+
+
+def _disclosure_rules() -> str:
+    # 매핑이나 고르는 조건이 바뀌면 이미 넣은 문서도 다시 만들어야 한다. 이 값이 색인의 것과 다르면 전체를 새로 만든다
+    rules = [DISCLOSURE_MAPPING.read_text(encoding="utf-8"), sorted(NOISE_FORMS), DISCLOSURE_DAYS]
+    return hashlib.sha1(json.dumps(rules).encode()).hexdigest()
+
+
+def disclosure_since(es: Elasticsearch, alias: str = "disclosure") -> str | None:
+    """이 시각부터 바뀐 공시만 넣으면 된다. None이면 전체를 새로 만든다."""
+    if not es.indices.exists_alias(name=alias):
+        return None
+    meta = next(iter(es.indices.get_mapping(index=alias).values()))["mappings"].get("_meta", {})
+    return meta.get("db_since") if meta.get("rules") == _disclosure_rules() else None
+
+
+def index_disclosure(es: Elasticsearch, conn, full: bool = False, alias: str = "disclosure") -> dict:
+    since = None if full else disclosure_since(es, alias)
+    with conn.cursor() as cur:
+        # updated_at은 적재 트랜잭션이 시작한 시각이라, 지금 아직 커밋하지 않은 적재는 지금보다 앞선 시각으로 나중에 나타난다.
+        # 그래서 다음 회차의 시작점은 now()가 아니라 열려 있는 가장 오래된 트랜잭션(이 연결도 들어간다)의 시작 시각이다.
+        # 문서보다 먼저 읽어야 그사이 커밋된 행이 빠지지 않는다
+        cur.execute("SELECT min(xact_start) FROM pg_stat_activity WHERE datname = current_database()")
+        meta = {"db_since": cur.fetchone()[0].isoformat(), "rules": _disclosure_rules()}
+        docs = disclosure_docs(conn, since=since)
+        cur.execute(f"SELECT count(*) FROM batch_disclosure d WHERE {DISCLOSURE_WHERE}",
+                    (DISCLOSURE_DAYS, sorted(NOISE_FORMS)))
+        db = cur.fetchone()[0]
+    # 색인하는 동안 트랜잭션을 열어 두지 않는다
+    conn.rollback()
+    if since is None:
+        publish(es, docs, alias, mapping=DISCLOSURE_MAPPING, doc_key=_disclosure_key, meta=meta)
+    else:
+        helpers.bulk(es, ({"_index": alias, "_id": _disclosure_key(d), "_source": d} for d in docs), refresh=True)
+        # 전체를 새로 만들 때는 저절로 빠지던 1년 지난 공시를 여기서 지운다
+        es.delete_by_query(index=alias, query={"range": {"filed_at": {"lt": f"now-{DISCLOSURE_DAYS}d"}}}, refresh=True)
+        # 색인이 끝난 뒤에만 옮겨, 실패한 회차의 변경분은 다음 회차가 넣는다
+        es.indices.put_mapping(index=alias, meta=meta)
+    count = es.count(index=alias)["count"]
+    if since and count != db:
+        # DB에 없는 공시가 색인에 남았다: es_sink는 우리 종목이 아닌 회사의 공시도 넣는데 DB에는 실리지 않는다.
+        # 전체 재생성이 10초 안팎이라 어긋난 문서를 하나씩 찾지 않고 새로 만든다
+        print(f"index_es disclosure 건수가 달라(DB {db}, 색인 {count}) 전체를 새로 만든다")
+        return index_disclosure(es, conn, True, alias)
+    return {"mode": "full" if since is None else "changed", "docs": len(docs), "db": db, "es": count}
+
+
+def main_disclosure(full: bool) -> None:
     from common import pg_connect
 
+    es = Elasticsearch(os.environ["ELASTICSEARCH_URL"], request_timeout=60)
     conn = pg_connect()
     try:
-        docs = disclosure_docs(conn)
+        r = index_disclosure(es, conn, full)
     finally:
         conn.close()
-    es = Elasticsearch(os.environ["ELASTICSEARCH_URL"], request_timeout=30)
-    new = publish(es, docs, "disclosure", mapping=DISCLOSURE_MAPPING,
-                  doc_key=lambda d: f"{d['market']}:{d['symbol']}:{d['source_id']}")
-    print(f"index_es index={new} docs={len(docs)}")
+    print("index_es disclosure " + " ".join(f"{k}={v}" for k, v in r.items()))
+    if r["db"] != r["es"]:
+        # 새로 만드는 사이 es_sink가 넣은 공시일 수 있어(명세서 2.7) 실패로 보지 않는다. 다음 회차가 다시 맞춘다
+        print(f"경고: 공시 건수가 다르다(DB {r['db']}, 색인 {r['es']})")
 
 
 def main() -> None:
@@ -331,12 +391,13 @@ if __name__ == "__main__":
     # 하루 넘게 멈췄다면 --hours를 늘려 손으로 한 번 돌린다
     parser.add_argument("--hours", type=int, default=24)
     parser.add_argument("--apply", action="store_true", help="news_prune에서 실제로 지운다. 없으면 세기만 한다")
+    parser.add_argument("--full", action="store_true", help="disclosure를 변경분이 아니라 전체로 새로 만든다")
     args = parser.parse_args()
     if args.target == "news":
         main_news(args.hours)
     elif args.target == "news_prune":
         main_news_prune(args.apply)
     elif args.target == "disclosure":
-        main_disclosure()
+        main_disclosure(args.full)
     else:
         main()

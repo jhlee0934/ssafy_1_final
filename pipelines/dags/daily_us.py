@@ -70,7 +70,7 @@ with DAG(
         bash_command=spark_submit("load_service_db.py", "--market", "us", "--table", "market_sentiment"),
     )
 
-    # 공시 색인(명세서 2.7, 4.4 피드)은 서비스 DB 공시가 실린 뒤 다시 만든다. 곁가지라 실패해도 종목 색인을 막지 않는다.
+    # 공시 색인(명세서 2.7, 4.4 피드)은 서비스 DB 공시가 실린 뒤 바뀐 것만 넣는다. 곁가지라 실패해도 종목 색인을 막지 않는다.
     # 국내 공시도 함께 넣는다: daily_kr이 전날 저녁 싣고, 별칭을 두 DAG가 동시에 바꾸지 않게 여기서만 돈다
     index_disclosure = BashOperator(
         task_id="index_disclosure", bash_command=spark_submit("index_es.py", "disclosure", local=True)

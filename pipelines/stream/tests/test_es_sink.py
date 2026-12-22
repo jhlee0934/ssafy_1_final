@@ -164,6 +164,21 @@ def test_disclosure_kept_when_alias_exists():
     assert [a["_index"] for a in calls[0]] == ["disclosure"]
 
 
+def test_disclosure_never_overwrites_batch_document(monkeypatch):
+    # 배치가 넣은 문서를 뒤늦은 메시지가 덮으면 변경분 색인이 되돌리지 못한다(명세서 2.7). 이미 있으면(409) 조용히 넘어간다
+    import es_sink
+
+    class ES:
+        class indices:
+            exists_alias = staticmethod(lambda name: True)
+
+    lines, consumer, calls = [], FakeConsumer(), []
+    monkeypatch.setattr(es_sink, "log", lines.append)
+    sink_batch(ES, consumer, [msg("disclosure.new", {"market": "kr", "symbol": "005930", "source_id": "1"})], NOW,
+               bulk=lambda es, actions, **kw: calls.extend(actions) or (0, [{"create": {"status": 409}}]))
+    assert calls[0]["_op_type"] == "create" and lines == [] and consumer.commits == 1
+
+
 def kafka_error(topic=None):
     m = FakeMsg(topic, None)
     m._err = "_PARTITION_EOF"

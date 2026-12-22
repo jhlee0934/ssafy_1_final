@@ -6,6 +6,7 @@ Spark는 Django 모델을 거치지 않고 SQL로 넣으므로 모델의 default
 """
 from django.conf import settings
 from django.db import models
+from django.db.models.functions import Now
 
 
 class Instrument(models.Model):
@@ -22,6 +23,8 @@ class Instrument(models.Model):
     listed_at = models.DateField(null=True)
     # 상장폐지·유니버스 이탈 종목은 지우지 않고 false로 둔다(과거 시세·점수가 이 행을 가리킨다)
     active = models.BooleanField(db_default=True)
+    # 내용이 바뀐 때(명세서 4.2). 적재가 SQL이라 auto_now가 듣지 않아 load_service_db.py가 바뀐 행만 갱신한다
+    updated_at = models.DateTimeField(db_default=Now())
 
     class Meta:
         db_table = "batch_instrument"
@@ -203,6 +206,8 @@ class Disclosure(models.Model):
     event_type = models.CharField(max_length=30, null=True)
     source_id = models.CharField(max_length=40)  # DART rcept_no, SEC accession
     url = models.TextField(null=True)
+    # Instrument.updated_at과 같다. index_es.py가 이 시각으로 바뀐 공시만 다시 색인한다(명세서 2.7)
+    updated_at = models.DateTimeField(db_default=Now())
 
     class Meta:
         db_table = "batch_disclosure"
