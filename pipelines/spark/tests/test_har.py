@@ -153,3 +153,85 @@ def test_predict_empty_day_fails(spark):
     # features를 다시 돌리지 않아 기준일 행이 없으면 빈 예측이 최신 파티션으로 잡힌다
     with pytest.raises(ValueError, match="features"):
         predict.predict(spark.createDataFrame([], DAY), [0, 0, 1, 0], "2026-11-30")
+
+
+def test_dm_test_matches_hand_computation():
+    # 시차 1 Newey-West: 평균 0.25, γ0 = 0.5625, γ1 = −0.296875, LRV = 0.5625 + 2·(1/2)·(−0.296875) = 0.265625
+    stat, p = train.dm_test([1.0, -1.0, 0.5, 0.5], lag=1)
+    mean = 0.25
+    assert abs(stat - mean / math.sqrt(0.265625 / 4)) < 1e-12
+    assert abs(p - 0.5 * math.erfc(-stat / math.sqrt(2))) < 1e-12
+
+
+def test_dm_test_one_sided_favours_negative_diff():
+    # d = HAR 손실 − rv20 손실. 음수가 고르게 많으면 HAR이 낫고 p가 작다
+    rnd = random.Random(2)
+    better = [-0.1 + rnd.gauss(0, 0.05) for _ in range(300)]
+    assert train.dm_test(better)[1] < 0.01
+    assert train.dm_test([-x for x in better])[1] > 0.99
+
+
+def test_dm_test_degenerate_is_not_significant():
+    # 차이가 상수(분산 0)거나 표본이 하나면 검정할 수 없다. 채택하지 않도록 p = 1
+    assert train.dm_test([-0.1] * 50) == (0.0, 1.0)
+    assert train.dm_test([-0.1]) == (0.0, 1.0)
+
+
+def _evals(har, rv, n=(100, 300)):
+    return [{"method": m, "test_year": 2019 + i, "n": n[i], "qlike": q[i]}
+            for m, q in (("har@1", har), ("rv20@1", rv)) for i in range(2)]
+
+
+def test_select_pools_qlike_by_rows_and_needs_both_conditions():
+    diffs = [-0.1 + 0.01 * (k % 3) for k in range(200)]
+    ok = train.select(_evals((0.2, 0.4), (0.3, 0.5)), diffs)
+    # 연도 평균을 행 수로 가중해 모은다: (0.2·100 + 0.4·300) / 400
+    assert abs(ok["qlike_har"] - 0.35) < 1e-12 and abs(ok["qlike_rv20"] - 0.45) < 1e-12
+    assert ok["adopted"] is True and ok["p"] < 0.05
+    # QLIKE 평균이 기준선보다 나쁘면 DM이 유의해도 채택하지 않는다(명세서 3.1)
+    assert train.select(_evals((0.2, 0.6), (0.3, 0.5)), diffs)["adopted"] is False
+    # 평균은 낫지만 DM이 유의하지 않으면 채택하지 않는다
+    noisy = [(-1) ** k * 0.5 for k in range(200)]
+    assert train.select(_evals((0.2, 0.4), (0.3, 0.5)), noisy)["adopted"] is False
+
+
+def test_walk_forward_keeps_daily_loss_diff(spark):
+    res = train.walk_forward(_synthetic_years(spark))
+    har = [r for r in res if r["method"] == "har@1"]
+    # 날짜별 횡단면 평균 손실 차(HAR − rv20). 시험 연도의 거래일마다 하나
+    assert all(len(r["diffs"]) > 200 for r in har)
+    assert sum(sum(r["diffs"]) for r in har) < 0
+
+
+def _with_near_zero(spark, **rv):
+    # 시험 연도(2019·2020)의 평일에 거래가 거의 없는 종목 Z의 행을 넣는다
+    days = [date(2019, 6, 3), date(2019, 6, 4), date(2019, 6, 5), date(2020, 6, 2), date(2020, 6, 3), date(2020, 6, 4)]
+    v = {"rv5": 0.3, "rv20": 0.3, "rv60": 0.3, **rv}
+    bad = [("kr", "Z", day, v["rv5"], v["rv20"], v["rv60"], 0.3, True) for day in days]
+    return _synthetic_years(spark).unionByName(spark.createDataFrame(bad, FEAT))
+
+
+def _verdict(res):
+    return train.select(res, [x for r in res for x in r.get("diffs", [])])
+
+
+# 바닥값이 없을 때 채택되는가: rv20이면 기준선 손실이 1e10 수준이라 DM이 묶여 떨어진다. rv5면 HAR 예측이 계수(b₁<1)로
+# 눌려 손실이 몇 천 수준이라 이 데이터에서는 아직 채택된다. 그래도 같은 꼬리라 평가에서 뺀다
+@pytest.mark.parametrize("rv,adopted_without_floor", [({"rv20": 1e-6}, False), ({"rv5": 1e-6}, True)])
+def test_walk_forward_ignores_near_zero_rv_rows(spark, monkeypatch, rv, adopted_without_floor):
+    # RV≈1e-6 행 하나가 그날 손실 차를 지배해 DM 검정의 분산을 키운다(MR !120 리뷰). rv20이면 기준선이,
+    # rv5면 HAR 예측이 0에 가까워진다. 두 방법 모두 같은 행을 평가에서 뺀다
+    rows = _with_near_zero(spark, **rv)
+    res = train.walk_forward(rows)
+    assert [r["n"] for r in res] == [r["n"] for r in train.walk_forward(_synthetic_years(spark))]
+    assert _verdict(res)["adopted"] is True
+    monkeypatch.setattr(train, "EVAL_RV_FLOOR", 0.0)
+    assert _verdict(train.walk_forward(rows))["adopted"] is adopted_without_floor
+
+
+def test_dm_test_one_outlier_day_breaks_significance():
+    # 바닥값이 없으면 하루 이상치만으로 p가 0.05를 넘는다(위 테스트가 그 행을 빼는 이유)
+    rnd = random.Random(3)
+    better = [-0.1 + rnd.gauss(0, 0.05) for _ in range(1900)]
+    assert train.dm_test(better)[1] < 1e-6
+    assert train.dm_test(better[:-1] + [5e5])[1] > 0.05

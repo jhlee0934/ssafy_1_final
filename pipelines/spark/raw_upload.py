@@ -3,6 +3,7 @@
     spark-submit /opt/project/pipelines/spark/raw_upload.py --market kr --dt 2026-11-19
     spark-submit … --market kr --dt 2026-11-20 --changed-since 2026-11-20T00:00:00
     spark-submit … --ref --dt 2026-11-19      # 분류표·매핑표·캘린더 → /lake/raw/ref/dt=…/
+    spark-submit … --market kr --tick --dt 2026-12-22   # data/tick/kr/20261222.jsonl.gz → /lake/tick/market=kr/dt=…/
 
 Airflow 컨테이너에서 돌린다. 같은 dt에 다시 올리면 덮어쓴다.
 """
@@ -12,9 +13,10 @@ from pathlib import Path
 
 from pyspark.sql import SparkSession
 
-from common import RAW
+from common import RAW, TICK
 
 DATA = Path(__file__).resolve().parents[2] / "data" / "raw"
+TICK_DATA = Path(__file__).resolve().parents[2] / "data" / "tick"
 COLLECT = Path(__file__).resolve().parents[1] / "collect"
 # .tmp: kis_prices.py가 쓰다 멈추면 남는 반쯤 쓴 종목 파일. 올리면 silver가 종목코드 빈 행으로 읽는다
 # .part: us_sec.py가 벌크 zip을 받다 끊기면 남는 조각(최대 1.5GB). daily_us가 매일 받으므로 남을 수 있다
@@ -30,12 +32,19 @@ def local_path(jvm, f: Path):
     return jvm.org.apache.hadoop.fs.Path(jvm.java.net.URI(f.as_uri()))
 
 
+def tick_targets(market: str, dt: str, root: Path = TICK_DATA) -> dict[str, list[Path]]:
+    """그날 녹화 파일 하나(명세서 2.3 tick). 장이 없었거나 녹화가 꺼져 파일이 없으면 올릴 것이 없다."""
+    f = root / market / f"{dt.replace('-', '')}.jsonl.gz"
+    return {f"{TICK}/market={market}/dt={dt}": [f]} if f.is_file() else {}
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     src = p.add_mutually_exclusive_group(required=True)
     src.add_argument("--market", choices=["kr", "us"])
     src.add_argument("--ref", action="store_true", help="pipelines/collect/*.csv(분류표·매핑표·캘린더)를 {RAW}/ref/dt=…/ 로 올린다")
     p.add_argument("--dt", required=True, help="YYYY-MM-DD")
+    p.add_argument("--tick", action="store_true", help="--market과 함께: 그날 틱 녹화를 {TICK}/market=…/dt=…/ 로 올린다")
     p.add_argument("--changed-since", help="수정 시각이 이 ISO 시각 뒤인 파일만 올린다(--market에만 쓴다)")
     args = p.parse_args()
     datetime.strptime(args.dt, "%Y-%m-%d")
@@ -43,7 +52,11 @@ def main() -> None:
 
     # 올릴 곳(HDFS 폴더)별로 묶는다: 파일마다 JVM을 부르면 수천 번 왕복한다
     targets: dict[str, list[Path]] = {}
-    if args.ref:
+    if args.tick:
+        if not args.market:
+            p.error("--tick은 --market과 함께 쓴다")
+        targets = tick_targets(args.market, args.dt)
+    elif args.ref:
         # 몇 KB라 매번 전부 올린다. dt별로 남아 silver가 그날의 분류표를 읽는다
         targets[f"{RAW}/ref/dt={args.dt}"] = sorted(COLLECT.glob("*.csv"))
     else:

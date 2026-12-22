@@ -66,3 +66,14 @@ def test_latest_partition_before_excludes_that_day(spark, tmp_path):
     path = (tmp_path / "cluster").as_uri()
     assert common.latest_partition(spark, path, require="market=kr", before="2026-12-05") == "2026-11-07"
     assert common.latest_partition(spark, path, require="market=kr", before="2026-11-07") is None
+
+
+def test_delete_path_removes_file_and_ignores_missing(spark, tmp_path):
+    # 채택 기준을 못 넘으면 train이 current.json을 지운다. 처음 학습이라 파일이 없어도 실패하지 않는다
+    from common import delete_path, read_text, write_text
+
+    path = (tmp_path / "current.json").as_uri()
+    write_text(spark, path, "{}")
+    delete_path(spark, path)
+    assert read_text(spark, path) is None
+    delete_path(spark, path)

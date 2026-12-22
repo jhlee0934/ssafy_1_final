@@ -47,6 +47,17 @@ def is_month_end_trading_day(market: str, when, calendar_dir: str = COLLECT) -> 
     return day in days and min(d for d in days if d > day)[:7] != day[:7]
 
 
+# 명세서 2.4 quarterly_fin: 국내 정기보고서 제출 마감(사업보고서 3/31, 분기·반기 5/15·8/14·11/14) 다음 주.
+# 미국 10-K·10-Q도 12월 결산이고 연장(NT)을 신청하지 않으면 늦어도 3/31, 5/15, 8/14, 11/14 마감이라 이 주 전에 나온다.
+# 결산월이 다르거나 연장한 회사는 다음 분기 회차에 들어간다. (월, 시작일, 끝일)
+FILING_WEEKS = ((4, 1, 7), (5, 16, 22), (8, 15, 21), (11, 15, 21))
+
+
+def is_filing_week(when) -> bool:
+    d = when.in_timezone("Asia/Seoul")
+    return any(d.month == m and lo <= d.day <= hi for m, lo, hi in FILING_WEEKS)
+
+
 def spark_submit(job: str, *args: str, local: bool = False, conf: dict[str, str] | None = None) -> str:
     # raw_upload.py는 호스트 data/를 읽어야 해서 이 컨테이너의 local 세션으로 돈다(워커는 data/를 보지 못한다)
     master = "" if local else "--master $SPARK_MASTER_URL --jars $JDBC_JAR "
