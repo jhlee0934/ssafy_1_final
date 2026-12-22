@@ -5,6 +5,7 @@ import { DCA_AMOUNTS, DCA_LIMIT_NOTE, DCA_MODES, DCA_NO_SHARE, LOADING, benchmar
 import { dcaQuery, monthOptions } from '../../performance.js'
 import { latest } from '../../portfolio.js'
 import { shortName } from '../../stocks.js'
+import SmoothFold from '../SmoothFold.vue'
 import MetricsTable from '../performance/MetricsTable.vue'
 import ValueChart from '../performance/ValueChart.vue'
 
@@ -67,13 +68,13 @@ watch([stockKey, start, mode, amount, () => props.benchmark], async () => {
 </script>
 
 <template>
-  <details class="dca" @toggle="open = $event.target.open">
-    <summary>
+  <SmoothFold framed @toggle="open = $event">
+    <template #summary>
       <span class="lines">
         <span class="q">{{ dcaAskText({ start, mode, amount }) }}</span>
         <span class="a" :class="{ busy }" :aria-busy="busy">{{ answer }}</span>
       </span>
-    </summary>
+    </template>
     <div class="body">
       <div class="controls">
         <label>
@@ -101,14 +102,11 @@ watch([stockKey, start, mode, amount, () => props.benchmark], async () => {
       </div>
       <p class="caption">{{ DCA_LIMIT_NOTE }}</p>
     </div>
-  </details>
+  </SmoothFold>
 </template>
 
 <style scoped>
-.dca { border: 1px solid var(--border); padding: 0 0.75rem; }
-.dca > summary { padding: 0.625rem 0; cursor: pointer; }
-/* 삼각 표시 옆에 두 줄을 한 덩어리로 둔다 */
-.lines { display: inline-flex; flex-direction: column; width: calc(100% - 1.25rem); vertical-align: top; }
+.lines { display: flex; flex-direction: column; width: 100%; }
 .q { font-size: var(--fs-sm); color: var(--text-muted); }
 .a { font-weight: 600; font-variant-numeric: tabular-nums; }
 .body { display: flex; flex-direction: column; gap: var(--space-2); padding-bottom: 0.75rem; }

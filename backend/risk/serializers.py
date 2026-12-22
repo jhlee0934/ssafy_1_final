@@ -2,6 +2,7 @@ import math
 
 from rest_framework import serializers
 
+from accounts.serializers import AllocationSerializer
 from risk.curation import LIMIT
 from risk.profiles import FILL_MODES, PROFILES
 
@@ -100,3 +101,7 @@ class ProposalSerializer(EvaluateSerializer):
     cards = CardSerializer(many=True, required=False, max_length=LIMIT)
     # 명세서 3.6 1번: 모자란 주식 몫을 채우는 방식. core면 cards를 보지 않는다
     fill_mode = serializers.ChoiceField(FILL_MODES, default="auto")
+    # 처음 구성에서 끌어 정한 비율. 내 정보에 저장하지 않고 이 계산의 기준 비율로만 쓴다
+    base_allocation = AllocationSerializer(required=False)
+    # 명세서 3.6 '내 종목 유지': 카드 없이 지수·채권·현금으로만 맞추고, 가진 주식은 절반까지만 던다
+    preserve_holdings = serializers.BooleanField(default=False)

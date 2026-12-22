@@ -29,6 +29,7 @@ urlpatterns = [
     path("api/watchlist", market_views.watchlist),
     path("api/instruments", market_views.instrument_list),
     path("api/instruments/search", market_views.search_view),
+    path("api/instruments/quotes", market_views.instrument_quotes),
     path("api/instruments/<str:market>/<str:symbol>", market_views.instrument_detail),
     path("api/instruments/<str:market>/<str:symbol>/prices", market_views.instrument_prices),
     path("api/instruments/<str:market>/<str:symbol>/disclosures", market_views.instrument_disclosures),

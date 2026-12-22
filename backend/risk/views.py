@@ -24,7 +24,7 @@ from risk.data import Unavailable, index_sigmas, load_assets, previous_stock_wei
 from risk.groups import Groups, fallback_group, group_assets
 from risk.profiles import (AUTO_MIN_CARDS, BOND_ETF, GROUPS, HYBRID_CARD_SHARE, INDEX_ETF, PROFILES, TEMPLATES,
                            US_INDEX_FALLBACK, Profile)
-from risk.proposal import Step, concentrate, grow, to_quantities, trim
+from risk.proposal import Step, concentrate, grow, preserve, to_quantities, trim
 from risk.serializers import AllocationQuerySerializer, EvaluateSerializer, ProposalSerializer
 
 STOCK_FIELDS = ("market", "symbol", "name", "currency", "asset_class", "risk_bucket", "price", "quantity")
@@ -178,10 +178,12 @@ def proposal(request):
     # 되돌리기 기준은 지금 편집 중인 포트폴리오(?portfolio=)의 마지막 '반영했어요' 저장이다
     portfolio = (pick_portfolio(request.user, request.query_params.get("portfolio"))
                  if request.user.is_authenticated else None)
+    ratios = s.validated_data.get("base_allocation")
+    base = {g: ratios[g] / 100 for g in GROUPS} if ratios else base_allocation(request.user, key)
     try:
-        return Response(propose_holdings(s.validated_data["holdings"], key, base_allocation(request.user, key),
+        return Response(propose_holdings(s.validated_data["holdings"], key, base,
                                          previous_stock_weights(portfolio), s.validated_data.get("cards"),
-                                         s.validated_data["fill_mode"]))
+                                         s.validated_data["fill_mode"], s.validated_data["preserve_holdings"]))
     except Unavailable:
         return Response({"detail": "배치 결과가 아직 없습니다."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
@@ -258,11 +260,15 @@ def _ident(asset: dict) -> dict:
 
 
 def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None = None,
-                     prev: dict | None = None, cards: list[dict] | None = None, fill_mode: str = "stock") -> dict:
+                     prev: dict | None = None, cards: list[dict] | None = None, fill_mode: str = "stock",
+                     preserve_holdings: bool = False) -> dict:
     """설계 2026-12-08 4.4의 조정안(비율 맞추기 → 같은 자산군 집중 완화 → 위험 종목 → 변동성 점검).
     prev는 직전 조정 스냅숏의 주식 비중, cards는 사용자가 고른 카드, fill_mode는 모자란 주식 몫을 채우는 방식(명세서 3.6 1번).
     기본값 stock은 성과 시뮬레이션(simulation.engine)이 예전 결과를 그대로 내게 둔 것이고, API 기본은 auto다.
+    preserve_holdings는 '내 종목 유지' 절충안이다(명세서 3.6): fill_mode와 상관없이 core로 채운다.
     Unavailable·ValidationError는 부르는 쪽이 처리한다."""
+    if preserve_holdings:
+        fill_mode = "core"
     profile = PROFILES[profile_key]
     p = _prepare(holdings)
     alloc = _allocation(p, base or dict(TEMPLATES[profile_key]), profile)
@@ -388,7 +394,13 @@ def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None =
         if not steps:
             q = np.array([a["quantity"] for a in book.assets], dtype=float)
             return _Plan(book, steps, q, unit, before, picked, unplaced, benchmark, mode)
-        q = to_quantities(unit, step.weights if step.ran else book.values / total, total, cash,
+        weights = step.weights if step.ran else book.values / total
+        if preserve_holdings:
+            # 위험 종목은 절반 상한에서 뺀다: 이미 덜기로 한 몫을 되돌리면 같은 화면의 위험 경고와 엇갈린다
+            mine = {n: unit[n] / total for n in range(n0) if groups[n] == "stock" and n not in risky_cells}
+            fixed = {n for n in range(n0) if groups[n] == "stock" and not book.assets[n].get("is_etf")}
+            weights = preserve(start / total, weights, mine, fixed, cash)
+        q = to_quantities(unit, weights, total, cash,
                           np.array([_trade_step(a) for a in book.assets]))
         after = portfolio_risk(q * unit / total, book.sigmas, book.corr, total)
         return _Plan(book, steps, q, unit, after, picked, unplaced, benchmark, mode)

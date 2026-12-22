@@ -7,24 +7,27 @@ import PerformancePanel from '../components/performance/PerformancePanel.vue'
 import PriceRange from '../components/performance/PriceRange.vue'
 import ClusterAllocation from '../components/portfolio/ClusterAllocation.vue'
 import DiagnosisNote from '../components/portfolio/DiagnosisNote.vue'
+import BuilderStage from '../components/portfolio/BuilderStage.vue'
+import SeedSetupBar from '../components/portfolio/SeedSetupBar.vue'
 import HoldingsDrawer from '../components/portfolio/HoldingsDrawer.vue'
 import HoldingsTreemap from '../components/portfolio/HoldingsTreemap.vue'
 import SentimentStrip from '../components/SentimentStrip.vue'
 import PortfolioAlerts from '../components/portfolio/PortfolioAlerts.vue'
 import PortfolioSwitcher from '../components/portfolio/PortfolioSwitcher.vue'
-import LeaveDialog from '../components/portfolio/LeaveDialog.vue'
-import { confirmLeave } from '../leave.js'
+import { confirmBuilderLeave, confirmLeave, guardUnload } from '../leave.js'
 import ProposalPanel from '../components/portfolio/ProposalPanel.vue'
 import RiskDetails from '../components/portfolio/RiskDetails.vue'
 import SummaryBand from '../components/portfolio/SummaryBand.vue'
 import { SCREEN_TEXT, HOLDINGS_ERROR_NOTE, LOADING, PORTFOLIO_EMPTY, PROFILES, SAVED_BASIS_SHORT, savedBasisText } from '../copy.js'
 import { CSV_TEMPLATE, rowChanges } from '../portfolio.js'
 import { useAuthStore } from '../stores/auth.js'
+import { useBuilderStore } from '../stores/builder.js'
 import { usePortfolioStore } from '../stores/portfolio.js'
 import { usePerformance } from '../usePerformance.js'
 
 const store = usePortfolioStore()
 const auth = useAuthStore()
+const builder = useBuilderStore()
 const profileName = computed(() => (PROFILES.find((p) => p.value === auth.user?.risk_profile) ?? PROFILES[1]).name)
 const route = useRoute()
 const router = useRouter()
@@ -41,6 +44,11 @@ const changeCount = computed(() => {
   return added.size + Object.keys(fields).length + removed.length
 })
 const hasMap = computed(() => !!store.result && store.rows.length > 0)
+// 처음 구성(명세서 5.3): 저장본도 편집 표도 빈 포트폴리오에서만 보인다. 직접 입력·CSV로 표에 행이 생기면 평소 화면이 되고,
+// 그 행을 지우면 하던 구성으로 돌아온다. 받기에 실패해 표가 비어 보이는 때에는 띄우지 않는다
+const isEmpty = computed(() => !store.rows.length && !store.saved.length && !store.dirty && !store.error)
+const building = computed(() => isEmpty.value && builder.isFor(store.rowsId))
+const startBuilder = (seedKrw) => builder.start({ seedKrw, ratios: auth.user?.allocation ?? { stock: 55, bond: 30, cash: 15 }, portfolioId: store.rowsId })
 
 // 알림 띠를 누르면 트리맵으로 간다. 점검일·심리 전환은 조정안도 부른다('조정안 보기' 단추와 같은 일)
 async function onAlert(type) {
@@ -49,6 +57,11 @@ async function onAlert(type) {
   await nextTick()
   document.getElementById('holdings-map-title')?.focus()
 }
+
+// 빈 칸 자리를 넘기면 App.vue의 SpaceWarpOverlay가 그 칸을 화면 전체로 펴고 종목 지도로 옮긴다
+const onExplore = ({ left, top, width, height }) => { builder.warp = { left, top, width, height } }
+// 지도 트리를 미리 받아 두어 덮개가 걷힐 때 지도가 이미 그려져 있게 한다
+watch(building, (on) => { if (on) builder.prefetchTree() }, { immediate: true })
 
 const csvErrors = ref([])
 const csvInput = ref(null)
@@ -70,16 +83,8 @@ onMounted(async () => {
   if (key) drawer.value?.open(key)
 })
 
-onBeforeRouteLeave(() => confirmLeave(store))
-// 새로고침·탭 닫기는 브라우저가 정한 문구의 확인 창만 띄울 수 있다
-const onUnload = (e) => {
-  if (!store.dirty) return
-  e.preventDefault()
-  // 옛 Chrome·Safari는 preventDefault만으로는 창을 띄우지 않는다
-  e.returnValue = ''
-}
-onMounted(() => window.addEventListener('beforeunload', onUnload))
-onBeforeUnmount(() => window.removeEventListener('beforeunload', onUnload))
+onBeforeRouteLeave(async (to) => (await confirmLeave(store)) && (!building.value || confirmBuilderLeave(builder, to)))
+guardUnload(() => store.dirty || building.value)
 // 눌러 온 알림은 그 방문에만 띠 위에 남긴다. 다른 화면에 다녀오면 내린다
 onBeforeUnmount(() => { store.pickedAlertId = null })
 
@@ -162,8 +167,8 @@ function downloadTemplate() {
     </div>
     <!-- 요약 칸을 먼저 둔다: 좁은 화면의 순서(요약 → AI 진단 요약 → 트리맵)가 읽는 순서·초점 순서와 같다.
          넓은 화면에서는 격자로 오른쪽에 놓는다(명세서 5.3) -->
-    <div v-else class="board" :class="{ perf: isPerf }">
-      <aside class="side" aria-label="요약과 AI 진단 요약">
+    <div v-else class="board" :class="{ perf: isPerf, solo: isEmpty && !isPerf }">
+      <aside v-if="!isEmpty || isPerf" class="side" aria-label="요약과 AI 진단 요약">
         <SummaryBand v-if="!isPerf && hasMap" :result="store.result" :saved="store.savedResult" :profile-name="profileName" />
         <!-- 보기를 바꿔도 하나를 그대로 두어 진단을 다시 받지 않는다 -->
         <DiagnosisNote />
@@ -172,13 +177,15 @@ function downloadTemplate() {
       <div class="left">
         <PerformancePanel v-if="isPerf" :p="perf" />
         <template v-else>
-          <p v-if="!store.rows.length" class="empty">
+          <BuilderStage v-if="building" :profile-name="profileName" @explore="onExplore" />
+          <SeedSetupBar v-else-if="isEmpty" :busy="builder.starting" @start="startBuilder" @manual="drawer.open()" @csv="csvInput.click()" />
+          <p v-else-if="!store.rows.length" class="empty">
             {{ PORTFOLIO_EMPTY }} <button type="button" class="link inline" @click="drawer.open()">보유 종목 편집 열기</button>
           </p>
           <!-- 종목이 없어도 성향 기준 비율의 빈 자산군 칸을 보여 준다(사용자 피드백 2026-12-21).
                마지막 종목을 지운 뒤 디바운스 재계산 전까지 옛 결과가 빈 트리맵과 함께 그려지지 않게 행 유무도 본다(MR !107 리뷰) -->
           <!-- 점검 항목은 따로 칸을 두지 않고 트리맵 칸·예상 변동성 옆 느낌표로 붙인다(사용자 피드백 2026-12-21) -->
-          <div v-if="hasMap || !store.rows.length" class="map"><HoldingsTreemap :result="hasMap ? store.result : null" :profile-name="profileName" fill /></div>
+          <div v-if="!building && (hasMap || !store.rows.length)" class="map"><HoldingsTreemap :result="hasMap ? store.result : null" :profile-name="profileName" fill /></div>
           <template v-if="hasMap">
             <!-- 조정안은 트리맵이 조정 뒤 모습으로 보이고, 덜기·채우기 같은 상세는 그 아래에 접어 둔다(사용자 피드백 2026-12-21) -->
             <ProposalPanel :result="store.result" :profile-name="profileName" />
@@ -197,7 +204,6 @@ function downloadTemplate() {
     </div>
     <Disclaimer v-if="!loading" />
     <HoldingsDrawer ref="drawer" />
-    <LeaveDialog />
   </section>
 </template>
 
@@ -223,6 +229,8 @@ function downloadTemplate() {
 /* 넓은 화면은 [트리맵·성과 | 요약·AI 진단 요약] 두 칸(사용자 결정 2026-12-22) */
 @media (min-width: 64rem) {
   .board { display: grid; grid-template-columns: minmax(0, 1fr) 24rem; gap: 2.5rem; align-items: start; }
+  /* 처음 구성에는 요약할 보유가 없어 판이 폭을 다 쓴다 */
+  .board.solo { grid-template-columns: minmax(0, 1fr); }
   .side { grid-column: 2; grid-row: 1; }
   .left { grid-column: 1; grid-row: 1; }
 }

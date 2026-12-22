@@ -172,6 +172,27 @@ def concentrate(weights: np.ndarray, sigmas: np.ndarray, corr: np.ndarray, ids: 
     return Step(w, ran)
 
 
+def preserve(start: np.ndarray, values: np.ndarray, floor: dict[int, float], fixed: set[int], cash: int) -> np.ndarray:
+    """'내 종목 유지' 절충안(명세서 3.6): floor의 칸(가진 주식 칸 → 한 주 값)은 원래 던 금액의 절반까지만, 한 주는 남기고 던다.
+    fixed(가진 개별 종목 칸)는 늘리지 않는다: 집중 완화가 옮겨 담은 몫을 그대로 두면 지수·채권·현금으로만 맞춘다는 안이
+    고른 종목을 더 사라고 하고 변동성이 오히려 오른다. 되돌린 금액은 그 밖에 늘어난 칸에서 비례로 빼고, 남으면 원화 현금에 둔다."""
+    v = values.astype(float).copy()
+    for n, unit in floor.items():
+        if v[n] < start[n]:
+            v[n] = max((start[n] + v[n]) / 2, min(start[n], unit))
+    for n in fixed:
+        v[n] = min(v[n], start[n])
+    over = v.sum() - values.sum()
+    if over <= 0:
+        v[cash] -= over
+        return v
+    grown = np.maximum(v - start, 0.0)
+    # 총액이 그대로라 되돌린 금액은 남은 늘어난 칸의 합보다 클 수 없다. 음수 칸이 생기지 않는다
+    if grown.sum() > TOL:
+        v -= grown * over / grown.sum()
+    return v
+
+
 def to_quantities(unit_krw: np.ndarray, weights: np.ndarray, total: float, cash: int,
                   step: np.ndarray) -> np.ndarray:
     """제안 비중 → 제안 수량. 칸마다 거래 단위(step: 정수 주식 1, 소수 주식 1e-6, 달러 현금 0.01)로 내리고(정수 주식은 반올림),

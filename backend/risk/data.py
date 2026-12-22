@@ -49,12 +49,17 @@ def _series(rows) -> pd.Series:
     return s.sort_index()
 
 
-def _fx(until):
+def _last_fx(until) -> FxDaily:
     # 미국 종가가 as_of["us"] 기준이라 환율도 그날 이하로 맞춘다. 더 늦은 환율을 쓰면 하루 다른 날 값으로 환산된다(MR !45 리뷰)
     rows = FxDaily.objects.order_by("-date")
     last = (rows.filter(date__lte=until) if until else rows).first()
     if last is None:
         raise Unavailable
+    return last
+
+
+def _fx(until):
+    last = _last_fx(until)
     key = f"wret:fx:usdkrw:{last.date}"
     cached = cache.get(key)
     if cached is None:
@@ -104,6 +109,39 @@ def _weekly_returns(instruments: list, as_of: dict) -> dict:
     return out
 
 
+def latest_closes(instruments: list, as_of: dict) -> dict[int, float]:
+    """종목 → 시장별 기준일 이하 마지막 종가. 1년 넘게 시세가 없는 종목은 빠진다."""
+    by_market: dict = {}
+    for i in instruments:
+        by_market.setdefault(i.market, []).append(i.id)
+    prices = {}
+    for market, ids in by_market.items():
+        # 1년 넘게 시세가 없는 종목은 옛 종가로 평가하지 않는다. 하한이 있어야 종목별 전체 이력을 훑지 않는다
+        rows = (PriceDaily.objects.filter(instrument__in=ids, date__lte=as_of[market],
+                                          date__gte=as_of[market] - timedelta(days=365))
+                .order_by("instrument_id", "-date").distinct("instrument_id").values_list("instrument_id", "close"))
+        prices.update(rows)
+    return prices
+
+
+def quote_krw(instruments: list) -> tuple[dict, float | None, dict[int, tuple[float, int]]]:
+    """(시장별 기준일, 원/달러, 종목 → (종가, 원화 환산가)). 수익률·상관 없이 가격만 읽어 빠르다(명세서 4.3 quotes).
+    기준일·환율·종가 규칙이 load_assets와 같아야 장바구니 금액이 evaluate의 평가액과 맞는다.
+    기준일이나 환율이 없는 시장의 종목은 빼고 준다."""
+    as_of = latest_as_of()
+    insts = [i for i in instruments if i.market in as_of]
+    usdkrw = None
+    if any(i.market == "us" for i in insts):
+        try:
+            usdkrw = _last_fx(as_of["us"]).usdkrw
+        except Unavailable:
+            insts = [i for i in insts if i.market != "us"]
+    closes = latest_closes(insts, as_of)
+    prices = {i.id: (closes[i.id], round(closes[i.id] * (usdkrw if i.market == "us" else 1)))
+              for i in insts if i.id in closes}
+    return as_of, usdkrw, prices
+
+
 def load_assets(holdings: list[dict]) -> tuple[list[dict], dict]:
     stock_rows = [(n, h) for n, h in enumerate(holdings) if "cash_currency" not in h]
     errors = [{} for _ in holdings]
@@ -123,16 +161,7 @@ def load_assets(holdings: list[dict]) -> tuple[list[dict], dict]:
     if any(i.market not in as_of for i in instruments):
         raise Unavailable
 
-    by_market: dict = {}
-    for i in instruments:
-        by_market.setdefault(i.market, []).append(i)
-    prices = {}
-    for market, insts in by_market.items():
-        # 1년 넘게 시세가 없는 종목은 옛 종가로 평가하지 않는다. 하한이 있어야 종목별 전체 이력을 훑지 않는다
-        rows = (PriceDaily.objects.filter(instrument__in=insts, date__lte=as_of[market],
-                                          date__gte=as_of[market] - timedelta(days=365))
-                .order_by("instrument_id", "-date").distinct("instrument_id").values_list("instrument_id", "close"))
-        prices.update(rows)
+    prices = latest_closes(instruments, as_of)
     for n, h in stock_rows:
         if found[(h["market"], h["symbol"])].id not in prices:
             errors[n] = {"symbol": ["시세가 없는 종목입니다."]}
@@ -141,7 +170,7 @@ def load_assets(holdings: list[dict]) -> tuple[list[dict], dict]:
 
     forecasts, scores = {}, {}
     if instruments:
-        at_as_of = reduce(or_, (Q(instrument__market=m, as_of=as_of[m]) for m in by_market))
+        at_as_of = reduce(or_, (Q(instrument__market=m, as_of=as_of[m]) for m in {i.market for i in instruments}))
         forecasts = {r[0]: r[1:] for r in VolForecast.objects.filter(at_as_of, instrument__in=instruments)
                      .values_list("instrument_id", "sigma_ann", "method")}
         scores = dict(RiskScore.objects.filter(at_as_of, instrument__in=instruments).values_list("instrument_id", "total"))

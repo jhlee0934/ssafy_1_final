@@ -90,6 +90,13 @@ def _stats(as_of: date) -> dict[str, dict]:
     return out
 
 
+def _prices(ids) -> dict[int, int]:
+    """대표 종목 → 원화 환산가. 처음 구성의 장바구니가 종목마다 시세를 다시 묻지 않게 한다(명세서 4.3)."""
+    # risk.groups가 이 모듈을 불러 맨 위에서 부르면 순환이 된다
+    from risk.data import quote_krw
+    return {iid: krw for iid, (_, krw) in quote_krw(list(Instrument.objects.filter(id__in=ids)))[2].items()}
+
+
 def _build(as_of) -> dict:
     nodes = list(ClusterMeta.objects.filter(as_of=as_of))
     keys = {k for n in nodes for k in [*_keys(n.top), *_keys(n.hub)]}
@@ -104,7 +111,10 @@ def _build(as_of) -> dict:
     rows = {iid: {"role": role, "fit": fit, "cap": cap} for iid, role, fit, cap in
             Cluster.objects.filter(as_of=as_of, instrument_id__in=[i["id"] for i in insts.values()])
             .values_list("instrument_id", "role", "fit", "cap_krw")}
-    missing = {"role": None, "fit": None, "cap": None}
+    prices = _prices([i["id"] for i in insts.values()])
+    rows = {i["id"]: {**rows.get(i["id"], {"role": None, "fit": None, "cap": None}), "price_krw": prices.get(i["id"])}
+            for i in insts.values()}
+    missing = {"role": None, "fit": None, "cap": None, "price_krw": None}
 
     def stock(key):
         i = insts.get(key)
@@ -188,7 +198,8 @@ def cluster_tree() -> dict | None:
         return None
     as_of = dates["kr"]
     # 군집은 월 1회 바뀐다. 키에 as_of를 넣어 새 배치가 적재되면 10분을 기다리지 않고 새 트리를 준다
-    key = f"market:cluster_tree:{as_of}"
+    # 응답 모양이 바뀌면 v를 올린다. 배포 직후 10분 동안 옛 모양이 나가지 않는다
+    key = f"market:cluster_tree:v2:{as_of}"
     tree = cache.get(key)
     if tree is None:
         if not ClusterMeta.objects.filter(as_of=as_of).exists():

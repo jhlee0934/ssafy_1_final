@@ -41,13 +41,16 @@ const SPACE_MAP = new Set(['components/clusters/ClusterZoomMap.vue', 'views/Stoc
 const SHEEN = new Set(['components/portfolio/HoldingsTreemap.vue'])
 // 알림 서랍은 지도 위에서만 유리 패널(블러)로 보인다(사용자 결정 2026-12-22). 그라데이션은 여전히 금지다
 const GLASS = new Set(['components/AlertDrawer.vue'])
-// 로그인·가입 화면은 지도와 같은 하늘(성운 그라데이션·유리 카드)을 깐다(사용자 결정 2026-12-22, 명세서 5.5)
-const SKY = new Set(['components/AuthStage.vue'])
+// 로그인·가입 화면은 지도와 같은 하늘(성운 그라데이션·유리 카드·파고 물결 VFX)을 깐다(사용자 결정 2026-12-22, 명세서 5.5)
+// 처음 구성의 빈 칸 → 지도 전환 덮개도 같은 하늘이다(설계 2026-12-22-treemap-builder-flow)
+const SKY = new Set(['components/AuthStage.vue', 'components/SpaceWarpOverlay.vue'])
+// 처음 시작하는 사용자에게 종목 탭 사이드바의 참고 종목을 흐르는 빛(그라데이션 스윕)으로 강조한다(사용자 요청 2026-12-22)
+const SHIMMER = new Set(['components/stocks/StockPaneList.vue', 'components/clusters/ClusterDetail.vue'])
 
-test('그라데이션·블러를 쓰지 않는다(종목 묶음 지도·트리맵 윤기·알림 서랍 유리·로그인 하늘 예외)', () => {
-  assert.deepEqual(hits(/gradient|backdrop-filter|blur\(/i, (f) => !SPACE_MAP.has(f.rel) && !SHEEN.has(f.rel) && !GLASS.has(f.rel) && !SKY.has(f.rel)), [])
+test('그라데이션·블러를 쓰지 않는다(종목 묶음 지도·트리맵 윤기·알림 서랍 유리·로그인 하늘·빛 흐름 예외)', () => {
+  assert.deepEqual(hits(/gradient|backdrop-filter|blur\(/i, (f) => !SPACE_MAP.has(f.rel) && !SHEEN.has(f.rel) && !GLASS.has(f.rel) && !SKY.has(f.rel) && !SHIMMER.has(f.rel)), [])
   assert.deepEqual(hits(/gradient/i, (f) => GLASS.has(f.rel)), [])
-  assert.deepEqual(hits(/backdrop-filter|blur\(/i, (f) => SHEEN.has(f.rel)), [])
+  assert.deepEqual(hits(/backdrop-filter|blur\(/i, (f) => SHEEN.has(f.rel) || SHIMMER.has(f.rel)), [])
 })
 
 test('이모지·장식 기호를 쓰지 않는다', () => {
@@ -73,16 +76,26 @@ test('글자 크기는 세 토큰만 쓴다', () => {
 // 2차 개편에서 완화한 예외(사용자 요청, 명세서 5.5): 트리맵에서 놓은 칸이 제자리로 돌아가는 탄성 이동과,
 // 맞바꾸기·크기 조절 뒤 칸이 새 자리·크기로 미끄러지는 이동(위치·폭·높이, 500ms 이하)
 const MOTION_EXCEPTIONS = new Set(['components/portfolio/HoldingsTreemap.vue transition: transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1)'])
-const LAYOUT_MOTION = { file: 'components/portfolio/HoldingsTreemap.vue', props: new Set(['transform', 'width', 'height']), ms: 500 }
+// 처음 구성: 주식 빈 칸이 검게 물든 뒤 화면 전체로 퍼지는 전환(설계 2026-12-22-treemap-builder-flow), 종목 상세 폴드 펼침(SmoothFold)
+const LAYOUT_MOTION = {
+  'components/portfolio/HoldingsTreemap.vue': { props: new Set(['transform', 'width', 'height']), ms: 500 },
+  'components/SpaceWarpOverlay.vue': { props: new Set(['clip-path', 'opacity', 'transform']), ms: 680 },
+  'components/SmoothFold.vue': { props: new Set(['grid-template-rows', 'opacity', 'transform', 'color']), ms: 260 },
+  'components/clusters/ClusterZoomMap.vue': { props: new Set(['opacity', 'stroke-opacity', 'stroke']), ms: 300 },
+}
 
-// 즐겨찾기 별을 누를 때 한 번 커졌다 돌아오는 움직임(사용자 요청 2026-12-15)
-const KEYFRAME_TRANSFORM_OK = new Set(['components/StarButton.vue'])
+// 즐겨찾기 별·진단 비교 좌우 분할·사이드바 빛 흐름·로그인 파고 물결 VFX 예외(사용자 요청 2026-12-22)
+const KEYFRAME_TRANSFORM_OK = new Set([
+  'components/StarButton.vue', 'components/portfolio/TreemapCompareStage.vue',
+  'components/stocks/StockPaneList.vue', 'components/clusters/ClusterDetail.vue',
+])
+const VFX_KEYFRAMES_OK = new Set([...SPACE_MAP, 'components/AuthStage.vue'])
 
 test('움직임은 색·투명도만, 200ms 이하로', () => {
   const bad = []
   for (const f of files) {
     const allowed = KEYFRAME_TRANSFORM_OK.has(f.rel) ? ['opacity', 'transform'] : ['opacity']
-    for (const m of SPACE_MAP.has(f.rel) ? [] : f.text.matchAll(/@keyframes\s+[\w-]+\s*\{([\s\S]*?)\}\s*\}/g)) {
+    for (const m of VFX_KEYFRAMES_OK.has(f.rel) ? [] : f.text.matchAll(/@keyframes\s+[\w-]+\s*\{([\s\S]*?)\}\s*\}/g)) {
       const props = [...m[1].matchAll(/([a-z-]+)\s*:/g)].map((x) => x[1])
       if (props.some((p) => !allowed.includes(p))) bad.push(`${f.rel} @keyframes ${props.join(',')}`)
     }
@@ -92,7 +105,8 @@ test('움직임은 색·투명도만, 200ms 이하로', () => {
       for (const part of m[1].replace(/cubic-bezier\([^)]*\)/g, 'ease').split(',')) {
         const [prop, dur] = part.trim().split(/\s+/)
         const ms = dur?.endsWith('ms') ? parseFloat(dur) : parseFloat(dur) * 1000
-        const layout = f.rel === LAYOUT_MOTION.file && LAYOUT_MOTION.props.has(prop) && ms <= LAYOUT_MOTION.ms
+        const own = LAYOUT_MOTION[f.rel]
+        const layout = own?.props.has(prop) && ms <= own.ms
         if (!layout && (!MOTION_PROPS.has(prop) || !(ms <= 200))) bad.push(`${f.rel} transition: ${part.trim()}`)
       }
     }

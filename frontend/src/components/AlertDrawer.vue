@@ -3,16 +3,18 @@ import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ALERT_TITLES, ALERTS_DRAWER_NOTE, ALERTS_EMPTY, ALERTS_LOAD_FAILED, ALERTS_TAB_EMPTY, LOADING, PORTFOLIO_GONE, alertText, timeText } from '../copy.js'
 import { logOpen } from '../events.js'
-import { confirmLeave } from '../leave.js'
+import { confirmBuilderLeave, confirmLeave } from '../leave.js'
 import { useNow } from '../now.js'
 import { ALERT_TABS, alertTarget, inTab, switchesInPlace } from '../inbox.js'
 import { useAlertsStore } from '../stores/alerts.js'
+import { useBuilderStore } from '../stores/builder.js'
 import { usePortfolioStore } from '../stores/portfolio.js'
 
 // 명세서 5.2 공통 '알림 서랍': 목록은 알림 스토어가 로그인 때 받고 소켓으로 더한 것을 그대로 쓴다(따로 받지 않는다).
 // <dialog>를 모달로 열어 초점 가두기·Esc 닫기·뒤 화면 비활성을 브라우저에 맡긴다(HoldingsDrawer와 같다)
 const alerts = useAlertsStore()
 const portfolio = usePortfolioStore()
+const builder = useBuilderStore()
 const router = useRouter()
 const route = useRoute()
 const dialog = ref(null)
@@ -72,13 +74,15 @@ async function pick(alert) {
         // 앞서 떠 있던 오류와 가리려고 잠시 비운다(같은 문구로 또 실패해도 닫혀야 한다). 취소면 되돌린다
         const before = portfolio.error
         portfolio.error = null
-        if (!(await confirmLeave(portfolio))) {
+        if (!((await confirmLeave(portfolio)) && (await confirmBuilderLeave(builder)))) {
           if (portfolio.error) dialog.value.close()
           else portfolio.error = before
           return
         }
         await portfolio.load(target.id)
       } else {
+        // 담기 화면에서 주 화면으로 가는 길은 라우터가 묻지 않는다. 다른 포트폴리오를 열면 하던 처음 구성이 버려지므로 여기서 묻는다
+        if (!builder.isFor(target.id) && !(await confirmBuilderLeave(builder))) return
         portfolio.setCurrent(target.id)
       }
     } finally {

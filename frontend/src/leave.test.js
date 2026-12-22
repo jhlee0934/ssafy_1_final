@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { SAVE_BLOCKED } from './copy.js'
-import { answerLeave, askLeave, confirmLeave, leavePrompt } from './leave.js'
+import { answerLeave, askLeave, confirmBuilderLeave, confirmLeave, leavePrompt } from './leave.js'
 
 // 창이 뜨면 고른 답을 바로 넣는다(LeaveDialog 대신)
 const answering = (choice) => {
@@ -45,6 +45,25 @@ test('confirmLeave: 저장할 수 없는 칸이면 저장하지 않고 이유를
 test('confirmLeave: 저장 중이면 묻지 않고 남는다(PUT 두 번 방지)', async () => {
   assert.equal(await confirmLeave({ dirty: true, saving: true }), false)
   assert.equal(leavePrompt.value, null)
+})
+
+test('confirmBuilderLeave: 처음 구성 안에서는 묻지 않고, 밖으로 나가면 묻는다', async () => {
+  const builder = () => ({ active: true, comparePhase: 'idle', reset() { this.active = false }, async settle() { return true }, async saveChoice() { return 'choice' } })
+  const to = (path, query = {}) => ({ path, query })
+  assert.equal(await confirmBuilderLeave({ active: false }, to('/me')), true)
+  for (const t of [to('/portfolio'), to('/stocks', { mode: 'builder' }), to('/stocks/kr/005930', { mode: 'builder' })]) {
+    assert.equal(await confirmBuilderLeave(builder(), t), true)
+  }
+  answering('cancel')
+  assert.equal(await confirmBuilderLeave(builder(), to('/stocks')), false)
+  const b = builder()
+  answering('discard')
+  assert.equal(await confirmBuilderLeave(b, to('/feed')), true)
+  assert.equal(b.active, false)
+  answering('save')
+  assert.equal(await confirmBuilderLeave(builder(), to('/me')), true)
+  answering('save')
+  assert.equal(await confirmBuilderLeave({ ...builder(), comparePhase: 'split' }, to('/me')), 'choice')
 })
 
 test('askLeave: 창이 떠 있는데 또 물으면 앞 질문은 취소로 끝난다', async () => {

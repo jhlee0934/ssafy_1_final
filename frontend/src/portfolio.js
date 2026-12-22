@@ -311,8 +311,8 @@ export function squarify(items, width, height) {
 // pad만큼 안쪽에 그 묶음의 종목을 다시 squarify한다. 띠를 둘 만큼 높지 않은 묶음은 띠 없이 채운다
 // 묶음 칸 안에서 종목 칸이 들어갈 자리. 띠(head)는 칸이 넉넉할 때만 둔다.
 // 안쪽 여백을 두면 칸이 남지 않을 만큼 작은 묶음은 여백 없이 채운다(종목이 말없이 사라지지 않게)
-function frameInner(f, pad, head) {
-  const withHead = f.h >= head + 28 && f.w >= 64
+function frameInner(f, pad, head, minW = 64) {
+  const withHead = f.h >= head + 28 && f.w >= minW
   const room = f.w - 2 * pad >= 6 && f.h - (withHead ? head : pad) - pad >= 6
   const [left, top] = room ? [pad, withHead ? head : pad] : [0, 0]
   return { head: withHead && room, x: f.x + left, y: f.y + top, w: room ? f.w - 2 * pad : f.w, h: room ? f.h - top - pad : f.h }
@@ -342,11 +342,16 @@ export const ASSET_GROUPS = ['stock', 'bond', 'cash']
 
 // 자산군 트리맵(사용자 피드백 2026-12-21). 바깥 칸(주식·채권·현금, 늘 셋 다)을 지금 비율(넓이 값의 합)대로 한 방향(dir 'row' 좌우, 'col' 위아래)으로만 나눈다.
 // 지금 0인 자산군은 thin 길이의 좁은 칸으로 남기고(이름·0%·느낌표 자리), 나머지가 남은 길이를 비율대로 나눈다.
-// 종목이 하나도 없으면 세 칸을 똑같이 나눈다. goal은 같은 판을 기준 비율(target)로 나눈 칸이다(느낌표를 올리면 가상 상자로 보인다).
+// 종목이 하나도 없으면 기준 비율(target)대로 나누고, 그것도 없으면 똑같이 나눈다. goal은 같은 판을 기준 비율(target)로 나눈 칸이다(느낌표를 올리면 가상 상자로 보인다).
 // 주식 칸은 종목이 생기면 '주식'·'ETF' 하위 칸(stock-stock·stock-etf, 있는 쪽만)으로 감싼다.
 // byCluster면 '주식' 하위 칸 안을 다시 군집(item.cluster)별 칸(level 3)으로 묶는다(사용자 피드백 2026-12-21, ETF 칸은 그대로).
+// budget({ ratios(정수 %), unallocatedStockKrw })은 처음 구성(명세서 5.3)이다: 바깥 칸을 담은 금액이 아니라 정한 비율로 나누고,
+// 아직 담지 않은 주식 몫을 주식 칸 안의 빈 칸(SLOT_KEY)으로 남긴다. 하위 칸은 두지 않는다. edges는 끌 수 있는 두 경계의 자리다.
+// 세로로 좁은 바깥 칸(TIGHT 폭)은 이름과 비율이 한 줄에 안 들어가 띠를 높여(tightHead) 두 줄로 쓴다(tight)
 // items: { key, value, group: 'stock'|'bond'|'cash', etf: boolean, cluster }, target: { stock, bond, cash } 0~1. frames의 level은 바깥 1, 하위 2, 군집 3
-export function assetSlice(items, target, width, height, { dir = 'row', thin = 8, pad = 3, head = 20, byCluster = false } = {}) {
+export const SLOT_KEY = 'slot:stock-empty'
+const TIGHT = { min: 40, max: 92, height: 120 }
+export function assetSlice(items, target, width, height, { dir = 'row', thin = 8, pad = 3, head = 20, tightHead = 58, byCluster = false, budget = null } = {}) {
   const row = dir === 'row'
   const along = row ? width : height
   const rect = (start, len) => (row ? { x: start, y: 0, w: len, h: height } : { x: 0, y: start, w: width, h: len })
@@ -366,15 +371,18 @@ export function assetSlice(items, target, width, height, { dir = 'row', thin = 8
   const sums = Object.fromEntries(ASSET_GROUPS.map((g) => [g, items.filter((i) => i.group === g).reduce((t, i) => t + Math.max(0, i.value), 0)]))
   const total = ASSET_GROUPS.reduce((t, g) => t + sums[g], 0)
   const goal = slice((g) => Math.max(0, target?.[g] ?? 0))
-  const now = slice((g) => (total > 0 ? sums[g] : 1))
+  const hasTarget = ASSET_GROUPS.some((g) => target?.[g] > 0)
+  const now = budget ? slice((g) => budget.ratios[g]) : slice((g) => (total > 0 ? sums[g] : hasTarget ? Math.max(0, target[g] ?? 0) : 1))
   const frames = []
   const cells = []
   for (const f of now) {
     const g = f.key
-    const inner = frameInner(f, pad, head)
-    frames.push({ ...f, head: inner.head, level: 1 })
+    const tight = row && !f.thin && f.w >= TIGHT.min && f.w < TIGHT.max && f.h >= TIGHT.height
+    const inner = tight ? frameInner(f, pad, tightHead, TIGHT.min) : frameInner(f, pad, head)
+    frames.push({ ...f, head: inner.head && !tight, tight, level: 1 })
     const mine = items.filter((i) => i.group === g)
-    if (g !== 'stock' || !(sums.stock > 0)) {
+    if (budget && g === 'stock' && budget.unallocatedStockKrw > 0) mine.push({ key: SLOT_KEY, value: budget.unallocatedStockKrw })
+    if (budget || g !== 'stock' || !(sums.stock > 0)) {
       cells.push(...shift(squarify(mine, inner.w, inner.h), inner, { group: g }))
       continue
     }
@@ -397,7 +405,9 @@ export function assetSlice(items, target, width, height, { dir = 'row', thin = 8
       cells.push(...shift(shift(groups.cells, box), inner))
     }
   }
-  return { frames, cells, goal }
+  const [a, b, c] = now.map((f) => (row ? { at: f.x, len: f.w } : { at: f.y, len: f.h }))
+  const edges = budget ? [{ key: 'stock', at: a.at + a.len }, { key: 'cash', at: Math.min(b.at + b.len, c.at) }] : []
+  return { frames, cells, goal, edges }
 }
 
 // 저장본과 지금 표에서 수량이 다른(더했거나 뺀 것 포함) 행의 키
@@ -427,6 +437,42 @@ export function changeRows(before, after, keys, saved, rows) {
 
 // 트리맵 판 높이. room은 넓은 화면에서 채울 남은 창 높이이고, 없으면(null) 폭에 맞춘다.
 // 좁은 판은 자산군을 위아래로 나눠 칸마다 높이가 모자라므로 높인다
+// 처음 구성의 진단(명세서 5.3): 내 구성(before: 정수 주 { key, quantity, price_krw })과 조정안(after: 조정안 응답 assets) 사이를
+// alpha(0~1)만큼 옮긴 구성. 정수 주로 맞추고 남거나 모자란 돈은 원화 현금이 받아 총액이 늘 totalKrw다
+export function blendProposalRows(before, after, alpha, totalKrw) {
+  const next = new Map(after.map((a) => [assetKey(a), a]))
+  const own = before.filter((r) => !r.cash_currency)
+  const mine = new Set(own.map((r) => r.key))
+  const rows = own.map((r) => ({ ...r, from: r.quantity, to: next.get(r.key)?.quantity_after ?? r.quantity }))
+  for (const [key, a] of next) {
+    if (a.cash_currency || mine.has(key) || !(a.quantity_after > 0)) continue
+    const { market, symbol, name, currency, is_etf, asset_class } = a
+    rows.push({ key, market, symbol, name, currency, is_etf, asset_class, price_krw: a.diff_krw / a.quantity_after, from: 0, to: a.quantity_after })
+  }
+  for (const r of rows) r.quantity = Math.round(r.from + (r.to - r.from) * alpha)
+  const spent = () => rows.reduce((t, r) => t + r.price_krw * r.quantity, 0)
+  // 여러 종목이 함께 올림되면 돈이 모자랄 수 있다. 비싼 것부터 한 주씩 되돌린다(내 구성의 수량 아래로는 가지 않아 반드시 끝난다)
+  const byPrice = [...rows].sort((a, b) => b.price_krw - a.price_krw)
+  while (Math.round(spent()) > totalKrw) {
+    const r = byPrice.find((x) => x.quantity > Math.min(x.from, x.to))
+    if (!r) break
+    r.quantity -= 1
+  }
+  const cash = Math.max(0, totalKrw - Math.round(spent()))
+  const kept = rows.filter((r) => r.quantity > 0).map(({ from, to, ...r }) => r)
+  return cash > 0 ? [...kept, { key: 'cash:KRW', cash_currency: 'KRW', quantity: cash }] : kept
+}
+
+// 두 구성 사이에 바뀐 자산: { key, item, before, after(수량), krw }. 현금은 수량이 곧 금액이다
+export function rowMoves(before, after) {
+  const [a, b] = [new Map(before.map((r) => [r.key, r])), new Map(after.map((r) => [r.key, r]))]
+  return [...new Set([...a.keys(), ...b.keys()])].map((key) => {
+    const item = b.get(key) ?? a.get(key)
+    const [q0, q1] = [a.get(key)?.quantity ?? 0, b.get(key)?.quantity ?? 0]
+    return { key, item, before: q0, after: q1, krw: Math.round((q1 - q0) * (item.cash_currency ? 1 : item.price_krw)) }
+  }).filter((m) => m.before !== m.after)
+}
+
 export function mapHeight(width, room) {
   if (width < 480) return 480
   if (room != null) return Math.max(420, Math.round(room))

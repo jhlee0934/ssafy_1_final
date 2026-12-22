@@ -19,6 +19,7 @@ from market.models import (Disclosure, Fundamentals, FxDaily, Instrument, PriceD
 from market.queries import (Unavailable, fundamentals_as_of, get_instrument, last_trade_date, latest_close,
                             score_as_of, sector_stats)
 from risk.calc import price_range
+from risk.data import quote_krw
 
 MARKETS = ["kr", "us"]
 SCORE_COLS = ["total", "grade", "s_vol", "s_drawdown", "s_liquidity", "s_financial", "s_event"]
@@ -54,6 +55,46 @@ def search_view(request):
         return Response(search.search(q, zone))
     except search.SearchUnavailable as e:
         return Response({"detail": str(e)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+# 보유 자산 한도(risk.serializers.HoldingList)와 같다
+QUOTES_MAX = 100
+
+
+class QuoteItemSerializer(serializers.Serializer):
+    market = serializers.ChoiceField(MARKETS, error_messages={"invalid_choice": "market은 kr, us 중 하나입니다."})
+    symbol = serializers.CharField(max_length=20)
+
+    def validate_symbol(self, value):
+        return value.upper()
+
+
+class QuotesSerializer(serializers.Serializer):
+    items = QuoteItemSerializer(many=True, allow_empty=False, max_length=QUOTES_MAX)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def instrument_quotes(request):
+    """처음 구성 화면의 장바구니·채권 기본값에 쓰는 마지막 종가의 원화 환산(명세서 4.3).
+    없는 종목과 시세가 없는 종목은 오류 대신 응답에서 뺀다: 하나 때문에 나머지 가격까지 못 받으면 장바구니가 멈춘다."""
+    s = QuotesSerializer(data=request.data)
+    s.is_valid(raise_exception=True)
+    keys = list(dict.fromkeys((i["market"], i["symbol"]) for i in s.validated_data["items"]))
+    found = {(i.market, i.symbol): i for i in Instrument.objects.filter(
+        reduce(or_, (Q(market=m, symbol=sym) for m, sym in keys)), active=True)}
+    as_of, usdkrw, prices = quote_krw(list(found.values()))
+    if not as_of:
+        return Response(NO_BATCH, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+    items = []
+    for k in keys:
+        inst = found.get(k)
+        if inst is None or inst.id not in prices:
+            continue
+        price, price_krw = prices[inst.id]
+        items.append({**{c: getattr(inst, c) for c in ("market", "symbol", "name", "currency", "is_etf", "asset_class")},
+                      "price": price, "price_krw": price_krw})
+    return Response({"as_of": {m: d.isoformat() for m, d in as_of.items()}, "usdkrw": usdkrw, "items": items})
 
 
 WATCHLIST_MAX = 100
