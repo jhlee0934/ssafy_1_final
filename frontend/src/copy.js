@@ -751,6 +751,10 @@ export function membersNote(shown, size) {
   return size > shown ? `소속 ${size}종목 중 핵심 소속 ${shown}개를 시가총액 순으로 보여 줍니다` : null
 }
 
+// 명세서 5.2: 소속 종목을 골라 한 번에 담기. 수량은 '넣어 보기'처럼 빈칸으로 담는다
+export const clusterAddPicked = (n) => (n ? `고른 ${n}개 포트폴리오에 담기` : '담을 종목을 고르세요')
+export const CLUSTER_ADD_NOTE = '수량은 포트폴리오 화면에서 넣고 저장해야 반영됩니다.'
+
 // 화면에 직접 쓰던 빈 상태·안내 문장(금지어 테스트가 함께 본다)
 export const SCREEN_TEXT = {
   sentimentSwitched: '시장 심리 구간이 바뀌었습니다',

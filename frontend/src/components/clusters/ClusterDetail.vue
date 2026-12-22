@@ -1,16 +1,30 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { CLUSTER_STATS_TITLE, ROLE_NAMES, clusterStats, formatPct, membersNote, volStep } from '../../copy.js'
-import { memberRows } from '../../clusters.js'
+import { CLUSTER_ADD_NOTE, CLUSTER_STATS_TITLE, ROLE_NAMES, clusterAddPicked, clusterStats, formatPct, membersNote, volStep } from '../../copy.js'
+import { memberRows, pickedItems } from '../../clusters.js'
 import { shortName } from '../../stocks.js'
 
 const props = defineProps({
   found: { type: Object, default: null },
   held: { type: Object, default: undefined },
+  // 보유를 불러오는 중이면 담기를 막는다: 끝난 load가 담아 둔 종목을 넣은 뒤 주 화면의 load가 저장본으로 덮어 사라진다
+  busy: { type: Boolean, default: false },
 })
 
+const emit = defineEmits(['add'])
+
 const rows = computed(() => (props.found ? memberRows(props.found.child, props.held) : null))
+const keyOf = (s) => `${s.market}:${s.symbol}`
+// 고른 종목 키. 다른 묶음의 종목이 섞여 담기지 않게 묶음이 바뀌면 비운다
+const picked = ref([])
+watch(() => props.found?.child.id, () => { picked.value = [] })
+// 보유는 평가 결과로 늦게 올 수 있다. 고른 뒤 보유로 밝혀지면 체크된 채 잠긴 칸이 남지 않게 뺀다
+watch(rows, (r) => {
+  const held = new Set((r?.members ?? []).filter((m) => m.held).map(keyOf))
+  if (picked.value.some((k) => held.has(k))) picked.value = picked.value.filter((k) => !held.has(k))
+})
+const items = computed(() => (rows.value ? pickedItems(rows.value.members, picked.value) : []))
 const to = (s) => `/stocks/${s.market}/${s.symbol}`
 const label = (s) => shortName(s.name, s.market) || s.symbol
 </script>
@@ -46,12 +60,18 @@ const label = (s) => shortName(s.name, s.market) || s.symbol
 
       <h3>소속 종목</h3>
       <ul class="members">
-        <li v-for="m in rows.members" :key="`${m.market}:${m.symbol}`">
+        <li v-for="m in rows.members" :key="keyOf(m)">
+          <!-- 이미 가진 종목은 담아도 표에 더해지지 않으므로(add가 건너뛴다) 고를 수 없게 둔다 -->
+          <input v-model="picked" type="checkbox" class="pick" :value="keyOf(m)" :disabled="m.held" :aria-label="`${label(m)} 고르기`" />
           <RouterLink :to="to(m)">{{ label(m) }}</RouterLink>
           <span v-if="ROLE_NAMES[m.role]" class="chip">{{ ROLE_NAMES[m.role] }}</span>
           <span v-if="m.held" class="chip held">보유</span>
         </li>
       </ul>
+      <div class="add">
+        <button type="button" class="button small secondary" :disabled="!items.length || busy" @click="emit('add', items)">{{ clusterAddPicked(items.length) }}</button>
+        <p class="sub">{{ CLUSTER_ADD_NOTE }}</p>
+      </div>
       <p v-if="membersNote(rows.members.length, found.child.size)" class="sub">{{ membersNote(rows.members.length, found.child.size) }}</p>
       <template v-if="rows.others.length">
         <h3>목록 밖 내 종목</h3>
@@ -85,4 +105,6 @@ const label = (s) => shortName(s.name, s.market) || s.symbol
 .members { margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); border-top: 1px solid var(--border); }
 .members li { display: flex; align-items: center; gap: var(--space-1); padding: 0.375rem 0; border-bottom: 1px solid var(--border); }
 .chip.held { background: var(--text); color: var(--surface); }
+.pick { margin: 0; width: 1rem; height: 1rem; flex: none; }
+.add { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin: var(--space-2) 0; }
 </style>
