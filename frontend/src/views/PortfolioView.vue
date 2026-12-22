@@ -19,7 +19,7 @@ import ProposalPanel from '../components/portfolio/ProposalPanel.vue'
 import RiskDetails from '../components/portfolio/RiskDetails.vue'
 import SummaryBand from '../components/portfolio/SummaryBand.vue'
 import { SCREEN_TEXT, HOLDINGS_ERROR_NOTE, LOADING, PORTFOLIO_EMPTY, PROFILES, SAVED_BASIS_SHORT, savedBasisText } from '../copy.js'
-import { CSV_TEMPLATE, rowChanges } from '../portfolio.js'
+import { CSV_TEMPLATE, portfolioCsv, rowChanges, toRow } from '../portfolio.js'
 import { useAuthStore } from '../stores/auth.js'
 import { useBuilderStore } from '../stores/builder.js'
 import { usePortfolioStore } from '../stores/portfolio.js'
@@ -101,10 +101,34 @@ async function onCsv(e) {
   }
 }
 
-function downloadTemplate() {
+// CSV 받기: 템플릿과 내 포트폴리오 중에서 고른다. 내보낼 자산이 없으면 고를 것이 없어 바로 템플릿을 받는다.
+// 저장하지 않은 변경과 만들던 처음 구성도 화면에 보이는 그대로 내보낸다
+const myCsv = computed(() => portfolioCsv(building.value ? builder.items.map(toRow) : store.rows))
+const csvMenu = ref(false)
+const csvRoot = ref(null)
+async function onDownload() {
+  if (!myCsv.value) return download(CSV_TEMPLATE, 'portfolio-template.csv')
+  csvMenu.value = !csvMenu.value
+  await nextTick()
+  csvRoot.value?.querySelector('.csv-menu button')?.focus()
+}
+function pickCsv(mine) {
+  closeCsv()
+  if (mine) download(myCsv.value, 'my-portfolio.csv')
+  else download(CSV_TEMPLATE, 'portfolio-template.csv')
+}
+function closeCsv() {
+  csvMenu.value = false
+  csvRoot.value?.querySelector('button')?.focus()
+}
+const onCsvOutside = (e) => { if (!csvRoot.value?.contains(e.target)) csvMenu.value = false }
+onMounted(() => document.addEventListener('pointerdown', onCsvOutside))
+onBeforeUnmount(() => document.removeEventListener('pointerdown', onCsvOutside))
+
+function download(text, name) {
   // 엑셀이 한글을 깨지 않게 BOM을 붙인다
-  const url = URL.createObjectURL(new Blob(['﻿' + CSV_TEMPLATE], { type: 'text/csv' }))
-  const a = Object.assign(document.createElement('a'), { href: url, download: 'portfolio-template.csv' })
+  const url = URL.createObjectURL(new Blob(['﻿' + text], { type: 'text/csv' }))
+  const a = Object.assign(document.createElement('a'), { href: url, download: name })
   a.click()
   URL.revokeObjectURL(url)
 }
@@ -119,7 +143,13 @@ function downloadTemplate() {
       </div>
       <div class="actions">
         <span v-if="store.dirty" class="chip" role="status">저장하지 않은 변경 {{ changeCount }}</span>
-        <button type="button" class="button secondary icon" aria-label="CSV 템플릿 받기" title="CSV 템플릿 받기" @click="downloadTemplate"><Icon name="download" /></button>
+        <span ref="csvRoot" class="csv" @keydown.esc="closeCsv">
+          <button type="button" class="button secondary icon" aria-label="CSV 받기" title="CSV 받기" :aria-expanded="myCsv ? csvMenu : undefined" @click="onDownload"><Icon name="download" /></button>
+          <span v-if="csvMenu && myCsv" class="csv-menu" role="group" aria-label="받을 CSV 고르기">
+            <button type="button" @click="pickCsv(false)">템플릿</button>
+            <button type="button" @click="pickCsv(true)">내 포트폴리오</button>
+          </span>
+        </span>
         <button type="button" class="button secondary icon" aria-label="CSV 올리기" title="CSV 올리기" @click="csvInput.click()"><Icon name="upload" /></button>
         <input ref="csvInput" type="file" accept=".csv,text/csv" hidden @change="onCsv" />
         <!-- 종목 수는 단추 이름에 넣지 않고 보이는 숫자로만 둔다: 이름이 숫자마다 바뀌면 낭독기가 다른 단추로 읽는다 -->
@@ -208,6 +238,10 @@ function downloadTemplate() {
 </template>
 
 <style scoped>
+.csv { position: relative; display: inline-flex; }
+.csv-menu { position: absolute; z-index: 12; top: calc(100% + 0.25rem); right: 0; display: flex; flex-direction: column; width: max-content; background: var(--background); border: 1px solid var(--border); }
+.csv-menu button { min-height: 2.75rem; padding: 0 1rem; border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+.csv-menu button:hover, .csv-menu button:focus-visible { background: var(--surface); color: var(--accent); }
 .actions { display: flex; align-items: center; gap: var(--space-2) 0.75rem; flex-wrap: wrap; }
 .count { color: var(--text-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
 .inline { border: 0; background: none; padding: 0; font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }

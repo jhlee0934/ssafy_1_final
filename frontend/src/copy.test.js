@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   BANNED_WORDS, DISCLAIMER, KEEP_CASH_NOTE, NOTHING_TO_DO, PROPOSAL_TO_CURATION_NOTE, US_BRANCHES_NOTE, FALLBACK_NOTE, GRADE_NAMES, GROUP_NAMES, PROFILES, PROFILE_NOTE, SAFE_HIGH_VOL_NOTE, assetLabel, formatDiff, formatKrw, formatKrwKo, signedPct, splitUnit, LOADING, PORTFOLIO_EMPTY, MARKETING_WORDS,
   formatPct, formatQuantity, gradeName, gradeOf, groupName, monthlyLossText, proposalNote, proposalStepText, remainingText,
-  warningText, allocMarkText, nextCheckText, previewText, sentimentText, riskyText, cardRelation, trendDownText, riskyRowText, savedValueText, formatUsd, LEAVE_TITLE, LEAVE_BODY, SAVE_BLOCKED, SAVE_STALE, ROW_ADDED, ROW_REMOVED,
+  warningText, allocMarkText, nextCheckText, previewText, sentimentText, riskyText, cardRelation, trendDownText, riskyRowText, savedValueText, formatUsd, LEAVE_TITLE, LEAVE_BODY, SAVE_BLOCKED, SAVE_STALE, ROW_ADDED, ROW_REMOVED, RESTORE_SHORT, shortMoney,
 } from './copy.js'
 import {
   timeText, kstDate, HOME_TAGLINE, HOME_PRINCIPLES, BRAND_MEANING, LOGIN_REQUIRED_NOTE, ALERTS_DRAWER_NOTE, FEED_FALLBACK_NOTE, FEED_EMPTY, ALERTS_EMPTY, ALERTS_TAB_EMPTY, PORTFOLIO_GONE,
@@ -444,7 +444,7 @@ test('편집 서랍 문구: 위험 종목 경고, 저장값, 달러', () => {
   assert.equal(savedValueText('', 'abc'), '없음 → abc')
   assert.equal(formatUsd(1234.5), '$1,234.5')
   assert.equal(formatUsd(12345.678), '$12,345.68')
-  for (const t of [LEAVE_TITLE, LEAVE_BODY, SAVE_BLOCKED, SAVE_STALE, ROW_ADDED, ROW_REMOVED, riskyRowText(['suspended'])]) {
+  for (const t of [LEAVE_TITLE, LEAVE_BODY, SAVE_BLOCKED, SAVE_STALE, ROW_ADDED, ROW_REMOVED, RESTORE_SHORT, riskyRowText(['suspended'])]) {
     for (const w of BANNED_WORDS) assert.ok(!t.includes(w), `${t}: ${w}`)
   }
 })
@@ -607,4 +607,9 @@ test('AI 진단 요약·알림 띠·저장본 안내 문구', async () => {
   assert.equal(alertGoText('sentiment'), '조정안 보기')
   // 객체 인자를 받는 문장은 위쪽 전체 검사가 넘기므로 여기서 본다
   for (const w of BANNED) for (const s of [...reasons, diagnosisSourceText(d, true), diagnosisSourceText({ ...d, source: 'rule' }, true)]) assert.ok(!s.includes(w), `${w}: ${s}`)
+})
+
+test('shortMoney: 가장 큰 단위만 남기고 아래는 버린다', () => {
+  assert.deepEqual([3000, 10_000, 1_378_998, 99_999_999, 123_000_000, 2_500_000_000_000].map((v) => shortMoney(v)), ['3,000', '1만', '137만', '9,999만', '1억', '2조'])
+  assert.equal(shortMoney(0.5), '0')
 })

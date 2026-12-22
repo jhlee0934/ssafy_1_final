@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue'
-import { FALLBACK_NOTE, RESTORE_LABEL, ROW_ADDED, ROW_REMOVED, SAFE_HIGH_VOL_NOTE, UNDO_LABEL, assetLabel, formatKrw, formatPct, formatUsd, priceFieldLabel, riskyRowText, savedValueText } from '../../copy.js'
+import { FALLBACK_NOTE, RESTORE_LABEL, RESTORE_SHORT, ROW_ADDED, ROW_REMOVED, SAFE_HIGH_VOL_NOTE, UNDO_LABEL, assetLabel, formatKrw, formatPct, formatUsd, priceFieldLabel, riskyRowText, savedValueText } from '../../copy.js'
 import { assetKey, rowChanges } from '../../portfolio.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
 import SearchBox from '../SearchBox.vue'
@@ -34,8 +34,14 @@ const notes = (a) => [a?.fallback && FALLBACK_NOTE, a?.risk_bucket === 'safe' &&
 const changes = computed(() => rowChanges(store.rows, store.saved))
 const removedIn = (zone) => changes.value.removed.filter((r) => r.zone === zone)
 const before = (key, field) => changes.value.fields[key]?.[field]
+// 막힌 되살리기(null)는 옮겨 갈 행이 없다. 누른 단추에 초점을 둔다
+function onRestore(item) {
+  const key = store.restore(item)
+  if (key) focusRow(key)
+}
 // '저장값 → 지금값' 옆 되돌리기: 그 칸만 저장값으로 돌린다(서랍 전체 되돌리기는 주 화면 '바뀐 값'에 있다)
-const undo = (key, field) => store.update(key, { [field]: before(key, field) })
+// 수량은 트리맵에서 끌어 바꾼 것일 수 있어 그때 현금과 주고받은 돈까지 되돌린다(store.restore)
+const undo = (key, field) => (field === 'quantity' ? store.restore(store.saved.find((r) => r.key === key)) : store.update(key, { [field]: before(key, field) }))
 // 미국 종목은 평가 응답의 종가(달러)×수량을 함께 적는다
 const usd = (a) => (a?.currency === 'USD' && a.price != null ? formatUsd(a.price * a.quantity) : null)
 
@@ -97,6 +103,7 @@ const onBackdrop = (e) => { if (e.target === dialog.value) dialog.value.close() 
                 <span v-if="evaluated[r.key]?.risky" class="risky">{{ riskyRowText(evaluated[r.key].risky) }}</span>
                 <span v-for="n in notes(evaluated[r.key])" :key="n" class="note">{{ n }}</span>
                 <span v-if="rowError(r.key)" class="error" role="alert">{{ rowError(r.key) }}</span>
+                <span v-if="store.restoreShort === r.key" class="error" role="alert">{{ RESTORE_SHORT }}</span>
                 <div class="fields">
                   <label>{{ r.cash_currency ? '금액' : '수량' }}
                     <input :value="r.quantity" :data-qty="r.key" :aria-label="r.cash_currency ? '금액' : '수량'" inputmode="decimal" :aria-invalid="!!err(r.key, 'quantity')"
@@ -125,8 +132,9 @@ const onBackdrop = (e) => { if (e.target === dialog.value) dialog.value.close() 
                 <div class="row-head">
                   <span class="asset"><span class="asset-name">{{ assetLabel(r) }}</span><span class="tag">{{ ROW_REMOVED }}</span></span>
                   <span></span>
-                  <button type="button" class="remove restore" :aria-label="`${assetLabel(r)} ${RESTORE_LABEL}`" @click="focusRow(store.add(r))">{{ RESTORE_LABEL }}</button>
+                  <button type="button" class="remove restore" :aria-label="`${assetLabel(r)} ${RESTORE_LABEL}`" @click="onRestore(r)">{{ RESTORE_LABEL }}</button>
                 </div>
+                <span v-if="store.restoreShort === r.key" class="error" role="alert">{{ RESTORE_SHORT }}</span>
               </li>
             </ul>
           </div>

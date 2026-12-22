@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { api } from '../api.js'
-import { BOND_CHOICES, amountOf, budgets, evenSplit, fillQuantities, moveEdge, shrinkTo } from '../builder.js'
+import { BOND_CHOICES, amountOf, budgets, evenSplit, fillQuantities, moveEdge, shrinkTo, stretchStock } from '../builder.js'
 import { BUILDER_TEXT } from '../copy.js'
 import { assetGroup, assetKey, blendProposalRows, debounce, latest, rowMoves, toRow } from '../portfolio.js'
 import { useAuthStore } from './auth.js'
@@ -20,7 +20,7 @@ let blendLater = null
 // 새로고침해도 하던 구성을 잇는다. 탭을 닫으면 사라지게 sessionStorage에 두고, 저장·초기화·로그아웃 때 지운다(reset).
 // 시세로 다시 셀 수 있는 것(평가·진단 결과)은 두지 않는다
 const DRAFT_KEY = 'builder.draft'
-const DRAFT_FIELDS = ['active', 'portfolioId', 'seedKrw', 'ratios', 'cart', 'bondKey', 'bondQuotes', 'saveRatiosToProfile']
+const DRAFT_FIELDS = ['active', 'portfolioId', 'seedKrw', 'ratios', 'cart', 'bondKey', 'bondQuotes', 'saveRatiosToProfile', 'resizedFrom']
 const storage = () => (typeof sessionStorage === 'undefined' ? null : sessionStorage)
 
 const ITEM_FIELDS = ['market', 'symbol', 'name', 'currency', 'is_etf', 'asset_class', 'price_krw']
@@ -50,6 +50,8 @@ export const useBuilderStore = defineStore('builder', {
     saveRatiosToProfile: false,
     // 담은 주식·ETF: { key, market, symbol, name, currency, is_etf, asset_class, price_krw, quantity, source: 'user' | 'auto' }
     cart: [],
+    // 트리맵에서 크기를 바꾼 종목의 바꾸기 전 주 수(키 → 수). 저장할 때까지 칸에 '3주 → 5주'로 보인다
+    resizedFrom: {},
     // 고를 수 있는 채권의 시세와 고른 채권 키(null이면 채권 몫을 현금으로 둔다)
     bondQuotes: [],
     bondKey: null,
@@ -73,6 +75,8 @@ export const useBuilderStore = defineStore('builder', {
     filling: false,
     saving: false,
     error: null,
+    // 오류가 아닌 알림(금액을 줄여 수량이 바뀜). 구성을 다시 고치면 지운다
+    notice: null,
   }),
   getters: {
     budget: (s) => budgets(s.seedKrw, s.ratios),
@@ -168,7 +172,7 @@ export const useBuilderStore = defineStore('builder', {
         return
       }
       if (!draft?.active || !(draft.seedKrw > 0) || !Array.isArray(draft.cart) || !Array.isArray(draft.bondQuotes) || !draft.ratios) return
-      for (const f of DRAFT_FIELDS) this[f] = draft[f]
+      for (const f of DRAFT_FIELDS) if (f in draft) this[f] = draft[f]
       // 고른 포트폴리오는 탭끼리 함께 쓰는 값이라 다른 탭이 바꿨을 수 있다. 하던 구성의 포트폴리오를 연다
       if (draft.portfolioId != null) usePortfolioStore().currentId = draft.portfolioId
       this.changed()
@@ -191,6 +195,7 @@ export const useBuilderStore = defineStore('builder', {
       this.changed()
     },
     changed() {
+      this.notice = null
       // 구성이 바뀌면 그 전 구성으로 계산한 진단은 틀린 숫자다
       if (this.comparePhase !== 'idle') this.closeCompare()
       this.persist()
@@ -217,6 +222,37 @@ export const useBuilderStore = defineStore('builder', {
         this.changed()
       }
       return next.blocked
+    },
+    // 금액만 바꾼다. 종목·비율·채권 선택은 남기고, 금액을 내려 담은 주식이 새 주식 몫보다 크면 비례로 줄인다. 한 주씩도 못 사면 바꾸지 않는다.
+    // 올릴 때는 주식 몫을 넘겨 담은 구성이어도 수량을 둔다: 금액을 올렸는데 수량이 줄면 뜻밖이다(MR !126 리뷰)
+    setSeed(seedKrw) {
+      const q = seedKrw < this.seedKrw ? shrinkTo(this.cart, budgets(seedKrw, this.ratios).stock) : this.cart.map((i) => i.quantity)
+      if (!q) {
+        this.error = BUILDER_TEXT.seedShort
+        return false
+      }
+      const cut = this.cart.some((i, n) => i.quantity !== q[n])
+      Object.assign(this, { seedKrw, error: null, cart: this.cart.map((i, n) => ({ ...i, quantity: q[n] })) })
+      this.changed()
+      if (cut) this.notice = BUILDER_TEXT.seedCut
+      return true
+    },
+    // 트리맵 칸 끌기로 늘릴 수 있는 가장 많은 주 수: 남은 주식 몫과 현금 몫까지(채권 몫은 건드리지 않는다)
+    resizeMax(item) {
+      return Math.max(item.quantity, item.quantity + Math.floor((this.budget.stock + this.budget.cash - this.allocatedStockKrw) / item.price_krw))
+    },
+    // base({ quantity, ratios }): 끌기 시작 때의 값. 그때보다 늘린 금액만 현금 몫에서 가져와, 되돌리면 비율도 그대로 돌아온다
+    // (이미 주식 몫을 넘겨 담은 구성도 끌기만으로 비율이 바뀌지 않는다)
+    resize(key, quantity, base) {
+      const item = this.cart.find((i) => i.key === key)
+      if (!item) return
+      this.resizedFrom[key] ??= item.quantity
+      item.quantity = quantity
+      this.error = null
+      const grown = (quantity - base.quantity) * item.price_krw
+      const room = Math.max(0, budgets(this.seedKrw, base.ratios).stock - (this.allocatedStockKrw - grown))
+      this.ratios = stretchStock(base.ratios, base.ratios.stock + Math.ceil((Math.max(0, grown - room) * 100) / this.seedKrw))
+      this.changed()
     },
     setBond(key) {
       this.bondKey = key || null
@@ -256,6 +292,7 @@ export const useBuilderStore = defineStore('builder', {
     },
     remove(key) {
       this.cart = this.cart.filter((i) => i.key !== key)
+      delete this.resizedFrom[key]
       this.error = null
       this.changed()
     },

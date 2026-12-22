@@ -34,6 +34,12 @@ export function moveEdge(ratios, edge, pct, minStock = 0) {
   return { ratios: { stock: ratios.stock, bond: pos - ratios.stock, cash: 100 - pos }, blocked: false }
 }
 
+// 주식에 need %가 필요하면 모자란 만큼 현금 몫을 주식으로 옮긴다. 채권 몫은 건드리지 않는다
+export function stretchStock(ratios, need) {
+  const stock = clamp(need, ratios.stock, 100 - ratios.bond)
+  return { stock, bond: ratios.bond, cash: 100 - ratios.bond - stock }
+}
+
 // 담은 종목에 예산을 같은 금액씩 나눈 정수 주 수(cart 순서). 한 주가 몫보다 비싼 종목은 한 주만 두고 남은 돈을 다시 나눈다.
 // 남은 자투리로는 비싼 종목부터 한 주씩 더한다. 한 주씩 살 돈도 모자라면 null
 export function evenSplit(cart, budget) {
@@ -88,6 +94,12 @@ export function fillQuantities(items, budget) {
     if (items[n].price_krw <= left) { q[n] += 1; left -= items[n].price_krw }
   }
   return q
+}
+
+// 입력하는 동안 천 단위 쉼표를 붙인다. 글자가 섞이면 고칠 수 있게 그대로 두고 오류로 알린다
+export function formatSeed(text) {
+  const digits = text.replace(/[,\s]/g, '')
+  return /^\d{1,15}$/.test(digits) ? Number(digits).toLocaleString('ko-KR') : text
 }
 
 // 시드머니 입력칸: 쉼표를 뺀 정수. 범위 밖이면 null

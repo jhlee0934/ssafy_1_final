@@ -285,3 +285,61 @@ test('저장: 구성을 편집 표로 옮겨 보내고, 성공하면 비우고 �
   assert.equal(sent.filter((h) => h.cash_currency === 'KRW').length, 1)
   assert.equal(sent.find((h) => h.symbol === '114260').quantity * 57_300 + Number(sent.find((h) => h.cash_currency).quantity), 1_000_000)
 })
+
+test('칸 끌기: 남은 주식 몫 다음에 현금 몫을 쓰고, 채권은 그대로이며, 되돌리면 비율도 돌아온다', async () => {
+  const { builder } = fresh()
+  await builder.start({ seedKrw: 1_000_000, ratios: RATIOS })
+  builder.addItem(quote('000001', 100_000), 2)
+  const max = builder.resizeMax(builder.cart[0])
+  assert.equal(max, 7)
+  const before = { quantity: 2, ratios: { ...builder.ratios } }
+  builder.resize('kr:000001', 5, before)
+  assert.deepEqual({ ...builder.ratios }, RATIOS)
+  builder.resize('kr:000001', max, before)
+  assert.deepEqual({ ...builder.ratios }, { stock: 70, bond: 30, cash: 0 })
+  assert.equal(total(builder), 1_000_000)
+  builder.resize('kr:000001', 2, before)
+  assert.deepEqual({ ...builder.ratios }, RATIOS)
+  assert.equal(builder.resizedFrom['kr:000001'], 2, '여러 번 끌어도 처음 수량을 지킨다')
+  builder.remove('kr:000001')
+  assert.deepEqual({ ...builder.resizedFrom }, {})
+})
+
+test('금액 고치기: 종목·비율·채권을 남기고, 넘치면 줄여 알리고, 한 주씩도 못 사면 바꾸지 않는다', async () => {
+  const { builder } = fresh()
+  await builder.start({ seedKrw: 1_000_000, ratios: RATIOS })
+  builder.addItem(quote('000001', 100_000), 4)
+  assert.equal(builder.setSeed(2_000_000), true)
+  assert.deepEqual([builder.seedKrw, builder.cart[0].quantity, builder.bondKey, builder.notice], [2_000_000, 4, 'kr:114260', null])
+  assert.equal(builder.setSeed(400_000), true)
+  assert.deepEqual([builder.seedKrw, builder.cart[0].quantity], [400_000, 2])
+  assert.ok(builder.notice)
+  assert.equal(total(builder), 400_000)
+  assert.equal(builder.setSeed(100_000), false)
+  assert.deepEqual([builder.seedKrw, builder.cart[0].quantity], [400_000, 2])
+  assert.ok(builder.error)
+})
+
+test('칸 끌기: 이미 주식 몫을 넘겨 담았으면 줄이거나 제자리로 돌려도 비율이 그대로다', async () => {
+  const { builder } = fresh()
+  const ratios = { stock: 40, bond: 20, cash: 40 }
+  await builder.start({ seedKrw: 1_000_000, ratios })
+  builder.addItem(quote('000001', 10_000), 60)
+  const base = { quantity: 60, ratios }
+  builder.resize('kr:000001', 59, base)
+  assert.deepEqual({ ...builder.ratios }, ratios)
+  builder.resize('kr:000001', 65, base)
+  assert.deepEqual({ ...builder.ratios }, { stock: 45, bond: 20, cash: 35 })
+  builder.resize('kr:000001', 60, base)
+  assert.deepEqual({ ...builder.ratios }, ratios)
+  assert.equal(total(builder), 1_000_000)
+})
+
+test('금액 고치기: 주식 몫을 넘겨 담았어도 금액을 올리면 수량을 줄이지 않는다', async () => {
+  const { builder } = fresh()
+  await builder.start({ seedKrw: 10_000_000, ratios: { stock: 55, bond: 25, cash: 20 } })
+  builder.addItem(quote('000001', 100_000), 68)
+  assert.equal(builder.setSeed(11_000_000), true)
+  assert.deepEqual([builder.seedKrw, builder.cart[0].quantity, builder.notice], [11_000_000, 68, null])
+  assert.equal(total(builder), 11_000_000)
+})

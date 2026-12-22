@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ApiError, api } from '../api.js'
-import { applyProposalRows, withoutZeroRows, assetKey, debounce, evaluatePayload, latest, parseAmount, sameHoldings, savePayload, toNumber, toRow, withoutExcluded } from '../portfolio.js'
+import { KRW_CASH, applyProposalRows, withoutZeroRows, assetKey, debounce, evaluatePayload, latest, parseAmount, sameHoldings, savePayload, toNumber, toRow, withoutExcluded } from '../portfolio.js'
 import { SAVE_STALE } from '../copy.js'
 import { useAuthStore } from './auth.js'
 import { useBuilderStore } from './builder.js'
@@ -35,6 +35,15 @@ const rememberedFillMode = () => {
 // 명세서 4.3: id를 빼면 서버가 가장 먼저 만든 포트폴리오를 쓴다
 export const scoped = (path, id) => (id == null ? path : `${path}?portfolio=${id}`)
 
+// 원화 현금 행을 left로 맞춘다. 0원 행은 저장이 막혀(QUANTITY_ZERO) 지운다
+function putCash(store, left) {
+  const cash = store.rows.find((r) => r.key === KRW_CASH)
+  if (left > 0 && cash) cash.quantity = left
+  else if (left > 0) store.rows.push(toRow({ cash_currency: 'KRW', quantity: left }))
+  else if (cash) store.rows = store.rows.filter((r) => r !== cash)
+}
+const cashOf = (store) => toNumber(store.rows.find((r) => r.key === KRW_CASH)?.quantity) ?? 0
+
 export const usePortfolioStore = defineStore('portfolio', {
   state: () => ({
     // 명세서 4.2: 계정마다 이름 붙인 포트폴리오 여러 개. currentId가 편집·평가·조정안의 대상이다
@@ -47,6 +56,11 @@ export const usePortfolioStore = defineStore('portfolio', {
     pickedAlertId: null,
     rows: [],
     saved: [],
+    // 트리맵에서 끌거나 버린 종목이 원화 현금에 더한 금액(키 → 원, 늘렸으면 음수). 그 종목만 되돌릴 때 현금도 함께 되돌린다.
+    // 현금을 직접 고치거나 표를 통째로 바꾸면 그 값이 기준이라 비운다
+    cashMoved: {},
+    // 원화 현금이 모자라 되돌리지 못한 행의 키. 편집 서랍이 그 행에 까닭을 띄우고, 표가 바뀌면 지운다
+    restoreShort: null,
     result: null,
     savedResult: null,
     updatedAt: null,
@@ -80,6 +94,8 @@ export const usePortfolioStore = defineStore('portfolio', {
     // keepRows: 저장을 기다리는 동안 표를 고쳤으면 그 입력을 응답으로 덮지 않고 "저장하지 않은 변경"으로 남긴다
     applySaved(body, keepRows = false) {
       this.saved = body.holdings.map(toRow)
+      this.cashMoved = {}
+      this.restoreShort = null
       this.rowsId = body.id ?? null
       this.savedResult = body.evaluation
       this.updatedAt = body.updated_at
@@ -156,6 +172,7 @@ export const usePortfolioStore = defineStore('portfolio', {
     },
     changed() {
       this.clearProposal()
+      this.restoreShort = null
       // this를 묶지 않고 부를 때마다 지금 스토어를 찾는다: 테스트처럼 Pinia를 새로 만들면 처음 스토어가 불리지 않게
       if (!schedule) schedule = debounce(() => usePortfolioStore().evaluateNow(), EVALUATE_DELAY)
       schedule()
@@ -178,11 +195,50 @@ export const usePortfolioStore = defineStore('portfolio', {
       const row = this.rows.find((r) => r.key === key)
       if (!row) return
       Object.assign(row, patch)
+      if (key === KRW_CASH) this.cashMoved = {}
       this.changed()
+    },
+    // 트리맵 칸 끌기: 수량을 바꾸고 차액은 원화 현금이 받아 총액이 그대로다(설계 2026-12-23-treemap-resize).
+    // base({ quantity, cash, price }): 끌기 시작 때의 값. 거기서 다시 세어야 한 주씩 옮길 때마다 반올림이 쌓이지 않는다
+    resize(key, quantity, base) {
+      const row = this.rows.find((r) => r.key === key)
+      if (!row) return
+      row.quantity = quantity
+      const left = quantity === base.quantity ? base.cash : Math.max(0, Math.round(base.cash - (quantity - base.quantity) * base.price))
+      this.cashMoved[key] = (this.cashMoved[key] ?? 0) + left - cashOf(this)
+      putCash(this, left)
+      this.changed()
+    },
+    // 트리맵 칸을 판 밖에 버리기. 칸 끌기와 같은 규칙으로 평가액은 원화 현금이 받아 총액이 그대로다
+    discard(key, krw) {
+      const got = Math.round(krw)
+      this.rows = this.rows.filter((r) => r.key !== key)
+      this.cashMoved[key] = (this.cashMoved[key] ?? 0) + got
+      putCash(this, cashOf(this) + got)
+      this.changed()
+    },
+    // 한 종목만 저장본(item)으로 되돌린다: 뺀 행은 되살리고 바뀐 수량은 돌린다. 끌거나 버리며 현금이 받은 돈을 두면 총액이 그만큼 부푼다
+    restore(item) {
+      const { key } = item
+      const left = cashOf(this) - (this.cashMoved[key] ?? 0)
+      // 줄이거나 버려 받은 현금을 다른 종목을 늘리는 데 썼다. 0원으로 자르고 되돌리면 없던 돈이 생기므로 막는다(MR !126 리뷰)
+      if (key !== KRW_CASH && this.cashMoved[key] && Math.round(left) < 0) {
+        this.restoreShort = key
+        return null
+      }
+      const row = this.rows.find((r) => r.key === key)
+      if (row) row.quantity = item.quantity
+      else this.rows.push(toRow(item))
+      if (key === KRW_CASH) this.cashMoved = {}
+      else if (this.cashMoved[key]) putCash(this, left)
+      delete this.cashMoved[key]
+      this.changed()
+      return key
     },
     // 저장본으로 되돌리기(트리맵 왼쪽 위 되돌리기 아이콘)
     revert() {
       this.rows = this.saved.map((r) => ({ ...r }))
+      this.cashMoved = {}
       // 저장본은 조정안을 반영하기 전 표라, 남겨 두면 손으로 고친 저장이 조정안 반영으로 기록된다(설계 4.8)
       this.fromProposal = false
       this.changed()
@@ -196,10 +252,12 @@ export const usePortfolioStore = defineStore('portfolio', {
     },
     remove(key) {
       this.rows = this.rows.filter((r) => r.key !== key)
+      if (key === KRW_CASH) this.cashMoved = {}
       this.changed()
     },
     replaceRows(items) {
       this.rows = items.map(toRow)
+      this.cashMoved = {}
       // CSV로 표를 통째로 바꾸면 조정안에서 출발한 저장이 아니다
       this.fromProposal = false
       this.changed()
@@ -356,6 +414,7 @@ export const usePortfolioStore = defineStore('portfolio', {
       if (!this.proposal) return
       // 뺀 위험 종목은 조정안 응답에 행이 없다(원화 현금으로 바꿔 계산했다). 거래한 것으로 보고 표에서도 지운다
       const gone = new Set(this.excluded)
+      this.cashMoved = {}
       this.rows = applyProposalRows(this.rows.filter((r) => !gone.has(r.key)), this.proposal.assets)
       this.fromProposal = true
       // 재계산을 걸고 조정안을 지운다(반영한 표가 새 '현재'다)
