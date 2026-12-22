@@ -137,6 +137,9 @@ KAFKA_BOOTSTRAP = env("KAFKA_BOOTSTRAP", "127.0.0.1:9094")
 # compose 안에서는 http://elasticsearch:9200을 넣는다. 호스트에서 돌 때는 Compose가 연 127.0.0.1 포트로 붙는다
 ELASTICSEARCH_URL = env("ELASTICSEARCH_URL", "http://127.0.0.1:9200")
 
+# 파이프라인 단계별 건수(market/pipeline_status.py)가 HDFS /lake를 WebHDFS로 센다. compose 안에서는 namenode:9870
+WEBHDFS_URL = env("WEBHDFS_URL", "http://127.0.0.1:9870")
+
 # 종목 뉴스 요약(feed/summary.py). 키나 모델이 비면 요약을 끈다. 모델은 코드에 박지 않고 .env에서 고른다
 ANTHROPIC_API_KEY = env("ANTHROPIC_API_KEY", "")
 ANTHROPIC_MODEL = env("ANTHROPIC_MODEL", "")

@@ -130,6 +130,8 @@ services:
     environment:
       REDIS_URL: redis://redis:6379/0
       ELASTICSEARCH_URL: http://elasticsearch:9200
+      # /api/pipeline/status가 HDFS 층별 파일 수를 센다(명세서 4.3). HDFS가 꺼져 있으면 그 단계만 error다
+      WEBHDFS_URL: http://namenode:9870
       # 손절선을 rule.stoploss로 보낸다. realtime 프로필이 꺼져 있으면 보내지 못하고 넘어간다(명세서 4.2)
       KAFKA_BOOTSTRAP: kafka:9092
     # 개발용: 표는 Django 마이그레이션으로만 만들므로(명세서 1장) 뜰 때마다 적용한다

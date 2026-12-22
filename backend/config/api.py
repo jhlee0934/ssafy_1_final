@@ -5,9 +5,11 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import NotFound
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAdminUser
 from rest_framework.response import Response
 from rest_framework.views import exception_handler as drf_exception_handler
+
+from market import pipeline_status as pipeline
 
 
 def exception_handler(exc, context):
@@ -48,6 +50,13 @@ def health(request):
     ok = db and redis
     return Response({"status": "ok" if ok else "degraded", "db": db, "redis": redis},
                     status=status.HTTP_200_OK if ok else status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+@api_view(["GET"])
+@permission_classes([IsAdminUser])
+def pipeline_status(request):
+    # 명세서 4.3 pipeline/status: 단계별 건수·최신 시각. 저장소 하나가 꺼져도 그 단계만 error로 두고 200이다
+    return Response(pipeline.status())
 
 
 @api_view(["GET"])

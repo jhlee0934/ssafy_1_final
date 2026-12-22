@@ -13,6 +13,7 @@ from simulation import views as simulation_views
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/health", api.health),
+    path("api/pipeline/status", api.pipeline_status),
     path("api/csrf", api.csrf),
     path("api/auth/", include("accounts.urls")),
     path("api/portfolio", portfolio_views.portfolio),
