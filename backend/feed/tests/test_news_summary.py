@@ -1,9 +1,9 @@
-"""종목 뉴스 요약(설계 docs/superpowers/specs/2026-12-21-news-llm-summary-design.md). OpenAI 호출과 ES 조회는 목으로 바꾼다."""
+"""종목 뉴스 요약(설계 docs/superpowers/specs/2026-12-21-news-llm-summary-design.md). Claude 호출과 ES 조회는 목으로 바꾼다."""
 import json
 from datetime import date, datetime, timedelta, timezone
 from unittest import mock
 
-import requests
+import anthropic
 from django.core.cache import cache
 from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -63,12 +63,12 @@ class PureTests(SimpleTestCase):
 NOW = datetime(2026, 12, 21, 9, tzinfo=KST)
 
 
-@override_settings(OPENAI_API_KEY="k", OPENAI_MODEL="m", NEWS_SUMMARY_DAILY_LIMIT=2)
+@override_settings(ANTHROPIC_API_KEY="k", ANTHROPIC_MODEL="m", NEWS_SUMMARY_DAILY_LIMIT=2)
 class GetSummaryTests(SimpleTestCase):
     def setUp(self):
         cache.clear()
         self.rows = mock.patch("feed.es.recent_rows", return_value=[row(i) for i in range(6)]).start()
-        self.call = mock.patch("feed.summary.call_openai", return_value="실적 발표 기사가 많았다.").start()
+        self.call = mock.patch("feed.summary.call_claude", return_value="실적 발표 기사가 많았다.").start()
         self.addCleanup(mock.patch.stopall)
 
     def get(self, symbol="A", now=NOW):
@@ -113,7 +113,7 @@ class GetSummaryTests(SimpleTestCase):
         assert self.call.call_count == 1
 
     def test_few_articles_rechecked_within_hour(self):
-        # 기사 부족은 OpenAI를 안 부르므로 짧게만 캐시한다. 새벽에 연 종목이 그날 기사가 쌓여도 요약 없이 굳지 않게 한다
+        # 기사 부족은 Claude를 안 부르므로 짧게만 캐시한다. 새벽에 연 종목이 그날 기사가 쌓여도 요약 없이 굳지 않게 한다
         self.rows.return_value = [row(i) for i in range(4)]
         # 캐시 만료는 실제 시계로 흐르므로 0으로 두어 하루 캐시가 아님을 본다
         with mock.patch("feed.summary.FEW_ARTICLES_TTL", 0):
@@ -130,7 +130,7 @@ class GetSummaryTests(SimpleTestCase):
         assert [self.get(s)["reason"] for s in ("A", "B", "C")] == [None, None, "daily_limit"]
         assert self.call.call_count == 2
 
-    @override_settings(OPENAI_MODEL="")
+    @override_settings(ANTHROPIC_MODEL="")
     def test_missing_key_disables(self):
         assert self.get()["reason"] == "unavailable"
         assert self.call.call_count == 0
@@ -148,7 +148,7 @@ class GetSummaryTests(SimpleTestCase):
         self.rows.assert_not_called()
 
     def test_failure_refunds_daily_limit(self):
-        # OpenAI가 꺼져 실패가 쌓여도, 살아난 뒤 그날 요약이 daily_limit으로 막히지 않는다(상한 2)
+        # Claude API가 꺼져 실패가 쌓여도, 살아난 뒤 그날 요약이 daily_limit으로 막히지 않는다(상한 2)
         self.call.side_effect = summary.SummaryUnavailable("x")
         with mock.patch("feed.summary.BACKOFF_SECONDS", 0):
             for minute in (0, 1, 2):
@@ -157,33 +157,37 @@ class GetSummaryTests(SimpleTestCase):
         assert [self.get(s, now=NOW + timedelta(minutes=5))["reason"] for s in ("B", "C")] == [None, None]
 
 
-@override_settings(OPENAI_API_KEY="k", OPENAI_MODEL="m")
-class CallOpenAiTests(SimpleTestCase):
-    def post(self, status=200, body=None, text=None, exc=None):
-        resp = mock.Mock(status_code=status)
-        resp.json.side_effect = ValueError("not json") if text is not None else None
-        resp.json.return_value = body
-        return mock.patch("feed.summary.requests.post", side_effect=exc, return_value=resp)
+@override_settings(ANTHROPIC_API_KEY="k", ANTHROPIC_MODEL="m")
+class CallClaudeTests(SimpleTestCase):
+    def create(self, text="요약 문장.", stop_reason="end_turn", exc=None):
+        msg = mock.Mock(stop_reason=stop_reason, content=[mock.Mock(type="text", text=text)])
+        return mock.patch("feed.summary.anthropic.Anthropic", **{"return_value.messages.create.side_effect": exc,
+                                                                 "return_value.messages.create.return_value": msg})
 
     def test_ok(self):
-        with self.post(body={"choices": [{"message": {"content": " 요약 문장. "}}]}) as p:
-            assert summary.call_openai("입력") == "요약 문장."
-        kw = p.call_args.kwargs
-        # max_tokens는 추론 계열 모델이 거절한다. max_completion_tokens는 지금 채팅 모델이 모두 받는다
-        assert kw["json"]["model"] == "m" and kw["json"]["max_completion_tokens"] == summary.MAX_TOKENS
-        assert "max_tokens" not in kw["json"]
-        assert kw["timeout"] == summary.TIMEOUT and kw["headers"]["Authorization"] == "Bearer k"
+        with self.create(text=" 요약 문장. ") as c:
+            assert summary.call_claude("입력") == "요약 문장."
+        assert c.call_args.kwargs == {"api_key": "k", "timeout": summary.TIMEOUT, "max_retries": 0}
+        kw = c.return_value.messages.create.call_args.kwargs
+        # 생각 토큰이 max_tokens를 먼저 쓰지 않게 끈다
+        assert kw["model"] == "m" and kw["max_tokens"] == summary.MAX_TOKENS
+        # 생각 끄기는 effort high 이하에서만 받는다
+        assert kw["thinking"] == {"type": "disabled"} and kw["output_config"] == {"effort": "low"}
+        assert kw["system"] == summary.SYSTEM_PROMPT
 
-    def test_truncated_output_is_unavailable(self):
-        body = {"choices": [{"message": {"content": "문장이 중간에"}, "finish_reason": "length"}]}
-        with self.post(body=body), self.assertRaises(summary.SummaryUnavailable):
-            summary.call_openai("입력")
+    def test_truncated_or_refused_output_is_unavailable(self):
+        for reason in ("max_tokens", "refusal"):
+            with self.create(stop_reason=reason), self.assertRaises(summary.SummaryUnavailable):
+                summary.call_claude("입력")
 
-    def test_malformed_response_is_unavailable(self):
-        for ctx in (self.post(body={"choices": []}), self.post(text="<html>"), self.post(status=500, body={}),
-                    self.post(exc=requests.Timeout("t"))):
+    def test_errors_are_unavailable(self):
+        req = mock.Mock()
+        errors = (anthropic.APIStatusError("boom k", response=mock.Mock(status_code=500, headers={}), body=None),
+                  anthropic.APITimeoutError(request=req), anthropic.APIConnectionError(request=req),
+                  anthropic.APIResponseValidationError(response=mock.Mock(status_code=200, headers={}), body=None))
+        for ctx in [self.create(text="  ")] + [self.create(exc=e) for e in errors]:
             with ctx, self.assertRaises(summary.SummaryUnavailable) as e:
-                summary.call_openai("입력")
+                summary.call_claude("입력")
             assert "k" not in str(e.exception).split()
 
 
@@ -211,7 +215,7 @@ class NewsSummaryViewTests(TestCase):
         assert codes == [200, 200, 429]
 
     def test_cache_hit_not_throttled(self):
-        # 캐시된 요약은 OpenAI를 부르지 않으므로 같은 종목을 여러 번 열어도 429가 나지 않는다
+        # 캐시된 요약은 Claude를 부르지 않으므로 같은 종목을 여러 번 열어도 429가 나지 않는다
         self.client.force_login(self.user)
         body = {"summary": "요약", "reason": None}
         with mock.patch("feed.summary.cached", return_value=body), \
@@ -240,14 +244,14 @@ def market_day(n_story: int = 25, n_other: int = 0) -> list[dict]:
     return story + [mrow(100 + i, f"기사{i} 고유낱말{i} 다른낱말{i}") for i in range(n_other)]
 
 
-@override_settings(OPENAI_API_KEY="k", OPENAI_MODEL="m", NEWS_SUMMARY_DAILY_LIMIT=5)
+@override_settings(ANTHROPIC_API_KEY="k", ANTHROPIC_MODEL="m", NEWS_SUMMARY_DAILY_LIMIT=5)
 class GetBriefingTests(TestCase):
     def setUp(self):
         cache.clear()
         Instrument.objects.create(market="kr", symbol="A", currency="KRW", name="가나전자")
         Instrument.objects.create(market="kr", symbol="B", currency="KRW", name="다라반도체")
         self.rows = mock.patch("feed.es.market_rows", return_value=market_day()).start()
-        self.call = mock.patch("feed.summary.call_openai", return_value="반도체 수출 기사가 많았다.").start()
+        self.call = mock.patch("feed.summary.call_claude", return_value="반도체 수출 기사가 많았다.").start()
         self.addCleanup(mock.patch.stopall)
 
     def test_window_ends_at_full_run_and_names_stocks(self):
@@ -290,7 +294,7 @@ class GetBriefingTests(TestCase):
         assert summary.get_briefing("kr", NOW)["reason"] == "few_articles"
         self.call.assert_not_called()
 
-    def test_openai_failure_backs_off(self):
+    def test_claude_failure_backs_off(self):
         self.call.side_effect = summary.SummaryUnavailable("x")
         assert summary.get_briefing("kr", NOW)["reason"] == "unavailable"
         assert summary.get_briefing("kr", NOW + timedelta(minutes=1))["reason"] == "unavailable"

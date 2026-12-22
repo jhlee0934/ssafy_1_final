@@ -192,8 +192,8 @@ class InstrumentDetailTests(TestCase):
         assert r.status_code == 200, r.content
         body = r.json()
         assert set(body) == {"instrument", "score", "forecast", "fundamentals", "fx", "as_of", "method", "recommend",
-                             "sector_stats", "cluster"}
-        assert body["cluster"] is None
+                             "sector_stats", "cluster", "cluster_reason"}
+        assert body["cluster"] is None and body["cluster_reason"] == "no_clusters"
         assert body["recommend"] is None
         assert body["as_of"] == "2026-12-01" and body["method"] == "pct4+dil@2"
         assert body["instrument"]["symbol"] == "005930" and body["instrument"]["currency"] == "KRW"
@@ -306,16 +306,37 @@ class InstrumentDetailTests(TestCase):
             queries.sector_stats("kr", AS_OF, None)
 
     def test_cluster_is_map_child_node(self):
-        # 지도가 쓰는 두 시장 공통 군집 기준일의 하위 묶음만 준다. 업종 묶음(군집에 못 든 종목)은 지도에서 고를 수 없어 null
+        # 지도가 쓰는 두 시장 공통 군집 기준일의 하위 묶음과 점을 놓을 값을 준다. 대표 종목(top) 밖 소속도 묶음이 있다
         day = date(2026, 11, 27)
-        s, n, u = make_stock("kr", "005930"), make_stock("kr", "035720"), make_stock("us", "MU")
-        for inst, cid in [(s, "g-3"), (n, "kr-sector-IT"), (u, "g-3")]:
-            Cluster.objects.create(instrument=inst, as_of=day, cluster_id=cid, method="cluster@2", role="core")
+        s, w, n, u = (make_stock("kr", "005930"), make_stock("kr", "000990"), make_stock("kr", "035720"),
+                      make_stock("us", "MU"))
+        for inst, cid, role in [(s, "g-3", "hub"), (w, "g-3", "weak"), (n, "kr-sector-IT", "core"), (u, "g-3", "core")]:
+            Cluster.objects.create(instrument=inst, as_of=day, cluster_id=cid, method="cluster@2", role=role,
+                                   fit=0.5, cap_krw=1e12)
         ClusterMeta.objects.create(as_of=day, node_id="g-3", kind="industry", parent_id="gp-1", name="반도체 · 삼성전자",
-                                   size_kr=1, size_us=1)
+                                   top="kr:005930,us:MU", size_kr=2, size_us=1)
         ClusterMeta.objects.create(as_of=day, node_id="kr-sector-IT", kind="sector", name="IT", size_kr=1, size_us=0)
-        assert self.get("kr", "005930").json()["cluster"] == {"id": "g-3", "name": "반도체 · 삼성전자"}
-        assert self.get("kr", "035720").json()["cluster"] is None
+        hub = self.get("kr", "005930").json()
+        assert hub["cluster"] == {"id": "g-3", "name": "반도체 · 삼성전자", "parent_id": "gp-1", "role": "hub",
+                                  "fit": 0.5, "cap": 1e12, "in_map": True}
+        assert hub["cluster_reason"] is None
+        weak = self.get("kr", "000990").json()["cluster"]
+        assert weak["id"] == "g-3" and weak["role"] == "weak" and weak["in_map"] is False
+        # 업종 묶음(군집에 못 든 주식)은 지도에서 고를 수 없어 null이고 까닭이 sector다
+        body = self.get("kr", "035720").json()
+        assert body["cluster"] is None and body["cluster_reason"] == "sector"
+
+    def test_cluster_reason_outside_for_etf_and_no_sector(self):
+        # 군집 행이 없는 종목은 포트폴리오 대체 묶음(명세서 3.5의 6번)과 같은 규칙으로 가른다
+        day = date(2026, 11, 27)
+        for m, sym in [("kr", "005930"), ("us", "MU")]:
+            Cluster.objects.create(instrument=make_stock(m, sym), as_of=day, cluster_id="g-3", method="cluster@2")
+        make_stock("kr", "069500", is_etf=True)
+        make_stock("us", "TYG", sector=None)
+        make_stock("kr", "000660")
+        assert self.get("kr", "069500").json()["cluster_reason"] == "outside"
+        assert self.get("us", "TYG").json()["cluster_reason"] == "outside"
+        assert self.get("kr", "000660").json()["cluster_reason"] == "sector"
 
     def test_unknown_inactive_bad_market_are_404(self):
         make_stock("kr", "000660", active=False)
