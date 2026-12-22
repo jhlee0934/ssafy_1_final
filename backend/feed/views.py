@@ -4,12 +4,12 @@ from django.core.cache import cache
 from django.db.models import Count
 from rest_framework import serializers, status
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.exceptions import Throttled
+from rest_framework.exceptions import NotAuthenticated, NotFound, Throttled
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 
-from feed import es, summary
+from feed import es, summary, topics
 from feed.models import UserEvent
 from feed.scoring import cap_per_symbol, dedupe, holding_weights, key, symbol_weights
 from market.models import Disclosure, Instrument, Watchlist
@@ -137,6 +137,50 @@ def news_briefing(request):
     if market not in summary.MARKET_NAME:
         raise serializers.ValidationError({"market": ["kr 또는 us여야 합니다."]})
     return Response(summary.get_briefing(market, datetime.now(timezone.utc)))
+
+
+def my_pairs(user) -> list[tuple[str, str]]:
+    """보유(모든 포트폴리오) ∪ 즐겨찾기 종목."""
+    held = Holding.objects.filter(portfolio__user=user, instrument__isnull=False).values_list(
+        "instrument__market", "instrument__symbol")
+    watch = Watchlist.objects.filter(user=user).values_list("instrument__market", "instrument__symbol")
+    return sorted({*held, *watch})
+
+
+def topic_snapshot(request) -> dict:
+    scope = request.query_params.get("scope", "market")
+    if scope not in ("market", "mine"):
+        raise serializers.ValidationError({"scope": ["market 또는 mine이어야 합니다."]})
+    # 시장 전체는 첫 화면에도 쓸 수 있게 로그인 없이 열고, 내 종목만 로그인을 본다
+    if scope == "mine" and not request.user.is_authenticated:
+        raise NotAuthenticated()
+    return topics.snapshot(scope, my_pairs(request.user) if scope == "mine" else [], datetime.now(timezone.utc))
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def news_topics(request):
+    # 명세서 4.3 news/topics: 워드 클라우드의 낱말. 낱말별 기사는 topics/articles가 따로 준다(응답을 작게 둔다)
+    try:
+        snap = topic_snapshot(request)
+    except es.FeedUnavailable as e:
+        return _unavailable(e)
+    return Response({k: snap[k] for k in topics.PUBLIC})
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def news_topic_articles(request):
+    try:
+        snap = topic_snapshot(request)
+    except es.FeedUnavailable as e:
+        return _unavailable(e)
+    word = (request.query_params.get("word") or "").strip()
+    rows = snap["articles"].get(word.lower())
+    # 회차가 바뀌어 구름에서 빠진 낱말도 여기로 온다. 화면은 토픽을 다시 받는다
+    if rows is None:
+        raise NotFound("지금 토픽에 없는 낱말입니다.")
+    return Response({"results": rows, "word": word, "scope": snap["scope"], "to": snap["to"]})
 
 
 def feed_summary(pairs: list[tuple[str, str]]) -> dict:

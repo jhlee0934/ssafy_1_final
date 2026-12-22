@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>뉴스 탭 시각화 세 안 · 실제 데이터 비교</title>
+  <style>
+    /* 색·간격 값은 개편 시안(2026-12-22-frontend-redesign/src/mock.css)의 토큰안 B를 옮겼다. 그 시안과 나란히 볼 수 있게 */
+    :root {
+      --surface: #03050a; --background: #0b0f18; --border: #222935; --text: #e8ecf2; --text-muted: #9aa6b6;
+      --ink: #e8ecf2; --on-ink: #03050a; --accent: #9cc0ff; --accent-strong: #c4daff; --danger: #ff8a80; --warn: #f5a85b;
+      --space-1: 0.25rem; --space-2: 0.5rem; --space-3: 1rem; --space-4: 1.5rem; --fs-sm: 0.8125rem; --fs-md: 0.9375rem;
+      color-scheme: dark;
+      font-family: 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
+      font-size: var(--fs-md); line-height: 1.5; color: var(--text); background: var(--surface); font-variant-numeric: tabular-nums;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; word-break: keep-all; overflow-wrap: break-word; }
+    a { color: inherit; text-decoration: none; }
+    h1, h2 { font-size: var(--fs-md); font-weight: 600; margin: 0; text-wrap: balance; }
+    p { margin: 0; }
+    code { font-size: var(--fs-sm); color: var(--accent-strong); }
+    :is(a, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    [hidden] { display: none !important; }
+    .main { width: 100%; max-width: 72rem; margin: 0 auto; padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-4); }
+    .caption { color: var(--text-muted); font-size: var(--fs-sm); }
+    .controls { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; }
+    .seg { display: inline-flex; border: 1px solid var(--text); }
+    .seg button { min-height: 2rem; border: 0; background: var(--surface); padding: 0 0.75rem; font: inherit; font-size: var(--fs-sm); cursor: pointer; color: var(--text); white-space: nowrap; transition: background-color 150ms; }
+    .seg button + button { border-left: 1px solid var(--text); }
+    .seg button[aria-pressed='true'] { background: var(--ink); color: var(--on-ink); font-weight: 600; }
+    .split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-4) 2.5rem; align-items: start; }
+    .section { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+
+    .viz { position: relative; height: 420px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); overflow: hidden; }
+    .viz button { position: absolute; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; padding: 0; transition: opacity 150ms, background-color 150ms, color 150ms; }
+    .viz.filtered button:not([aria-pressed='true']) { opacity: 0.35; }
+    .bubble { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.1rem; border-radius: 50%; text-align: center;
+      background: rgb(156 192 255 / 0.1) !important; box-shadow: inset 0 0 0 1px rgb(156 192 255 / 0.45); font-size: var(--fs-sm); line-height: 1.3; }
+    .bubble:hover, .bubble[aria-pressed='true'] { background: rgb(156 192 255 / 0.22) !important; }
+    .bubble[aria-pressed='true'] { box-shadow: inset 0 0 0 2px var(--accent); }
+    .bubble span { max-width: 80%; overflow: hidden; }
+    .bubble .who { font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+    .bubble .ttl { color: var(--text-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    .bubble .cnt { color: var(--accent); white-space: nowrap; }
+    .word { white-space: nowrap; line-height: 1; font-weight: 600; text-align: left; }
+    .word small { display: block; margin-top: 0.2rem; font-size: var(--fs-sm); font-weight: 400; color: var(--text-muted); line-height: 1; }
+    .word.mine { color: var(--accent); }
+    .word.zero { color: var(--text-muted); font-weight: 400; }
+    .word.ban { color: var(--danger); }
+    .word.stop { color: var(--text-muted); font-weight: 400; }
+    .word:hover, .word[aria-pressed='true'] { color: var(--accent-strong); }
+    .word[aria-pressed='true'] { text-decoration: underline; text-underline-offset: 4px; }
+    .key { display: flex; flex-wrap: wrap; gap: 0.25rem var(--space-3); font-size: var(--fs-sm); color: var(--text-muted); }
+    .key .ban { color: var(--danger); }
+    .dropped { font-size: var(--fs-sm); color: var(--text-muted); }
+    .dropped b { color: var(--text); font-weight: 600; }
+
+    .facts h2 { color: var(--accent); font-size: var(--fs-sm); }
+    .facts ul { margin: 0 0 var(--space-3); padding-left: 1.1rem; font-size: var(--fs-sm); line-height: 1.6; }
+    .facts li + li { margin-top: 0.25rem; }
+    .facts li { text-wrap: pretty; }
+    .facts .bad { color: var(--warn); }
+
+    .list-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); max-width: 48rem; }
+    .list-head h2 { font-size: var(--fs-sm); color: var(--text-muted); }
+    .filter { display: flex; align-items: center; gap: var(--space-2); max-width: 48rem; padding: 0.375rem 0.75rem; background: var(--background); font-size: var(--fs-sm); }
+    .filter button { margin-left: auto; border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-size: var(--fs-sm); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+    .list { list-style: none; margin: 0; padding: 0; max-width: 48rem; border-top: 1px solid var(--border); }
+    .list li { display: flex; flex-direction: column; gap: var(--space-1); padding: 0.75rem 0; border-bottom: 1px solid var(--border); }
+    .list .meta { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); color: var(--text-muted); }
+    .list .stock { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .list time { margin-left: auto; white-space: nowrap; }
+    .list .title { font-weight: 600; text-wrap: pretty; }
+    .list .title:hover { color: var(--accent); }
+    @media (max-width: 48rem) {
+      .main { padding: var(--space-3); }
+      .split { grid-template-columns: minmax(0, 1fr); }
+      .seg button { min-height: 2.75rem; }
+      .viz { height: 460px; }
+    }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  </style>
+</head>
+<body>
+  <main class="main">
+    <header class="section">
+      <h1>뉴스 탭 시각화 세 안 · 실제 데이터 비교</h1>
+      <p class="caption" id="asof"></p>
+    </header>
+
+    <div class="controls">
+      <div class="seg" role="group" aria-label="시각화 안" id="modeSeg">
+        <button type="button" data-mode="bubble">이야기 버블</button>
+        <button type="button" data-mode="names">종목 이름 구름</button>
+        <button type="button" data-mode="words">워드 클라우드</button>
+      </div>
+      <div class="seg" role="group" aria-label="범위" id="scopeSeg">
+        <button type="button" data-scope="mine">내 종목(예시 11개)</button>
+        <button type="button" data-scope="market">시장 전체</button>
+      </div>
+      <div class="seg" role="group" aria-label="낱말 걸러내기" id="rawSeg" hidden>
+        <button type="button" data-raw="0">고침: 오늘의 토픽</button>
+        <button type="button" data-raw="1">이전: 명사 전부</button>
+      </div>
+    </div>
+
+    <div class="split">
+      <section class="section" aria-label="시각화">
+        <div class="viz" id="viz"></div>
+        <p class="key" id="key"></p>
+        <p class="dropped" id="dropped" hidden></p>
+      </section>
+      <aside class="facts" id="facts"></aside>
+    </div>
+
+    <section class="section" aria-labelledby="list-title">
+      <div class="list-head"><h2 id="list-title"></h2></div>
+      <p class="filter" id="filter" hidden></p>
+      <ul class="list" id="list"></ul>
+    </section>
+  </main>
+
+  <script>
+    const DATA = /*DATA*/null
+    const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+    // 미국 종목 마스터 이름의 꼬리('- Common Stock', 'Corporation')를 뗀다. 목업에서만 쓰는 임시 처리
+    const short = (n) => n.replace(/ - .*$/, '').replace(/ Common Stock$/, '').replace(/,? (Inc\.?|Corporation|Corp\.?)$/, '')
+    const MINE = new Set(DATA.mine.names.map((n) => n.name))
+
+    // 워드 클라우드에서 걸러낼 낱말. 이 목록을 사람이 계속 손봐야 한다는 것이 이 안의 비용이다
+    const BAN = ['매수', '매도', '급등', '급락', '상승', '하락', '강세', '약세', '호조', '상한가', '하한가', '목표가']
+    const PIECE = ['현대차', '네이버', '삼성', '삼전', '닉스', '비디아', '삼성전자', '타이드', '금감']
+    const STOP = ['내년', '올해', '최대', '국내', '마감', '출시', '공개', '전망', '확대', '강화', '돌파', '시장', '기업', '세계', '지원', '구축', '종목', '거래',
+      '사업', '개발', '예고', '상반기', '연말', '미래', '시황', '그룹', '영상', '획득', '인증', '공략', '차세대', '투자', '증시', '증권', '단일', '전기', 'km',
+      '창사', '퍼스트', '점유', '주행', '구역', '원장', '사랑']
+    const reason = (w) => BAN.includes(w) ? 'ban' : PIECE.includes(w) ? 'piece' : STOP.includes(w) ? 'stop' : ''
+
+    // 2026-12-22 10:25 자료를 보고 쓴 글이다. 자료를 다시 뽑으면 숫자가 달라질 수 있다
+    const FACTS = {
+      'bubble/mine': {
+        seen: ['기사 688건에서 5건 넘게 묶인 이야기가 14개 넘게 나와 판이 찹니다. 3건 이상은 40개가 넘습니다.',
+          ['같은 사건이 여러 버블로 갈립니다. 코스피 마감 기사가 버블 세 개(14건·6건·6건)입니다.', 1],
+          ['내 종목과 관계가 옅은 기사가 섞입니다. 카드 제휴 기사가 NAVER, 의료 AI 기사가 Microsoft 버블입니다(제목에 종목 이름이 없는 기사).', 1]],
+        api: ['피드 응답 <code>summary.stories</code>의 개수만 늘리면 됩니다(<code>STORY_TOP</code> 3 → 12쯤).',
+          '시장 전체처럼 제목에 종목 이름이 있는 기사만 쓰기(<code>title_hit</code>), 비슷한 묶음 합치기를 손봐야 위 두 문제가 줄어듭니다.'],
+        size: '작음. 백엔드만 고칩니다.',
+      },
+      'bubble/market': {
+        seen: [['한 회사의 보도자료가 판을 차지합니다. 현대차 수소버스 55건, JW중외제약이 버블 네 개, 대우건설이 두 개입니다.', 1],
+          '제목에 종목 이름이 있는 기사만 써서(<code>title_hit</code>) 상관없는 기사는 거의 없습니다.',
+          '로그인하지 않아도 같은 그림을 보여 줄 수 있습니다.'],
+        api: ['시장 기사 3,000건 × 2개 시장을 묶어야 해서 요청마다 계산할 수 없습니다. 회차마다 한 번 만들어 캐시하는 새 응답이 필요합니다.',
+          '같은 회사·같은 사건 묶음을 합치는 손질이 꼭 필요합니다.'],
+        size: '중간. 새 응답 + 캐시 + 묶기 손질.',
+      },
+      'names/mine': {
+        seen: [['11종목 중 3종목은 24시간 기사가 0건이라 낱말이 8개뿐입니다. 구름이라기보다 목록입니다.', 1],
+          ['평소 대비 배수는 쓸 수 없었습니다. 직전 7일 기사가 거의 없는 미국 종목이 2,961배로 나옵니다. 그래서 글자 크기를 24시간 기사 수로 그렸습니다.', 1],
+          '누르면 그 종목 기사만 보이는 연결은 가장 분명합니다.'],
+        api: ['피드 응답 <code>summary.busy</code>를 내 종목 전체의 건수·배수로 넓힙니다(지금은 평소보다 많은 3개만).',
+          '직전 7일 기사가 적은 종목의 배수를 어떻게 보일지 정해야 합니다(지금 <code>busy</code>는 7건 미만이면 뺍니다).'],
+        size: '가장 작음.',
+      },
+      'names/market': {
+        seen: ['24시간 기사가 5건 넘는 종목이 33개라 구름 모양이 납니다. 파란 글자가 내 종목입니다.',
+          ['종목 탭의 관심도 랭킹과 같은 정보를 다르게 그린 것입니다.', 1],
+          ['기사 수로 그리면 늘 큰 종목(삼성전자·NAVER)이 가장 큽니다. 배수로 그리면 위와 같이 값이 튑니다.', 1]],
+        api: ['<code>/ranking/attention</code>을 상위 10 → 30~50으로 늘린 응답. 종목 목록 정렬이 같은 캐시를 쓰므로 기존 상위 10은 그대로 둡니다.'],
+        size: '작음.',
+      },
+      'words/mine': {
+        seen: ["'고침'은 세 가지를 바꿨습니다. ① 형태소 토막 대신 어절을 낱말로 써서 '사랑'(의사랑)·'닉스'(삼전닉스)·'비디아'(엔비디아) 같은 토막이 없어졌습니다.",
+          "② 직전 30일 평소 비율보다 5배 넘게 나온 낱말만 남겨 '최대·돌파·내년·출시·국내'가 빠졌습니다. 비슷한 제목은 한 이야기로 셉니다.",
+          '③ 같은 기사들에 함께 나오는 낱말은 한 토픽으로 보고 2개까지만 남겼습니다.',
+          '내 종목은 제목에 종목 이름이 있는 기사만 썼습니다(본문에만 이름이 스친 카드 제휴·의료 AI 기사의 낱말이 빠집니다).',
+          ["'친구'·'상품'처럼 특정 기사에서만 쓰인 평범한 말이 아직 조금 남습니다. 이 PC는 배경 기사가 적어(30일 8,600건) 운영 데이터에서는 더 줄 것으로 봅니다.", 1]],
+        api: ['새 응답: 낱말, 오늘 기사 수, 그 낱말이 든 기사 목록을 여는 열쇠. 제목을 nori로 분석해 세고 회차마다 캐시합니다. 새 의존성은 없습니다.',
+          "금지어(매수·급등 등)와 짧은 상투어 목록(예고·전망 등)은 코드 상수로 둡니다."],
+        size: '중간~큼. 백엔드만 고칩니다(색인·수집은 그대로).',
+      },
+      'words/market': {
+        seen: ['하루의 토픽이 읽힙니다: 수소전기 광역버스(현대차), 금정역 재개발(대우건설), 개량신약·보팡글루타이드(JW중외제약), CES·TV, 출하량.',
+          "'이전'과 견주면 '국내·내년·최대·출시·올해'가 빠지고, 잘린 '타이드'·'가드'가 '보팡글루타이드'·'엠파가드정'으로 붙었습니다.",
+          ['보도자료가 많은 회사의 토픽이 크게 보이는 것은 그대로입니다(기사 수로 크기를 정하므로).', 1],
+          '로그인하지 않아도 같은 그림을 보여 줄 수 있습니다.'],
+        api: ['내 종목 범위와 같은 계산이고, 시장 전체는 회차마다 한 번 만들어 캐시합니다.'],
+        size: '중간~큼.',
+      },
+    }
+
+    const viz = document.getElementById('viz')
+    const ctx = document.createElement('canvas').getContext('2d')
+    const family = getComputedStyle(document.documentElement).fontFamily
+    let mode = 'bubble', scope = 'mine', raw = false, pick = null, left = 0
+
+    // 해바라기 씨 자리(반지름 √t, 황금각)를 안쪽부터 훑어 겹치지 않는 첫 자리에 놓는다. 큰 것부터 놓아 큰 것이 가운데에 모인다
+    function pack(items, W, H) {
+      const placed = []
+      const stretch = Math.min(W / H, 2.4)
+      for (const it of items) {
+        for (let t = 0; t < 7000; t++) {
+          const rad = 3 * Math.sqrt(t), ang = t * 2.39996
+          const x = W / 2 + Math.cos(ang) * rad * stretch - it.w / 2
+          const y = H / 2 + Math.sin(ang) * rad - it.h / 2
+          if (x < 4 || y < 4 || x + it.w > W - 4 || y + it.h > H - 4) continue
+          const hit = placed.some((o) => it.round
+            ? Math.hypot(x + it.w / 2 - (o.x + o.w / 2), y + it.h / 2 - (o.y + o.h / 2)) < (it.w + o.w) / 2 + 6
+            : x < o.x + o.w + 12 && x + it.w + 12 > o.x && y < o.y + o.h + 8 && y + it.h + 8 > o.y)
+          if (hit) continue
+          placed.push(Object.assign(it, { x, y }))
+          break
+        }
+      }
+      return placed
+    }
+    const pressed = (kind, value) => String(pick?.kind === kind && pick.value === value)
+    const whoText = (who) => short(who[0]) + (who.length > 1 ? ` 등 ${who.length}종목` : '')
+
+    function paintViz() {
+      const S = DATA[scope]
+      const W = viz.clientWidth, H = viz.clientHeight
+      const small = W < 480
+      let items, html, key
+      const dropped = document.getElementById('dropped')
+      dropped.hidden = true
+      if (mode === 'bubble') {
+        const total = S.stories.reduce((a, s) => a + s.count, 0)
+        const k = Math.sqrt(0.46 * W * H / (Math.PI * total))
+        items = S.stories.map((s) => { const d = 2 * Math.min(Math.max(k * Math.sqrt(s.count), 30), H * 0.4); return { ...s, w: d, h: d, round: true } })
+        const done = pack(items, W, H)
+        html = done.map((b) => `<button type="button" class="bubble" data-kind="story" data-value="${esc(b.id)}" aria-pressed="${pressed('story', b.id)}"
+            style="left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px" title="${esc(b.title)}" aria-label="${esc(b.title)}, ${esc(b.who.map(short).join('·'))}, 기사 ${b.count}건">
+            ${b.w >= 84 ? `<span class="who">${esc(whoText(b.who))}</span>` : ''}${b.w >= 128 ? `<span class="ttl">${esc(b.title)}</span>` : ''}<span class="cnt">${b.w >= 84 ? '기사 ' : ''}${b.count}건</span></button>`).join('')
+        left = items.length - done.length
+        key = `원의 넓이 = 같은 이야기를 다룬 기사 수 · 원 안: 종목, 대표 제목(원문 그대로), 기사 수${left ? ` · 자리가 없어 못 그린 이야기 ${left}개` : ''}`
+      } else {
+        if (mode === 'names') {
+          const max = Math.max(...S.names.map((n) => n.count_24h), 1)
+          items = S.names.map((n) => ({ text: short(n.name), value: n.name, kind: 'stock', px: Math.round(12 + Math.sqrt(n.count_24h / max) * (small ? 22 : 34)),
+            sub: `${n.count_24h}건`, cls: n.count_24h === 0 ? ' zero' : scope === 'market' && MINE.has(n.name) ? ' mine' : '' }))
+          key = `글자 크기 = 최근 24시간 기사 수${scope === 'market' ? ' · 파랑 = 내 종목' : ' · 회색 = 기사 0건'}`
+        } else {
+          if (raw) {
+            const shown = S.words.slice(0, 45).map((w) => ({ ...w, why: reason(w.text) }))
+            const max = Math.max(...shown.map((w) => w.count), 1)
+            items = shown.map((w) => ({ text: w.text, value: w.text, kind: 'word', px: Math.round(12 + Math.sqrt(w.count / max) * (small ? 20 : 30)), sub: '',
+              tip: `기사 ${w.count}건`, cls: w.why === 'ban' ? ' ban' : w.why ? ' stop' : '' }))
+            key = '글자 크기 = 그 낱말이 든 기사 수 · <span class="ban">빨강 = 매수·매도 신호로 읽힐 말</span> · 회색 = 뜻 없는 말, 종목 이름 토막'
+          } else {
+            const shown = S.topics.slice(0, 45)
+            const max = Math.max(...shown.map((w) => w.count), 1)
+            items = shown.map((w) => ({ text: w.text, value: w.text.toLowerCase(), kind: 'word', px: Math.round(12 + Math.sqrt(w.count / max) * (small ? 20 : 30)), sub: '',
+              tip: `오늘 기사 ${w.count}건 · 직전 30일 ${w.prev}건`, cls: '' }))
+            key = `글자 크기 = 그 낱말이 제목에 든 오늘 기사 수 · 직전 30일 평소보다 5배 넘게 나온 낱말만 남김(오늘 ${S.totals.articles}건, 배경 ${S.totals.background.toLocaleString()}건)`
+            const names = (rows) => rows.slice(0, 24).map((w) => w.text).join(', ') || '없음'
+            dropped.hidden = false
+            dropped.innerHTML = `<b>평소에도 흔해서 뺀 낱말</b> ${esc(names(S.common))} · <b>같은 토픽의 낱말이라 뺀 것</b> ${esc(names(S.capped))}`
+          }
+        }
+        for (const it of items) {
+          ctx.font = `600 ${it.px}px ${family}`
+          it.w = Math.ceil(ctx.measureText(it.text).width) + 2
+          it.h = it.px + (it.sub ? 18 : 2)
+        }
+        const done = pack(items.sort((a, b) => b.px - a.px), W, H)
+        if (done.length < items.length) key += ` · 자리가 없어 못 그린 것 ${items.length - done.length}개`
+        html = done.map((w) => `<button type="button" class="word${w.cls}" data-kind="${w.kind}" data-value="${esc(w.value)}" aria-pressed="${pressed(w.kind, w.value)}"${w.tip ? ` title="${esc(w.tip)}"` : ''}
+            style="left:${w.x}px;top:${w.y}px;font-size:${w.px}px">${esc(w.text)}${w.sub ? `<small>${w.sub}</small>` : ''}</button>`).join('')
+      }
+      viz.innerHTML = html
+      viz.classList.toggle('filtered', !!pick)
+      document.getElementById('key').innerHTML = key
+      const f = FACTS[`${mode}/${scope}`]
+      const li = (x) => Array.isArray(x) ? `<li class="bad">${x[0]}</li>` : `<li>${x}</li>`
+      document.getElementById('facts').innerHTML = `<h2>실제 데이터에서 보인 것</h2><ul>${f.seen.map(li).join('')}</ul>
+        <h2>필요한 API</h2><ul>${f.api.map(li).join('')}</ul><h2>작업 크기</h2><ul><li>${f.size}</li></ul>`
+    }
+
+    function ago(at) {
+      const m = Math.max(0, Math.round((new Date(DATA.now) - new Date(at)) / 60000))
+      return m < 60 ? `${m}분 전` : m < 1440 ? `${Math.floor(m / 60)}시간 전` : `${Math.floor(m / 1440)}일 전`
+    }
+    function paintList() {
+      const S = DATA[scope]
+      const match = (r) => !pick || (pick.kind === 'story' ? r.story === pick.value : pick.kind === 'stock' ? r.who.includes(pick.value) : r.title.toLowerCase().includes(pick.value))
+      const rows = S.items.filter(match)
+      document.getElementById('list-title').textContent = `원문 기사 · 최신순 · ${rows.length}건 중 ${Math.min(rows.length, 30)}건`
+      const filter = document.getElementById('filter')
+      filter.hidden = !pick
+      if (pick) filter.innerHTML = `<span>걸러 보는 중: <strong>${esc(pick.label)}</strong></span><button type="button">풀기</button>`
+      document.getElementById('list').innerHTML = rows.slice(0, 30).map((r) => `<li>
+          <div class="meta"><span class="stock">${esc(whoText(r.who))}</span><time>${ago(r.at)}</time></div>
+          <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" class="title">${esc(r.title)}</a>
+        </li>`).join('') || '<li class="caption">이 조건에 맞는 기사가 목록에 없습니다.</li>'
+    }
+
+    function paint() {
+      document.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)))
+      document.querySelectorAll('[data-scope]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.scope === scope)))
+      document.querySelectorAll('[data-raw]').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.raw === '1') === raw)))
+      document.getElementById('rawSeg').hidden = mode !== 'words'
+      paintViz()
+      paintList()
+    }
+    // 상태를 주소 #안/범위/걸러내기 에 둔다(화면을 그대로 찍거나 링크로 넘기려고)
+    function fromHash() {
+      const [m, s, r] = location.hash.slice(1).split('/')
+      mode = ['bubble', 'names', 'words'].includes(m) ? m : 'bubble'
+      scope = s === 'market' ? 'market' : 'mine'
+      raw = r === 'before'
+      pick = null
+      paint()
+    }
+    const go = (m, s, r) => { location.hash = `${m}/${s}${m === 'words' && r ? '/before' : ''}` }
+
+    viz.addEventListener('click', (e) => {
+      const b = e.target.closest('button')
+      if (!b) return
+      const { kind, value } = b.dataset
+      const label = kind === 'story' ? DATA[scope].stories.find((s) => s.id === value).title : kind === 'word' ? `제목에 '${b.textContent}'`  : short(value)
+      pick = pick?.kind === kind && pick.value === value ? null : { kind, value, label }
+      paint()
+    })
+    document.getElementById('filter').addEventListener('click', (e) => { if (e.target.closest('button')) { pick = null; paint() } })
+    document.getElementById('modeSeg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) go(b.dataset.mode, scope, raw) })
+    document.getElementById('scopeSeg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) go(mode, b.dataset.scope, raw) })
+    document.getElementById('rawSeg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) go(mode, scope, b.dataset.raw === '1') })
+    window.addEventListener('hashchange', fromHash)
+    window.addEventListener('resize', paintViz)
+
+    const stamp = new Date(DATA.now).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+    document.getElementById('asof').textContent = `이 PC의 뉴스 색인에서 ${stamp}에 꺼낸 최근 24시간 기사입니다(내 종목 ${DATA.mine.articles}건, 시장 전체 ${DATA.market.articles}건). `
+      + '제목과 건수는 모두 실제 값이고, 내 종목은 개편 시안의 예시 11종목입니다. 항목을 누르면 아래 목록이 걸러집니다.'
+    fromHash()
+  </script>
+</body>
+</html>

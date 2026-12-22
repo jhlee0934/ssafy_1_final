@@ -162,7 +162,7 @@ def summary_slot(now: datetime) -> datetime:
     return (now - SLOT_DELAY).astimezone(es.KST).replace(minute=0, second=0, microsecond=0)
 
 
-def _slot_expire(end: datetime, now: datetime) -> int:
+def slot_expire(end: datetime, now: datetime) -> int:
     """다음 회차(end 한 시간 뒤 HH:20)까지 남은 초."""
     return max(int((end + timedelta(hours=1) + SLOT_DELAY - now).total_seconds()), 1)
 
@@ -195,7 +195,7 @@ def get_summary(market: str, symbol: str, name: str, now: datetime) -> dict:
         prompt, count = build_input(name, market, es.recent_rows(market, symbol, end))
         return prompt, count, count >= es.MIN_24H
     return _generate(_key(market, symbol, now), now, _base(end - timedelta(hours=24), end, METHOD, es.MIN_24H), fetch,
-                     SYSTEM_PROMPT, MAX_TOKENS, MAX_CHARS, _slot_expire(end, now))
+                     SYSTEM_PROMPT, MAX_TOKENS, MAX_CHARS, slot_expire(end, now))
 
 
 def get_briefing(market: str, now: datetime) -> dict:
@@ -214,7 +214,7 @@ def get_briefing(market: str, now: datetime) -> dict:
         return prompt, count, count >= BRIEFING_MIN and n_stories > 0
     base = {**_base(end - timedelta(hours=24), end, BRIEFING_METHOD, BRIEFING_MIN), "market": market, "capped": False}
     return _generate(f"news-briefing:{market}:{end:%Y-%m-%dT%H}", now, base, fetch,
-                     BRIEFING_SYSTEM_PROMPT, BRIEFING_MAX_TOKENS, BRIEFING_MAX_CHARS, _slot_expire(end, now))
+                     BRIEFING_SYSTEM_PROMPT, BRIEFING_MAX_TOKENS, BRIEFING_MAX_CHARS, slot_expire(end, now))
 
 
 def _generate(key: str, now: datetime, base: dict, fetch, system: str, max_tokens: int, max_chars: int,
