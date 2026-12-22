@@ -5,6 +5,7 @@ from alerts import views as alert_views
 from config import api
 from feed import views as feed_views
 from market import views as market_views
+from market.logos import logo
 from portfolio import views as portfolio_views
 from risk import performance_views
 from risk import views as risk_views
@@ -44,6 +45,7 @@ urlpatterns = [
     path("api/ranking/attention", feed_views.attention_ranking),
     path("api/events", feed_views.events),
     path("api/feed", feed_views.feed),
+    path("api/logos/<str:market>/<str:symbol>", logo),
     path("api/clusters/tree", market_views.clusters_tree),
     path("api/market/sentiment", market_views.market_sentiment),
     path("api/simulations", simulation_views.simulation_list),

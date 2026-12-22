@@ -6,6 +6,7 @@ import ClusterDetail from '../clusters/ClusterDetail.vue'
 import MyClusterShares from '../clusters/MyClusterShares.vue'
 import GradeLabel from '../GradeLabel.vue'
 import SearchBox from '../SearchBox.vue'
+import StockLogo from '../StockLogo.vue'
 import StockWideTable from './StockWideTable.vue'
 import {
   BUILDER_TEXT, CLUSTER_CURATION_NOTE, CLUSTER_CURATION_TITLE, CLUSTER_INTRO, CLUSTER_MAP_LEAD, CLUSTER_MAP_NOTE, CLUSTER_SCOPE_NOTE, FALLBACK_BRANCH_NOTE, LOADING, MARKET_NAMES,
@@ -222,6 +223,7 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
         <ul v-else-if="rows.length" class="slist" :aria-busy="loading" @pointerleave="emit('hover', null)">
           <li v-for="(r, idx) in rows" :key="`${r.market}:${r.symbol}`" :class="{ pickable: cart, 'starter-hl': isStarterPick(r) }" :style="isStarterPick(r) ? { '--sd': `${(idx % 3) * 0.7}s` } : null">
             <button type="button" class="srow" @click="emit('open', r)" @pointerenter="emit('hover', r)" @focus="emit('hover', r)" @blur="emit('hover', null)">
+              <StockLogo :market="r.market" :symbol="r.symbol" />
               <span class="who">
                 <span class="nm">{{ label(r) }}<span v-if="isHeld(r)" class="chip">{{ cart ? '담음' : '보유' }}</span><span v-else-if="isStarterPick(r)" class="chip starter-chip">위험 낮음</span></span>
                 <span class="meta">{{ MARKET_NAMES[r.market] }} · {{ r.symbol }}<template v-if="sectorOf(r)"> · {{ sectorOf(r) }}</template></span>
@@ -310,7 +312,7 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
   85%, 100% { transform: translateX(120%); opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .slist li.starter-hl::after { animation: none; } }
-.srow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; width: 100%; min-height: 3.25rem; padding: 0.5rem 0;
+.srow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; width: 100%; min-height: 3.25rem; padding: 0.5rem 0;
   border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background-color 150ms; }
 .srow:hover, .srow:focus-visible { background: var(--background); }
 .who { display: flex; flex-direction: column; min-width: 0; }

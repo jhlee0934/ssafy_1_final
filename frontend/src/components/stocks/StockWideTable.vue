@@ -6,6 +6,7 @@ import BranchBars from './BranchBars.vue'
 import GradeLabel from '../GradeLabel.vue'
 import SentimentStrip from '../SentimentStrip.vue'
 import StarButton from '../StarButton.vue'
+import StockLogo from '../StockLogo.vue'
 import Term from '../Term.vue'
 import { SCREEN_TEXT, FLAG_TEXT, GRADE_NAMES, US_PRICE_BRANCH_NOTE, displayScore, formatKrw, largeKrw, gradeOf } from '../../copy.js'
 import { BRANCHES, SECTORS, SORT_COLUMNS, ZONES, nextSort, orderOf, shortName, sortOf } from '../../stocks.js'
@@ -102,6 +103,7 @@ const attentionOf = (r) => attentionRatios.value.get(`${r.market}:${r.symbol}`) 
       <table class="data-table list" :aria-busy="loading">
         <thead>
           <tr>
+            <th scope="col" class="logo-col"><span class="sr-only">로고</span></th>
             <!-- 별은 행 머리(th) 밖 칸에 둔다. 안에 두면 스크린리더가 칸마다 버튼 이름까지 행 머리로 읽는다 -->
             <th scope="col" class="star-col"><span class="sr-only">즐겨찾기</span></th>
             <th scope="col">종목</th><th scope="col">업종</th>
@@ -119,6 +121,7 @@ const attentionOf = (r) => attentionRatios.value.get(`${r.market}:${r.symbol}`) 
         </thead>
         <tbody>
           <tr v-for="r in data.results" :key="`${r.market}:${r.symbol}`">
+            <td class="logo-col"><StockLogo :market="r.market" :symbol="r.symbol" /></td>
             <td class="star-col"><StarButton :market="r.market" :symbol="r.symbol" :name="shortName(r.name, r.market)" /></td>
             <th scope="row">
               <button type="button" class="name" :title="shortName(r.name, r.market) !== r.name ? r.name : undefined" @click="emit('open', r)">{{ shortName(r.name, r.market) }}</button>
@@ -157,6 +160,7 @@ const attentionOf = (r) => attentionRatios.value.get(`${r.market}:${r.symbol}`) 
 .list tbody th { font-weight: 400; max-width: 16rem; }
 .factors-head { vertical-align: bottom; }
 .factor-names { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-1); min-width: 12rem; margin-top: 0.125rem; font-weight: 400; }
+.list .logo-col { width: 1.75rem; padding-right: 0; }
 .list .star-col { width: 2rem; padding-right: 0; }
 .name { display: block; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--text); text-align: left; cursor: pointer;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color 150ms; }

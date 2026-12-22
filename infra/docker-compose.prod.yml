@@ -30,6 +30,7 @@ services:
     # 코드는 이미지에 들어 있다(infra/backend/Dockerfile). 고친 코드가 재시작 없이 바뀌지 않게 코드 마운트를 뺀다
     volumes: !override
       - ../.env:/opt/project/.env:ro
+      - ../data/serve/logos:/opt/project/data/serve/logos:ro
       - ./elasticsearch:/opt/project/infra/elasticsearch:ro
     restart: unless-stopped
 

@@ -30,6 +30,7 @@ data/               수집 데이터와 산출물 (git 제외)
 
 1. 팀원에게 `.env`와 `data/raw` 백업 zip을 받는다. `.env` 항목은 `.env.example`을 따른다.
 2. zip은 **레포 루트의 `data/` 아래에** 푼다. zip 안이 `raw/...` 구조라 루트에 바로 풀면 스크립트가 찾지 못한다.
+   종목 로고는 `data/serve/logos`에서 내보낸다. 이 폴더가 없으면 화면에 로고 자리만 빈다. 만드는 법은 `pipelines/collect/README.md`의 `shrink_logos.py`.
 3. 가상환경을 만든다.
 
    ```bash
