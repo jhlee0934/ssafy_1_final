@@ -115,13 +115,13 @@ class NewsSummaryThrottle(UserRateThrottle):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def instrument_news_summary(request, market, symbol):
-    # OpenAI 호출 비용이 들어 로그인한 사람만 부른다. 종목마다 한 시간에 한 번만 만든다(feed/summary.py)
+    # LLM 호출 비용이 들어 로그인한 사람만 부른다. 종목마다 한 시간에 한 번만 만든다(feed/summary.py)
     inst = get_instrument(market, symbol)
     now = datetime.now(timezone.utc)
     hit = summary.cached(inst.market, inst.symbol, now)
     if hit is not None:
         return Response(hit)
-    # 캐시 적중은 OpenAI를 부르지 않아 세지 않는다. @throttle_classes는 뷰에 들어오기 전에 세므로 직접 검사한다
+    # 캐시 적중은 Claude를 부르지 않아 세지 않는다. @throttle_classes는 뷰에 들어오기 전에 세므로 직접 검사한다
     throttle = NewsSummaryThrottle()
     if not throttle.allow_request(request, None):
         raise Throttled(throttle.wait())

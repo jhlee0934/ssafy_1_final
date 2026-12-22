@@ -230,6 +230,7 @@ def instrument_detail(request, market, symbol):
     fund_as_of = fundamentals_as_of(inst.market).get(inst.market)
     fund = Fundamentals.objects.filter(instrument=inst, as_of=fund_as_of).first() if fund_as_of else None
     instrument = {c: getattr(inst, c) for c in INSTRUMENT_COLS}
+    cluster, cluster_reason = instrument_cluster(inst)
     rec = recommend.latest([inst.id]).get(inst.id)
     stats = (sector_stats(inst.market, as_of, fund_as_of).get(inst.sector)
              if inst.sector and not inst.is_etf else None)
@@ -255,7 +256,8 @@ def instrument_detail(request, market, symbol):
         "recommend": recommend.payload(rec, recommend.current_weights().get(inst.market)) if rec else None,
         "sector_stats": {"sector": inst.sector, **stats, "as_of": as_of.isoformat()} if stats else None,
         # 종목 화면의 '종목 묶음 지도에서 보기'(명세서 5.4). 지도에서 고를 수 있는 하위 묶음만
-        "cluster": instrument_cluster(inst),
+        "cluster": cluster,
+        "cluster_reason": cluster_reason,
     })
 
 

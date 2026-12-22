@@ -162,15 +162,23 @@ def cluster_as_of() -> dict:
     return as_of
 
 
-def instrument_cluster(inst: Instrument) -> dict | None:
-    """종목이 든 하위 묶음 {id, name}. 종목 화면에서 지도로 가는 단추용이라 이름은 지도와 같은 트리 노드 이름이다.
-    업종 묶음(군집에 못 든 종목)·군집 밖 종목은 지도에서 고를 수 없어 None이다."""
+def instrument_cluster(inst: Instrument) -> tuple[dict | None, str | None]:
+    """(종목이 든 하위 묶음, 묶음이 없는 까닭). 묶음은 지도와 같은 트리 노드 이름에 점을 놓을 값(role·fit·cap)을 붙인다.
+    지도 트리의 members는 묶음마다 대표 종목뿐이라, 그 밖 소속 종목은 화면이 이 값으로 점 자리를 계산한다(명세서 4.3).
+    까닭은 포트폴리오 위험의 대체 묶음(명세서 3.5의 6번)과 같은 규칙으로 가른다: 업종이 있는 주식은 sector, 그 밖은 outside."""
     as_of = cluster_as_of().get(inst.market)
+    row = (Cluster.objects.filter(instrument=inst, as_of=as_of, method=METHOD)
+           .values("cluster_id", "role", "fit", "cap_krw").first() if as_of else None)
+    node = (ClusterMeta.objects.filter(as_of=as_of, node_id=row["cluster_id"], kind__in=("industry", "theme"))
+            .values("node_id", "name", "parent_id", "top").first() if row else None)
+    if node:
+        return {"id": node["node_id"], "name": node["name"], "parent_id": node["parent_id"], "role": row["role"],
+                "fit": row["fit"], "cap": row["cap_krw"],
+                # ETF(role etf)는 트리 size·members에서 빠지므로 늘 false다
+                "in_map": (inst.market, inst.symbol) in _keys(node["top"])}, None
     if as_of is None:
-        return None
-    cid = Cluster.objects.filter(instrument=inst, as_of=as_of, method=METHOD).values_list("cluster_id", flat=True).first()
-    node = ClusterMeta.objects.filter(as_of=as_of, node_id=cid, kind__in=("industry", "theme")).values("node_id", "name").first() if cid else None
-    return {"id": node["node_id"], "name": node["name"]} if node else None
+        return None, "no_clusters"
+    return None, ("sector" if not inst.is_etf and inst.sector else "outside")
 
 
 def cluster_tree() -> dict | None:

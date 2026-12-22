@@ -1,4 +1,4 @@
-"""종목 뉴스 요약과 시장 브리핑: 기사를 OpenAI로 요약하고 종목·시장마다 한 시간에 한 번만 만든다.
+"""종목 뉴스 요약과 시장 브리핑: 기사를 Claude로 요약하고 종목·시장마다 한 시간에 한 번만 만든다.
 설계 docs/superpowers/specs/2026-12-21-news-llm-summary-design.md·2026-12-21-market-briefing-design.md,
 명세서 4.3 news-summary·news-briefing."""
 import html
@@ -7,7 +7,7 @@ import re
 import time
 from datetime import date, datetime, timedelta
 
-import requests
+import anthropic
 from django.conf import settings
 from django.core.cache import cache
 
@@ -16,7 +16,6 @@ from market.models import Instrument
 
 log = logging.getLogger(__name__)
 METHOD = "news-summary@1"
-OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 MAX_TOKENS = 300
 TIMEOUT = 15
 MAX_CHARS = 400
@@ -26,7 +25,7 @@ LOCK_WAIT = 8
 LOCK_POLL = 0.5
 # 실패한 종목을 매 요청 다시 부르지 않게 잠깐 쉰다. 실패는 캐시하지 않아 쉼이 끝나면 다시 만든다
 BACKOFF_SECONDS = 600
-# 기사 부족은 OpenAI를 부르지 않아 다시 세도 공짜다. 하루 캐시하면 새벽에 연 종목이 그날 기사가 쌓여도 굳는다
+# 기사 부족은 Claude를 부르지 않아 다시 세도 공짜다. 하루 캐시하면 새벽에 연 종목이 그날 기사가 쌓여도 굳는다
 FEW_ARTICLES_TTL = 3600
 SYSTEM_PROMPT = (
     "너는 한국어 금융 뉴스 요약 도우미다. 사용자가 주는 한 종목의 기사 제목·설명만 근거로 그 종목에 최근 무슨 일이 있었는지 "
@@ -122,30 +121,32 @@ def build_briefing_input(market: str, rows: list[dict], names: dict[tuple[str, s
     return "\n".join(lines), len({r["doc_id"] for r in rows}), len(stories)
 
 
-def call_openai(prompt: str, system: str = SYSTEM_PROMPT, max_tokens: int = MAX_TOKENS) -> str:
-    """Chat Completions를 한 번 부른다. 실패는 모두 SummaryUnavailable(메시지에 키를 넣지 않는다)."""
+def call_claude(prompt: str, system: str = SYSTEM_PROMPT, max_tokens: int = MAX_TOKENS) -> str:
+    """Claude Messages API를 한 번 부른다. 실패는 모두 SummaryUnavailable(메시지에 키를 넣지 않는다)."""
+    # 재시도하면 한 요청이 15초를 넘겨 기다리는 다른 요청(LOCK_WAIT)과 화면이 늦어진다. 실패는 10분 쉼(BACKOFF)이 맡는다
+    client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY, timeout=TIMEOUT, max_retries=0)
     try:
-        r = requests.post(OPENAI_URL, timeout=TIMEOUT,
-                          headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}"},
-                          # max_tokens는 추론 계열 모델이 400으로 거절한다. max_completion_tokens는 지금 채팅 모델이 모두 받는다
-                          json={"model": settings.OPENAI_MODEL, "max_completion_tokens": max_tokens,
-                                "messages": [{"role": "system", "content": system},
-                                             {"role": "user", "content": prompt}]})
-    except requests.RequestException as e:
-        raise SummaryUnavailable(type(e).__name__) from None
-    if r.status_code != 200:
+        # 짧은 요약이라 생각을 끈다. 켜 두면 생각 토큰이 max_tokens를 먼저 써서 답이 잘린다. 끄기는 Haiku 5.5 같은 일부 모델만
+        # effort high 이하에서 받고 Sonnet 5.5·Opus 5.5는 400이라, ANTHROPIC_MODEL을 바꾸면 요약이 늘 unavailable이 된다
+        r = client.messages.create(model=settings.ANTHROPIC_MODEL, max_tokens=max_tokens, system=system,
+                                   thinking={"type": "disabled"}, output_config={"effort": "low"},
+                                   messages=[{"role": "user", "content": prompt}])
+    except anthropic.APIStatusError as e:
         # 오류 본문에 요청 일부가 섞여 올 수 있어 상태 코드만 남긴다
-        log.warning("뉴스 요약 OpenAI 응답 %s", r.status_code)
-        raise SummaryUnavailable(f"status {r.status_code}")
-    try:
-        choice = r.json()["choices"][0]
-        text = choice["message"]["content"]
-    except (ValueError, KeyError, IndexError, TypeError):
-        raise SummaryUnavailable("bad response") from None
-    # 길이 한도에서 잘린 답은 문장이 중간에 끊겨 있다
-    if choice.get("finish_reason") == "length":
+        log.warning("뉴스 요약 Claude 응답 %s", e.status_code)
+        raise SummaryUnavailable(f"status {e.status_code}") from None
+    except anthropic.APIConnectionError as e:
+        raise SummaryUnavailable(type(e).__name__) from None
+    except anthropic.APIError as e:
+        # 응답 검증 실패 같은 나머지 SDK 오류. 새면 로그인 없는 첫 화면 브리핑이 500이 되고 하루 상한 되돌리기·쉼도 건너뛴다
+        raise SummaryUnavailable(type(e).__name__) from None
+    # 길이 한도에서 잘린 답은 문장이 중간에 끊겨 있다. 거절(refusal)은 요약이 없다
+    if r.stop_reason == "max_tokens":
         raise SummaryUnavailable("truncated")
-    if not isinstance(text, str) or not text.strip():
+    if r.stop_reason == "refusal":
+        raise SummaryUnavailable("refusal")
+    text = "".join(b.text for b in r.content if b.type == "text")
+    if not text.strip():
         raise SummaryUnavailable("empty")
     return text.strip()
 
@@ -180,7 +181,7 @@ def cached(market: str, symbol: str, now: datetime) -> dict | None:
 
 def _base(start: datetime, end: datetime, method: str, min_count: int) -> dict:
     return {"summary": None, "reason": None, "count": 0, "from": start.isoformat(), "to": end.isoformat(),
-            "generated_at": None, "model": settings.OPENAI_MODEL or None, "method": method,
+            "generated_at": None, "model": settings.ANTHROPIC_MODEL or None, "method": method,
             # 화면이 '몇 건 이상이면 요약'을 쓸 때 쓴다(문구에 숫자를 박지 않는다)
             "min_count": min_count}
 
@@ -224,7 +225,7 @@ def _generate(key: str, now: datetime, base: dict, fetch, system: str, max_token
     if hit is not None:
         return hit
     unavailable = {**base, "reason": "unavailable"}
-    if not (settings.OPENAI_API_KEY and settings.OPENAI_MODEL) or cache.get(key + ":backoff"):
+    if not (settings.ANTHROPIC_API_KEY and settings.ANTHROPIC_MODEL) or cache.get(key + ":backoff"):
         return unavailable
     # 잠금을 재료 조회보다 먼저 잡는다. 브리핑은 로그인 없는 첫 화면이 부르므로, 회차가 바뀐 직후 몰린 요청이
     # 저마다 기사 3,000건 조회·묶기를 되풀이하지 않게 한다
@@ -253,7 +254,7 @@ def _generate(key: str, now: datetime, base: dict, fetch, system: str, max_token
             result = {**base, "reason": "daily_limit"}
             cache.set(key, result, expire)
             return result
-        text = call_openai(prompt, system, max_tokens)
+        text = call_claude(prompt, system, max_tokens)
         if violates(text) or len(text) > max_chars:
             # 같은 기사로 다시 불러도 대개 또 걸려(공개매수·자사주 매수 기사 등) 10분마다 부르면 하루 상한을 태운다.
             # 그 회차는 요약 없이 둔다
@@ -266,7 +267,7 @@ def _generate(key: str, now: datetime, base: dict, fetch, system: str, max_token
     except es.FeedUnavailable:
         return unavailable
     except SummaryUnavailable:
-        # 실패는 하루 상한에서 되돌린다. OpenAI가 몇 시간 꺼지면 10분 쉼과 매시 새 회차로 재시도가 쌓여,
+        # 실패는 하루 상한에서 되돌린다. Claude API가 몇 시간 꺼지면 10분 쉼과 매시 새 회차로 재시도가 쌓여,
         # 살아난 뒤에도 그날 02시까지 모든 요약이 daily_limit으로 막혔다
         if counted:
             cache.decr(calls)
