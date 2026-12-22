@@ -33,3 +33,18 @@ test('옛 주소: 종목 묶음과 적립식 탭은 종목 탭으로 온다', ()
   assert.deepEqual(dcaRedirect({ query: { tab: 'dca', market: 'us', symbol: 'BRK.B' } }), { path: '/stocks/us/BRK.B' })
   assert.equal(dcaRedirect({ query: { tab: 'sim' } }), true)
 })
+
+// 포트폴리오 탭 개편(JMC-112)
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { PORTFOLIO_PATH } from './guard.js'
+
+test('트리맵과 성과 보기는 같은 라우트라 토글해도 화면(저장하지 않은 편집)이 다시 만들어지지 않는다', () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: PORTFOLIO_PATH, name: 'portfolio', component: {} }] })
+  const treemap = router.resolve('/portfolio')
+  const perf = router.resolve('/portfolio/performance')
+  assert.equal(treemap.name, 'portfolio')
+  assert.equal(perf.name, 'portfolio')
+  assert.ok(!treemap.params.view)
+  assert.equal(perf.params.view, 'performance')
+  assert.equal(router.resolve('/portfolio/x').matched.length, 0)
+})

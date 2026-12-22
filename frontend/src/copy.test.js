@@ -6,7 +6,7 @@ import {
   warningText, allocMarkText, nextCheckText, previewText, sentimentText, riskyText, cardRelation, trendDownText, riskyRowText, savedValueText, formatUsd, LEAVE_TITLE, LEAVE_BODY, SAVE_BLOCKED, SAVE_STALE, ROW_ADDED, ROW_REMOVED,
 } from './copy.js'
 import {
-  timeText, kstDate, HOME_TAGLINE, HOME_PRINCIPLES, BRAND_MEANING, LOGIN_REQUIRED_NOTE, ALERTS_DRAWER_NOTE, PERF_LINK, FEED_FALLBACK_NOTE, FEED_EMPTY, ALERTS_EMPTY, ALERTS_TAB_EMPTY, PORTFOLIO_GONE,
+  timeText, kstDate, HOME_TAGLINE, HOME_PRINCIPLES, BRAND_MEANING, LOGIN_REQUIRED_NOTE, ALERTS_DRAWER_NOTE, FEED_FALLBACK_NOTE, FEED_EMPTY, ALERTS_EMPTY, ALERTS_TAB_EMPTY, PORTFOLIO_GONE,
 } from './copy.js'
 import { GLOSSARY } from './glossary.js'
 
@@ -314,7 +314,7 @@ test('timeText: KST, 하루 안은 상대, 넘으면 날짜, 공시는 날짜만
 
 test('첫 화면·피드·알림 문장에 판정어가 없다', () => {
   const all = [HOME_TAGLINE, ...HOME_PRINCIPLES.flatMap((p) => [p.title, p.text]),
-    BRAND_MEANING, LOGIN_REQUIRED_NOTE, ALERTS_DRAWER_NOTE, PERF_LINK,
+    BRAND_MEANING, LOGIN_REQUIRED_NOTE, ALERTS_DRAWER_NOTE,
     FEED_FALLBACK_NOTE, FEED_EMPTY, ALERTS_EMPTY, ALERTS_TAB_EMPTY, PORTFOLIO_GONE].join(' ')
   for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
   assert.ok(!all.includes('위험도'))
@@ -583,4 +583,22 @@ test('종목 탭 문구: 한 줄 요약과 AI 해설 까닭', () => {
     ...SCOPES.map((s) => s.label), ...['sector', 'outside', 'no_clusters'].map(offMapText), commentaryEmptyText({ reason: 'no_score' }), commentaryEmptyText(null),
     commentarySourceText({ source: 'llm', as_of: '2026-12-19' }), commentarySourceText({ source: 'rule', as_of: '2026-12-19' })].join(' ')
   for (const w of BANNED) assert.ok(!all.includes(w), w)
+})
+
+test('AI 진단 요약·알림 띠·저장본 안내 문구', async () => {
+  const { alertGoText, diagnosisEmptyText, diagnosisSourceText, olderAlertsText, savedBasisText } = await import('./copy.js')
+  const d = { source: 'llm', as_of: { kr: '2026-12-19', us: '2026-12-18' } }
+  assert.equal(diagnosisSourceText(d, false), '저장본 · 국내 2026-12-19 · 미국 2026-12-18 기준 · AI가 쓴 글이니 수치를 확인하세요')
+  assert.ok(diagnosisSourceText(d, true).includes('저장하지 않은 변경은 들어 있지 않습니다'))
+  assert.ok(!diagnosisSourceText({ ...d, source: 'rule' }, false).includes('AI가 쓴 글'))
+  const reasons = ['empty', 'invalid_holdings', 'unavailable'].map(diagnosisEmptyText)
+  assert.equal(new Set(reasons).size, 3)
+  assert.equal(savedBasisText(2), '성과는 저장본 기준입니다. 저장하지 않은 변경 2건은 수익률·차트에 들어 있지 않습니다.')
+  assert.equal(olderAlertsText(2, false), '지난 알림 2건 보기')
+  assert.equal(olderAlertsText(2, true), '지난 알림 접기')
+  assert.equal(alertGoText('urgent'), '트리맵에서 보기')
+  assert.equal(alertGoText('checkup'), '조정안 보기')
+  assert.equal(alertGoText('sentiment'), '조정안 보기')
+  // 객체 인자를 받는 문장은 위쪽 전체 검사가 넘기므로 여기서 본다
+  for (const w of BANNED) for (const s of [...reasons, diagnosisSourceText(d, true), diagnosisSourceText({ ...d, source: 'rule' }, true)]) assert.ok(!s.includes(w), `${w}: ${s}`)
 })

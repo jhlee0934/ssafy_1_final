@@ -84,8 +84,8 @@ async function pick(alert) {
     } finally {
       busy.value = false
     }
-    // 누르면 읽음이 되어 점검 카드의 '읽지 않은 전환 알림' 강조가 꺼지므로, 전환 알림에서 왔다는 것을 스토어에 남긴다
-    if (alert.type === 'sentiment') portfolio.markFromSentiment(target.id)
+    // 누르면 읽음이 되어 포트폴리오 탭의 알림 띠에서 내려가므로, 무엇을 눌러 왔는지 스토어에 남겨 띠 맨 위에 보인다
+    portfolio.markPicked(target.id, alert.id)
     go('/portfolio')
   } else if (target.kind === 'stock') {
     go(target.path)

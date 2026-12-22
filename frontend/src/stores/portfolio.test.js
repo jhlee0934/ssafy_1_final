@@ -436,20 +436,20 @@ test('입력 창을 닫아도 보낼 행이 남아 있으면 결과를 그대로
   assert.ok(store.result)
 })
 
-test('전환 알림을 눌러 왔다는 표시는 그 포트폴리오에만 남고 다른 것을 고르면 버린다', () => {
+test('눌러 온 알림 표시는 그 포트폴리오에만 남고 다른 것을 고르면 버린다', () => {
   const store = fresh(async () => json(200, {}))
   store.setCurrent(1)
   // 지금 보는 포트폴리오가 아니면 남기지 않는다(다시 받기가 실패해 앞 포트폴리오가 남은 경우)
-  store.markFromSentiment(2)
-  assert.equal(store.fromSentimentId, null)
-  store.markFromSentiment(1)
-  assert.equal(store.fromSentimentId, 1)
+  store.markPicked(2, 50)
+  assert.equal(store.pickedAlertId, null)
+  store.markPicked(1, 50)
+  assert.equal(store.pickedAlertId, 50)
   // 같은 포트폴리오를 다시 받아도(load가 setCurrent를 부른다) 남는다
   store.setCurrent(1)
-  assert.equal(store.fromSentimentId, 1)
+  assert.equal(store.pickedAlertId, 50)
   store.setCurrent(2)
-  assert.equal(store.fromSentimentId, null)
+  assert.equal(store.pickedAlertId, null)
   // 되돌아와도 다시 켜지지 않는다
   store.setCurrent(1)
-  assert.equal(store.fromSentimentId, null)
+  assert.equal(store.pickedAlertId, null)
 })

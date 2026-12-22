@@ -20,6 +20,9 @@ export function safeNext(next) {
 // 옛 주소(명세서 5.2): 종목 묶음 화면은 종목 탭이 되었다. 고른 묶음(?c=)은 그대로 넘긴다
 export const clustersRedirect = (to) => ({ path: '/stocks', query: to.query })
 
+// 포트폴리오 탭의 두 보기(트리맵·성과). 라우트를 둘로 나누면 토글할 때 화면이 새로 만들어져 저장하지 않은 편집이 사라진다
+export const PORTFOLIO_PATH = '/portfolio/:view(performance)?'
+
 // 옛 주소: 성과 화면의 '매월 샀다면' 탭(?tab=dca&market=&symbol=)은 그 종목 상세로 보낸다(적립식이 상세로 옮겨 갔다, 명세서 5.4)
 export function dcaRedirect(to) {
   const s = dcaFromQuery(to.query)

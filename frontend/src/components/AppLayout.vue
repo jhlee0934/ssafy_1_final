@@ -62,8 +62,9 @@ onMounted(async () => {
         <RouterLink to="/me" class="account link">내 정보</RouterLink>
       </div>
     </header>
-    <!-- meta.bleed: 종목 묶음 지도처럼 화면 폭을 다 쓰는 화면은 가운데 폭 제한과 여백을 뺀다. 로그인·가입(guestOnly)도 하늘이 화면을 다 덮는다 -->
-    <main class="main" :class="{ bleed: route.meta.bleed || route.meta.guestOnly }">
+    <!-- meta.bleed: 종목 묶음 지도처럼 화면 폭을 다 쓰는 화면은 가운데 폭 제한과 여백을 뺀다. 로그인·가입(guestOnly)도 하늘이 화면을 다 덮는다.
+         meta.wide: 폭 제한만 풀고 여백은 둔다(포트폴리오 탭) -->
+    <main class="main" :class="{ wide: route.meta.wide, bleed: route.meta.bleed || route.meta.guestOnly }">
       <slot />
     </main>
     <footer v-if="serverUp === false" class="footer down">서버 연결 안 됨</footer>
@@ -103,6 +104,7 @@ onMounted(async () => {
 .account { display: inline-flex; align-items: center; color: var(--header-text); white-space: nowrap; }
 .account:hover { color: var(--header-muted); }
 .main { flex: 1; width: 100%; max-width: 72rem; margin: 0 auto; padding: var(--space-4); }
+.main.wide { max-width: none; }
 .main.bleed { max-width: none; padding: 0; }
 .footer { padding: 0.75rem var(--space-4); font-size: var(--fs-sm); color: var(--text-muted); border-top: 1px solid var(--border); }
 .down { color: var(--danger); }

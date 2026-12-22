@@ -526,7 +526,7 @@ export const PERIODS = [
   { months: 12, label: '1년' },
   { months: 6, label: '6개월' },
 ]
-export const NO_SNAPSHOT = '저장한 보유 이력이 아직 없습니다. 주 화면에서 포트폴리오를 저장하면 다음 종가부터 평가액이 쌓입니다.'
+export const NO_SNAPSHOT = '저장한 보유 이력이 아직 없습니다. 포트폴리오를 저장하면 다음 종가부터 평가액이 쌓입니다.'
 export const SHORT_HISTORY = '평가액이 하루치뿐이라 추이 차트와 기간 지표는 이틀째 종가부터 보여 드립니다.'
 export const NOT_AVAILABLE = '산출하지 않음'
 // 명세서 3.8·model/rebalance_sim/RESULT.md의 한계. 결과 옆에 늘 함께 둔다
@@ -578,7 +578,6 @@ export function tradeText(t) {
   return `${t.name?.trim() || t.symbol} ${formatQuantity(t.quantity_before)}주 → ${formatQuantity(t.quantity_after)}주`
 }
 
-export const PERF_LINK = '성과 보기'
 export const PERF_INTRO = '저장한 보유 이력으로 매일의 평가액을 다시 계산합니다. 입출금은 빼고 수익률을 셉니다.'
 export const PERF_CHART_NOTE = '회색 음영은 고점보다 5% 넘게 내려간 구간입니다.'
 export const SIM_CHART_NOTE = '점선 세로줄은 조정안을 반영한 점검일, 회색 음영은 고점보다 5% 넘게 내려간 구간입니다.'
@@ -751,7 +750,6 @@ export const CLUSTER_ADD_NOTE = '수량은 포트폴리오 화면에서 넣고 �
 
 // 화면에 직접 쓰던 빈 상태·안내 문장(금지어 테스트가 함께 본다)
 export const SCREEN_TEXT = {
-  sentimentSwitched: '시장 심리 구간이 바뀌었습니다',
   newsEmpty: '최근 뉴스가 없습니다.',
   clustersEmpty: '지금 보여 줄 묶음이 없습니다.',
   clustersNoneHeld: '내 종목이 든 묶음이 없습니다.',
@@ -917,3 +915,24 @@ export function dcaAskText({ start, mode, amount }) {
 export function dcaAnswerText({ final_krw, paid_krw, gain }) {
   return `평가액 ${formatKrwKo(final_krw)} · 낸 돈 ${formatKrwKo(paid_krw)} 대비 ${signedPct(gain)}`
 }
+
+// 포트폴리오 탭(명세서 5.3): AI 진단 요약, 알림 띠, 성과 보기의 저장본 안내. 진단 문장은 서버가 금지어를 거른 채 준다(4.6)
+export const DIAGNOSIS_TITLE = 'AI 진단 요약'
+export const DIAGNOSIS_LOADING = '진단 만드는 중…'
+const DIAGNOSIS_EMPTY = {
+  empty: '저장한 보유 종목이 없어 진단을 만들지 않았습니다.',
+  invalid_holdings: '저장한 종목 가운데 지금 평가할 수 없는 것이 있어 진단을 만들지 못했습니다.',
+}
+export const diagnosisEmptyText = (reason) => DIAGNOSIS_EMPTY[reason] ?? '지금은 진단을 만들 수 없습니다. 화면의 수치를 확인하세요.'
+export function diagnosisSourceText(d, dirty) {
+  const dates = Object.entries(d.as_of ?? {}).map(([m, day]) => `${MARKET_NAMES[m]} ${day}`).join(' · ')
+  return [dates ? `저장본 · ${dates} 기준` : '저장본 기준', d.source === 'llm' ? 'AI가 쓴 글이니 수치를 확인하세요' : '정해 둔 문장으로 만든 진단입니다',
+    ...(dirty ? ['저장하지 않은 변경은 들어 있지 않습니다'] : [])].join(' · ')
+}
+export const SAVED_BASIS_SHORT = '성과는 저장본 기준으로 보입니다'
+export const savedBasisText = (n) => `성과는 저장본 기준입니다. 저장하지 않은 변경 ${n}건은 수익률·차트에 들어 있지 않습니다.`
+export const PF_ALERTS_NOTE = '이 포트폴리오의 점검일·급한 변화·시장 심리 전환만 보입니다. 가격·공시 알림은 종 아이콘에 있습니다.'
+export const PF_ALERTS_NONE = '읽지 않은 포트폴리오 알림이 없습니다.'
+export const olderAlertsText = (n, open) => (open ? '지난 알림 접기' : `지난 알림 ${n}건 보기`)
+// 점검일·심리 전환은 조정안으로, 급한 변화(비율 이탈·거래정지)는 그 칸이 보이는 트리맵으로 간다
+export const alertGoText = (type) => (type === 'urgent' ? '트리맵에서 보기' : '조정안 보기')
