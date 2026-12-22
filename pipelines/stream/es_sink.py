@@ -30,7 +30,7 @@ def _doc_id(topic: str, partition: int, offset: int, v: dict) -> str:
     if topic == "alert.event":
         return _key(v, "alert_id", str)
     if topic == "disclosure.new":
-        # 배치 색인(index_es.py main_disclosure)과 같은 _id라 다음 날 재색인이 같은 문서를 덮는다
+        # 배치 색인(index_es.py main_disclosure)과 같은 _id라, DB에 실린 뒤 배치 색인이 같은 문서를 덮는다
         return f"{v['market']}:{v['symbol']}:{v['source_id']}"
     if topic == "price.stat":
         return f"{v['market']}:{v['symbol']}:{v['ts']}"
@@ -51,8 +51,11 @@ def to_action(topic: str, partition: int, offset: int, value: bytes | None, now:
     except (ValueError, KeyError):
         return None
     # 공시 매핑은 strict이고 배치 문서와 모양이 같아야 해서 indexed_at을 붙이지 않는다. 처리 지연은 알림만 본다
-    source = v if topic == "disclosure.new" else {**v, "indexed_at": iso_utc(now)}
-    return {"_index": index, "_id": _id, "_source": source}
+    if topic == "disclosure.new":
+        # 없을 때만 넣는다: 배치 색인은 DB에서 바뀐 공시만 다시 넣으므로(명세서 2.7), 배치가 넣은 문서를 뒤늦은 메시지가
+        # 덮으면 되돌릴 기회가 없다
+        return {"_op_type": "create", "_index": index, "_id": _id, "_source": v}
+    return {"_index": index, "_id": _id, "_source": {**v, "indexed_at": iso_utc(now)}}
 
 
 OWN_INDICES = ("user-event", "alert-event", "price-stat")
@@ -70,7 +73,7 @@ def ensure_indices(es) -> None:
 
 def _without_orphan_disclosure(es, actions: list[dict]) -> list[dict]:
     # disclosure는 배치(index_es.py)가 별칭으로 만든다. 별칭이 없을 때 넣으면 ES가 같은 이름의 일반 색인을 자동으로 만들어
-    # 다음 배치 재색인이 "별칭이 아니라 색인이다"로 매일 실패한다. 별칭이 생기기 전 공시는 버린다(배치가 다시 넣는다)
+    # 다음 배치 색인이 "별칭이 아니라 색인이다"로 매일 실패한다. 별칭이 생기기 전 공시는 버린다(배치가 다시 넣는다)
     if not any(a["_index"] == "disclosure" for a in actions) or es.indices.exists_alias(name="disclosure"):
         return actions
     log("es_sink: disclosure 별칭이 없어 공시를 넣지 않는다(index_disclosure가 돈 뒤부터 넣는다)")
@@ -103,6 +106,8 @@ def sink_batch(es, consumer, messages: list, now: datetime, bulk=None) -> int:
             from elasticsearch import helpers
             bulk = helpers.bulk
         ok, errors = bulk(es, actions, raise_on_error=False)
+        # 이미 있는 공시(create의 409)는 실패가 아니다
+        errors = [e for e in errors if e.get("create", {}).get("status") != 409]
         # status가 없으면 helpers.bulk처럼 500으로 본다
         statuses = [next(iter(e.values()), {}).get("status", 500) for e in errors]
         # 429(과부하)·5xx는 다시 넣으면 들어간다. 커밋하지 않고 올려 다시 읽게 한다.

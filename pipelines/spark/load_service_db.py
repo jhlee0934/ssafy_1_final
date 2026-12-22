@@ -27,6 +27,58 @@ def _stage(df: DataFrame, stg: str, mode: str = "overwrite") -> None:
     )
 
 
+INSTRUMENT_COLS = ["currency", "name", "exchange", "sector", "is_etf", "asset_class", "risk_bucket", "leveraged", "listed_at"]
+DISCLOSURE_COLS = ["filed_at", "form", "title", "event_type", "url"]
+
+
+def _update_changed(table: str, cols: list[str]) -> str:
+    """내용이 바뀐 행만 고치고 updated_at을 올리는 ON CONFLICT 절. 매일 같은 행을 다시 병합하므로 조건이 없으면
+    모든 행의 시각이 바뀌어 변경분 색인(index_es.py)이 매번 전체를 넣는다."""
+    new = ", ".join(f"EXCLUDED.{c}" for c in cols)
+    return (f"DO UPDATE SET {', '.join(f'{c} = EXCLUDED.{c}' for c in cols)}, updated_at = now() "
+            f"WHERE ({', '.join(f'{table}.{c}' for c in cols)}) IS DISTINCT FROM ({new})")
+
+
+def _merge_instrument(cur, stg: str, market: str) -> tuple[int, int]:
+    """(새로 넣거나 내용이 바뀐 행 수, active를 끈 행 수)"""
+    cols = ", ".join(INSTRUMENT_COLS)
+    # 있는 행은 갱신만 해서 id를 그대로 둔다(다른 batch_* 표가 이 id를 가리킨다)
+    cur.execute(
+        f"""
+        INSERT INTO batch_instrument (market, symbol, {cols}, active)
+        SELECT market, symbol, {cols}, true FROM {stg}
+        ON CONFLICT (market, symbol) {_update_changed("batch_instrument", [*INSTRUMENT_COLS, "active"])}
+        """
+    )
+    changed = cur.rowcount
+    # 유니버스에서 빠진 종목은 지우지 않는다(과거 시세·점수가 이 행을 가리킨다)
+    cur.execute(
+        f"""
+        UPDATE batch_instrument b SET active = false, updated_at = now()
+        WHERE b.market = %s AND b.active
+          AND NOT EXISTS (SELECT 1 FROM {stg} s WHERE s.market = b.market AND s.symbol = b.symbol)
+        """,
+        [market],
+    )
+    return changed, cur.rowcount
+
+
+def _merge_disclosure(cur, stg: str, market: str) -> int:
+    """새로 넣거나 내용이 바뀐 행 수"""
+    # batch_instrument에 없는 종목(유니버스 밖)의 공시는 조인에서 빠진다
+    cur.execute(
+        f"""
+        INSERT INTO batch_disclosure (instrument_id, filed_at, form, title, event_type, source_id, url)
+        SELECT i.id, s.filed_at::timestamp AT TIME ZONE %s, s.form, s.title, s.event_type, s.source_id, s.url
+        FROM {stg} s
+        JOIN batch_instrument i ON i.market = s.market AND i.symbol = s.symbol
+        ON CONFLICT (instrument_id, source_id) {_update_changed("batch_disclosure", DISCLOSURE_COLS)}
+        """,
+        [MARKET_TZ[market]],
+    )
+    return cur.rowcount
+
+
 def instrument(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
     # 시장마다 임시 표를 따로 둔다: 두 시장의 적재가 동시에 돌아도 서로 덮어쓰지 않는다
     stg = f"stg_instrument_{market}"
@@ -38,29 +90,10 @@ def instrument(spark: SparkSession, market: str, full: bool, as_of: str | None) 
         # 빈 목록으로 병합하면 그 시장의 종목이 모두 active=false가 된다
         raise RuntimeError(f"silver instrument market={market} 이 비어 있다")
     _stage(df, stg)
-    cols = ["currency", "name", "exchange", "sector", "is_etf", "asset_class", "risk_bucket", "leveraged", "listed_at"]
     with pg_connect() as conn, conn.cursor() as cur:
-        # 있는 행은 갱신만 해서 id를 그대로 둔다(다른 batch_* 표가 이 id를 가리킨다)
-        cur.execute(
-            f"""
-            INSERT INTO batch_instrument (market, symbol, {", ".join(cols)}, active)
-            SELECT market, symbol, {", ".join(cols)}, true FROM {stg}
-            ON CONFLICT (market, symbol) DO UPDATE
-            SET {", ".join(f"{c} = EXCLUDED.{c}" for c in cols)}, active = true
-            """
-        )
-        # 유니버스에서 빠진 종목은 지우지 않는다(과거 시세·점수가 이 행을 가리킨다)
-        cur.execute(
-            f"""
-            UPDATE batch_instrument b SET active = false
-            WHERE b.market = %s AND b.active
-              AND NOT EXISTS (SELECT 1 FROM {stg} s WHERE s.market = b.market AND s.symbol = b.symbol)
-            """,
-            [market],
-        )
-        deactivated = cur.rowcount
+        changed, deactivated = _merge_instrument(cur, stg, market)
         cur.execute(f"DROP TABLE {stg}")
-    print(f"instrument market={market} staged={n} deactivated={deactivated}")
+    print(f"instrument market={market} staged={n} changed={changed} deactivated={deactivated}")
 
 
 def price_daily(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
@@ -169,22 +202,9 @@ def disclosure(spark: SparkSession, market: str, full: bool, as_of: str | None) 
     _stage(rows, stg)
 
     with pg_connect() as conn, conn.cursor() as cur:
-        # batch_instrument에 없는 종목(유니버스 밖)의 공시는 조인에서 빠진다
-        cur.execute(
-            f"""
-            INSERT INTO batch_disclosure (instrument_id, filed_at, form, title, event_type, source_id, url)
-            SELECT i.id, s.filed_at::timestamp AT TIME ZONE %s, s.form, s.title, s.event_type, s.source_id, s.url
-            FROM {stg} s
-            JOIN batch_instrument i ON i.market = s.market AND i.symbol = s.symbol
-            ON CONFLICT (instrument_id, source_id) DO UPDATE
-            SET filed_at = EXCLUDED.filed_at, form = EXCLUDED.form, title = EXCLUDED.title,
-                event_type = EXCLUDED.event_type, url = EXCLUDED.url
-            """,
-            [MARKET_TZ[market]],
-        )
-        upserted = cur.rowcount
+        changed = _merge_disclosure(cur, stg, market)
         cur.execute(f"DROP TABLE {stg}")
-    print(f"disclosure market={market} upserted={upserted}")
+    print(f"disclosure market={market} changed={changed}")
 
 
 def calendar(spark: SparkSession, market: str, full: bool, as_of: str | None) -> None:
