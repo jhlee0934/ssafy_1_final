@@ -807,6 +807,8 @@ export function disclosureDigestText(d) {
 // 명세서 4.3 digest stories: 비슷한 제목끼리 묶은 이야기. 제목은 기사 원문 그대로 옮긴다
 export const STORIES_TITLE = '최근 24시간 많이 다뤄진 이야기'
 export const storyCountText = (n) => `같은 이야기 기사 ${n}건`
+// 명세서 4.3 news-summary sources: AI 요약 아래 접어 둔 근거 기사 목록의 제목
+export const aiSourcesLabel = (n) => `근거 기사 ${n}건`
 // 피드는 내 종목 기사를 함께 묶어, 이야기마다 어느 종목 기사인지(많은 순 2개, 더 있으면 '등')를 붙인다
 export const FEED_STORIES_TITLE = '내 종목 뉴스에서 많이 다뤄진 이야기 (최근 24시간)'
 export function storyWhoText(st) {

@@ -83,8 +83,13 @@ def _clean(s: str | None) -> str:
     return html.unescape(_TAG.sub("", s or "")).strip()
 
 
-def build_input(name: str, market: str, rows: list[dict]) -> tuple[str, int]:
-    """최신순 기사 행 → (사용자 프롬프트, 서로 다른 기사 수)."""
+def _source(row: dict, count: int) -> dict:
+    # doc_id는 화면이 근거 링크 클릭을 open_news로 남길 때 쓴다(명세서 4.3 POST /events)
+    return {"title": _clean(row["title"]), "url": row["url"], "doc_id": row["doc_id"], "count": count}
+
+
+def build_input(name: str, market: str, rows: list[dict]) -> tuple[str, int, list[dict]]:
+    """최신순 기사 행 → (사용자 프롬프트, 서로 다른 기사 수, 프롬프트에 넣은 기사 순서대로의 근거 출처)."""
     stories = es.story_groups(rows)
     used = set().union(*(s["members"] for s in stories))
     lines = [f"종목: {name} ({MARKET_NAME.get(market, market)})"]
@@ -102,7 +107,9 @@ def build_input(name: str, market: str, rows: list[dict]) -> tuple[str, int]:
     if extra:
         lines.append("최근 기사(제목: 설명):")
         lines += [f"- {_clean(r['title'])}: {_clean(r.get('description'))}" for r in extra]
-    return "\n".join(lines), len({r["doc_id"] for r in rows})
+    # 명세서 4.3 news-summary sources: 프롬프트에 넣은 기사만 근거로 준다(과제 F1308). 묶음은 대표 기사 하나로 센다
+    sources = [_source(s, s["count"]) for s in stories] + [_source(r, 1) for r in extra]
+    return "\n".join(lines), len({r["doc_id"] for r in rows}), sources
 
 
 def violates(text: str) -> bool:
@@ -142,8 +149,8 @@ class SummaryUnavailable(Exception):
     pass
 
 
-def build_briefing_input(market: str, rows: list[dict], names: dict[tuple[str, str], str]) -> tuple[str, int, int]:
-    """시장 최근 24시간 기사 행 → (사용자 프롬프트, 서로 다른 기사 수, 묶인 이야기 수)."""
+def build_briefing_input(market: str, rows: list[dict], names: dict[tuple[str, str], str]) -> tuple[str, int, int, list[dict]]:
+    """시장 최근 24시간 기사 행 → (사용자 프롬프트, 서로 다른 기사 수, 묶인 이야기 수, 근거 출처)."""
     # 대표 제목이 금지어에 걸리는 이야기(증권사 목표가·투자 의견 기사)는 뺀다. 모델이 제목을 옮겨 쓰면 그 줄이 빠져
     # 그 이야기가 24시간 창에 남는 동안 회차마다 브리핑이 한 줄씩 비고 다른 이야기가 그 자리를 못 받는다
     stories = [st for st in es.story_groups(rows, top=len(rows)) if not violates(st["title"])][:BRIEFING_STORIES]
@@ -151,7 +158,8 @@ def build_briefing_input(market: str, rows: list[dict], names: dict[tuple[str, s
     for st in stories:
         who = ", ".join(names.get((x["market"], x["symbol"]), x["symbol"]) for x in st["symbols"][:BRIEFING_NAMES])
         lines.append(f"- {_clean(st['title'])} ({st['count']}건, {who})")
-    return "\n".join(lines), len({r["doc_id"] for r in rows}), len(stories)
+    sources = [_source(st, st["count"]) for st in stories]
+    return "\n".join(lines), len({r["doc_id"] for r in rows}), len(stories), sources
 
 
 def call_claude(prompt: str, system: str = SYSTEM_PROMPT, max_tokens: int = MAX_TOKENS) -> str:
@@ -216,7 +224,7 @@ def _base(start: datetime, end: datetime, method: str, min_count: int) -> dict:
     return {"summary": None, "reason": None, "count": 0, "from": start.isoformat(), "to": end.isoformat(),
             "generated_at": None, "model": settings.ANTHROPIC_MODEL or None, "method": method,
             # 화면이 '몇 건 이상이면 요약'을 쓸 때 쓴다(문구에 숫자를 박지 않는다)
-            "min_count": min_count}
+            "min_count": min_count, "sources": []}
 
 
 def get_summary(market: str, symbol: str, name: str, now: datetime) -> dict:
@@ -225,8 +233,8 @@ def get_summary(market: str, symbol: str, name: str, now: datetime) -> dict:
     end = summary_slot(now)
 
     def fetch():
-        prompt, count = build_input(name, market, es.recent_rows(market, symbol, end))
-        return prompt, {"count": count}, None if count >= es.MIN_24H else "few_articles"
+        prompt, count, sources = build_input(name, market, es.recent_rows(market, symbol, end))
+        return prompt, {"count": count, "sources": sources}, None if count >= es.MIN_24H else "few_articles"
     return _generate(_key(market, symbol, now), now, _base(end - timedelta(hours=24), end, METHOD, es.MIN_24H), fetch,
                      SYSTEM_PROMPT, MAX_TOKENS, MAX_CHARS, slot_expire(end, now))
 
@@ -239,9 +247,9 @@ def get_briefing(market: str, now: datetime) -> dict:
         rows = es.market_rows(market, end)
         names = {(i.market, i.symbol): i.name for i in Instrument.objects.filter(
             market=market, symbol__in={r["symbol"] for r in rows})}
-        prompt, count, n_stories = build_briefing_input(market, rows, names)
+        prompt, count, n_stories, sources = build_briefing_input(market, rows, names)
         # 최신 BRIEFING_POOL건에서 잘렸으면 24시간을 다 덮지 못한다. 화면이 '24시간'이라고 잘못 말하지 않게 알린다
-        extra = {"count": count, "capped": len(rows) >= es.BRIEFING_POOL}
+        extra = {"count": count, "capped": len(rows) >= es.BRIEFING_POOL, "sources": sources}
         # 묶인 이야기가 없으면 보낼 것이 없다(기사가 모두 따로 노는 날)
         return prompt, extra, None if count >= BRIEFING_MIN and n_stories > 0 else "few_articles"
     base = {**_base(end - timedelta(hours=24), end, BRIEFING_METHOD, BRIEFING_MIN), "market": market, "capped": False}
@@ -298,6 +306,9 @@ def _generate(key: str, now: datetime, base: dict, fetch, system: str, max_token
     counted = False
     try:
         prompt, extra, short = fetch()
+        # 근거 출처는 요약이 나간 결과에만 싣는다. 못 만든 결과는 base의 빈 목록 그대로다(명세서 4.3 news-summary)
+        extra = dict(extra)
+        sources = extra.pop("sources", None)
         base = {**base, **extra}
         if short:
             result = {**base, "reason": short}
@@ -319,6 +330,9 @@ def _generate(key: str, now: datetime, base: dict, fetch, system: str, max_token
             cache.set(key, result, expire)
             return result
         result = {**base, **kept, "generated_at": now.astimezone(es.KST).isoformat(timespec="seconds")}
+        # 해설·진단은 기사를 쓰지 않아 fetch가 sources를 주지 않는다. 그 응답에는 키를 만들지 않는다
+        if sources is not None:
+            result["sources"] = sources
         cache.set(key, result, expire)
         return result
     except es.FeedUnavailable:

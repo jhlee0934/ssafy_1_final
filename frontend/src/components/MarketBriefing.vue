@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { api } from '../api.js'
 import { BRIEFING_TITLE, MARKET_NAMES, NEWS_SUMMARY_LOADING, briefingEmptyText, summaryItems, briefingSourceText } from '../copy.js'
+import AiSources from './AiSources.vue'
 
 // 명세서 5.2 첫 화면·/feed: 시장 하루 브리핑(4.3 news-briefing). 국내·미국을 따로 받아 하나가 늦거나 실패해도 다른 쪽은 보인다.
 // 칸은 늘 두고 요약이 없으면 까닭을 쓴다(종목 요약과 같은 규칙)
@@ -27,6 +28,7 @@ for (const m of MARKETS) {
             <li v-for="(item, n) in summaryItems(briefs[m].summary)" :key="n">{{ item }}</li>
           </ul>
           <p class="muted">{{ briefingSourceText(briefs[m]) }}</p>
+          <AiSources :sources="briefs[m].sources" />
         </template>
         <p v-else class="muted">{{ briefingEmptyText(briefs[m]) }}</p>
       </article>
