@@ -181,4 +181,6 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = "static/"
+# 종목 로고(market/logos.py). 폴더가 없으면 모두 404이고 화면은 자리만 비운다
+LOGO_DIR = ROOT / "data" / "serve" / "logos"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

@@ -142,6 +142,8 @@ services:
     volumes:
       - ../backend:/opt/project/backend
       - ../.env:/opt/project/.env:ro
+      # 종목 로고. shrink_logos.py가 만든 것만 붙이고 나머지 data/는 보이지 않게 한다
+      - ../data/serve/logos:/opt/project/data/serve/logos:ro
       # 검색 통합 테스트가 색인 잡과 같은 매핑으로 임시 색인을 만든다
       - ./elasticsearch:/opt/project/infra/elasticsearch:ro
     # elasticsearch에는 depends_on을 걸지 않는다. 꺼져 있으면 검색만 503이고 나머지 API는 돈다

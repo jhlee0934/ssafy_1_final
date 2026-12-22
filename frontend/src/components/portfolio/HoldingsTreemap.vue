@@ -9,6 +9,7 @@ import { ASSET_GROUPS, SLOT_KEY, assetGroup, assetKey, assetSlice, cellColors, c
 import { useAuthStore } from '../../stores/auth.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
 import { cssVar } from '../../theme.js'
+import { logoBox, logoUrl } from '../../logo.js'
 import Icon from '../Icon.vue'
 import AddAssetPop from './AddAssetPop.vue'
 import ChangeTable from './ChangeTable.vue'
@@ -327,6 +328,15 @@ const pop = computed(() => {
 })
 // 트리맵 위 숫자는 판에 그린 느낌표 개수다. 항목 수로 세면 한 칸에 둘(비중 한도 + 하락 전환)이 붙거나 느낌표를 못 그리는
 // 작은 칸이 있을 때 눈으로 센 개수와 어긋난다(사용자 피드백 2026-12-21). 작은 칸의 항목은 칸 정보 창에 보인다
+// 로고가 없는 종목(ETF·일부 소형주). 받아 보고서야 알 수 있어 실패한 주소를 적어 두고 다시 그리지 않는다
+const noLogo = ref(new Set())
+// 이름 아래 둘째 줄(주 수·기본 채권 표시, !126)까지 비켜 48px 아래에 둔다. 둘째 줄이 없는 칸도 같은 자리에 두어 줄이 생겨도 로고가 튀지 않게 한다
+const logoOf = (c) => {
+  if (!c.a.market) return null
+  const url = logoUrl(c.a.market, c.a.symbol)
+  const box = noLogo.value.has(url) ? null : logoBox(c.w, c.h, fits(c) ? 48 : 0)
+  return box && { url, ...box }
+}
 const cellMark = (c) => cellHasMark(c, cellChecks(c).length)
 const checkCount = computed(() => markCount(cells.value, frames.value, cellChecks))
 
@@ -591,6 +601,8 @@ function goStock(link) {
           @click="onClick(c)" @keydown.enter.prevent="openEdit(c)" @keydown.space.prevent="openEdit(c)" @contextmenu.prevent>
           <rect class="body" x="1" y="1" rx="5" v-bind="dims(c)" :style="{ ...size(c), fill: c.look.bg, stroke: c.g === 3 ? 'var(--grade-3-ring)' : 'none' }" />
           <rect class="sheen" x="1" y="1" rx="5" v-bind="dims(c)" :style="size(c)" />
+          <image v-for="l in [logoOf(c)].filter(Boolean)" :key="l.url" class="logo" :href="l.url" :width="l.size" :height="l.size" :style="{ transform: `translate(${l.x}px, ${l.y}px)` }"
+            @error="noLogo.add(l.url)" />
           <text v-if="fits(c)" x="10" y="22" class="name" :style="{ fill: c.look.fg }">{{ clip(c, cellChecks(c).length ? 20 : 0) }}</text>
           <text v-if="fits(c) && bondNote(c)" x="10" y="40" class="badge" :style="{ fill: c.look.fg }">{{ bondNote(c) }}</text>
           <!-- 점검 느낌표. 누르기가 수량 입력 창·정보 창으로 번지지 않게 막는다. 아주 작은 칸은 칸 이름(aria)에만 개수를 둔다 -->
@@ -784,6 +796,9 @@ svg.animate rect { transition: width 450ms cubic-bezier(0.2, 0.8, 0.2, 1), heigh
 @media (prefers-reduced-motion: reduce) { svg.animate .cell, svg.animate .frame, svg.animate .slot, svg.animate rect { transition: none; } }
 .body { transition: opacity 150ms; }
 .sheen { fill: url(#tm-sheen); stroke: rgb(255 255 255 / 0.35); stroke-width: 1; pointer-events: none; }
+.logo { clip-path: inset(0 round 4px); pointer-events: none; }
+svg.animate .logo { transition: transform 450ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+@media (prefers-reduced-motion: reduce) { svg.animate .logo { transition: none; } }
 .cell:hover .body { opacity: 0.88; }
 .cell:focus-visible { outline: none; }
 .cell:focus-visible .body { stroke: var(--ink) !important; stroke-width: 3; }
