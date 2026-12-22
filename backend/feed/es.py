@@ -1,5 +1,6 @@
 """news·disclosure 색인 질의(명세서 2.7, 4.4). 색인은 pipelines/spark/index_es.py가 만든다."""
 import re
+from bisect import bisect_right
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -31,9 +32,9 @@ def _client(url: str) -> Elasticsearch:
     return Elasticsearch(url, request_timeout=3, max_retries=0, retry_on_timeout=False)
 
 
-def search(index: str, body: dict) -> dict:
+def _guard(call):
     try:
-        return _client(settings.ELASTICSEARCH_URL).search(index=index, **body)
+        return call(_client(settings.ELASTICSEARCH_URL))
     except NotFoundError as e:
         raise FeedUnavailable("뉴스 색인이 아직 없습니다.") from e
     except (ConnectionError, ConnectionTimeout) as e:
@@ -43,6 +44,10 @@ def search(index: str, body: dict) -> dict:
         if e.meta.status >= 500 or e.meta.status == 429:
             raise FeedUnavailable(UNAVAILABLE) from e
         raise
+
+
+def search(index: str, body: dict) -> dict:
+    return _guard(lambda c: c.search(index=index, **body))
 
 
 def news_row(src: dict) -> dict:
@@ -215,6 +220,63 @@ def market_rows(market: str, end: datetime, pool: int = BRIEFING_POOL, index: st
     # 구광모 신년사·쿠팡 할인 같은 국내 소식이 올라왔다
     return _rows({"bool": {"filter": [{"term": {"market": market}}, {"term": {"title_hit": True}}]}}, end, pool, index,
                  _STORY_SOURCE)
+
+
+def topic_rows(pairs: list[tuple[str, str]], end: datetime, index: str = NEWS) -> list[dict]:
+    """내 종목 토픽 낱말의 입력: end까지 24시간 그 종목들 기사 행(제목만, 최신순)."""
+    if not pairs:
+        return []
+    # market_rows와 같은 까닭으로 제목에 종목 이름이 있는 기사만 쓴다(본문에만 이름이 스친 카드 제휴 기사의 낱말이 섞였다)
+    return _rows({"bool": {"filter": [_pairs_query(pairs), {"term": {"title_hit": True}}]}}, end, FEED_STORY_POOL, index,
+                 _STORY_SOURCE)
+
+
+ANALYZE_BATCH = 200
+
+
+def title_tokens(texts: list[str]) -> list[list[tuple[int, int, str]]]:
+    """제목마다 nori 토큰 [(시작, 끝, 품사)]. 위치는 그 제목 안의 UTF-16 단위다(명세서 4.4 토픽 낱말)."""
+    out = [[] for _ in texts]
+    for i in range(0, len(texts), ANALYZE_BATCH):
+        chunk = texts[i:i + ANALYZE_BATCH]
+        # _analyze는 배열을 한 글로 이어 붙여(사이 1칸) 위치를 준다. 제목마다 부르지 않고 시작 위치로 제목을 되찾는다
+        starts, pos = [], 0
+        for t in chunk:
+            starts.append(pos)
+            pos += len(t.encode("utf-16-le")) // 2 + 1
+        # 색인 분석기(ko, decompound mixed)는 복합어를 쪼갠 토큰을 겹쳐 내므로 쓰지 않고, 쪼개지 않는 토크나이저를 따로 준다
+        res = _guard(lambda c: c.indices.analyze(tokenizer={"type": "nori_tokenizer", "decompound_mode": "none"},
+                                                 explain=True, attributes=["leftPOS"], text=chunk))
+        for tok in res["detail"]["tokenizer"]["tokens"]:
+            j = bisect_right(starts, tok["start_offset"]) - 1
+            out[i + j].append((tok["start_offset"] - starts[j], tok["end_offset"] - starts[j], tok["leftPOS"].split("(")[0]))
+    return out
+
+
+def phrase_counts(phrases: list[str], start: datetime, end: datetime, index: str = NEWS) -> tuple[int, list[int]]:
+    """[start, end) 기사 수와, 낱말마다 그 낱말이 제목에 든 기사 수. 종목마다 따로 색인되므로 doc_id로 센다."""
+    res = search(index, {"size": 0, "query": {"range": {"published_at": {"gte": start.isoformat(), "lt": end.isoformat()}}},
+                         "aggs": {"n": {"cardinality": {"field": "doc_id"}},
+                                  "w": {"filters": {"filters": {str(i): {"match_phrase": {"title": p}} for i, p in enumerate(phrases)}},
+                                        "aggs": {"u": {"cardinality": {"field": "doc_id"}}}}}})
+    buckets = res["aggregations"]["w"]["buckets"]
+    return res["aggregations"]["n"]["value"], [buckets[str(i)]["u"]["value"] for i in range(len(phrases))]
+
+
+STOCK_TITLES = 100
+
+
+def stock_titles(keys: list[tuple[str, str]], start: datetime, end: datetime, index: str = NEWS) -> dict[tuple[str, str], list[str]]:
+    """종목마다 [start, end) 동안 제목에 종목 이름이 있는 기사의 제목(최신 STOCK_TITLES건). 그 종목의 평소 제목을 보는 데 쓴다."""
+    # 건수만 match_phrase로 세면 안 된다: 색인 분석기가 사전에 없는 말('엔비디아')을 문맥마다 다르게 잘라, 제목 6건에 다 있는
+    # 낱말을 1건으로 셌다. 제목을 받아 부르는 쪽이 원문으로 센다. top_hits는 한 묶음에 100건까지다
+    filters = {str(i): {"bool": {"filter": [{"term": {"market": m}}, {"term": {"symbol": sym}}, {"term": {"title_hit": True}}]}}
+               for i, (m, sym) in enumerate(keys)}
+    res = search(index, {"size": 0, "query": {"range": {"published_at": {"gte": start.isoformat(), "lt": end.isoformat()}}},
+                         "aggs": {"f": {"filters": {"filters": filters}, "aggs": {"t": {"top_hits": {
+                             "size": STOCK_TITLES, "_source": ["title"], "sort": [{"published_at": "desc"}]}}}}}})
+    b = res["aggregations"]["f"]["buckets"]
+    return {k: [h["_source"]["title"] for h in b[str(i)]["t"]["hits"]["hits"]] for i, k in enumerate(keys)}
 
 
 def top_stories(market: str, symbol: str, now: datetime, index: str = NEWS) -> list[dict]:

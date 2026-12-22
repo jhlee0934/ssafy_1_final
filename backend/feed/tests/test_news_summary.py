@@ -316,11 +316,11 @@ class PureBriefingTests(SimpleTestCase):
         # 00:10 KST는 아직 00시 회차 전이라 전날 23시 창이고, 00:20에 끝난다
         now = datetime(2027, 1, 1, 0, 10, tzinfo=KST)
         assert summary.summary_slot(now) == datetime(2026, 12, 31, 23, tzinfo=KST)
-        assert summary._slot_expire(summary.summary_slot(now), now) == 600
+        assert summary.slot_expire(summary.summary_slot(now), now) == 600
         # UTC로 들어와도 KST 정각으로 자른다
         utc = datetime(2026, 12, 21, 15, 20, tzinfo=timezone.utc)
         assert summary.summary_slot(utc) == datetime(2026, 12, 22, 0, tzinfo=KST)
-        assert summary._slot_expire(summary.summary_slot(utc), utc) == 3600
+        assert summary.slot_expire(summary.summary_slot(utc), utc) == 3600
 
     def test_banned_title_story_skipped(self):
         # 금지어가 든 대표 제목(시황)은 빼고 다음 이야기로 채운다

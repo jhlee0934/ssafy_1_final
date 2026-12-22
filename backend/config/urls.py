@@ -35,6 +35,8 @@ urlpatterns = [
     path("api/instruments/<str:market>/<str:symbol>/digest", feed_views.instrument_digest),
     path("api/instruments/<str:market>/<str:symbol>/news-summary", feed_views.instrument_news_summary),
     path("api/news/briefing", feed_views.news_briefing),
+    path("api/news/topics", feed_views.news_topics),
+    path("api/news/topics/articles", feed_views.news_topic_articles),
     path("api/ranking/attention", feed_views.attention_ranking),
     path("api/events", feed_views.events),
     path("api/feed", feed_views.feed),
