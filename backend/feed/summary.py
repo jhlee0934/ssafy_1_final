@@ -38,11 +38,15 @@ SYSTEM_PROMPT = (
 BOUNDARY_HOUR = 2
 # 묶음 대표 말고 따로 보낼 최근 기사 수. 같은 사건 기사를 중복으로 보내지 않아 입력이 약 1,000토큰이다
 MAX_EXTRA = 8
-# 판정·권유로 읽히는 말. 기사 인용으로 잘못 걸려 요약이 빠지는 쪽을 받아들인다(판정 문장이 나가는 것보다 낫다)
+# 권유형·판정으로 읽히는 말만 막는다(2026-12-22 사용자 결정). '매수'·'매도'·'추천' 낱말만으로 막으면 순매수·공개매수·
+# 자사주 매수 같은 사실 서술까지 걸린다. 걸리면 그 줄만 빠지므로 잘못 걸려도 잃는 것은 한 줄이다. 목록은 필요할 때 고친다
 # 주가 전망은 '주가'에 묶인 말과 '~할 것' 예측형만 넣는다. '전망' 하나만 넣으면 '실적 전망' 같은 사실 문장까지 걸린다
-BANNED = ("매수", "매도", "저평가", "고평가", "목표가", "목표주가", "목표 주가", "추천", "사야", "팔아야", "상승 여력",
-          "하락 여력", "투자 의견", "투자의견", "비중 확대", "비중 축소", "주가 전망", "주가 예측", "반등할 것",
-          "상승할 것", "하락할 것", "오를 것", "떨어질 것")
+BANNED = ("저평가", "고평가", "목표가", "목표주가", "목표 주가", "상승 여력", "하락 여력", "투자 의견", "투자의견",
+          "비중 확대", "비중 축소", "주가 전망", "주가 예측", "반등할 것", "상승할 것", "하락할 것", "오를 것", "떨어질 것",
+          "매수하세요", "매도하세요", "매수 추천", "매도 추천", "매수 의견", "매도 의견", "매수를 권", "매도를 권",
+          "사세요", "파세요", "사야", "팔아야", "추천합니다", "추천드립니다",
+    # 같은 권유를 풀어 쓴 꼴이다(진단은 위험 기여·한도 초과를 받아 '줄이세요'로 흐르기 쉽다)
+    "매수해야", "매도해야", "매수할 때", "매도할 때", "줄이세요", "늘리세요", "줄이는 것이 좋", "늘리는 것이 좋", "정리하세요")
 _TAG = re.compile(r"<[^>]+>")
 
 BRIEFING_METHOD = "news-briefing@1"
@@ -105,14 +109,43 @@ def violates(text: str) -> bool:
     return any(w in text for w in BANNED)
 
 
+def keep_lines(text: str) -> list[str]:
+    """LLM 답에서 금지어에 걸리지 않은 줄. 모든 AI 문장은 한 줄 한 문장으로 시켜 줄 단위로 거른다."""
+    return [s for s in (line.strip() for line in text.splitlines()) if s and not violates(s)]
+
+
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def _numbers(text: str) -> list[tuple[float, int]]:
+    """(값, 소수 자릿수). 부호는 보지 않는다('-5%'와 '5% 아래'를 같은 숫자로 쓴다)."""
+    out = []
+    for m in _NUMBER.findall(text):
+        s = m.replace(",", "").rstrip(".")
+        out.append((float(s), len(s.split(".")[1]) if "." in s else 0))
+    return out
+
+
+def numbers_ok(line: str, facts: str) -> bool:
+    """줄의 숫자가 모두 사실 글에 있는가. 줄 숫자의 자릿수로 반올림해 같으면 같은 숫자로 본다(12.34 → 12.3, 12).
+    단위 환산(1,234,000원 ↔ 123만 원)은 같게 보지 않는다. 프롬프트가 사실 글의 표기를 그대로 쓰게 시킨다(설계 '공용 생성 틀')."""
+    known = [v for v, _ in _numbers(facts)]
+    return all(any(abs(f - n) <= 0.5 * 10 ** -d + 1e-9 for f in known) for n, d in _numbers(line))
+
+
+def llm_lines(text: str, facts: str, limit: int) -> list[str]:
+    """해설·진단의 LLM 답 → 금지어·숫자 검사를 통과한 줄(앞의 '- ' 없이) limit개까지."""
+    return [s.removeprefix("-").strip() for s in keep_lines(text) if numbers_ok(s, facts)][:limit]
+
+
 class SummaryUnavailable(Exception):
     pass
 
 
 def build_briefing_input(market: str, rows: list[dict], names: dict[tuple[str, str], str]) -> tuple[str, int, int]:
     """시장 최근 24시간 기사 행 → (사용자 프롬프트, 서로 다른 기사 수, 묶인 이야기 수)."""
-    # 대표 제목이 금지어에 걸리는 이야기(순매수·공매도 시황)는 뺀다. 모델이 제목을 옮겨 쓰면 결과가 버려져
-    # 그 이야기가 24시간 창에 남는 동안 회차마다 브리핑이 빠지고 호출만 쓴다
+    # 대표 제목이 금지어에 걸리는 이야기(증권사 목표가·투자 의견 기사)는 뺀다. 모델이 제목을 옮겨 쓰면 그 줄이 빠져
+    # 그 이야기가 24시간 창에 남는 동안 회차마다 브리핑이 한 줄씩 비고 다른 이야기가 그 자리를 못 받는다
     stories = [st for st in es.story_groups(rows, top=len(rows)) if not violates(st["title"])][:BRIEFING_STORIES]
     lines = [f"시장: {MARKET_NAME.get(market, market)} 주식", "많이 다뤄진 이야기(대표 제목, 같은 이야기 기사 수, 관련 종목):"]
     for st in stories:
@@ -193,7 +226,7 @@ def get_summary(market: str, symbol: str, name: str, now: datetime) -> dict:
 
     def fetch():
         prompt, count = build_input(name, market, es.recent_rows(market, symbol, end))
-        return prompt, count, count >= es.MIN_24H
+        return prompt, {"count": count}, None if count >= es.MIN_24H else "few_articles"
     return _generate(_key(market, symbol, now), now, _base(end - timedelta(hours=24), end, METHOD, es.MIN_24H), fetch,
                      SYSTEM_PROMPT, MAX_TOKENS, MAX_CHARS, slot_expire(end, now))
 
@@ -207,26 +240,48 @@ def get_briefing(market: str, now: datetime) -> dict:
         names = {(i.market, i.symbol): i.name for i in Instrument.objects.filter(
             market=market, symbol__in={r["symbol"] for r in rows})}
         prompt, count, n_stories = build_briefing_input(market, rows, names)
-        # 최신 BRIEFING_POOL건에서 잘렸으면 24시간을 다 덮지 못한다. 화면이 '24시간'이라고 잘못 말하지 않게 알린다.
-        # _generate가 이 dict를 결과의 바탕으로 쓰므로 여기서 채운다
-        base["capped"] = len(rows) >= es.BRIEFING_POOL
+        # 최신 BRIEFING_POOL건에서 잘렸으면 24시간을 다 덮지 못한다. 화면이 '24시간'이라고 잘못 말하지 않게 알린다
+        extra = {"count": count, "capped": len(rows) >= es.BRIEFING_POOL}
         # 묶인 이야기가 없으면 보낼 것이 없다(기사가 모두 따로 노는 날)
-        return prompt, count, count >= BRIEFING_MIN and n_stories > 0
+        return prompt, extra, None if count >= BRIEFING_MIN and n_stories > 0 else "few_articles"
     base = {**_base(end - timedelta(hours=24), end, BRIEFING_METHOD, BRIEFING_MIN), "market": market, "capped": False}
     return _generate(f"news-briefing:{market}:{end:%Y-%m-%dT%H}", now, base, fetch,
                      BRIEFING_SYSTEM_PROMPT, BRIEFING_MAX_TOKENS, BRIEFING_MAX_CHARS, slot_expire(end, now))
 
 
+def _news_finish(text: str) -> dict | None:
+    kept = keep_lines(text)
+    return {"summary": "\n".join(kept)} if kept else None
+
+
+# 해설·진단은 하루 상한의 이만큼까지만 쓴다. 요약·브리핑은 규칙 문장 대체가 없어 상한에 막히면 칸이 비므로 몫을 남긴다(MR !113 리뷰)
+AI_SHARE = 0.7
+
+
+def _plain_fallback(reason: str, base: dict) -> dict:
+    return {**base, "reason": reason}
+
+
 def _generate(key: str, now: datetime, base: dict, fetch, system: str, max_tokens: int, max_chars: int,
-              expire: int) -> dict:
-    """캐시를 보고 없으면 fetch()가 준 (프롬프트, 기사 수, 요약할지)로 한 번 만들어 expire초(다음 회차까지) 둔다.
-    종목 요약과 브리핑이 잠금·쉼·하루 상한·금지어 처리를 함께 쓴다."""
+              expire: int, *, finish=_news_finish, fallback=_plain_fallback, fallback_ttl: int | None = None,
+              share: float = 1.0) -> dict:
+    """캐시를 보고 없으면 fetch()가 준 (프롬프트, base에 덧붙일 값, 부족 까닭)으로 한 번 만들어 expire초 둔다.
+    뉴스 요약·브리핑·종목 해설·포트폴리오 진단이 잠금·쉼·하루 상한을 함께 쓴다(설계 2026-12-22 '공용 생성 틀').
+    finish(text)는 성공 결과에 덧붙일 값(남는 것이 없으면 None), fallback(reason, base)는 LLM 결과를 못 낼 때의 결과다.
+    fallback_ttl을 주면 키 없음·쉼·실패·상한 결과도 그만큼 캐시한다(해설·진단의 규칙 문장은 재료 계산을 되풀이하지 않게).
+    share는 함께 쓰는 하루 횟수 중 이 호출이 쓸 수 있는 몫이다."""
     hit = cache.get(key)
     if hit is not None:
         return hit
-    unavailable = {**base, "reason": "unavailable"}
+
+    def soft(reason: str, b: dict) -> dict:
+        result = fallback(reason, b)
+        if fallback_ttl:
+            cache.set(key, result, fallback_ttl)
+        return result
+
     if not (settings.ANTHROPIC_API_KEY and settings.ANTHROPIC_MODEL) or cache.get(key + ":backoff"):
-        return unavailable
+        return soft("unavailable", base)
     # 잠금을 재료 조회보다 먼저 잡는다. 브리핑은 로그인 없는 첫 화면이 부르므로, 회차가 바뀐 직후 몰린 요청이
     # 저마다 기사 3,000건 조회·묶기를 되풀이하지 않게 한다
     if not cache.add(key + ":lock", 1, LOCK_SECONDS):
@@ -237,41 +292,43 @@ def _generate(key: str, now: datetime, base: dict, fetch, system: str, max_token
             hit = cache.get(key)
             if hit is not None:
                 return hit
-        return unavailable
-    count = 0
+        # 다른 요청이 만드는 중이라 곧 주 키가 채워진다. 여기서 캐시하면 그 결과를 덮을 수 있다
+        return fallback("unavailable", base)
     calls = f"news-summary:calls:{summary_day(now).isoformat()}"
     counted = False
     try:
-        prompt, count, enough = fetch()
-        base = {**base, "count": count}
-        if not enough:
-            result = {**base, "reason": "few_articles"}
+        prompt, extra, short = fetch()
+        base = {**base, **extra}
+        if short:
+            result = {**base, "reason": short}
             cache.set(key, result, min(FEW_ARTICLES_TTL, expire))
             return result
         cache.add(calls, 0, _ttl(now))
         counted = True
-        if cache.incr(calls) > settings.NEWS_SUMMARY_DAILY_LIMIT:
-            result = {**base, "reason": "daily_limit"}
-            cache.set(key, result, expire)
+        if cache.incr(calls) > settings.NEWS_SUMMARY_DAILY_LIMIT * share:
+            # 막힌 시도는 부르지 않았으니 되돌린다. 두면 해설·진단이 막힌 뒤에도 요약·브리핑 몫을 갉아먹는다
+            cache.decr(calls)
+            result = fallback("daily_limit", base)
+            cache.set(key, result, fallback_ttl or expire)
             return result
         text = call_claude(prompt, system, max_tokens)
-        if violates(text) or len(text) > max_chars:
-            # 같은 기사로 다시 불러도 대개 또 걸려(공개매수·자사주 매수 기사 등) 10분마다 부르면 하루 상한을 태운다.
-            # 그 회차는 요약 없이 둔다
-            result = {**unavailable, "count": count}
+        kept = None if len(text) > max_chars else finish(text)
+        if kept is None:
+            # 같은 재료로 다시 불러도 대개 또 걸려 10분마다 부르면 하루 상한을 태운다. 그 회차는 대체 결과로 둔다
+            result = fallback("unavailable", base)
             cache.set(key, result, expire)
             return result
-        result = {**base, "summary": text, "generated_at": now.astimezone(es.KST).isoformat(timespec="seconds")}
+        result = {**base, **kept, "generated_at": now.astimezone(es.KST).isoformat(timespec="seconds")}
         cache.set(key, result, expire)
         return result
     except es.FeedUnavailable:
-        return unavailable
+        return soft("unavailable", base)
     except SummaryUnavailable:
         # 실패는 하루 상한에서 되돌린다. Claude API가 몇 시간 꺼지면 10분 쉼과 매시 새 회차로 재시도가 쌓여,
         # 살아난 뒤에도 그날 02시까지 모든 요약이 daily_limit으로 막혔다
         if counted:
             cache.decr(calls)
         cache.set(key + ":backoff", 1, BACKOFF_SECONDS)
-        return {**unavailable, "count": count}
+        return soft("unavailable", base)
     finally:
         cache.delete(key + ":lock")

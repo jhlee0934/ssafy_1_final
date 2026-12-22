@@ -53,12 +53,21 @@ class PureTests(SimpleTestCase):
         assert '"HBM"' in text
 
     def test_violates(self):
-        for bad in ["매수 의견이 늘었다", "저평가 구간이라는 분석", "목표가 상향이 이어졌다",
-                    "증권사들은 목표주가를 12만원으로 올렸다.", "목표 주가가 낮아졌다", "주가가 반등할 것으로 전망된다.",
-                    "주가는 상승할 것으로 보인다", "주가 전망이 엇갈린다"]:
+        # 권유형·판정만 막는다(2026-12-22 사용자 결정). 사실 서술의 '매수'·'안전'은 통과한다
+        for bad in ["매수 의견이 늘었다", "저평가 구간이라는 분석", "목표가 상향이 이어졌다", "지금 매수하세요",
+                    "매도 추천이 나왔다", "비중 확대를 권했다", "주가가 반등할 것으로 전망된다.",
+                    "증권사들은 목표주가를 12만원으로 올렸다.", "주가 전망이 엇갈린다",
+                    # 같은 권유를 풀어 쓴 꼴(최종 리뷰 지적)
+                    "지금은 매수해야 할 때입니다.", "반도체 묶음 비중을 줄이세요.", "채권 비중을 늘리는 것이 좋습니다.",
+                    "보유 종목을 정리하세요.", "매도할 때다"]:
             assert summary.violates(bad), bad
-        for ok in ["실적 발표가 있었다", "4분기 실적 전망치를 내놓았다", "주가가 3% 올랐다"]:
+        for ok in ["외국인 순매수가 이어졌다", "공개매수를 발표했다", "자사주 매수 계획을 공시했다", "안전자산 선호가 커졌다",
+                   "4분기 실적 전망치를 내놓았다", "실적 발표가 있었다", "주가가 3% 올랐다"]:
             assert not summary.violates(ok), ok
+
+    def test_keep_lines(self):
+        assert summary.keep_lines("- 실적이 늘었다.\n\n- 지금 매수하세요.\n  - 공장을 지었다.  ") == \
+            ["- 실적이 늘었다.", "- 공장을 지었다."]
 
 NOW = datetime(2026, 12, 21, 9, tzinfo=KST)
 
@@ -120,6 +129,17 @@ class GetSummaryTests(SimpleTestCase):
             assert self.get()["reason"] == "few_articles"
         self.rows.return_value = [row(i) for i in range(6)]
         assert self.get(now=NOW + timedelta(minutes=10))["summary"] == "실적 발표 기사가 많았다."
+
+    def test_banned_line_dropped(self):
+        self.call.return_value = "- 실적이 늘었다.\n- 지금 매수하세요.\n- 공장을 지었다."
+        assert self.get()["summary"] == "- 실적이 늘었다.\n- 공장을 지었다."
+
+    def test_all_lines_banned_unavailable(self):
+        self.call.return_value = "- 목표가 상향.\n- 매도 추천."
+        r = self.get()
+        assert (r["summary"], r["reason"]) == (None, "unavailable")
+        self.get(now=NOW + timedelta(minutes=10))
+        assert self.call.call_count == 1
 
     def test_too_long_not_cached(self):
         self.call.return_value = "가" * (summary.MAX_CHARS + 1)
@@ -322,12 +342,12 @@ class PureBriefingTests(SimpleTestCase):
         assert summary.summary_slot(utc) == datetime(2026, 12, 22, 0, tzinfo=KST)
         assert summary.slot_expire(summary.summary_slot(utc), utc) == 3600
 
-    def test_banned_title_story_skipped(self):
-        # 금지어가 든 대표 제목(시황)은 빼고 다음 이야기로 채운다
+    def test_fact_title_story_kept(self):
+        # 순매수 시황은 사실 서술이라 이제 브리핑에 싣는다(권유형만 막는다, 2026-12-22)
         rows = [mrow(i, "외국인 반도체주 순매수 행진 이어져", symbol="ABCDEF"[i % 6]) for i in range(30)]
         rows += [mrow(100 + i, "전력망 투자 확대 계획 발표", symbol="ABCDEF"[i % 6]) for i in range(10)]
         prompt, count, n = summary.build_briefing_input("kr", rows, {})
-        assert n == 1 and "전력망" in prompt and "순매수" not in prompt and count == 40
+        assert n == 2 and "전력망" in prompt and "순매수" in prompt and count == 40
 
     def test_market_rows_only_title_hits(self):
         with mock.patch("feed.es.search", return_value={"hits": {"hits": []}}) as s:
@@ -354,3 +374,57 @@ class NewsBriefingViewTests(TestCase):
             assert g.call_args.args[0] == "us"
             assert self.client.get("/api/news/briefing?market=jp").status_code == 400
             assert self.client.get("/api/news/briefing").status_code == 400
+
+
+@override_settings(ANTHROPIC_API_KEY="k", ANTHROPIC_MODEL="m", NEWS_SUMMARY_DAILY_LIMIT=2)
+class GenerateHookTests(SimpleTestCase):
+    """해설·진단이 함께 쓰는 _generate 인자(설계 2026-12-22-ai-commentary-diagnosis-design.md '공용 생성 틀')."""
+
+    def setUp(self):
+        cache.clear()
+        self.call = mock.patch("feed.summary.call_claude", return_value="- 한 줄").start()
+        self.addCleanup(mock.patch.stopall)
+        self.fetch = mock.Mock(return_value=("p", {}, None))
+
+    def gen(self, key="k1", **kw):
+        return summary._generate(key, NOW, {"x": 1}, self.fetch, "sys", 100, 300, 3600, **kw)
+
+    @staticmethod
+    def rule(reason, base):
+        return {**base, "rule": True, "reason": reason}
+
+    @override_settings(ANTHROPIC_MODEL="")
+    def test_fallback_used_and_cached_when_key_missing(self):
+        r = self.gen(fallback=self.rule, fallback_ttl=600)
+        assert r == {"x": 1, "rule": True, "reason": "unavailable"}
+        assert cache.get("k1") == r
+        assert self.fetch.call_count == 0
+
+    def test_finish_none_falls_back_and_caches(self):
+        r = self.gen(finish=lambda text: None, fallback=self.rule)
+        assert r["rule"] is True and r["reason"] == "unavailable"
+        assert cache.get("k1") == r
+        assert self.call.call_count == 1
+
+    def test_finish_result_merged(self):
+        r = self.gen(finish=lambda text: {"lines": [text]})
+        assert r["lines"] == ["- 한 줄"] and r["x"] == 1 and r["generated_at"]
+
+    def test_fetch_reason_short_circuits(self):
+        self.fetch.return_value = ("p", {"count": 1}, "no_score")
+        r = self.gen()
+        assert r["reason"] == "no_score" and r["count"] == 1
+        assert self.call.call_count == 0
+
+    def test_daily_limit_uses_fallback(self):
+        rs = [self.gen(key=k, fallback=self.rule, fallback_ttl=600) for k in ("a", "b", "c")]
+        assert rs[2] == {"x": 1, "rule": True, "reason": "daily_limit"}
+        assert self.call.call_count == 2
+
+    @override_settings(NEWS_SUMMARY_DAILY_LIMIT=10)
+    def test_share_leaves_room_for_news(self):
+        # 해설·진단이 상한을 다 쓰면 규칙 문장 대체가 없는 요약·브리핑 칸이 빈다(MR !113 리뷰). 해설·진단은 몫까지만 쓴다
+        rs = [self.gen(key=f"ai{i}", fallback=self.rule, share=0.7) for i in range(9)]
+        assert [r.get("reason") for r in rs].count("daily_limit") == 2 and self.call.call_count == 7
+        # 막힌 시도는 횟수에서 되돌려 요약·브리핑 몫(3회)을 갉아먹지 않는다
+        assert [self.gen(key=f"news{i}").get("reason") for i in range(4)] == [None, None, None, "daily_limit"]

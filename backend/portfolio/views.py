@@ -7,15 +7,17 @@ from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import NotFound, Throttled, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 
 from alerts.stoploss import publish_changes, stop_prices
 from market.models import Instrument
 from portfolio.csv_import import MAX_BYTES, CsvFileError, parse
 from portfolio.models import Holding, Portfolio, PortfolioSnapshot, pick_portfolio
 from portfolio.serializers import PortfolioNameSerializer, PortfolioSaveSerializer
+from risk import diagnosis as ai_diagnosis
 from risk.base import base_allocation
 from risk.data import Unavailable
 from risk.views import evaluate_holdings
@@ -31,11 +33,16 @@ def holding_row(h: Holding) -> dict:
             "stop_price": h.stop_price}
 
 
+def to_holdings(rows: list[dict]) -> list[dict]:
+    """holding_row 목록 → 평가·조정안 입력."""
+    return [{k: r[k] for k in ("cash_currency", "quantity")} if "cash_currency" in r
+            else {k: r[k] for k in ("market", "symbol", "quantity")} for r in rows]
+
+
 def evaluate_rows(rows: list[dict], user) -> dict | None:
     if not rows:
         return None
-    holdings = [{k: r[k] for k in ("cash_currency", "quantity")} if "cash_currency" in r
-                else {k: r[k] for k in ("market", "symbol", "quantity")} for r in rows]
+    holdings = to_holdings(rows)
     # 배치 결과가 아직 없거나 저장해 둔 종목의 시세가 끊겨도 보유 목록은 보여 준다. 화면이 evaluate를 다시 불러 행 오류를 띄운다
     try:
         return evaluate_holdings(holdings, user.risk_profile, base_allocation(user, user.risk_profile))
@@ -151,3 +158,29 @@ def portfolio_detail(request, pk: int):
     s.is_valid(raise_exception=True)
     _save_name(p, s.validated_data["name"])
     return Response(_summary(p))
+
+
+class DiagnosisThrottle(UserRateThrottle):
+    scope = "diagnosis"
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def diagnosis(request):
+    # 명세서 4.6: 저장한 포트폴리오(?portfolio=)를 서버가 읽어 진단한다. 편집할 때마다 도는 평가와 달리 저장본마다 한 번이다
+    chosen = pick_portfolio(request.user, request.query_params.get("portfolio"))
+    rows = [holding_row(h) for h in chosen.holdings.select_related("instrument")] if chosen else []
+    holdings = to_holdings(rows)
+    now = timezone.now()
+    try:
+        if holdings:
+            # 조정안 계산이 1초 안팎이라 캐시를 먼저 본다. 적중은 Claude를 부르지 않아 횟수에 세지 않는다
+            hit = ai_diagnosis.cached(request.user, chosen, holdings)
+            if hit is not None:
+                return Response(hit)
+            throttle = DiagnosisThrottle()
+            if not throttle.allow_request(request, None):
+                raise Throttled(throttle.wait())
+        return Response(ai_diagnosis.get_diagnosis(request.user, chosen, holdings, now))
+    except Unavailable:
+        return Response({"detail": "배치 결과가 아직 없습니다."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
