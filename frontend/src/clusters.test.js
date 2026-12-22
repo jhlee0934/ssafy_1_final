@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { clusterMap, findCluster, mapLayers, mapLevel, openPath, hazeSpots, heldKeys, memberSpots, heldByCluster, heldClusters, heldStatus, memberRows, shouldLoadHoldings, seedUnit, shiftBy, shiftDot, skyStep, wrap, driftAt, strongLinks, dotLook, warmSpots, keepInside } from './clusters.js'
+import { clusterMap, findCluster, mapLayers, mapLevel, openPath, hazeSpots, heldKeys, memberSpots, heldByCluster, heldClusters, heldStatus, memberRows, pickedItems, shouldLoadHoldings, seedUnit, shiftBy, shiftDot, skyStep, wrap, driftAt, strongLinks, dotLook, warmSpots, keepInside } from './clusters.js'
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 
@@ -431,4 +431,17 @@ test('driftAt: 폭 안에서 점마다 다른 박자로 움직이고, 폭 0이�
   assert.notDeepEqual(driftAt(a.wob, 3, 2), driftAt(b.wob, 3, 2))
   // 움직임 줄이기(폭 0)
   assert.deepEqual(driftAt(a.wob, 3, 0), { x: 0, y: 0 })
+})
+
+test('고른 소속 종목은 보유 종목을 빼고 목록 순서대로 담을 항목이 된다', () => {
+  const members = [
+    { market: 'kr', symbol: '005930', name: '삼성전자', role: 'hub', held: false },
+    { market: 'us', symbol: 'MU', name: 'Micron', role: 'core', held: false },
+    { market: 'kr', symbol: '000660', name: 'SK하이닉스', role: 'core', held: true },
+  ]
+  assert.deepEqual(pickedItems(members, ['us:MU', 'kr:000660', 'kr:005930']), [
+    { market: 'kr', symbol: '005930', name: '삼성전자', currency: 'KRW', is_etf: false, asset_class: 'equity' },
+    { market: 'us', symbol: 'MU', name: 'Micron', currency: 'USD', is_etf: false, asset_class: 'equity' },
+  ])
+  assert.deepEqual(pickedItems(members, []), [])
 })

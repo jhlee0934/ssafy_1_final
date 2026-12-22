@@ -44,6 +44,13 @@ function select(id) {
   else router.replace({ query: { ...route.query, c: id || undefined } })
 }
 
+// 명세서 5.2: 고른 종목을 지금 포트폴리오에 담는다. 주 화면이 저장본을 불러온 뒤 더한다(종목 화면 '넣어 보기'와 같다).
+// 비로그인이면 라우터 가드가 로그인으로 보냈다가 돌아오고, 담아 둔 목록은 스토어에 남는다
+function addPicked(items) {
+  for (const item of items) portfolio.queueAdd(item)
+  router.push('/portfolio')
+}
+
 // 패널 접기. 휴대폰 위 띠는 처음에 접어 지도를 넓게 보인다
 const phone = ref(false)
 const indexOpen = ref(true)
@@ -202,7 +209,7 @@ const hubOf = (name) => name?.split(' · ')[1]?.split(',')[0]?.trim() ?? name
         </div>
         <p v-if="!detailOpen" class="closed-name">{{ found.child.name }}<template v-if="held.get(found.child.id)?.riskShare != null"> · <b class="n">{{ formatPct(held.get(found.child.id).riskShare) }}</b></template></p>
         <div v-show="detailOpen" class="detail-body">
-          <ClusterDetail :found="found" :held="held.get(found.child.id)" />
+          <ClusterDetail :found="found" :held="held.get(found.child.id)" :busy="portfolio.loading" @add="addPicked" />
           <section v-if="candidates.length" class="cands" aria-labelledby="cands-title">
             <h3 id="cands-title">{{ CLUSTER_CURATION_TITLE }}</h3>
             <ul>
@@ -269,7 +276,7 @@ const hubOf = (name) => name?.split(' · ')[1]?.split(',')[0]?.trim() ?? name
 .dbtn { min-height: 2rem; padding: 0 0.75rem; border: 1px solid rgb(255 255 255 / 0.28); background: rgb(255 255 255 / 0.04); color: var(--map-ink);
   font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; transition: background-color 150ms; }
 .dbtn:hover { background: rgb(255 255 255 / 0.12); }
-.glass button:focus-visible, .glass select:focus-visible, .glass a:focus-visible { outline: 2px solid var(--map-glow); outline-offset: 1px; }
+.glass button:focus-visible, .glass select:focus-visible, .glass a:focus-visible, .glass input:focus-visible { outline: 2px solid var(--map-glow); outline-offset: 1px; }
 
 .index { left: 24px; top: 20px; width: 340px; max-height: calc(100% - 40px); overflow-y: auto; padding: 1.125rem 1.25rem; }
 .index h1 { margin: 0.125rem 0 0; font-size: var(--fs-md); font-weight: 700; line-height: 1.3; }

@@ -67,9 +67,9 @@ test('새로 만든 스토어의 디바운스 재계산은 그 스토어의 행�
 test('넣어 보기로 담은 종목은 주 화면을 열어 불러온 뒤에도 남는다', async () => {
   const store = fresh(async (url) => (url.endsWith('/portfolios') ? json(200, [])
     : json(200, { holdings: [stock('005930', '1')], evaluation: { assets: [], warnings: [] }, updated_at: 'x' })))
-  store.queueAdd(stock('000660', ''))
   store.queueAdd(stock('005930', ''))
-  // 이미 있던 종목이어도 그 키를 돌려준다(주 화면이 그 행을 서랍에서 연다)
+  store.queueAdd(stock('000660', ''))
+  // 첫 종목의 키를 돌려준다. 이미 있던 종목이어도 그 키다(주 화면이 그 행을 서랍에서 연다)
   assert.equal(await store.load(), 'kr:005930')
   assert.deepEqual(store.rows.map((r) => r.key), ['kr:005930', 'kr:000660'])
   assert.deepEqual(store.pending, [])

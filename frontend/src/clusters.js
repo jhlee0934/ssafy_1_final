@@ -437,3 +437,11 @@ export function memberRows(child, heldEntry) {
   const others = (heldEntry?.assets ?? []).filter((a) => !shown.has(key(a)))
   return { members, others }
 }
+
+// 고른 소속 종목을 '넣어 보기'와 같은 담을 항목으로 바꾼다(명세서 5.2). 트리 members는 hub·core 주식뿐이라(ETF는 빠진다,
+// 명세서 4.3) 통화·자산군을 시장으로 채운다. 편집 표의 구역과 달러 금액 표시가 이 값을 쓴다
+export function pickedItems(members, keys) {
+  const want = new Set(keys)
+  return members.filter((m) => want.has(key(m)) && !m.held)
+    .map(({ market, symbol, name }) => ({ market, symbol, name, currency: market === 'kr' ? 'KRW' : 'USD', is_etf: false, asset_class: 'equity' }))
+}
