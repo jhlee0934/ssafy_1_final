@@ -93,7 +93,7 @@
 | raw(참조표) | `/lake/raw/ref/dt=YYYY-MM-DD/` | git에 있는 `pipelines/collect/*.csv`(분류표, 매핑표, 캘린더). 몇 KB라 매번 전부 올린다. silver는 가장 최근 `dt`를 읽는다 |
 | silver | `/lake/silver/{table}/market={kr,us}/` | 정제한 Parquet. 열 이름 통일 |
 | gold | `/lake/gold/{table}/as_of=YYYY-MM-DD/market={kr,us}/` | 피처, 예측, 점수, 군집. 서비스 DB에 싣기 직전 형태. 적재가 시장별 최신 `as_of`를 고르도록 `as_of=` 아래에 `market=` 폴더를 둔다. 예외: `features`와 `model_eval`은 매일 전 기간을 다시 계산하므로 `as_of` 없이 `/lake/gold/{table}/market={kr,us}/` 한 벌을 덮어쓴다. 군집 일치도(3.5의 8번)는 `model_eval`이 아니라 `cluster_eval`에 `as_of`별로 둔다(`train.py`가 `model_eval/market=…`을 통째로 덮어쓴다) |
-| tick | `/lake/tick/market={kr,us}/dt=YYYY-MM-DD/` | 녹화한 틱(jsonl.gz) |
+| tick | `/lake/tick/market={kr,us}/dt=YYYY-MM-DD/` | 녹화한 틱(jsonl.gz). `tick_archive`가 그날 파일 하나를 `raw_upload.py --market kr --tick`으로 올린다(미국은 아직 녹화하지 않는다) |
 
 silver 표:
 
@@ -121,11 +121,11 @@ DAG는 `pipelines/collect/` 스크립트와 `spark-submit`을 부르기만 한�
 | `daily_us` | 화~토 08:00 | `kis_prices update(us, us_etf)` → `us_fred` → `us_sec`(공시·이벤트, `daily` 모드) → 이하 `daily_kr`과 같고 끝에 `index_es`를 더한다(`kr_fsc` 곁가지는 없다). `load_service_db` 뒤 곁가지 `sec_publish`가 새로 적재된 공시를 `disclosure.new`로 보낸다(2.6) |
 | `monthly_etf` | 매월 마지막 거래일 19:00 | `month_end`(국내 캘린더로 그달 마지막 거래일인지) → `etf_holdings kr`, `etf_holdings us`(나란히). 지수 정기변경이 반영된 뒤 받으려고 월말에 둔다. 월말은 cron으로 못 정해 평일 19:00(`daily_kr`의 KIS 일봉 갱신과 겹치지 않게)에 깨어나 거른다. 손으로 누른 회차는 월말이 아니어도 돈다. 미국 N-PORT는 2~3개월 늦은 최신 공개분이다 |
 | `monthly_cluster` | 매월 첫 일 10:00 | `cluster`(두 시장) → `cluster_candidates` → `load_cluster`(`load_service_db --table cluster`). cron은 `0 10 * * 0#1`(일·요일을 함께 쓰면 OR가 된다). 토요일은 `daily_us`가 silver를 덮어쓰는 중이라(08:00 시작, 3시간 넘게 걸린다) 일간 DAG가 없는 일요일에 둔다 |
-| `monthly_train` | 매월 첫 토 12:00 | `train`(두 시장) → 검증 지표 기록 → 채택 기준을 통과한 모델만 `current`로 지정 |
-| `quarterly_fin` | 분기 공시 마감 다음 주 | `kr_dart financials` → `us_sec`(재무) → `kis_quotes`(두 시장) → `silver` → `fundamentals` → `load_service_db --table fundamentals`. 붙이기 전(7단계)까지 `kis_quotes.py`는 손으로 돌린다 |
+| `monthly_train` | 매월 첫 일 13:00 | `train`(두 시장). 검증 지표 기록과 채택(3.1)은 `train.py` 안에서 한다. cron은 `0 13 * * 0#1`. 토요일은 `daily_us`가 silver를 덮어쓰는 중이라 `monthly_cluster`처럼 일요일에 두고, 같은 날 10:00 군집이 끝날 시간을 둔다. 새 계수는 다음 일간 `predict`부터 쓰인다 |
+| `quarterly_fin` | 분기 공시 마감 다음 주 일 18:00 | `filing_week`(국내 정기보고서 마감 다음 주 4/1~7, 5/16~22, 8/15~21, 11/15~21인지. 미국 10-K·10-Q는 그보다 앞서 공개된다) → `kr_dart financials`, `us_sec all`(나란히. 재무만 받는 모드가 없어 공시 이력 zip도 함께 받는다. silver부터는 두 시장이 다 올라와야 돈다) → 시장마다 `kis_quotes` → `raw_upload`(이번 회차가 깨어난 뒤 바뀐 파일만. Clear로 다시 돌려도 기준 시각이 바뀌지 않는다) → `silver` → `fundamentals` → `load_service_db --table fundamentals`. 매주 일요일에 깨어나 거르고(7일 창마다 일요일이 하나), 손으로 누른 회차는 언제든 돈다. 일요일인 까닭: `kis_quotes`는 장중이면 멈추고, 평일 저녁은 `daily_kr`이 silver를 덮어쓴다 |
 | `hourly_news` | 매시 5분(주말 포함) | `news_naver hot` → `index_es news`(지난 색인 뒤에 쓰인 파일, 최근 24시간 안. 기준은 `data/raw/_news_indexed.json`. 서비스 DB 종목 이름으로 `title_hit`도 채운다). 01시(KST) 실행분은 `news_naver all`. 겹쳐 돌지 않게 동시 실행 1회 |
-| `tick_archive` | 평일 16:00 | 프로듀서가 남긴 틱 파일을 HDFS `tick`으로 올린다 |
-| `bootstrap` | 수동 1회 | 호스트 `data/raw` 전체를 HDFS raw로 올리고 `silver` → `features` → `train` → `predict` → `risk_score` → `load_service_db` → `index_es`를 한 번 돈다(`fundamentals` → `load_fundamentals`와 `recommend_score` → `load_recommend_score`는 `daily_kr`처럼 곁가지, `risk_score` 뒤 `cluster` → `cluster_candidates` → (`load_service_db`도 끝나면) `load_cluster`도 곁가지). 학습은 `monthly_train`을 붙이기 전까지 여기서만 돈다 |
+| `tick_archive` | 평일 17:00 | 국내 휴장일이면 건너뛰고, `kis_ws`가 그날 남긴 녹화 파일을 HDFS `tick`으로 올린다(2.3). 파일이 없으면 올릴 것 없이 끝난다 |
+| `bootstrap` | 수동 1회 | 호스트 `data/raw` 전체를 HDFS raw로 올리고 `silver` → `features` → `train` → `predict` → `risk_score` → `load_service_db` → `index_es`를 한 번 돈다(`fundamentals` → `load_fundamentals`와 `recommend_score` → `load_recommend_score`는 `daily_kr`처럼 곁가지, `risk_score` 뒤 `cluster` → `cluster_candidates` → (`load_service_db`도 끝나면) `load_cluster`도 곁가지). 처음 계수도 `monthly_train`과 같은 채택 기준(3.1)을 거친다 |
 
 - `index_es`는 `--market` 없이 두 시장을 함께 색인한다(2.7의 별칭 하나에 두 시장이 들어간다). 색인은 하루 한 번 `daily_us`에서만 돈다: 거래대금 순위·상장 종목은 하루 사이에 크게 바뀌지 않고, 두 DAG가 같은 별칭을 동시에 색인하면 한쪽 정리 단계가 다른 쪽 새 색인을 지울 수 있다. 그래서 국내 거래대금 순위는 다음 날 아침에 반영되고, 미국 휴장일이거나 `daily_us`가 중간에 실패하면 그만큼 더 늦어진다. 새 색인 문서가 이전 색인보다 10% 넘게 적으면 실패하는데, 의도한 감소면 별칭과 그 색인을 지운 뒤 다시 돌린다. `bootstrap`·`daily_us`는 `service` 프로필의 elasticsearch가 떠 있어야 한다.
 - 모든 태스크는 재시도 2회(`cluster`만 0회: 더 늦은 분할 안전장치·의미 검사 통과 0개처럼 다시 돌려도 같은 실패이고, driver 메모리 4g로 돈다), 실패하면 2.7의 `pipeline-log` 색인에 기록한다(Elasticsearch를 붙이기 전에는 Airflow 로그만 쓴다).
@@ -141,7 +141,7 @@ PySpark. 잡 하나가 파일 하나이고, 인자는 `--market`, `--as-of`다. 
 | --- | --- | --- |
 | `silver.py` | raw → silver | 열 이름 통일, 형 변환, 중복 제거(일봉 `(market, symbol, date)`, 이벤트 `(symbol, source_id, event_type)`, 공시 `(symbol, source_id)`. 같은 키는 가장 최근 `dt`). 티커 CSV는 빈 문자열을 결측으로 바꾸지 않게 읽는다(`NA` 티커) |
 | `features.py` | silver → `gold/features` | 종목별 윈도 함수로 3.1의 피처를 만든다. 전 기간을 다시 계산한다(일 1회, 약 1,500만 행) |
-| `train.py` | `gold/features` → 모델 파일(`/lake/model/{market}/{method}/`)과 검증표 | 드라이버에서 LightGBM 네이티브로 시장별 학습. HAR은 같은 피처로 OLS. 3.1의 워크포워드 지표를 `gold/model_eval`에 쓴다 |
+| `train.py` | `gold/features` → 모델 파일(`/lake/model/{market}/{method}/`)과 검증표 | 드라이버에서 LightGBM 네이티브로 시장별 학습. HAR은 같은 피처로 OLS. 3.1의 워크포워드 지표를 `gold/model_eval`에 쓰고, 채택 판정(`qlike_har, qlike_rv20, dm, p, adopted, trained_through, trained_at`)을 `/lake/model/{market}/har/last_eval.json`에 남긴다. 채택되면 `current.json`을 쓰고, 못 넘으면 지운다 |
 | `predict.py` | `as_of` 날짜의 피처 → `gold/vol_forecast` | `current` 모델로 전 종목 예측. 모델이 없으면 HAR, 그것도 없으면 직전 20일 실현 변동성 |
 | `risk_score.py` | 예측·시세·재무 → `gold/risk_score` | 3.2 |
 | `fundamentals.py` | 재무·시세·상장주식수 → `gold/fundamentals` | PER, PBR, 업종 내·5년 내 백분위, 영업이익 전년 동기 대비 증가율, 200일선 이격과 지속 기간. 정의는 표 아래 |
@@ -278,7 +278,7 @@ LightGBM 피처(모두 `t` 시점까지의 값만 쓴다):
 - 워크포워드. 학습은 2016년부터 확장 창, 시험은 2019년부터 한 해씩. 학습 끝과 시험 시작 사이에 20거래일을 비운다(정답 창이 겹치므로).
 - 지표: `QLIKE = mean(y²/ŷ² − ln(y²/ŷ²) − 1)`, RMSE. QLIKE는 평균과 함께 중앙값(`qlike_med`)도 `gold/model_eval`에 남긴다. 예측이 0에 가까운 몇 행(거래가 거의 없는 종목의 `RV₂₀`)이 평균을 지배할 수 있어서다.
 - 날짜별 횡단면 평균 손실의 차이 시계열에 Diebold-Mariano 검정(Newey-West, 시차 20).
-- **채택 기준**: 시장별로 QLIKE 평균이 최선 기준선보다 낮고 DM 단측 p < 0.05. 통과하지 못하면 그 시장은 최선 기준선을 서비스에 쓴다.
+- **채택 기준**: 시장별로 QLIKE 평균이 최선 기준선보다 낮고 DM 단측 p < 0.05. 통과하지 못하면 그 시장은 최선 기준선을 서비스에 쓴다. 지금 `train.py`의 기준선은 `rv20` 하나다. 평가(`gold/model_eval`의 `n`과 지표, 채택 판정)는 `RV₅·RV₂₀·RV₆₀`이 모두 0.01(연 1%) 이상인 시험 행만 두 방법 모두에서 본다. 거래가 거의 없는 종목의 RV≈1e-6 행은 손실 하나가 1e10 수준이라 그날 손실 차를 지배하고 DM 검정의 분산을 키운다(미국 `rv20`의 연 QLIKE 평균이 2021·2025·2026에 3만~80만, 2026-12-02 2단계 점검). `RV₂₀`이면 기준선이, `RV₅`·`RV₆₀`이면 HAR 예측이 0에 가까워진다. 더 올리지 않는 까닭은 단기채·머니마켓 ETF의 연 몇 % 변동성이 정상이어서다. 빠지는 행은 기준선이 가장 나쁜 행이라 판정은 HAR에 보수적이다. 학습은 이 행도 쓴다. QLIKE 평균은 시험 연도들(2019년~)의 그 행 전체 평균이고, DM 검정은 시험 기간 날짜별 `d_t = L_har − L_rv20`(횡단면 평균)에 Newey-West(Bartlett, 시차 20) 장기분산으로 `DM = mean(d) / sqrt(LRV/T)`, 단측 p = Φ(DM)이다(`d`가 모두 같으면 p = 1). 못 넘으면 지난 모델도 남기지 않고 `current.json`을 지워 `predict`가 `rv20`으로 낸다(2026-12-22 결정).
 - 해석할 때 생존 편향(현재 상장 종목만)을 함께 적는다.
 - 분위수 예측(LightGBM `objective='quantile'`, 10·50·90%)은 확장이다. 넣을 때는 분위수가 뒤집히지 않게 예측 뒤 정렬하고, 시장별·변동성 구간별 커버리지와 구간 폭을 기록한다. 점수는 그때도 중앙값으로 매긴다.
 

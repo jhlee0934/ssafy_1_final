@@ -5,6 +5,7 @@ from pyspark.sql import SparkSession
 
 HDFS_URL = os.environ["HDFS_URL"]
 RAW = f"{HDFS_URL}/lake/raw"
+TICK = f"{HDFS_URL}/lake/tick"
 SILVER = f"{HDFS_URL}/lake/silver"
 GOLD = f"{HDFS_URL}/lake/gold"
 MODEL = f"{HDFS_URL}/lake/model"
@@ -69,6 +70,12 @@ def write_text(spark: SparkSession, path: str, text: str) -> None:
         stream.write(bytearray(text.encode("utf-8")))
     finally:
         stream.close()
+
+
+def delete_path(spark: SparkSession, path: str) -> None:
+    """HDFS 파일을 지운다. 없으면 아무것도 하지 않는다."""
+    jpath = spark._jvm.org.apache.hadoop.fs.Path(path)
+    jpath.getFileSystem(spark._jsc.hadoopConfiguration()).delete(jpath, False)
 
 
 def jdbc_url() -> str:

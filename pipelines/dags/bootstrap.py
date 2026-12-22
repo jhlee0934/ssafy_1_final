@@ -33,7 +33,7 @@ with DAG(
         )
     ]
     silver = BashOperator(task_id="silver", bash_command=spark_submit("silver.py"))
-    # 학습은 여기서 한 번만 돈다. 매월 재학습은 7단계 monthly_train이 맡는다(설계 7절)
+    # 처음 계수를 만든다. 매월 재학습은 monthly_train이 맡고, 둘 다 채택 기준을 넘어야 current.json을 쓴다(명세서 3.1)
     jobs = [
         BashOperator(task_id=job, bash_command=spark_submit(f"{job}.py"))
         for job in ("features", "train", "predict", "risk_score")
