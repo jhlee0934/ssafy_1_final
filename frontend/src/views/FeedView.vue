@@ -6,6 +6,7 @@ import { SCREEN_TEXT, FEED_BRIEF_TITLE, FEED_EMPTY, FEED_FALLBACK_NOTE, FEED_LIS
 import { groupByTopic, hasTopic } from '../feed.js'
 import { logOpen } from '../events.js'
 import MarketBriefing from '../components/MarketBriefing.vue'
+import AiSources from '../components/AiSources.vue'
 import { useNow } from '../now.js'
 import { newsError, shortName } from '../stocks.js'
 
@@ -85,6 +86,8 @@ const open = (r) => logOpen(true, r.type === 'news'
               <li v-for="(item, n) in summaryItems(aiSummaries[aiKey(t)].summary)" :key="n">{{ item }}</li>
             </ul>
             <p v-if="aiSummaries[aiKey(t)]?.summary" class="ai-source">{{ newsSummarySourceText(aiSummaries[aiKey(t)]) }}</p>
+            <AiSources v-if="aiSummaries[aiKey(t)]?.summary" :sources="aiSummaries[aiKey(t)].sources"
+              @open="(s) => open({ type: 'news', market: t.market, symbol: t.symbol, doc_id: s.doc_id })" />
           </div>
         </div>
         <!-- 명세서 4.4 summary.stories: 내 종목 기사를 비슷한 제목끼리 묶은 이야기. 제목은 원문 그대로 -->

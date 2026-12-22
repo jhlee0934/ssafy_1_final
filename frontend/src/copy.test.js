@@ -496,6 +496,12 @@ test('AI 뉴스 요약 출처 줄은 기사 수와 만든 시각(KST)을 적고 
   for (const w of BANNED_WORDS) assert.ok(!newsSummarySourceText({ count: 1, to: '2026-12-21T09:00:00+09:00' }).includes(w))
 })
 
+test('AI 요약 근거 기사 목록 제목은 프롬프트에 넣은 기사 수를 적는다', async () => {
+  const { aiSourcesLabel, BANNED_WORDS } = await import('./copy.js')
+  assert.equal(aiSourcesLabel(9), '근거 기사 9건')
+  for (const w of BANNED_WORDS) assert.ok(!aiSourcesLabel(1).includes(w))
+})
+
 test('AI 뉴스 요약이 없을 때는 칸을 남기고 까닭을 적는다', async () => {
   const { newsSummaryEmptyText, BANNED_WORDS } = await import('./copy.js')
   // 기준 건수는 서버가 준다(min_count). 피드의 '평소보다 많음'(01시 기준)과 헷갈리지 않게 지금 기준임을 밝힌다

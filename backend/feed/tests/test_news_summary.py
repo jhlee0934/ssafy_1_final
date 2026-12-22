@@ -32,25 +32,30 @@ class PureTests(SimpleTestCase):
 
     def test_build_input_counts_distinct_docs(self):
         rows = [row(0, doc="same"), row(0, doc="same", symbol="B")] + [row(i) for i in range(1, 5)]
-        _, count = summary.build_input("가나", "kr", rows)
+        _, count, _ = summary.build_input("가나", "kr", rows)
         assert count == 5
 
     def test_build_input_stories_then_extra(self):
         story = [row(i, title="삼성 HBM 공급 계약 체결 소식", doc=f"s{i}") for i in range(3)]
         rows = story + [row(10 + i) for i in range(10)]
-        text, count = summary.build_input("삼성전자", "kr", rows)
+        text, count, sources = summary.build_input("삼성전자", "kr", rows)
         assert count == 13
         assert "삼성 HBM 공급 계약 체결 소식" in text and "3건" in text
         extra = [r for r in rows[3:] if r["title"] in text]
         assert len(extra) == summary.MAX_EXTRA == 8
         # 묶음 대표 기사는 추가 목록에 다시 넣지 않는다
         assert text.count("삼성 HBM 공급 계약 체결 소식") == 1
+        # 근거 출처는 프롬프트에 넣은 기사 그대로다: 묶음 대표 1건(3건짜리) + 추가 기사 8건, 프롬프트 순서
+        assert sources[0] == {"title": "삼성 HBM 공급 계약 체결 소식", "url": "https://x/0", "doc_id": "s0", "count": 3}
+        assert [(s["url"], s["doc_id"]) for s in sources[1:]] == [(r["url"], r["doc_id"]) for r in extra] and {s["count"] for s in sources[1:]} == {1}
+        assert all(s["title"] in text for s in sources)
 
     def test_build_input_strips_html(self):
         rows = [row(0, title="<b>삼성</b> &quot;HBM&quot; 공급", desc="<b>요약</b> &amp; 설명")] + [row(i) for i in range(1, 5)]
-        text, _ = summary.build_input("삼성전자", "kr", rows)
+        text, _, sources = summary.build_input("삼성전자", "kr", rows)
         assert "<b>" not in text and "&quot;" not in text and "&amp;" not in text
         assert '"HBM"' in text
+        assert '삼성 "HBM" 공급' in [s["title"] for s in sources]
 
     def test_violates(self):
         # 권유형·판정만 막는다(2026-12-22 사용자 결정). 사실 서술의 '매수'·'안전'은 통과한다
@@ -87,6 +92,7 @@ class GetSummaryTests(SimpleTestCase):
         self.rows.return_value = [row(i) for i in range(4)]
         r = self.get()
         assert (r["summary"], r["reason"], r["count"]) == (None, "few_articles", 4)
+        assert r["sources"] == []
         # 화면 문구가 기준 건수를 박아 두지 않도록 응답에 넣는다
         assert r["min_count"] == es.MIN_24H
         assert self.call.call_count == 0
@@ -96,6 +102,7 @@ class GetSummaryTests(SimpleTestCase):
         assert self.call.call_count == 1
         assert a["summary"] == b["summary"] == "실적 발표 기사가 많았다."
         assert a["reason"] is None and a["count"] == 6 and a["method"] == "news-summary@1" and a["model"] == "m"
+        assert a["sources"] and a["sources"] == b["sources"] and all(s["title"] in self.call.call_args.args[0] for s in a["sources"])
 
     def test_next_hour_calls_again(self):
         # 09:00은 09시 회차 색인 전(HH:20 전)이라 08시까지 24시간, 09:20부터 09시까지 24시간으로 새로 만든다
@@ -138,6 +145,7 @@ class GetSummaryTests(SimpleTestCase):
         self.call.return_value = "- 목표가 상향.\n- 매도 추천."
         r = self.get()
         assert (r["summary"], r["reason"]) == (None, "unavailable")
+        assert r["sources"] == []
         self.get(now=NOW + timedelta(minutes=10))
         assert self.call.call_count == 1
 
@@ -283,6 +291,7 @@ class GetBriefingTests(TestCase):
         assert self.rows.call_args.args == ("kr", datetime(2026, 12, 21, 8, tzinfo=KST))
         prompt, system, max_tokens = self.call.call_args.args
         assert "가나전자" in prompt and "다라반도체" in prompt and "25건" in prompt
+        assert b["sources"] == [{"title": "반도체 수출 호조 이어져 업황 회복", "url": "https://x/0", "doc_id": "m0", "count": 25}]
         assert system == summary.BRIEFING_SYSTEM_PROMPT and max_tokens == summary.BRIEFING_MAX_TOKENS
 
     def test_same_hour_calls_once_next_hour_again(self):
@@ -316,7 +325,9 @@ class GetBriefingTests(TestCase):
 
     def test_claude_failure_backs_off(self):
         self.call.side_effect = summary.SummaryUnavailable("x")
-        assert summary.get_briefing("kr", NOW)["reason"] == "unavailable"
+        b = summary.get_briefing("kr", NOW)
+        # 요약이 안 나갔으면 근거 출처도 주지 않는다
+        assert b["reason"] == "unavailable" and b["sources"] == []
         assert summary.get_briefing("kr", NOW + timedelta(minutes=1))["reason"] == "unavailable"
         assert self.call.call_count == 1
 
@@ -346,7 +357,7 @@ class PureBriefingTests(SimpleTestCase):
         # 순매수 시황은 사실 서술이라 이제 브리핑에 싣는다(권유형만 막는다, 2026-12-22)
         rows = [mrow(i, "외국인 반도체주 순매수 행진 이어져", symbol="ABCDEF"[i % 6]) for i in range(30)]
         rows += [mrow(100 + i, "전력망 투자 확대 계획 발표", symbol="ABCDEF"[i % 6]) for i in range(10)]
-        prompt, count, n = summary.build_briefing_input("kr", rows, {})
+        prompt, count, n, _ = summary.build_briefing_input("kr", rows, {})
         assert n == 2 and "전력망" in prompt and "순매수" in prompt and count == 40
 
     def test_market_rows_only_title_hits(self):
@@ -355,7 +366,8 @@ class PureBriefingTests(SimpleTestCase):
         assert '{"term": {"title_hit": true}}' in json.dumps(s.call_args.args[1]["query"])
 
     def test_briefing_input_falls_back_to_symbol(self):
-        prompt, count, n = summary.build_briefing_input("kr", market_day(), {("kr", "A"): "가나전자"})
+        prompt, count, n, sources = summary.build_briefing_input("kr", market_day(), {("kr", "A"): "가나전자"})
+        assert sources == [{"title": "반도체 수출 호조 이어져 업황 회복", "url": "https://x/0", "doc_id": "m0", "count": 25}]
         assert "가나전자" in prompt and "B" in prompt and count == 25 and n == 1
 
     def test_story_groups_top(self):

@@ -6,6 +6,7 @@ import { latest } from '../../portfolio.js'
 import { SCREEN_TEXT, LOADING, NEWS_SUMMARY_LOADING, STORIES_TITLE, digestAsOfText, newsSummaryEmptyText, newsSummarySourceText, summaryItems, kstDate, newsDigestText, storyCountText } from '../../copy.js'
 import { newsError } from '../../stocks.js'
 import { useAuthStore } from '../../stores/auth.js'
+import AiSources from '../AiSources.vue'
 
 // 명세서 5.4 뉴스. 대시보드 본문과 따로 받아 뉴스 검색 서버가 꺼져도 다른 카드를 막지 않는다
 const props = defineProps({
@@ -51,6 +52,7 @@ const open = (n) => logOpen(!!auth.user, { event: 'open_news', market: props.mar
         <li v-for="(item, n) in summaryItems(newsSummary.summary)" :key="n">{{ item }}</li>
       </ul>
       <p class="ai-source">{{ newsSummarySourceText(newsSummary) }}</p>
+      <AiSources :sources="newsSummary.sources" @open="open" />
     </div>
     <p v-else-if="newsSummary" class="ai-loading">AI 요약: {{ newsSummaryEmptyText(newsSummary) }}</p>
     <p v-if="summary" class="digest">{{ summary }} <span class="asof">{{ digestAsOfText(digest.as_of) }}</span></p>
