@@ -514,6 +514,14 @@ export function resizeQuantity({ sizeAt, size, target, from, max }) {
   return l > lo && target - sizeAt(l - 1) < sizeAt(l) - target ? l - 1 : l
 }
 
+// 손가락이 닿은 자리(칸 왼쪽 위에서 px, py)에서 끌 변. 손끝은 마우스보다 넓어 변에서 24px까지 받되, 작은 칸에도 가운데(버리기)가 남게 한 변의 1/3을 넘지 않는다.
+// any: 버릴 수 없는 칸(현금)은 가운데가 할 일이 없어 어디를 잡아도 가장 가까운 변이다
+export function nearGrip({ w, h }, px, py, grips, any = false) {
+  const gap = { left: px, right: w - px, top: py, bottom: h - py }
+  const near = grips.filter((g) => any || gap[g.side] <= Math.min(24, (g.axis === 'w' ? w : h) / 3))
+  return near.sort((a, b) => gap[a.side] - gap[b.side])[0] ?? null
+}
+
 // 끄는 손(target)에 맞는 수량과 막힘 여부. unit: 한 번에 옮길 주 수.
 // 1주보다 적게 가진 종목(미국 소수점 주식)도 줄이다 늘거나, 현금 없이 1주로 올라가지 않는다
 export function dragQuantity({ sizeAt, size, target, from, max, unit = 1 }) {

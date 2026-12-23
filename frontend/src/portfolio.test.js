@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { lightEntry } from './glass.js'
 import {
   SLOT_KEY, assetGroup, assetSlice, cellHasMark, changeRows, markCount, proposalView, editProposal, proposalMax, withoutZeroRows, editedKeys, nestedSquarify, squarify,
-  CSV_TEMPLATE, portfolioCsv, cashDrag, cashStep, dragQuantity, resizePreview, resizeQuantity, applyProposalRows, assetKey, clusterBars, debounce, evaluatePayload, latest, mapHeight, parseAmount, popPlace, blendProposalRows, rowMoves,
+  CSV_TEMPLATE, portfolioCsv, cashDrag, cashStep, dragQuantity, nearGrip, resizePreview, resizeQuantity, applyProposalRows, assetKey, clusterBars, debounce, evaluatePayload, latest, mapHeight, parseAmount, popPlace, blendProposalRows, rowMoves,
   receipt, rowChanges, sameHoldings, savePayload, toHolding, toRow, withoutExcluded, zoneOf,
 } from './portfolio.js'
 
@@ -606,4 +606,14 @@ test('assetSlice: 주식을 줄인 빈 칸은 주식 칸 안에 남아 자산군
   assert.ok(slot.w * slot.h > 0.2 * own.w * own.h && slot.x >= own.x + own.w - 1)
   // 주식을 모두 빼도 빈 칸이 주식 칸을 채운다
   assert.deepEqual(at(0, 800).cells.filter((c) => c.w * c.h > 0).map((c) => c.key), [SLOT_KEY, 'cash:KRW'])
+})
+
+test('nearGrip: 손가락은 변 가까이면 그 변, 가운데면 없음. 작은 칸에도 가운데가 남고 현금은 어디든 변이다', () => {
+  const grips = [{ side: 'left', axis: 'w' }, { side: 'right', axis: 'w' }, { side: 'top', axis: 'h' }, { side: 'bottom', axis: 'h' }]
+  const at = (c, x, y, ...rest) => nearGrip(c, x, y, ...(rest.length ? rest : [grips]))?.side ?? null
+  const big = { w: 200, h: 120 }
+  assert.deepEqual([at(big, 180, 60), at(big, 100, 5), at(big, 100, 60)], ['right', 'top', null])
+  assert.equal(at(big, 195, 115), 'right')
+  assert.deepEqual([at({ w: 36, h: 36 }, 18, 18), at({ w: 36, h: 36 }, 30, 18)], [null, 'right'])
+  assert.equal(at(big, 100, 100, [grips[2]], true), 'top')
 })

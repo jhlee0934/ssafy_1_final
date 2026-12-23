@@ -340,6 +340,11 @@ export const OVER_CASH = "가진 원화 현금으로 담을 수 있는 만큼만
 export const ADD_OVER_CASH = "가진 원화 현금으로 담을 수 있는 수량으로 바꿨습니다. 확인하고 다시 눌러 주세요. 새로 넣는 돈은 '추가 투자'로 넣어 주세요."
 export const NO_CASH = "한 주를 담을 원화 현금이 없습니다. 다른 종목을 줄이거나 '추가 투자'로 새 돈을 넣어 주세요."
 export const emptyNote = (krw) => `빈 칸 ${formatKrwKo(krw)}은 종목을 담지 않고 저장하면 원화 현금이 됩니다.`
+// 터치 기기에서 트리맵 아래에 두는 조작 안내
+export const TOUCH_HINT = {
+  main: '칸을 꾹 눌렀다 떼면 수량을 넣고, 꾹 누른 채 변을 끌면 크기가, 판 밖으로 끌면 빼기가 됩니다.',
+  embedded: '칸을 꾹 누른 채 변을 끌면 수량이 바뀌고, 판 밖으로 끌면 빠집니다.',
+}
 // 칸을 판 밖으로 끌어 버릴 때의 문구. hint는 화면 낭독기만 읽는다
 export const TOSS_TEXT = { hint: '판 밖으로 끌면 삭제', remove: '삭제하기', toCash: '평가액은 현금으로', toSlot: '평가액은 빈 칸으로', toBudget: '구성에서 뺍니다' }
 export const PORTFOLIO_EMPTY = '보유 종목 편집에서 종목을 더하거나 CSV를 올리면 예상 변동성이 계산됩니다.'
