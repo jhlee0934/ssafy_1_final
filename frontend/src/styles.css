@@ -1,0 +1,333 @@
+/* 디자인 기준(명세서 5.5). 화면은 여기 변수와 공통 클래스를 쓰고, 화면에만 있는 배치만 scoped CSS에 둔다.
+   구조는 여백 → 1px 선 → 배경 단차 순으로 나누고, 모서리는 --radius-* 토큰으로 통일한다(트리맵·지도·로고와 같은 둥근 기하).
+   다크 단일 테마(B안, 사용자 결정 2026-12-22): 글자·면·선·강조를 종목 묶음 지도의 색에 맞췄다. 밝은 테마는 없다 */
+:root {
+  /* 등급 색(명세서 5.5): 초록(낮음)→베이지(보통)→빨강(높음) 발산형. 색만으로 전달하지 않고 언제나 등급 이름 글자와 함께 쓴다.
+     오류·주의 같은 상태 색으로 쓰지 않는다. 보통(3)은 --grade-3-ring 테두리를 함께 그린다 */
+  --grade-1: #32856c;
+  --grade-2: #78bfa1;
+  --grade-3: #e9ddc4;
+  --grade-3-ring: #c9b994;
+  --grade-4: #e89960;
+  --grade-5: #c04732;
+  /* 트리맵 칸은 뒤에서 빛을 비춘 불투명 유리다. --glass는 빛이 닿지 않은 유리, --tile-*는 백색 빛이 지나며 물드는 유리의 색(등급 순서는 --grade-*와 같다).
+     빛의 세기는 glass.js가 정한다 */
+  --glass: #0c1119;
+  --tile-1: #12b5a0;
+  --tile-2: #8fd08a;
+  --tile-3: #e0cf9a;
+  --tile-4: #f0913e;
+  --tile-5: #f0483e;
+  --tile-cash: #7486a6;
+  /* 트리맵 자산군 박스의 윗선. 면에는 색을 넣지 않는다 */
+  --group-stock: #7fa8ee;
+  --group-bond: #6cc3d5;
+  --group-cash: #8b95a5;
+
+  --text: #e8ecf2;
+  /* 주 버튼·고른 단추·굵은 선의 면. 어두운 바탕이라 밝은 면이고 그 위 글자(--on-ink)가 어둡다 */
+  --ink: #e8ecf2;
+  --ink-hover: #c9d0da;
+  --on-ink: #03050a;
+  /* 머리 띠는 바탕과 같은 면이고 아래 1px 선으로 나눈다. 흐린 글자는 대비 7:1 이상 */
+  --header-bg: #03050a;
+  --header-line: #222935;
+  --header-text: #ffffff;
+  --header-muted: #9aa6b6;
+  --text-muted: #9aa6b6;
+  --border: #222935;
+  --surface: #03050a;
+  /* 배경 단차이자 떠 있는 면(서랍·드롭다운·토스트)의 색. 어두운 바탕에서는 그림자만으로 떠 보이지 않아 한 단계 밝은 면에 1px 선을 두른다 */
+  --background: #0b0f18;
+  /* 보조 단추·칩·선택 카드용 미세 부상 면과 올림 면. 날선 흰 테두리 대신 은은한 면 차이와 반투명 선으로 경계를 만든다 */
+  --surface-elevated: #111724;
+  --surface-hover: #182133;
+  --border-subtle: rgb(255 255 255 / 0.08);
+  --border-control: rgb(255 255 255 / 0.16);
+  --border-strong: rgb(255 255 255 / 0.28);
+  --ring-focus: rgb(156 192 255 / 0.28);
+  /* 파랑은 '이 화면의 주인공'(나·이 방식·지금 보는 종목)과 링크에만 쓴다 */
+  --accent: #9cc0ff;
+  /* 즐겨찾기 별(사용자 요청 2026-12-15). 등급·상태 색과 겹치지 않는 노랑이고 별 말고는 쓰지 않는다 */
+  --star: #f2c14e;
+  --accent-strong: #c4daff;
+  --accent-soft: #16233c;
+  --on-accent: #03050a;
+  /* 비교 기준(KODEX 200, 조정 전 '지금')은 회색 하나. 막대·선이 들어갈 빈 칸은 --track */
+  --compare: #7d8794;
+  --track: #1a202b;
+  /* 자산군은 파랑 진하기 세 단계(위험 순서: 주식이 가장 진함). 청록·자주 같은 새 색은 등급 색과 구분되지 않아 쓰지 않는다.
+     주식 파랑은 어두운 바탕에 묻히지 않을 만큼만 진하다(흰 글자 대비 6:1) */
+  --asset-stock: #2f5fb3;
+  --asset-bond: #4f82d2;
+  --asset-cash: #93b3e6;
+
+  /* 데이터 색(등급·자산군) 면 위의 글자 */
+  --on-fill-dark: #1f2328;
+  --on-fill-light: #ffffff;
+
+  /* 종목 묶음 지도·로그인 화면의 우주 판에만 쓰는 값. 판의 바탕·글자·강조는 --surface·--text·--text-muted·--accent와 같아 따로 두지 않는다 */
+  --map-panel: rgb(9 12 20 / 0.78);
+  --map-line: rgb(255 255 255 / 0.14);
+  --map-star: #dfe8ff;
+  --map-neb-1: #2f5fb3;
+  --map-neb-2: #32856c;
+  /* 성운의 회청색 먼지 구름. 등급·자산군 색보다 채도가 낮아 데이터 색으로 읽히지 않는다 */
+  --map-neb-3: #5d6f86;
+  --map-none: #eef1f4;
+  --map-white: #ffffff;
+
+  /* 늘어남·줄어듦. 한국 시장 관례대로 빨강·파랑이고 늘 부호(+/−)와 함께 쓴다(트리맵 편집의 바뀐 값, 사용자 요청 2026-12-11) */
+  --rise: #ff7a70;
+  --fall: #6ea8ff;
+
+  /* 오류 글자색. 등급 색과 섞이지 않게 따로 둔다 */
+  --danger: #ff8a80;
+  --danger-bg: #3b1d1b;
+  /* 트리맵 기준 비율 가상 상자의 테두리. 등급 1의 초록(#32856c)과 헷갈리지 않게 더 밝고 맑은 초록 */
+  --goal: #4ade80;
+  --warn-bg: #33280f;
+  /* 요약의 투자 성향 글자색(사용자 피드백 2026-12-21). 위험을 덜 받는 쪽부터 초록·주황·빨강이고 바탕 위 글자 대비 4.5:1 이상 */
+  --profile-stable: #6fcf9f;
+  --profile-neutral: #f5a85b;
+  --profile-aggressive: #ff8a80;
+
+  /* 간격은 4px 배수 네 단계만 쓴다 */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 1rem;
+  --space-4: 1.5rem;
+
+  /* 글자 크기는 다섯 단계: 설명·라벨 · 본문 · 섹션 제목 · 화면 제목 · 주인공 숫자(한 화면에 하나).
+     --fs-metric은 성과 보기에서 주인공 숫자 옆에 나란히 읽는 두 값(연 변동성·기간 수익률)에만 쓴다(사용자 결정 2026-12-23) */
+  --fs-sm: 0.8125rem;
+  --fs-md: 0.9375rem;
+  --fs-h2: 1.125rem;
+  --fs-h1: 1.375rem;
+  --fs-metric: 1.625rem;
+  --fs-lg: 3rem;
+
+  /* 모서리 반경은 다섯 토큰만 쓴다(원형 점 50% 예외). 트리맵 칸(5·8px)·로고·우주 지도와 맞춘 둥근 기하 */
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  /* 그림자는 떠 있는 요소(드롭다운, 토스트, 툴팁, 대화상자)에만 쓴다 */
+  --shadow-pop: 0 12px 32px rgb(0 0 0 / 0.55), 0 0 0 1px rgb(255 255 255 / 0.06);
+  --shadow-focus: 0 0 0 3px var(--ring-focus);
+
+  /* 움직임. 자리·크기가 바뀌는 전환은 이 토큰만 쓴다: 움직임 줄이기 설정이면 아래에서 0ms·none이 되어 한꺼번에 꺼진다 */
+  --t-fade: 180ms;
+  --t-move: 300ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.3, 0.64, 1);
+  --a-pop: pop-in var(--t-fade) var(--ease-out);
+  --a-page: page-in var(--t-fade) var(--ease-out);
+  --a-fade: fade-in var(--t-fade) ease;
+  --a-shimmer: shimmer 1.8s ease-in-out infinite;
+
+  color-scheme: dark;
+  font-family: 'Pretendard Variable', 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--surface);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --t-fade: 0ms; --t-move: 0ms; --a-pop: none; --a-page: none; --a-fade: none; --a-shimmer: none; }
+}
+/* 떠 있는 작은 창(드롭다운·툴팁·팝오버·토스트) */
+@keyframes pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.96); } }
+/* 화면과 보기 전환 */
+@keyframes page-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+
+* { box-sizing: border-box; }
+/* 한글은 어절 단위로 줄을 바꾼다(글자 하나가 다음 줄로 떨어지지 않게). 공백 없는 긴 영문·URL은
+   overflow-wrap: break-word로 칸 안에서 끊어 넘치지 않게 한다 */
+body { margin: 0; word-break: keep-all; overflow-wrap: break-word; }
+a { color: inherit; text-decoration: none; }
+/* 제목은 본문보다 한두 단계만 크다. 가장 큰 글자는 주인공 숫자(.hero) 하나뿐이다 */
+h1, h2 { font-size: var(--fs-h2); font-weight: 600; line-height: 1.35; margin: 0 0 var(--space-2); text-wrap: balance; }
+h1 { font-size: var(--fs-h1); letter-spacing: -0.02em; }
+h3 { font-size: var(--fs-sm); font-weight: 600; margin: 0 0 var(--space-1); }
+.link { color: var(--accent); }
+.link:hover { color: var(--accent-strong); }
+
+/* 입력 요소 공통. 화면마다 테두리·모서리를 따로 적지 않는다 */
+select, .input {
+  min-height: 2.125rem; padding: 0.35rem 0.7rem; border: 1px solid var(--border-control); border-radius: var(--radius-sm);
+  font: inherit; font-size: var(--fs-sm); color: var(--text); background: var(--background);
+  transition: border-color 150ms, background-color 150ms, box-shadow 150ms;
+}
+select:hover:not(:disabled), .input:hover:not(:disabled) { border-color: var(--border-strong); }
+select:focus-visible, .input:focus-visible { border-color: var(--accent); box-shadow: var(--shadow-focus); outline: none; }
+:is(a, button, input, select, textarea, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 가입·로그인·내 정보 폼 공통 */
+.form { display: flex; flex-direction: column; gap: var(--space-3); }
+.form label { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--fs-sm); }
+.form input:not([type='radio']):not([type='checkbox']) {
+  min-height: 2.5rem; padding: 0.45rem 0.75rem; border: 1px solid var(--border-control); border-radius: var(--radius-sm);
+  font: inherit; color: var(--text); background: var(--background);
+  transition: border-color 150ms, background-color 150ms, box-shadow 150ms;
+}
+.form input:not([type='radio']):not([type='checkbox']):hover:not(:disabled) { border-color: var(--border-strong); }
+.form input:not([type='radio']):not([type='checkbox']):focus-visible { border-color: var(--accent); box-shadow: var(--shadow-focus); outline: none; }
+.button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem; min-height: 2.5rem; padding: 0 1rem;
+  border: 1px solid var(--ink); border-radius: var(--radius-sm); background: var(--ink); color: var(--on-ink);
+  font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap;
+  transition: background-color 150ms, border-color 150ms, color 150ms, transform 120ms ease, opacity 150ms;
+}
+.button:hover:not(:disabled) { background: var(--ink-hover); border-color: var(--ink-hover); }
+.button:active:not(:disabled) { transform: scale(0.98); }
+/* 비활성 주 단추는 흐린 밝은 회색 네모로 보이지 않게 어두운 트랙 면으로 가라앉힌다 */
+.button:disabled { background: var(--track); border-color: var(--border); color: var(--text-muted); opacity: 0.7; cursor: default; }
+.button.secondary { background: var(--surface-elevated); color: var(--text); border-color: var(--border-control); }
+.button.secondary:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--border-strong); }
+.button.secondary:disabled { background: transparent; border-color: var(--border); color: var(--text-muted); opacity: 0.55; }
+.button.small { min-height: 2.125rem; padding: 0 0.75rem; font-size: var(--fs-sm); }
+/* 아이콘만 있는 단추(사용자 피드백 2026-12-21). 이름은 aria-label로 읽히고 title로 마우스를 올리면 보인다 */
+.button.icon { width: 2.5rem; padding: 0; }
+.button.small.icon { width: 2.125rem; }
+.button.icon.wide { width: auto; padding: 0 0.7rem; gap: 0.375rem; }
+/* 점검 항목 느낌표와 그 아래 작은 목록(CheckMark.vue, 보유 종목 트리맵) */
+.check-mark { display: inline-flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; padding: 0;
+  border: 0; border-radius: 50%; background: none; color: var(--danger); cursor: pointer; }
+.check-mark:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.check-pop { z-index: 10; width: max-content; max-width: min(18rem, 80vw); margin: 0; padding: 0.5rem 0.75rem; list-style: none;
+  background: var(--background); border: 1px solid rgb(255 138 128 / 0.45); border-radius: var(--radius-md); font-size: var(--fs-sm); font-weight: 400; line-height: 1.45;
+  color: var(--text); text-align: left; white-space: normal; box-shadow: var(--shadow-pop); transform-origin: top; animation: var(--a-pop); }
+.check-pop li + li { margin-top: 0.25rem; padding-top: 0.25rem; border-top: 1px solid var(--border); }
+.button.danger { background: var(--danger-bg); border-color: rgb(255 138 128 / 0.45); color: var(--danger); }
+.button.danger:hover:not(:disabled) { background: var(--danger); border-color: var(--danger); color: var(--on-ink); }
+.form-error { margin: 0; padding: var(--space-2) 0.875rem; background: var(--danger-bg); border: 1px solid rgb(255 138 128 / 0.28); border-radius: var(--radius-sm); color: var(--danger); font-size: var(--fs-sm); }
+.form-ok { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); }
+.muted { color: var(--text-muted); font-size: var(--fs-sm); }
+.caption { margin: 0; color: var(--text-muted); font-size: var(--fs-sm); }
+
+/* 화면 뼈대 */
+.page { display: flex; flex-direction: column; gap: var(--space-4); }
+.page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--space-3); flex-wrap: wrap; }
+.page-head h1 { margin: 0; }
+.page-head p { margin: 0; }
+
+.stack { display: flex; flex-direction: column; gap: 2rem; min-width: 0; }
+
+/* 섹션: 여백과 위쪽 1px 선으로 나눈다(카드 아님) */
+.section { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.section-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-1) var(--space-3); flex-wrap: wrap; }
+.section-head h2 { margin: 0; }
+
+/* 주인공 숫자: 화면에 하나. 라벨은 흐린 본문, 값은 가장 큰 글자, 단위는 본문 크기로 흐리게 */
+.hero-label { margin: 0; font-size: var(--fs-md); color: var(--text-muted); }
+.hero { margin: 0.1rem 0 0; font-size: var(--fs-lg); font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hero .unit { font-size: var(--fs-md); }
+
+/* 숫자 칸과 단위 */
+.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.unit { font-size: var(--fs-sm); font-weight: 400; color: var(--text-muted); margin-left: 0.1em; }
+
+/* 카드: 따로 열고 닫거나 조작하는 단위(조정안)에만 쓴다. 부드러운 둥근 모서리와 은은한 면 단차. 기준일은 계산값 옆에 늘 쓴다(5.5) */
+.card { background: var(--background); border: 1px solid var(--border-control); border-radius: var(--radius-md); padding: 1.25rem var(--space-4); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04); }
+.card h2 { margin: 0 0 0.75rem; }
+.card-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-3); margin-bottom: 0.75rem; flex-wrap: wrap; }
+.card-head h2 { margin: 0; }
+.as-of { margin: var(--space-2) 0 0; font-size: var(--fs-sm); color: var(--text-muted); }
+
+/* 안내 띠: 부드러운 모서리와 옅은 경계선 */
+.notice { margin: 0; padding: 0.75rem var(--space-3); background: var(--warn-bg); border: 1px solid rgb(245 168 91 / 0.25); border-radius: var(--radius-md); font-size: var(--fs-sm); }
+.notice ul { margin: 0; padding-left: 1.1rem; }
+
+/* 빈 상태: 이유와 다음 행동 한 줄, 왼쪽 정렬 */
+.empty { margin: 0; color: var(--text-muted); }
+
+/* 불러오는 중: 레이아웃을 그대로 두는 자리 표시. 높이는 쓰는 곳에서 style로 준다. 아주 옅은 빛이 지나가 멈춘 화면과 구분된다 */
+.skeleton { position: relative; display: block; overflow: hidden; background: var(--track); border-radius: var(--radius-sm); }
+.skeleton::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.05), transparent); transform: translateX(-100%); animation: var(--a-shimmer); }
+
+/* 가로 막대(몫·비교). 칸은 .bar-track, 채운 부분은 .bar */
+.bar-track { position: relative; height: 0.5rem; background: var(--track); border-radius: var(--radius-pill); overflow: hidden; }
+.bar { display: block; height: 100%; border-radius: var(--radius-pill); }
+
+/* 색 견본(범례). 색 옆에는 늘 이름 글자를 둔다 */
+.swatch { display: inline-block; width: 0.625rem; height: 0.625rem; margin-right: 0.3rem; vertical-align: -1px; border-radius: var(--radius-xs); }
+.swatch.dot { border-radius: 50%; }
+.swatch.grade-3 { box-shadow: inset 0 0 0 1px var(--grade-3-ring); }
+
+/* 표: 머리글은 흐린 작은 글자, 행은 선 하나로 나눈다(얼룩무늬 없음). 숫자 열은 .num으로 오른쪽 정렬 */
+.data-table { width: 100%; border-collapse: collapse; }
+.data-table th, .data-table td { padding: 0.55rem 0.6rem; text-align: left; border-top: 1px solid var(--border); }
+.data-table th:first-child, .data-table td:first-child { padding-left: 0; }
+.data-table th:last-child, .data-table td:last-child { padding-right: 0; }
+.data-table thead th { border-top: 0; font-weight: 400; color: var(--text-muted); font-size: var(--fs-sm); }
+.data-table .num { text-align: right; }
+/* 표는 .table-scroll로 감싸, 좁은 화면에서 페이지 전체가 아니라 표만 가로로 스크롤한다.
+   표 자체를 display: block으로 바꾸면 넓은 칸에서 행이 폭을 채우지 못해 감싸는 쪽에 둔다.
+   relative: 화면 읽기용 숨김 글(position: absolute)도 안에 가둬야 페이지가 옆으로 늘지 않는다 */
+.table-scroll { position: relative; overflow-x: auto; }
+/* 좁은 화면: 한 글자씩 줄바꿈되는 업종 칸을 막고 가로 스크롤로 보게 한다 */
+@media (max-width: 48rem) {
+  .data-table { white-space: nowrap; }
+}
+
+/* 칩: 플래그·공시 종류 같은 짧은 꼬리표. .danger는 희석성 공시처럼 눈에 띄어야 하는 것 */
+.chip { display: inline-flex; align-items: center; padding: 0.1rem 0.5rem; font-size: var(--fs-sm); line-height: 1.35; white-space: nowrap;
+  background: var(--surface-elevated); border: 1px solid var(--border-subtle); border-radius: var(--radius-pill); color: var(--text-muted); }
+.chip.danger { background: var(--danger-bg); border-color: rgb(255 138 128 / 0.3); color: var(--danger); }
+
+/* 고르기 단추 묶음(기간, 종류 탭). 트랙 안에 부드러운 알약 단추를 둔다. 고른 것은 aria-pressed로 알린다 */
+.seg { position: relative; display: inline-flex; align-items: center; gap: 2px; padding: 3px; background: var(--background); border: 1px solid var(--border-control); border-radius: var(--radius-md); }
+.seg button { position: relative; min-height: 1.875rem; border: 0; border-radius: var(--radius-sm); background: transparent; padding: 0 0.75rem; font: inherit; font-size: var(--fs-sm);
+  cursor: pointer; color: var(--text-muted); transition: background-color 150ms, color 150ms, box-shadow 150ms; }
+.seg button:hover:not(:disabled):not([aria-pressed='true']) { color: var(--text); background: rgb(255 255 255 / 0.05); }
+.seg button[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; box-shadow: inset 0 0 0 1px rgb(156 192 255 / 0.36); }
+.seg button:disabled { cursor: not-allowed; opacity: 0.45; }
+/* 곁 고르기(성과의 비교 지수): 주된 고르기 단추와 나란히 놓일 때 한 단계 낮춘다. 고른 면은 미끄러지는 표시(::before)가 그린다 */
+.seg.quiet { border-color: var(--border); background: transparent; }
+.seg.quiet button[aria-pressed='true'] { font-weight: 400; }
+/* 고른 표시 하나가 새 자리로 미끄러진다. 자리는 v-slide(slide.js)가 재어 넣고, 재지 못했으면 위의 단추별 면이 그대로 보인다 */
+.seg[data-slide]::before { content: ''; position: absolute; left: 0; top: 0; width: var(--sw); height: var(--sh); transform: translate(var(--sx), var(--sy));
+  border-radius: var(--radius-sm); background: var(--accent-soft); box-shadow: inset 0 0 0 1px rgb(156 192 255 / 0.36);
+  transition: transform var(--t-move) var(--ease-spring), width var(--t-move) var(--ease-out); }
+.seg[data-slide] button[aria-pressed='true'] { background: transparent; box-shadow: inset 0 0 transparent; }
+
+/* 포트폴리오를 바꿔 받는 동안 글이 짧아져 스크롤바가 사라졌다 돌아오면, 그 폭만큼 트리맵이 옛 너비로 그려져 오른쪽이 잘린다 */
+html:has(.board) { scrollbar-gutter: stable; }
+
+/* 오른쪽 서랍(<dialog>): 닫힐 때도 다 밀려 나간 뒤 사라지게 display·overlay를 늦춘다 */
+.drawer { transform: translateX(100%); transition: transform var(--t-move) var(--ease-out), overlay var(--t-move) allow-discrete, display var(--t-move) allow-discrete; }
+.drawer[open] { transform: none; }
+.drawer::backdrop { background: rgb(0 0 0 / 0.55); opacity: 0; transition: opacity var(--t-move) ease, overlay var(--t-move) allow-discrete, display var(--t-move) allow-discrete; }
+.drawer[open]::backdrop { opacity: 1; }
+@starting-style {
+  .drawer[open] { transform: translateX(100%); }
+  .drawer[open]::backdrop { opacity: 0; }
+}
+
+/* 움직임 줄이기: 단추 누름 축소 해제 */
+@media (prefers-reduced-motion: reduce) {
+  .button:active:not(:disabled) { transform: none; }
+}
+
+/* 화면 안 탭(성과의 '내 포트폴리오 | 이 방식대로 했다면' 같은 것) */
+.tabs { display: flex; gap: var(--space-4); border-bottom: 1px solid var(--border); }
+.tabs a, .tabs button { display: inline-flex; align-items: center; min-height: 2.5rem; padding: 0; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; font: inherit; color: var(--text-muted); cursor: pointer; }
+.tabs [aria-current='page'], .tabs [aria-selected='true'] { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+
+/* 휴대폰: 누르는 것은 44px 이상 */
+@media (max-width: 48rem) {
+  .button, .seg button, .tabs a, .tabs button, select { min-height: 2.75rem; }
+  .button.icon, .button.small.icon { width: 2.75rem; }
+  /* 느낌표는 그림(1.5rem)은 두고 누르는 자리만 넓힌다 */
+  .check-mark { width: 2.75rem; height: 2.75rem; margin: -0.625rem; }
+}
+
+/* 화면에는 안 보이고 화면 읽기 프로그램만 읽는 글(차트의 표 대체, 아이콘 버튼 이름) */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }

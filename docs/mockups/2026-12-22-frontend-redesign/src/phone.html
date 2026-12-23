@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>휴대폰 폭으로 보기 · 파고 시안</title>
+  <link rel="stylesheet" href="mock.css" />
+  <style>
+    .picks { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+    .phone { width: 377px; max-width: 100%; margin: var(--space-3) 0; border: 1px solid rgb(255 255 255 / 0.35); }
+    .phone iframe { display: block; width: 375px; max-width: 100%; height: 760px; border: 0; background: #03050a; }
+  </style>
+</head>
+<body>
+  <main class="main page">
+    <header class="page-head">
+      <div>
+        <h1>휴대폰 폭(375px)으로 보기</h1>
+        <p class="caption">아래 틀은 폭 375px, 높이 760px입니다. 옆 파일을 틀 안에 여는 방식이라 이 폴더를 브라우저에서 열어야 보입니다(파일 하나만 여는 미리 보기에서는 틀이 비어 있습니다).</p>
+      </div>
+    </header>
+    <div class="picks" id="picks"></div>
+    <div class="phone"><iframe id="frame" title="휴대폰 폭 시안"></iframe></div>
+  </main>
+  <script src="mock.js"></script>
+  <script>
+    const PAGES = [
+      ['stocks.html#list', '종목 탭: 기본'],
+      [`stocks.html#stock=${encodeURIComponent('SK하이닉스')}`, '종목 탭: 종목 고름'],
+      [`stocks.html#stock=${encodeURIComponent('KODEX 200')}`, '종목 탭: 지도에 없는 종목'],
+      ['stocks.html#wide', '종목 탭: 표로 넓게'],
+      ['portfolio.html#treemap', '포트폴리오: 트리맵'],
+      ['portfolio.html#perf', '포트폴리오: 성과'],
+      ['news.html#bubble', '뉴스: 이야기 버블'],
+      ['news.html#names', '뉴스: 이름 구름'],
+      ['login.html', '로그인'],
+      ['shell.html#drawer', '공통 틀: 알림 서랍'],
+    ]
+    const frame = document.getElementById('frame')
+    const picks = document.getElementById('picks')
+    // 주소의 ?src= 는 이 폴더의 시안 파일 이름만 받는다
+    const asked = new URLSearchParams(location.search).get('src')
+    let now = PAGES.some(([src]) => src === asked) ? asked : PAGES[1][0]
+    function paint() {
+      picks.innerHTML = PAGES.map(([src, label]) => `<button type="button" class="button secondary small" data-src="${src}" aria-pressed="${src === now}">${label}</button>`).join('')
+      frame.src = now
+    }
+    picks.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { now = b.dataset.src; paint() } })
+    paint()
+    Mock.shell({ name: '휴대폰 폭으로 보기', header: false })
+  </script>
+  <style>.picks .button[aria-pressed='true'] { background: var(--ink); color: var(--on-ink); }</style>
+</body>
+</html>

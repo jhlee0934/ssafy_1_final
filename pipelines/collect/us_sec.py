@@ -9,13 +9,15 @@ SEC 공정 접근 규정: User-Agent에 연락처 필수, 초당 10회 이하. �
   filings.csv.gz                      2015년 이후 주요 서류 목록
   events.csv                          위험 이벤트로 쓸 서류 (증자·상장폐지 경고 등)
 
-사용법: python us_sec.py [download|facts|filings|all]
+사용법: python us_sec.py [download|facts|filings|all|daily]
+  daily: submissions.zip만 다시 받고 filings를 만든다(daily_us DAG). 재무(companyfacts.zip)는 받지 않는다.
 """
 from __future__ import annotations
 
 import json
 import sys
 import zipfile
+from pathlib import Path
 
 import pandas as pd
 
@@ -31,13 +33,18 @@ BULK = {
 CONCEPTS = {
     "us-gaap": [
         "Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet",
-        "OperatingIncomeLoss", "NetIncomeLoss", "Assets", "Liabilities", "StockholdersEquity",
+        "RevenueFromContractWithCustomerIncludingAssessedTax", "RevenuesNetOfInterestExpense", "OperatingIncomeLoss",
+        # 은행·보험처럼 영업이익을 내지 않는 회사의 대체 값(명세서 2.3 우선순위 맨 뒤). 회사마다 세전이익 태그가 둘로 갈린다
+        "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+        "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments", "NetIncomeLoss", "Assets", "Liabilities", "StockholdersEquity",
         "LiabilitiesAndStockholdersEquity", "EarningsPerShareDiluted",
         "CashAndCashEquivalentsAtCarryingValue", "LongTermDebt",
     ],
     "ifrs-full": ["Revenue", "ProfitLossFromOperatingActivities", "ProfitLoss", "Assets", "Liabilities", "Equity"],
     "dei": ["EntityCommonStockSharesOutstanding"],
 }
+# 명세서 2.2: 회사 재편으로 CIK가 바뀐 종목의 옛 CIK. silver가 새 CIK의 첫 기간보다 이른 기간에 쓴다
+CIK_ALIAS = Path(__file__).with_name("sec_cik_alias.csv")
 FACT_FORMS = {"10-K", "10-Q", "20-F", "40-F", "10-K/A", "10-Q/A", "20-F/A"}
 
 FILING_FORMS = {"10-K", "10-Q", "8-K", "20-F", "40-F", "6-K", "S-1", "S-3", "S-3ASR", "F-1", "F-3",
@@ -56,10 +63,10 @@ EVENT_RULES = [
 ]
 
 
-def download() -> None:
+def download(names: list[str] = list(BULK)) -> None:
     s = session({"User-Agent": UA})
-    for name, url in BULK.items():
-        dst = OUT / name
+    for name in names:
+        url, dst = BULK[name], OUT / name
         r = s.head(url, timeout=30)
         size = int(r.headers.get("content-length", 0))
         if dst.exists() and dst.stat().st_size == size:
@@ -75,7 +82,7 @@ def download() -> None:
                 if done // (1 << 28) != (done - len(chunk)) // (1 << 28):
                     log(f"  {name} {done / 1e9:.2f}/{size / 1e9:.2f} GB")
         dst.with_suffix(".part").replace(dst)
-    write_meta("us", "sec", {"bulk": {n: (OUT / n).stat().st_size for n in BULK}})
+    write_meta("us", "sec", {"bulk": {n: (OUT / n).stat().st_size for n in BULK if (OUT / n).exists()}})
 
 
 def universe_ciks() -> set[str]:
@@ -83,8 +90,14 @@ def universe_ciks() -> set[str]:
     return set(uni["cik"].dropna())
 
 
+def fact_ciks(universe: set[str]) -> set[str]:
+    """재무를 받을 CIK: 유니버스와, 유니버스에 있는 새 CIK의 옛 CIK."""
+    alias = pd.read_csv(CIK_ALIAS, dtype=str)
+    return universe | set(alias.loc[alias["cik"].isin(universe), "old_cik"])
+
+
 def facts() -> None:
-    ciks = universe_ciks()
+    ciks = fact_ciks(universe_ciks())
     rows, n = [], 0
     with zipfile.ZipFile(OUT / "companyfacts.zip") as z:
         for name in z.namelist():
@@ -158,6 +171,11 @@ if __name__ == "__main__":
     if not UA:
         sys.exit("SEC_USER_AGENT가 .env에 없습니다.")
     what = sys.argv[1] if len(sys.argv) > 1 else "all"
+    # SEC가 벌크 zip을 매일 새로 만들어 크기가 바뀌므로, download는 둘 다 매일 다시 받는다(약 3GB).
+    # 재무는 분기마다면 충분해 daily는 공시 이력 zip만 받는다.
+    if what == "daily":
+        download(["submissions.zip"])
+        filings()
     if what in ("download", "all"):
         download()
     if what in ("facts", "all"):

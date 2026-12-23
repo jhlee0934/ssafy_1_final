@@ -1,0 +1,55 @@
+<script setup>
+import { computed } from 'vue'
+import { CYCLICAL_NOTE, NOT_COMPUTED, PER_NOT_COMPUTED_NOTE } from '../../copy.js'
+import { CYCLICAL_SECTORS } from '../../stocks.js'
+import Term from '../Term.vue'
+
+const props = defineProps({
+  fundamentals: { type: Object, default: null },
+  sector: { type: String, default: null },
+})
+
+// 백분위(0~100)는 낮을수록 같은 무리 안에서 값이 작다는 뜻일 뿐 판정이 아니다(명세서 5.5)
+const METRICS = [
+  { key: 'per', term: 'per', positions: [['per_sector_pct', '업종 안'], ['per_5y_pct', '최근 5년 안']] },
+  { key: 'pbr', term: 'pbr', positions: [['pbr_sector_pct', '업종 안'], ['pbr_5y_pct', '최근 5년 안']] },
+]
+const f = computed(() => props.fundamentals)
+const cyclical = computed(() => CYCLICAL_SECTORS.has(props.sector))
+const missing = computed(() => METRICS.some((m) => f.value?.[m.key] === null || f.value?.[m.key] === undefined))
+</script>
+
+<template>
+  <div class="section">
+    <div v-for="m in METRICS" :key="m.key" class="metric">
+      <p class="metric-head"><Term :k="m.term" /> <strong>{{ f?.[m.key] != null ? f[m.key].toFixed(1) : NOT_COMPUTED }}</strong></p>
+      <template v-if="f?.[m.key] != null">
+        <div v-for="[pk, label] in m.positions" :key="pk" class="pos">
+          <span class="pos-label">{{ label }}</span>
+          <span class="track" aria-hidden="true">
+            <span v-if="f[pk] != null" class="marker" :style="{ left: `${f[pk]}%` }" />
+          </span>
+          <span class="pos-value">{{ f[pk] != null ? `${Math.round(f[pk])}` : '없음' }}</span>
+        </div>
+      </template>
+    </div>
+    <p class="note muted">
+      <Term k="per_position" />는 0(가장 낮음)~100(가장 높음)입니다.
+      <template v-if="missing"> {{ PER_NOT_COMPUTED_NOTE }}</template>
+    </p>
+    <p v-if="cyclical" class="note muted">{{ CYCLICAL_NOTE }}</p>
+    <p v-if="f?.as_of" class="caption">기준일 {{ f.as_of }}</p>
+  </div>
+</template>
+
+<style scoped>
+.metric { margin-bottom: var(--space-1); }
+.metric-head { margin: 0 0 var(--space-1); display: flex; gap: var(--space-2); align-items: baseline; }
+.metric-head strong { font-variant-numeric: tabular-nums; }
+.pos { display: grid; grid-template-columns: 5.5rem 1fr 2rem; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); margin-bottom: var(--space-1); }
+.pos-label { color: var(--text-muted); }
+.track { position: relative; height: 0.375rem; background: var(--track); border-radius: var(--radius-pill); }
+.marker { position: absolute; top: 50%; width: 0.75rem; height: 0.75rem; border-radius: 50%; background: var(--accent); transform: translate(-50%, -50%); border: 2px solid var(--surface); }
+.pos-value { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.note { font-size: var(--fs-sm); margin: 0; }
+</style>

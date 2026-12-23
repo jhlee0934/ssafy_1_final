@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>로그인 시안 · 파고</title>
+  <link rel="stylesheet" href="mock.css" />
+  <style>
+    /* 로그인 화면은 종목 탭의 우주 판을 그대로 깐다(성운·별). 화면 규칙의 지도 예외를 이 화면까지 넓히는 곳이다 */
+    .stage { position: relative; overflow: hidden; background: var(--map-bg); color: var(--map-ink); }
+    .stage svg.sky { position: absolute; inset: 0; display: block; }
+    .grid { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) 24rem; gap: var(--space-4) 4rem; align-items: center;
+      max-width: 64rem; min-height: inherit; margin: 0 auto; padding: 3rem var(--space-4) 30vh; }
+    .brand-big { display: flex; align-items: center; gap: 0.75rem; margin: 0 0 var(--space-4); }
+    .brand-big .ko { font-weight: 700; letter-spacing: -0.02em; }
+    .brand-big .en { font-size: var(--fs-sm); font-weight: 600; letter-spacing: 0.2em; color: var(--map-muted); }
+    .intro h1 { max-width: 26rem; margin: 0 0 var(--space-3); font-weight: 600; line-height: 1.6; text-wrap: pretty; }
+    .intro ul { max-width: 26rem; margin: 0; padding: 0; list-style: none; color: var(--map-muted); }
+    .intro li { padding: 0.625rem 0; border-top: 1px solid var(--map-line); text-wrap: pretty; }
+    .card { padding: 1.5rem; }
+    .card h2 { margin: 0 0 var(--space-3); }
+    .form { display: flex; flex-direction: column; gap: var(--space-3); }
+    .form label { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--fs-sm); }
+    .form input { min-height: 2.75rem; padding: 0.45rem 0.75rem; border: 1px solid rgb(255 255 255 / 0.28); background: var(--map-bg); color: var(--map-ink); font: inherit; }
+    .card .foot { margin-top: var(--space-3); font-size: var(--fs-sm); color: var(--map-muted); }
+    .card .foot + .foot { margin-top: var(--space-1); }
+    .wave-label { font-size: var(--fs-sm); fill: var(--map-muted); }
+    @keyframes tw { 0%, 100% { opacity: 0.15; } 50% { opacity: 0.95; } }
+    .tw { animation: tw 5s ease-in-out infinite; }
+    @media (max-width: 48rem) {
+      .grid { grid-template-columns: minmax(0, 1fr); align-items: start; padding: var(--space-4) var(--space-3) 16rem; gap: var(--space-4); }
+      .brand-big { margin-bottom: var(--space-3); }
+    }
+  </style>
+</head>
+<body>
+  <div class="stage" id="stage">
+    <svg class="sky" id="sky" aria-hidden="true"></svg>
+    <main class="grid">
+      <section class="intro" aria-labelledby="intro-title">
+        <p class="brand-big"><span id="mark"></span><span class="ko">파고</span><span class="en" aria-hidden="true">PAGO</span></p>
+        <h1 id="intro-title">주가 대신 변동성을 예측해 포트폴리오 위험을 등급·비율·원화 금액으로 보여 줍니다</h1>
+        <ul>
+          <li>같이 움직이는 종목 묶음을 지도로 보고, 위험 기여가 한곳에 몰렸는지 점검합니다.</li>
+          <li>점검일, 급한 변화, 시장 심리 전환을 알림으로 받습니다.</li>
+          <li>사고팔 신호나 가격 판정은 내지 않습니다. DART·SEC EDGAR·KIS 같은 공식 데이터만 씁니다.</li>
+        </ul>
+      </section>
+      <section class="glass card" aria-labelledby="login-title">
+        <h2 id="login-title">로그인</h2>
+        <form class="form" onsubmit="return false">
+          <label>이메일<input type="email" autocomplete="email" /></label>
+          <label>비밀번호<input type="password" autocomplete="current-password" /></label>
+          <a class="button" href="portfolio.html">로그인</a>
+        </form>
+        <p class="foot">처음이신가요? <a href="#" class="link">가입하기</a></p>
+        <p class="foot">파고의 모든 화면은 로그인한 뒤에 보입니다.</p>
+      </section>
+    </main>
+  </div>
+
+  <script src="mock.js"></script>
+  <script>
+    document.getElementById('mark').innerHTML = Mock.mark(48)
+    Mock.shell({ name: '로그인 화면', header: false })
+    const stage = document.getElementById('stage')
+    const sky = document.getElementById('sky')
+    function paint() {
+      stage.style.minHeight = `${Math.max(560, window.innerHeight - stage.getBoundingClientRect().top - window.scrollY)}px`
+      const w = stage.clientWidth
+      const h = stage.clientHeight
+      // 파고(波高): 로고의 물결과 그 높이를 재는 세로선을 화면 폭으로 늘려 깐다. 가장 높은 마루 하나에만 자를 댄다
+      const base = h - Math.min(110, h * 0.14)
+      const rnd = Mock.seeded(11)
+      const n = Math.max(3, Math.round(w / 170))
+      const step = w / n
+      const peak = Math.min(n - 2, Math.round(n * 0.3))
+      let d = `M0 ${base}`
+      let crest = null
+      for (let i = 0; i < n; i++) {
+        // 좁은 화면에서는 마루가 바늘처럼 서지 않게 물결 폭에 맞춰 높이를 줄인다
+        const amp = i === peak ? Math.min(120, h * 0.16, step * 0.7) : Math.min(14 + rnd() * 34, step * 0.3)
+        const x0 = i * step
+        d += ` C${x0 + step * 0.3} ${base} ${x0 + step * 0.32} ${base - amp} ${x0 + step * 0.5} ${base - amp} C${x0 + step * 0.68} ${base - amp} ${x0 + step * 0.7} ${base} ${x0 + step} ${base}`
+        if (i === peak) crest = { x: x0 + step * 0.5, y: base - amp }
+      }
+      sky.setAttribute('width', w)
+      sky.setAttribute('height', h)
+      sky.innerHTML = `${Mock.sky(w, h, 'login')}
+        <path d="${d}" fill="none" stroke="#9cc0ff" stroke-opacity="0.55" stroke-width="1.5"/>
+        <line x1="${crest.x}" y1="${crest.y + 10}" x2="${crest.x}" y2="${base}" stroke="#93b3e6" stroke-width="1.5" stroke-linecap="round"/>
+        <line x1="${crest.x - 5}" y1="${crest.y + 10}" x2="${crest.x + 5}" y2="${crest.y + 10}" stroke="#93b3e6" stroke-width="1.5"/>
+        <line x1="${crest.x - 5}" y1="${base}" x2="${crest.x + 5}" y2="${base}" stroke="#93b3e6" stroke-width="1.5"/>
+        <text class="wave-label" x="${crest.x}" y="${crest.y - 10}" text-anchor="middle">파고(波高): 파도의 높이</text>`
+    }
+    paint()
+    window.addEventListener('resize', paint)
+  </script>
+</body>
+</html>
