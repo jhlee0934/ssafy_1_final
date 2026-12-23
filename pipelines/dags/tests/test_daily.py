@@ -10,7 +10,7 @@ from airflow.timetables.base import DataInterval, TimeRestriction
 DAGS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DAGS))
 
-from common import RAW_DT  # noqa: E402
+from common import DAILY_POOL, RAW_DT  # noqa: E402
 
 KST = "Asia/Seoul"
 
@@ -44,6 +44,7 @@ def bag():
 def test_schedule_in_kst(bag, dag_id, cron):
     dag = bag.dags[dag_id]
     assert dag.timetable.summary == cron and str(dag.timezone) == "Asia/Seoul" and dag.catchup is False
+    assert dag.max_active_runs == 1
 
 
 def test_daily_kr_has_no_flow_collection(bag):
@@ -64,7 +65,7 @@ def test_chain_and_retries(bag, dag_id):
         assert dag.get_task(f"load_{table}").bash_command.endswith(f"load_service_db.py --market {dag_id[-2:]} --table {table}")
     for job in ("recommend_score", "market_sentiment", "publish_ref"):
         assert dag.get_task(job).bash_command.endswith(f"{job}.py --market {dag_id[-2:]}")
-    assert all(t.retries == 2 for t in dag.tasks)
+    assert all(t.retries == 2 and t.pool == DAILY_POOL for t in dag.tasks)
 
 
 def test_us_new_disclosures_go_to_kafka(bag):

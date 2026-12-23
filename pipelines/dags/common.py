@@ -8,6 +8,9 @@ import pipeline_log
 DEFAULT_ARGS = {"retries": 2, "retry_delay": timedelta(minutes=5),
                 "on_success_callback": pipeline_log.on_success, "on_failure_callback": pipeline_log.on_failure,
                 "on_retry_callback": pipeline_log.on_retry}
+# daily_kr과 daily_us가 밀려 함께 켜져도 태스크가 하나씩만 돌게 하는 슬롯 1개짜리 pool(명세서 2.4).
+# airflow-init(infra/docker-compose.yml)이 만든다. pool이 없으면 태스크가 오류 없이 시작되지 않는다
+DAILY_POOL = "daily_batch"
 MARKETS = ("kr", "us")
 MARKET_TZ = {"kr": "Asia/Seoul", "us": "America/New_York"}
 COLLECT = "/opt/project/pipelines/collect"
