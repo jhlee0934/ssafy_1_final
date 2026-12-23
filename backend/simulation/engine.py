@@ -26,6 +26,8 @@ class State:
     seed_krw: int
     check_months: int
     variant: str
+    # 조정안의 채우기 모드(명세서 3.6 1번). 기본 stock은 저장된 sim@1 결과를 그대로 내고, auto가 서비스 API 기본이다
+    fill_mode: str = "stock"
     holdings: list[dict] = None
     prev: dict | None = None
     checks: list[dict] = field(default_factory=list)
@@ -36,17 +38,17 @@ class State:
             self.holdings = [{"cash_currency": "KRW", "quantity": self.seed_krw}]
 
 
-def states(profiles, seeds, variants=("managed", "hold")) -> list[State]:
+def states(profiles, seeds, variants=("managed", "hold"), fill_mode="stock", months=CHECK_MONTHS) -> list[State]:
     out = []
     for p in profiles:
         for s in seeds:
             for v in variants:
                 if v == "hold":
                     # 조정 안 함: 첫 점검일에 한 번 맞춘 뒤 끝까지 그대로 둔다
-                    out.append(State(p, s, 0, "hold"))
+                    out.append(State(p, s, 0, "hold", fill_mode))
                 else:
                     # index: 카드 대신 지수 ETF로 주식 몫을 채운다. 같은 틀에서 종목 고르기의 몫을 떼어 보려는 비교다
-                    out += [State(p, s, m, v) for m in CHECK_MONTHS]
+                    out += [State(p, s, m, v, "stock" if v == "index" else fill_mode) for m in months]
     return out
 
 
@@ -91,6 +93,7 @@ def record(day: date, result: dict | None, error: str | None, applied: bool, hol
     a = r.get("allocation", {})
     return _plain({
         "date": day, "as_of": r.get("as_of"), "applied": applied, "error": error, "steps": r.get("steps", []),
+        "fill_mode": r.get("fill_mode"),
         "nothing_to_do": r.get("nothing_to_do"),
         "allocation": {k: a.get(k) for k in ("base", "applied", "before", "after")},
         "sentiment": a.get("sentiment"), "market_share": a.get("market_share"), "target_sigma": r.get("target_sigma"),
@@ -124,10 +127,11 @@ def run_check(state: State, day: date) -> None:
     # 같은 비율로 늘려 채운다(설계 4.4 1번). 첫 점검의 매수는 조정안 밖이라 기록의 trades에 나오지 않는다
     if state.variant == "index" and not state.checks:
         buy_index(state, day)
+    mode = {} if state.fill_mode == "stock" else {"fill_mode": state.fill_mode}
     try:
         with pinned(day):
             result = propose_holdings(state.holdings, state.profile, dict(TEMPLATES[state.profile]), state.prev,
-                                      cards=[] if state.variant == "index" else None)
+                                      cards=[] if state.variant == "index" else None, **mode)
     except (Unavailable, ValidationError) as e:
         state.checks.append(record(day, None, f"{type(e).__name__}: {e}", False, state.holdings))
         return
