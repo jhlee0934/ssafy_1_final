@@ -6,6 +6,7 @@ import Disclaimer from '../Disclaimer.vue'
 import Num from '../Num.vue'
 import SmoothFold from '../SmoothFold.vue'
 import StarButton from '../StarButton.vue'
+import StockLogo from '../StockLogo.vue'
 import Term from '../Term.vue'
 import AiCommentary from './AiCommentary.vue'
 import BusinessCard from './BusinessCard.vue'
@@ -161,7 +162,7 @@ function tryInPortfolio() {
       </div>
       <template v-if="detail">
         <!-- 별은 h1 밖에 둔다. 안에 두면 제목 이름에 버튼 이름이 섞여 읽힌다 -->
-        <div class="name-row"><h1>{{ title }}</h1><span v-if="held" class="chip">보유</span></div>
+        <div class="name-row"><StockLogo :market="inst.market" :symbol="inst.symbol" :size="36" collapse /><h1>{{ title }}</h1><span v-if="held" class="chip">보유</span></div>
         <p class="cap">
           {{ MARKET_NAMES[inst.market] }} · {{ inst.symbol }} · {{ inst.is_etf ? 'ETF' : (inst.sector ?? '업종 없음') }}<template v-if="inst.leveraged"> · <Term k="leverage" /></template>
           <template v-if="priceText"> · <Num :text="priceText" /></template>

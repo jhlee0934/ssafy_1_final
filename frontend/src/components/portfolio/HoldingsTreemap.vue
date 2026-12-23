@@ -11,7 +11,7 @@ import { usePortfolioStore } from '../../stores/portfolio.js'
 import { homeSky, skyLens } from '../../sky.js'
 import { MAX_LIGHTS, drawGlass, glow, hasGlass } from '../../glass.js'
 import SkyBackdrop from '../SkyBackdrop.vue'
-import { logoBox, logoUrl } from '../../logo.js'
+import { flagBox, flagUrl, logoBox, logoUrl } from '../../logo.js'
 import Icon from '../Icon.vue'
 import AddAssetPop from './AddAssetPop.vue'
 import ChangeTable from './ChangeTable.vue'
@@ -420,14 +420,16 @@ const pop = computed(() => {
 })
 // 트리맵 위 숫자는 판에 그린 느낌표 개수다. 항목 수로 세면 한 칸에 둘(비중 한도 + 하락 전환)이 붙거나 느낌표를 못 그리는
 // 작은 칸이 있을 때 눈으로 센 개수와 어긋난다(사용자 피드백 2026-12-21). 작은 칸의 항목은 칸 정보 창에 보인다
-// 로고가 없는 종목(ETF·일부 소형주). 받아 보고서야 알 수 있어 실패한 주소를 적어 두고 다시 그리지 않는다
+// 로고가 없는 종목(일부 소형주). 받아 보고서야 알 수 있어 실패한 주소를 적어 두고 다시 그리지 않는다
 const noLogo = ref(new Set())
+// 국기만 먼저 뜨지 않게 로고가 그려진 뒤에 겹친다
+const gotLogo = ref(new Set())
 // 이름 아래 둘째 줄(주 수·기본 채권 표시, !126)까지 비켜 48px 아래에 둔다. 둘째 줄이 없는 칸도 같은 자리에 두어 줄이 생겨도 로고가 튀지 않게 한다
 const logoOf = (c) => {
   if (!c.a.market) return null
   const url = logoUrl(c.a.market, c.a.symbol)
   const box = noLogo.value.has(url) ? null : logoBox(c.w, c.h, (big(c) ? 58 : fits(c) ? 48 : (heldAt(c)?.y ?? -6) + 6) + padOf(c))
-  return box && { url, ...box }
+  return box && { url, ...box, flag: flagBox(box.size) }
 }
 const cellMark = (c) => cellHasMark(c, cellChecks(c).length)
 const checkCount = computed(() => markCount(cells.value, frames.value, cellChecks))
@@ -1119,8 +1121,10 @@ onBeforeUnmount(() => clearTimeout(bakeTimer))
           @pointerdown="onDown($event, c)" @pointermove="onMove($event, c)" @pointerup="onUp($event, c)" @pointercancel="onCancel"
           @click="onClick(c)" @keydown.enter.prevent="openEdit(c)" @keydown.space.prevent="openEdit(c)" @keydown="onCellKey($event, c)" @blur="keyed = null" @contextmenu.prevent>
           <rect class="body" x="1" y="1" v-bind="dims(c)" :style="{ ...size(c), fill: c.look.bg }" />
-          <image v-for="l in [logoOf(c)].filter(Boolean)" :key="l.url" class="logo" :href="l.url" :width="l.size" :height="l.size" :style="{ transform: `translate(${l.x}px, ${l.y}px)` }"
-            @error="noLogo.add(l.url)" />
+          <g v-for="l in [logoOf(c)].filter(Boolean)" :key="l.url" class="logo-at" :style="{ transform: `translate(${l.x}px, ${l.y}px)` }">
+            <image :href="l.url" :width="l.size" :height="l.size" @load="gotLogo.add(l.url)" @error="noLogo.add(l.url)" />
+            <image v-if="gotLogo.has(l.url)" :href="flagUrl(c.a.market)" :x="l.flag.x" :y="l.flag.y" :width="l.flag.w" :height="l.flag.h" />
+          </g>
           <text v-if="fits(c)" x="10" :y="nameY(c)" class="name" :class="{ big: big(c) }" :style="{ fill: c.look.fg }">{{ clip(c, (cellChecks(c).length ? 20 : 0) + padOf(c)) }}</text>
           <text v-else-if="c.a.cash_currency && c.h > 48" :x="c.w / 2" y="22" text-anchor="middle" class="name" :style="{ fill: c.look.fg }">{{ nameOf(c) }}</text>
           <template v-for="h in [heldAt(c)].filter(Boolean)" :key="h.moved">
@@ -1192,7 +1196,10 @@ onBeforeUnmount(() => clearTimeout(bakeTimer))
           <text v-if="toss.out || fits(toss.c)" x="10" :y="nameY(toss)" class="name" :class="{ big: big(toss) }" :style="{ fill: toss.c.look.fg }">{{ clipTo(toss.c.label, (toss.w - 18) / (big(toss) ? BIG_SCALE : 1)) }}</text>
           <text v-for="h in [toss.out ? { x: 10, y: big(toss) ? 47 : 40, text: heldText(toss.c) } : heldAt(toss.c)].filter(Boolean)" :key="h.text" :x="h.x" :y="h.y" class="held" :style="{ fill: toss.c.look.fg }">{{ h.text }}</text>
           <!-- 로고가 사라지면 칸이 비치는 것처럼 보인다. 판 밖에서는 그 자리에 '삭제하기'가 온다 -->
-          <image v-for="l in (toss.out ? [] : [logoOf(toss.c)]).filter(Boolean)" :key="l.url" class="logo" :href="l.url" :width="l.size" :height="l.size" :style="{ transform: `translate(${l.x}px, ${l.y}px)` }" />
+          <g v-for="l in (toss.out ? [] : [logoOf(toss.c)]).filter(Boolean)" :key="l.url" class="logo-at" :style="{ transform: `translate(${l.x}px, ${l.y}px)` }">
+            <image :href="l.url" :width="l.size" :height="l.size" />
+            <image v-if="gotLogo.has(l.url)" :href="flagUrl(toss.c.a.market)" :x="l.flag.x" :y="l.flag.y" :width="l.flag.w" :height="l.flag.h" />
+          </g>
           <g v-if="toss.out" :transform="`translate(${toss.w / 2} ${toss.h - 32})`">
             <rect class="fly-label" x="-76" y="-20" width="152" height="42" />
             <text y="-3" text-anchor="middle" class="fly-remove">{{ TOSS_TEXT.remove }}</text>
@@ -1384,9 +1391,9 @@ svg.notch .cell.tight, svg.animate .cell.tight { transition: none; }
 .pill.up { stroke: var(--rise); }
 .pill.down { stroke: var(--fall); }
 .size-tip { min-width: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
-.logo { clip-path: inset(0 round 22%); pointer-events: none; }
-svg.animate .logo { transition: transform 450ms cubic-bezier(0.2, 0.8, 0.2, 1); }
-@media (prefers-reduced-motion: reduce) { svg.animate .logo { transition: none; } }
+.logo-at { pointer-events: none; }
+svg.animate .logo-at { transition: transform 450ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+@media (prefers-reduced-motion: reduce) { svg.animate .logo-at { transition: none; } }
 .lamp { pointer-events: none; }
 /* 고른 칸·초점 테두리가 유리의 둥글기와 맞아야 한다 */
 .body, .fly-body { rx: var(--r); }
