@@ -256,6 +256,19 @@ export function applyProposalRows(rows, assets) {
   return out
 }
 
+// 추가 투자(명세서 5.3)를 시작할 때 고정하는 보유: 편집 표의 행(단가·손절선)에 평가 결과의 원화 한 주 값·등급을 붙인다.
+// 재계산이 실패하거나 아직이면 옛 결과가 남는다. 결과에 없는 종목은 저장에서 사라지므로 null이고, 한 주 값은 결과의 수량으로 나눈다
+export function heldAssets(rows, result) {
+  const by = new Map(result.assets.map((a) => [assetKey(a), a]))
+  // 원화 현금은 칸을 줄이며 방금 생긴 행일 수 있고 값을 결과에서 읽지 않아도 된다
+  if (!by.has(KRW_CASH)) by.set(KRW_CASH, { quantity: 1, value_krw: 1 })
+  if (rows.some((r) => !by.has(r.key) || !(toNumber(r.quantity) > 0))) return null
+  return rows.map((r) => {
+    const a = by.get(r.key)
+    return { ...r, quantity: toNumber(r.quantity), price_krw: a.value_krw / a.quantity, score: a.score, sigma: a.sigma, cluster_id: a.cluster_id }
+  })
+}
+
 // 설계 4.8 조정안 영수증: 나가는 돈(덜기)과 들어가는 돈(채우기)을 한 장에. 총액 고정이라 두 합계가 같다
 // (달러 현금은 1·2단계가 건드리지 않고, 거래 단위 자투리는 원화 현금 행에 이미 들어 있다).
 // excluded는 '빼고 다시 보기'로 뺀 종목 [{key, label, before, krw}]. 서버는 그 평가액을 원화 현금으로 바꾼 표로 계산해
@@ -398,11 +411,12 @@ export const ASSET_GROUPS = ['stock', 'bond', 'cash']
 // byCluster면 '주식' 하위 칸 안을 다시 군집(item.cluster)별 칸(level 3)으로 묶는다(사용자 피드백 2026-12-21, ETF 칸은 그대로).
 // budget({ ratios(정수 %), unallocatedStockKrw })은 처음 구성(명세서 5.3)이다: 바깥 칸을 담은 금액이 아니라 정한 비율로 나누고,
 // 아직 담지 않은 주식 몫을 주식 칸 안의 빈 칸(SLOT_KEY)으로 남긴다. 하위 칸은 두지 않는다. edges는 끌 수 있는 두 경계의 자리다.
+// empty: 저장된 포트폴리오에서 주식을 줄여 생긴 빈 칸(원). 주식 칸 끝에 띠로 떼어 끄는 동안 다른 칸의 줄 나눔이 흔들리지 않는다.
 // 세로로 좁은 바깥 칸(TIGHT 폭)은 이름과 비율이 한 줄에 안 들어가 띠를 높여(tightHead) 두 줄로 쓴다(tight)
 // items: { key, value, group: 'stock'|'bond'|'cash', etf: boolean, cluster }, target: { stock, bond, cash } 0~1. frames의 level은 바깥 1, 하위 2, 군집 3
 export const SLOT_KEY = 'slot:stock-empty'
 const TIGHT = { min: 40, max: 92, height: 120 }
-export function assetSlice(items, target, width, height, { dir = 'row', thin = 8, least = 0, pad = 3, subPad = pad, head = 20, tightHead = 58, byCluster = false, budget = null, plan = null } = {}) {
+export function assetSlice(items, target, width, height, { dir = 'row', thin = 8, least = 0, pad = 3, subPad = pad, head = 20, tightHead = 58, byCluster = false, budget = null, plan = null, empty = 0 } = {}) {
   const row = dir === 'row'
   const along = row ? width : height
   const rect = (start, len) => (row ? { x: start, y: 0, w: len, h: height } : { x: 0, y: start, w: width, h: len })
@@ -430,6 +444,8 @@ export function assetSlice(items, target, width, height, { dir = 'row', thin = 8
     })
   }
   const sums = Object.fromEntries(ASSET_GROUPS.map((g) => [g, items.filter((i) => i.group === g).reduce((t, i) => t + Math.max(0, i.value), 0)]))
+  const filled = sums.stock
+  sums.stock += empty
   const total = ASSET_GROUPS.reduce((t, g) => t + sums[g], 0)
   const goal = slice((g) => Math.max(0, target?.[g] ?? 0))
   const hasTarget = ASSET_GROUPS.some((g) => target?.[g] > 0)
@@ -439,13 +455,21 @@ export function assetSlice(items, target, width, height, { dir = 'row', thin = 8
   for (const f of now) {
     const g = f.key
     const tight = row && !f.thin && f.w >= TIGHT.min && f.w < TIGHT.max && f.h >= TIGHT.height
-    const inner = tight ? frameInner(f, pad, tightHead, { minW: TIGHT.min }) : frameInner(f, pad, head)
+    let inner = tight ? frameInner(f, pad, tightHead, { minW: TIGHT.min }) : frameInner(f, pad, head)
     frames.push({ ...f, head: inner.head && !tight, tight, level: 1 })
     const mine = items.filter((i) => i.group === g)
     if (budget && g === 'stock' && budget.unallocatedStockKrw > 0) mine.push({ key: SLOT_KEY, value: budget.unallocatedStockKrw })
     if (budget || g !== 'stock' || !(sums.stock > 0)) {
       cells.push(...shift(squarify(mine, inner.w, inner.h, plan, g), inner, { group: g }))
       continue
+    }
+    if (empty > 0) {
+      const share = empty / sums.stock
+      const wide = inner.w >= inner.h
+      const [w, h] = wide ? [inner.w * share, inner.h] : [inner.w, inner.h * share]
+      cells.push({ key: SLOT_KEY, group: g, x: inner.x + inner.w - w, y: inner.y + inner.h - h, w, h })
+      if (!(filled > 0)) continue
+      inner = { ...inner, w: wide ? inner.w - w : inner.w, h: wide ? inner.h : inner.h - h }
     }
     const subs = [['stock-stock', false], ['stock-etf', true]]
       .map(([id, etf]) => ({ id, items: mine.filter((i) => !!i.etf === etf) }))
@@ -502,8 +526,9 @@ export function dragQuantity({ sizeAt, size, target, from, max, unit = 1 }) {
 }
 
 // 한 종목의 수량을 바꿨을 때 트리맵이 그릴 값(스토어를 바꾸지 않고 변 길이를 재려고 쓴다). 돈의 규칙은 스토어의 resize와 같다:
-// 저장된 포트폴리오는 원화 현금이 차액을 받고, 처음 구성은 빈 칸을 먼저 쓰고 모자라면 주식 비율이 현금 비율에서 늘어난다
-export function resizePreview(items, budget, { key, price, from }, quantity) {
+// 저장된 포트폴리오는 주식을 줄인 돈이 빈 칸(empty)으로 가고 늘릴 때는 빈 칸을 먼저 쓴 뒤 현금을 쓴다. 처음 구성은 빈 칸을 먼저 쓰고 모자라면 주식 비율이 현금 비율에서 늘어난다
+// moved: 지금까지 주식과 현금이 주고받은 합(스토어의 stockMoved)
+export function resizePreview(items, budget, { key, price, from, moved = 0, empty = 0 }, quantity) {
   const cost = (quantity - from) * price
   const next = items.map((i) => (i.key === key ? { ...i, value: quantity * price } : i))
   if (budget) {
@@ -516,22 +541,22 @@ export function resizePreview(items, budget, { key, price, from }, quantity) {
     return { items: next, budget: { ...budget, ratios, unallocatedStockKrw: Math.max(0, spare - cost) } }
   }
   const cash = next.find((i) => i.key === KRW_CASH)
-  if (!cash) return { items: [...next, { key: KRW_CASH, value: Math.max(0, -cost), group: 'cash', etf: false, cluster: 'etc' }], budget }
-  return { items: next.map((i) => (i === cash ? { ...i, value: Math.max(0, i.value - cost) } : i)), budget }
+  const row = Math.max(0, (cash?.value ?? 0) + empty - cost)
+  const stock = items.find((i) => i.key === key)?.group === 'stock'
+  const rest = Math.min(Math.max(0, stock ? moved - cost : moved), row)
+  if (!cash) return { items: [...next, { key: KRW_CASH, value: row - rest, group: 'cash', etf: false, cluster: 'etc' }], budget, empty: rest }
+  return { items: next.map((i) => (i === cash ? { ...i, value: row - rest } : i)), budget, empty: rest }
 }
 
-// 현금 칸 끌기의 한 칸(원·달러). 총액의 1/10000~1/1000이 되는 10의 거듭제곱이라 끄는 동안 부드럽고 금액은 둥글게 떨어진다
-export const cashStep = (total, price) => 10 ** Math.max(0, Math.floor(Math.log10(total / price / 1000)))
+// 현금 칸 끌기의 한 칸(원). 총액의 1/10000~1/1000이 되는 10의 거듭제곱이라 끄는 동안 부드럽고 금액은 둥글게 떨어진다
+export const cashStep = (total) => 10 ** Math.max(0, Math.floor(Math.log10(total / 1000)))
 
-// 현금 칸의 변을 d(px)만큼 옮긴 손에 맞는 금액. 종목과 달리 다른 칸이 차액을 받지 않아 총액이 바뀌므로 비율에서 거꾸로 푼다.
-// 판을 다 덮으려면 금액이 끝없이 커져 90%에서 멈추고, 0원 행은 저장이 막혀 한 칸은 남긴다(빼기는 판 밖으로 끌어서 한다)
-// 두 통화는 한 자산군 안에 쌓이므로 다른 통화(other)까지 합친 비율로 풀고 뺀다
-export function cashDrag({ from, price, rest, other = 0, along, step }, d) {
-  const cash = from * price + other
-  const now = cash / (cash + rest)
-  const share = Math.min(Math.max(0.9, now), Math.max(0, now + d / along))
-  const q = Math.round(((rest * share) / (1 - share) - other) / price / step) * step
-  return d < 0 ? Math.min(from, Math.max(step, q)) : Math.max(from, q)
+// 현금 칸의 변을 d(px)만큼 옮긴 손에 맞는 금액. 총액은 그대로이고 주식의 빈 칸과만 주고받는다(사용자 결정 2026-12-23):
+// 빈 칸을 다 받은 금액(max)보다 넓어지지 않고, 칸이 사라져 되돌릴 손잡이가 없어지지 않게 한 칸은 남긴다
+export function cashDrag({ from, max, total, along, step }, d) {
+  const q = Math.round((from + (d / along) * total) / step) * step
+  if (d < 0) return { quantity: Math.min(from, Math.max(Math.min(step, from), q)), blocked: false }
+  return { quantity: Math.min(max, Math.max(from, q)), blocked: q > max }
 }
 
 // 저장본과 지금 표에서 수량이 다른(더했거나 뺀 것 포함) 행의 키

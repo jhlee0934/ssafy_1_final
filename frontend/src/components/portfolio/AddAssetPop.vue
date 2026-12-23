@@ -1,12 +1,13 @@
 <script setup>
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { assetLabel } from '../../copy.js'
-import { assetKey, toNumber } from '../../portfolio.js'
+import { ADD_OVER_CASH, NO_CASH, assetLabel } from '../../copy.js'
+import { KRW_CASH, assetKey, toNumber } from '../../portfolio.js'
+import { fetchQuotes } from '../../stores/builder.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
 import SearchBox from '../SearchBox.vue'
 
 // 자산군 칸의 + 단추로 여는 추가 창(사용자 피드백 2026-12-21). 주식·채권은 검색해 고른 뒤 수량을, 현금은 원화·달러를 고른 뒤
-// 금액을 받아 편집 표에 바로 더한다(2번 재계산 흐름). 이미 있는 자산이면 새 행 대신 그 행 수량을 바꾼다
+// 금액을 받아 편집 표에 바로 더한다(2번 재계산 흐름). 평가한 포트폴리오면 총액이 그대로이게 원화 현금(빈 칸 포함)으로 담는다. 이미 있는 자산이면 새 행 대신 그 행 수량을 바꾼다
 const props = defineProps({ group: { type: String, required: true } })
 const emit = defineEmits(['done'])
 const store = usePortfolioStore()
@@ -35,15 +36,42 @@ async function onPick(found) {
   amountInput.value?.focus()
 }
 
-function add() {
+const busy = ref(false)
+async function add() {
   const n = toNumber(amount.value)
   if (!item.value) return
   if (!(n > 0)) {
     error.value = props.group === 'cash' ? '금액을 넣어 주세요.' : '수량을 넣어 주세요.'
     return
   }
-  if (existing.value) store.update(existing.value.key, { quantity: String(n) })
-  else store.add({ ...item.value, quantity: n })
+  if (props.group === 'cash' || !store.result) {
+    if (existing.value) store.update(existing.value.key, { quantity: String(n) })
+    else store.add({ ...item.value, quantity: n })
+    return emit('done')
+  }
+  const wanted = item.value
+  busy.value = true
+  let price = null
+  try {
+    price = (await fetchQuotes([wanted]))[0]?.price_krw ?? null
+  } catch { /* 아래에서 시세가 없을 때와 같이 알린다 */ }
+  busy.value = false
+  // 시세를 기다리는 동안 다른 종목으로 바꿨다
+  if (item.value !== wanted) return
+  if (!price) {
+    error.value = '시세를 받지 못했습니다. 잠시 뒤 다시 해 주세요.'
+    return
+  }
+  const from = toNumber(existing.value?.quantity) ?? 0
+  const cash = toNumber(store.rows.find((r) => r.key === KRW_CASH)?.quantity) ?? 0
+  // 소수 주를 가졌으면 내림이 가진 수량보다 작아질 수 있다
+  const max = Math.max(from, Math.floor(from + cash / price))
+  if (n > from && (n - from) * price > cash) {
+    error.value = max > from ? ADD_OVER_CASH : NO_CASH
+    amount.value = max > 0 ? String(max) : ''
+    return
+  }
+  store.buy(wanted, n, price)
   emit('done')
 }
 </script>
@@ -73,7 +101,7 @@ function add() {
         <input ref="amountInput" v-model="amount" type="text" inputmode="decimal" autocomplete="off" />
         <span>{{ unit }}</span>
       </label>
-      <button type="submit" class="button small">{{ existing ? '바꾸기' : '추가' }}</button>
+      <button type="submit" class="button small" :disabled="busy">{{ existing ? '바꾸기' : '추가' }}</button>
     </form>
     <p v-if="existing" class="caption">이미 {{ existing.quantity }}{{ unit }} 있습니다. 넣은 값으로 바꿉니다.</p>
     <p v-if="error" class="form-error" role="alert">{{ error }}</p>

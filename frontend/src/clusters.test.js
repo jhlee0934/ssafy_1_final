@@ -463,7 +463,19 @@ test('starField는 판 넓이에 비례한 별을 늘 같은 자리에 두고 �
 })
 
 // 종목 탭 통합(JMC-111)
-import { guestSpot, memberIndex, starFocus } from './clusters.js'
+import { guestSpot, memberIndex, sectorCluster, starFocus } from './clusters.js'
+
+test('sectorCluster: 같은 업종 묶음 가운데 그 시장 종목이 가장 많은 것, 업종이 없으면 null', () => {
+  const c = (id, name, kr, us) => ({ id, name, markets: { kr, us } })
+  const tree = { parents: [{ children: [c('g-1', '금융 · 반도체·전자홀딩스', 9, 900), c('g-2', '반도체·전자 · A', 40, 10)] }, { children: [c('g-3', '반도체·전자 · B', 5, 80)] }] }
+  assert.equal(sectorCluster(tree, 'us', '반도체·전자'), 'g-3')
+  assert.equal(sectorCluster(tree, 'kr', '반도체·전자'), 'g-2')
+  assert.equal(sectorCluster(tree, 'us', '운송'), null)
+  // 이름이 겹치는 업종: '운송'이 '자동차·운송장비'로 가지 않는다
+  const ship = { parents: [{ children: [c('g-4', '자동차·운송장비 · 조선', 57, 0), c('g-5', '운송 · 해운', 13, 0)] }] }
+  assert.equal(sectorCluster(ship, 'kr', '운송'), 'g-5')
+  assert.equal(sectorCluster(tree, 'kr', null), null)
+})
 
 test('memberIndex: 트리 대표 종목 → 하위 묶음 id', () => {
   const tree = { parents: [{ id: 'gp-1', children: [{ id: 'g-1', members: [{ market: 'kr', symbol: '005930' }] }, { id: 'g-2', members: [{ market: 'us', symbol: 'NVDA' }] }] }] }

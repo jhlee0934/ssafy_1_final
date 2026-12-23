@@ -419,9 +419,8 @@ class ProposalApiTests(ProposalApiBase):
         assert self.post([stock("A", 1)]).status_code == 503
 
 
-@override_settings(CACHES=LOCMEM)
-class FillModeApiTests(ProposalApiBase):
-    """명세서 3.6 1번 채우기 모드."""
+class IndexEtfBase(ProposalApiBase):
+    """지수 ETF 세 개와 환율을 갖춘 준비. 채우기 모드와 추가 투자 테스트가 함께 쓴다."""
 
     def setUp(self):
         super().setUp()
@@ -442,13 +441,18 @@ class FillModeApiTests(ProposalApiBase):
         return self.client.post("/api/portfolio/proposal", {"holdings": holdings, "risk_profile": profile, **extra},
                                 content_type="application/json")
 
-    def short_rows(self):
-        # 주식 0 / 채권 30 / 현금 70 → 주식 55만 원을 채운다
-        return [bond(300_000), krw(700_000)]
-
     def four_candidates(self, price=1_000):
         for k in range(4):
             self.candidate(f"C{k}", f"g-{k + 2}", f"gp-{k + 2}", price=price)
+
+
+@override_settings(CACHES=LOCMEM)
+class FillModeApiTests(IndexEtfBase):
+    """명세서 3.6 1번 채우기 모드."""
+
+    def short_rows(self):
+        # 주식 0 / 채권 30 / 현금 70 → 주식 55만 원을 채운다
+        return [bond(300_000), krw(700_000)]
 
     def test_default_is_auto(self):
         r = self.post(self.short_rows())
@@ -660,3 +664,84 @@ class FillModeApiTests(ProposalApiBase):
         rows = self.rows(b)
         assert "concentration" in b["steps"] and rows["A"]["diff_krw"] < 0 < rows["069500"]["diff_krw"], b
         assert rows["B"]["diff_krw"] == 0 and abs(rows["KRW"]["diff_krw"]) < 2_000, b
+
+
+@override_settings(CACHES=LOCMEM)
+class NewMoneyApiTests(IndexEtfBase):
+    """명세서 3.6 '추가 투자': 기존 행은 줄이지 않고 새 돈만 기준 비율대로 나눠 담는다."""
+
+    def add(self, holdings, amount, **extra):
+        b = self.body(holdings, **{"fill_mode": "core", "new_money_krw": amount, **extra})
+        assert b["steps"] == ["new_money"], b
+        for a in b["assets"]:
+            assert a["quantity_after"] >= a["quantity_before"], a
+        assert abs(sum(a["diff_krw"] for a in b["assets"]) - amount) <= len(b["assets"]), b["assets"]
+        assert abs(sum(a["weight_after"] for a in b["assets"]) - 1) < 1e-6, b["assets"]
+        return b
+
+    def test_omitted_keeps_shape(self):
+        b = self.body(self.template_rows())
+        assert set(b) == TOP_KEYS and b["steps"] == [], b
+
+    def test_small_money_is_still_split(self):
+        # 5%p 허용 폭을 보지 않는다. 채권 몫 2.4만 원 = 2주
+        b = self.add(self.template_rows(), 80_000)
+        assert self.rows(b)["114260"]["diff_krw"] == 20_000, b["assets"]
+        assert sum(self.index_krw(b).values()) > 0, b["assets"]
+
+    def test_skewed_stock_still_gets_its_share(self):
+        # 주식이 이미 80%여도 새 돈은 정한 비율대로 나눈다. 부족분으로 나누면 주식 몫이 0이 되어 담을 칸이 없다
+        self.kr("A")
+        b = self.add([stock("A", 800), bond(100_000), krw(100_000)], 1_000_000)
+        assert self.rows(b)["A"]["diff_krw"] == 0 and abs(b["fill"]["stock"] - 550_000) < 30_000, b["fill"]
+
+    def test_all_stock_split_for_auto_fill(self):
+        # 화면의 자동 담기: 남은 주식 예산만 보내고 모두 주식에 넣는다
+        self.four_candidates()
+        b = self.add([bond(900_000), krw(100_000)], 1_000_000, fill_mode="auto",
+                     base_allocation={"stock": 100, "bond": 0, "cash": 0})
+        assert b["fill"]["bond"] == 0 and b["fill"]["stock"] > 950_000, b["fill"]
+
+    def test_concentrated_holding_is_not_cut(self):
+        self.kr("A", sigma=0.6)
+        self.kr("B")
+        self.kr("C")
+        rows = [stock("A", 450), stock("B", 50), stock("C", 50), bond(300_000), krw(150_000)]
+        assert "concentration" in self.body(rows, fill_mode="core")["steps"]
+        self.add(rows, 100_000)
+
+    def test_existing_cash_is_not_spent(self):
+        b = self.add([bond(300_000), krw(700_000)], 100_000)
+        assert self.rows(b)["KRW"]["quantity_after"] >= 700_000, b["assets"]
+
+    def test_fractional_shares_kept(self):
+        make_instrument("us", "AAPL", sigma=0.3, seed=1)
+        b = self.add([stock("AAPL", 1.23456784, market="us"), krw(100_000)], 100_000)
+        assert self.rows(b)["AAPL"]["quantity_after"] == 1.23456784, b["assets"]
+
+    def test_no_krw_row_gets_new_row(self):
+        self.kr("A")
+        b = self.add([stock("A", 600), bond(400_000)], 1_000_000)
+        cash = self.rows(b)["KRW"]
+        assert cash["quantity_before"] == 0 and cash["quantity_after"] > 0, cash
+
+    def test_less_than_one_share_stays_cash(self):
+        b = self.add(self.template_rows(), 500)
+        assert self.rows(b)["KRW"]["diff_krw"] == 500, b["assets"]
+
+    def test_usd_cash_untouched_with_new_money(self):
+        self.kr("A")
+        b = self.add([stock("A", 500), {"cash_currency": "USD", "quantity": 300}], 1_000_000)
+        assert self.rows(b)["USD"]["quantity_after"] == 300, b["assets"]
+
+    def test_cards_share_new_money(self):
+        self.four_candidates()
+        b = self.add(self.template_rows(), 1_000_000, fill_mode="hybrid")
+        assert b["cards"] and sum(c["amount_krw"] for c in b["cards"]) <= 0.3 * 550_000 + 1_000, b["cards"]
+
+    def test_invalid_values(self):
+        rows = self.template_rows()
+        for bad in ({"new_money_krw": 0}, {"new_money_krw": -1}, {"new_money_krw": "abc"},
+                    {"new_money_krw": 10**15 + 1}, {"new_money_krw": 1000, "preserve_holdings": True}):
+            r = self.post(rows, **bad)
+            assert r.status_code == 400 and "new_money_krw" in r.json()["fields"], (bad, r.json())

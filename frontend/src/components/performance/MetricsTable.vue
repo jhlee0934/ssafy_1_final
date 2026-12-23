@@ -7,7 +7,7 @@ const props = defineProps({
   summary: { type: Object, required: true },
   benchmarkLabel: { type: String, required: true },
   caption: { type: String, required: true },
-  // 적립식은 첫 행이 시간가중 수익률이 아니라 낸 돈 대비 비율이고, 비교 대상이 포트폴리오가 아니라 종목이다
+  // 적립식은 첫 행이 시간가중 수익률이 아니라 지불액 대비 비율이고, 비교 대상이 포트폴리오가 아니라 종목이다
   returnLabel: { type: String, default: '기간 수익률' },
   mineLabel: { type: String, default: '포트폴리오' },
 })

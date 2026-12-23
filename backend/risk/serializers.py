@@ -105,3 +105,11 @@ class ProposalSerializer(EvaluateSerializer):
     base_allocation = AllocationSerializer(required=False)
     # 명세서 3.6 '내 종목 유지': 카드 없이 지수·채권·현금으로만 맞추고, 가진 주식은 절반까지만 던다
     preserve_holdings = serializers.BooleanField(default=False)
+    # 명세서 3.6 '추가 투자': 아직 보유 목록에 없는 새 돈(원). 있으면 기존 행을 줄이지 않고 이 돈만 기준 비율대로 나눠 담는다
+    new_money_krw = serializers.IntegerField(min_value=1, max_value=10**15, required=False)
+
+    def validate(self, attrs):
+        # 내 종목 유지는 덜기를 반만 하는 안이라, 아무것도 덜지 않는 추가 투자와 함께 쓸 뜻이 없다
+        if attrs["preserve_holdings"] and "new_money_krw" in attrs:
+            raise serializers.ValidationError({"new_money_krw": ["내 종목 유지와 함께 쓸 수 없습니다."]})
+        return attrs

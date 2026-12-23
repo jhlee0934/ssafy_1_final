@@ -59,6 +59,8 @@ export const LEAVE_TITLE = '저장하지 않은 변경이 있습니다'
 export const LEAVE_BODY = '보유 종목 편집에서 바꾼 내용을 저장할까요?'
 export const LEAVE_PROPOSAL_BODY = '조정안에서 바꾼 수량으로 저장할까요? 다음 점검일도 오늘부터 다시 셉니다.'
 export const LEAVE_BUILDER_BODY = '처음 구성에서 만든 내용을 저장할까요? 담지 않은 주식 예산은 현금으로 저장됩니다.'
+export const LEAVE_ADD_BODY = '추가 투자로 담은 내용을 저장할까요? 담지 않은 주식 예산은 현금으로 저장됩니다.'
+export const LEAVE_SLOT_BODY = '고친 비중과 빈 칸에 담은 종목을 저장할까요? 담지 않은 금액은 현금으로 저장됩니다.'
 export const LEAVE_ACTIONS = { cancel: '취소', discard: '저장 안 함', save: '저장' }
 export const SAVE_BLOCKED = '저장할 수 없는 칸이 있습니다. 보유 종목 편집을 확인해 주세요.'
 // 화면의 표가 지금 고른 포트폴리오의 것이 아닐 때(표 받기 실패 뒤). 저장하면 다른 포트폴리오를 덮어쓰므로 막는다
@@ -245,6 +247,24 @@ export const HERO_LOSS_LABEL = '손실이 난 달의 평균 손실'
 // 원화 현금만 담으면 손실이 0이라 이 문구가 사실과 달라 붙이지 않는다
 export const heroLossNote = (krw) => (krw > 0 ? ` · 20달 중 1달은 ${formatKrwKo(krw)}보다 클 수 있음` : '')
 // 처음 구성(명세서 5.3). 자동으로 담는 것은 기준을 밝히고 바꿀 수 있음을 함께 쓴다. '추천'이 판정으로 읽히지 않게 기본값이라고 한정한다
+// 추가 투자(명세서 5.3): 새 돈만 처음 구성과 같은 판에서 나눠 담는다
+export const NEW_MONEY_TEXT = {
+  open: '추가 투자',
+  label: '새로 넣을 돈(원)',
+  hint: '아직 보유 종목에 넣지 않은 돈만 적어 주세요. 현금을 뺀 주식·채권 비율로 나눈 뒤 주식은 직접 고릅니다.',
+  bondNone: '담지 않음(주식으로)',
+  bondQuoteError: '채권 시세를 받지 못해 새 돈을 모두 주식 몫으로 둡니다.',
+  invalid: '1원부터 1조 원까지 숫자로 넣어 주세요.',
+  dirty: '저장하지 않은 변경을 먼저 저장하거나 되돌려 주세요.',
+  stale: '보유 종목을 다시 계산하고 있습니다. 잠시 뒤 다시 눌러 주세요.',
+  submit: '비율대로 나누기',
+  stop: '그만두기',
+  pick: '주식 고르기',
+  save: '이대로 저장',
+  saveNote: '저장하면 보유 표가 바뀝니다. 이미 가진 종목을 더 담아도 평균단가는 그대로라, 거래한 뒤 보유 종목 편집에서 고쳐 주세요.',
+}
+export const newMoneyChange = (before, after) => `예상 변동성 ${formatPct(before)} → ${formatPct(after)}`
+
 export const BUILDER_TEXT = {
   seedTitle: '투자할 금액으로 처음 구성하기',
   seedLead: '금액을 넣으면 투자성향의 기준 비율로 주식·채권·현금을 나눕니다. 비율은 경계를 끌어 바꿀 수 있습니다.',
@@ -313,9 +333,15 @@ export function shortMoney(v) {
 }
 // 트리맵 칸을 끄는 동안의 말풍선(설계 2026-12-23-treemap-resize)
 export const resizeText = (quantity, weight, blocked) => `${formatQuantity(quantity)}주 · ${formatPct(weight)}${blocked ? ' · 쓸 수 있는 원화 현금이 없습니다' : ''}`
-export const cashResizeText = (amount, currency, weight) => `${formatQuantity(amount)}${currency === 'KRW' ? '원' : '달러'} · ${formatPct(weight)}`
+export const cashResizeText = (amount, weight, blocked) => `${formatQuantity(amount)}원 · ${formatPct(weight)}${blocked ? " · 새로 넣는 돈은 '추가 투자'로 넣어 주세요" : ''}`
+// 트리맵에서는 총액이 바뀌지 않는다(사용자 결정 2026-12-23)
+export const OVER_CASH = "가진 원화 현금으로 담을 수 있는 만큼만 넣었습니다. 새로 넣는 돈은 '추가 투자'로 넣어 주세요."
+// 추가 창은 입력칸만 최대 수량으로 바꾸고 아직 담지 않는다(MR !136 리뷰)
+export const ADD_OVER_CASH = "가진 원화 현금으로 담을 수 있는 수량으로 바꿨습니다. 확인하고 다시 눌러 주세요. 새로 넣는 돈은 '추가 투자'로 넣어 주세요."
+export const NO_CASH = "한 주를 담을 원화 현금이 없습니다. 다른 종목을 줄이거나 '추가 투자'로 새 돈을 넣어 주세요."
+export const emptyNote = (krw) => `빈 칸 ${formatKrwKo(krw)}은 종목을 담지 않고 저장하면 원화 현금이 됩니다.`
 // 칸을 판 밖으로 끌어 버릴 때의 문구. hint는 화면 낭독기만 읽는다
-export const TOSS_TEXT = { hint: '판 밖으로 끌면 삭제', remove: '삭제하기', toCash: '평가액은 현금으로', cashOut: '총액에서 뺍니다', toBudget: '구성에서 뺍니다' }
+export const TOSS_TEXT = { hint: '판 밖으로 끌면 삭제', remove: '삭제하기', toCash: '평가액은 현금으로', toSlot: '평가액은 빈 칸으로', toBudget: '구성에서 뺍니다' }
 export const PORTFOLIO_EMPTY = '보유 종목 편집에서 종목을 더하거나 CSV를 올리면 예상 변동성이 계산됩니다.'
 export const ASSET_GROUP_NAMES = { stock: '주식', bond: '채권', cash: '현금', 'stock-stock': '주식', 'stock-etf': 'ETF' }
 export const CHANGE_LABELS = {
@@ -627,7 +653,7 @@ export const DCA_LIMIT_NOTE = '현재 상장 종목만으로 다시 계산한 �
 // 정액이 한 주 값보다 적으면 평가액 대부분이 현금이다. 보유 주식 수와 현금을 밝혀 종목 결과로 읽히지 않게 한다
 export function dcaCaption({ paid_krw, gain, shares, cash_krw, start, as_of, buys }) {
   const cash = cash_krw > 0 ? ` · 남은 현금 ${formatKrwKo(cash_krw)}` : ''
-  return `낸 돈 ${formatKrwKo(paid_krw)} · 낸 돈 대비 ${signedPct(gain)} · 보유 ${shares.toLocaleString('ko-KR')}주${cash} · ${start}부터 ${as_of}까지 ${buys}개월`
+  return `지불액 ${formatKrwKo(paid_krw)} · 지불액 대비 ${signedPct(gain)} · 보유 ${shares.toLocaleString('ko-KR')}주${cash} · ${start}부터 ${as_of}까지 ${buys}개월`
 }
 export const DCA_NO_SHARE = '매월 금액이 이 종목 한 주 값보다 적어 이 기간에 한 주도 살 수 없었습니다. 금액을 늘리거나 매월 1주 방식으로 계산해 보세요.'
 
@@ -1008,9 +1034,10 @@ export const PICKED_CLUSTER_NOTE = '이 묶음의 시가총액 상위 종목입�
 export const STAR_LEGEND = '고른 종목·묶음'
 export const OFF_MAP_TITLE = '이 종목은 지도에 없습니다'
 
-// 명세서 4.3 cluster_reason: 묶음이 없는 까닭. 가짜 별을 만들지 않고 지도를 전체 보기로 둔 것을 함께 알린다
-export function offMapText(reason) {
-  if (reason === 'sector') return '같이 움직이는 묶음에 들지 못해 업종으로만 묶인 종목입니다. 지도는 전체 보기로 두었습니다.'
+// 명세서 4.3 cluster_reason: 묶음이 없는 까닭. 가짜 별을 만들지 않고 지도가 지금 어디를 보이는지 함께 알린다.
+// near: 같은 업종 묶음으로 다가갔는지
+export function offMapText(reason, near = false) {
+  if (reason === 'sector') return `같이 움직이는 묶음에 들지 못해 업종으로만 묶인 종목입니다. ${near ? '지도는 같은 업종 종목이 가장 많은 묶음을 보입니다.' : '지도는 전체 보기로 두었습니다.'}`
   if (reason === 'no_clusters') return CLUSTER_UNAVAILABLE
   return '시장 지수 ETF·채권·업종이 없는 종목은 종목 묶음에 넣지 않습니다. 지도는 전체 보기로 두었습니다.'
 }
@@ -1042,7 +1069,7 @@ export function dcaAskText({ start, mode, amount }) {
   return `${start}부터 매월 ${mode === 'share' ? '1주' : formatKrwKo(amount)}씩 샀다면`
 }
 export function dcaAnswerText({ final_krw, paid_krw, gain }) {
-  return `평가액 ${formatKrwKo(final_krw)} · 낸 돈 ${formatKrwKo(paid_krw)} 대비 ${signedPct(gain)}`
+  return `평가액 ${formatKrwKo(final_krw)} / 지불액 ${formatKrwKo(paid_krw)} (${signedPct(gain)})`
 }
 
 // 포트폴리오 탭(명세서 5.3): AI 진단 요약, 알림 띠, 성과 보기의 저장본 안내. 진단 문장은 서버가 금지어를 거른 채 준다(4.6)

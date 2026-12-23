@@ -399,6 +399,14 @@ export function memberIndex(tree) {
   return new Map(tree.parents.flatMap((p) => p.children.flatMap((c) => c.members.map((m) => [key(m), c.id]))))
 }
 
+// 묶음에 들지 못한 종목이 다가갈 묶음: 같은 업종 묶음(이름의 첫 토막이 업종이다) 가운데 그 시장 종목이 가장 많은 것.
+// 소속이 아니므로 별은 그리지 않는다. 업종이 없는 ETF·채권은 null이라 전체 보기로 남는다
+export function sectorCluster(tree, market, sector) {
+  if (!sector) return null
+  const same = tree.parents.flatMap((p) => p.children).filter((c) => c.name.split(' · ')[0] === sector && c.markets?.[market] > 0)
+  return same.sort((a, b) => b.markets[market] - a.markets[market])[0]?.id ?? null
+}
+
 // 줌아웃 지도의 흐릿한 종목 점. 확대했을 때와 같은 자리·크기(memberSpots)를 쓴다: 해바라기 배치를 따로 쓰니 확대 전후 그림이
 // 딴판이었다(사용자 피드백 2026-12-21). 다만 memberSpots는 묶음당 중앙 4ms·최대 15ms(49개 0.2초)라 처음에 한꺼번에 하지 않고
 // warmSpots가 쉬는 틈에 채운다. 채워지기 전에만 계산 없는 해바라기 배치(시가총액 큰 종목이 가운데)를 잠깐 쓴다

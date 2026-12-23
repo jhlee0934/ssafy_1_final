@@ -17,23 +17,28 @@ import { useTween } from '../../tween.js'
 const props = defineProps({
   result: { type: Object, required: true },
   saved: { type: Object, default: null },
+  // 조정안을 켠 동안 트리맵과 같은 조정 뒤 값(조정안 응답의 after)을 보인다. 총액은 그대로다
+  after: { type: Object, default: null },
   profileName: { type: String, required: true },
 })
 
 // 맨 위 줄은 내 투자 성향과 평가액을 크게 보인다. 성향 글자색은 성향마다 다르다(사용자 피드백 2026-12-21)
 const auth = useAuthStore()
 const profileClass = computed(() => `profile-${auth.user?.risk_profile ?? 'neutral'}`)
+const shown = computed(() => (props.after ? { ...props.result, ...props.after } : props.result))
+const basis = computed(() => (props.after ? props.result : props.saved))
 const none = { sign: '', text: '' }
-const diff = (get, kind) => (props.saved ? formatDiff(get(props.result) - get(props.saved), kind) : none)
+const diff = (get, kind) => (basis.value ? formatDiff(get(shown.value) - get(basis.value), kind) : none)
 const lossDiff = computed(() => diff((x) => x.monthly_avg_loss_krw, 'krw'))
-const lossShare = computed(() => (props.result.total_krw > 0 ? props.result.monthly_avg_loss_krw / props.result.total_krw : 0))
+const lossShare = computed(() => (shown.value.total_krw > 0 ? shown.value.monthly_avg_loss_krw / shown.value.total_krw : 0))
 
 const target = computed(() => props.result.profile.target_sigma)
-const sigmaChecks = computed(() => checkPlaces(props.result, props.profileName).sigma)
+// 조정 뒤 남는 점검 항목은 조정안 상세에 있다(트리맵과 같다)
+const sigmaChecks = computed(() => (props.after ? [] : checkPlaces(props.result, props.profileName).sigma))
 const sigmaDiff = computed(() => diff((x) => x.sigma_p, 'pct'))
 const totalNow = useTween(() => props.result.total_krw)
-const lossNow = useTween(() => props.result.monthly_avg_loss_krw)
-const sigmaNow = useTween(() => props.result.sigma_p)
+const lossNow = useTween(() => shown.value.monthly_avg_loss_krw)
+const sigmaNow = useTween(() => shown.value.sigma_p)
 </script>
 
 <template>
@@ -48,7 +53,7 @@ const sigmaNow = useTween(() => props.result.sigma_p)
         <dd><Num :text="formatKrwKo(Math.round(totalNow))" /></dd>
       </div>
     </dl>
-    <h2 id="hero-title" class="hero-label"><Term k="monthly_loss">{{ HERO_LOSS_LABEL }}</Term></h2>
+    <h2 id="hero-title" class="hero-label"><Term k="monthly_loss">{{ HERO_LOSS_LABEL }}</Term><span v-if="after"> · 조정안대로 바꾼 뒤</span></h2>
     <div class="hero-row">
       <p class="hero"><Num :text="formatKrwKo(Math.round(lossNow))" /></p>
       <dl class="side">
@@ -63,9 +68,9 @@ const sigmaNow = useTween(() => props.result.sigma_p)
       </dl>
     </div>
     <p class="caption">
-      평가액의 {{ formatPct(lossShare) }}{{ heroLossNote(result.monthly_loss_krw) }}
-      <span v-if="lossDiff.text">· 직전 저장보다 {{ lossDiff.sign }}{{ lossDiff.text }}</span>
-      <span v-if="sigmaDiff.text">· 예상 변동성 직전 저장보다 {{ sigmaDiff.sign }}{{ sigmaDiff.text }}</span>
+      평가액의 {{ formatPct(lossShare) }}{{ heroLossNote(shown.monthly_loss_krw) }}
+      <span v-if="lossDiff.text">· {{ after ? '지금' : '직전 저장' }}보다 {{ lossDiff.sign }}{{ lossDiff.text }}</span>
+      <span v-if="sigmaDiff.text">· 예상 변동성 {{ after ? '지금' : '직전 저장' }}보다 {{ sigmaDiff.sign }}{{ sigmaDiff.text }}</span>
     </p>
   </section>
 </template>

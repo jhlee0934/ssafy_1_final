@@ -1,5 +1,5 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { LEAVE_BODY, LEAVE_BUILDER_BODY, LEAVE_PROPOSAL_BODY, SAVE_BLOCKED } from './copy.js'
+import { LEAVE_ADD_BODY, LEAVE_BODY, LEAVE_BUILDER_BODY, LEAVE_PROPOSAL_BODY, LEAVE_SLOT_BODY, SAVE_BLOCKED } from './copy.js'
 
 // 저장하지 않은 변경을 두고 나갈 때 묻는 창(명세서 5.3). window.confirm은 버튼이 둘뿐이라 '저장'을 고를 수 없다.
 // 화면 이동(라우터)과 포트폴리오 바꾸기가 같은 창을 쓰도록 모듈 하나에 둔다. LeaveDialog.vue가 그린다
@@ -52,7 +52,7 @@ const inBuilder = (to) => to?.path.startsWith('/portfolio') || (to?.path.startsW
 export async function confirmBuilderLeave(builder, to) {
   if (!builder.active || inBuilder(to)) return true
   if (builder.saving) return false
-  const choice = await askLeave(LEAVE_BUILDER_BODY)
+  const choice = await askLeave(builder.back ? LEAVE_SLOT_BODY : builder.held ? LEAVE_ADD_BODY : LEAVE_BUILDER_BODY)
   if (choice === 'discard') {
     builder.reset()
     return true
