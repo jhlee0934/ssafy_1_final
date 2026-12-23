@@ -3,9 +3,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId,
 import { useRouter } from 'vue-router'
 import {
   ASSET_GROUP_NAMES, BUILDER_TEXT, GRADE_NAMES, NOTHING_TO_DO, TREEMAP_HIDDEN, TREEMAP_TEXT, stockSlotText,
-  allocBasisText, assetLabel, nextCheckLine, OVER_CASH, cashResizeText, emptyNote, checkLabel, checkPlaces, formatKrwKo, formatPct, formatQuantity, gradeOf, groupLabel, statusCountText, resizeText, shortMoney, TOSS_TEXT,
+  allocBasisText, assetLabel, nextCheckLine, OVER_CASH, cashResizeText, emptyNote, checkLabel, checkPlaces, formatKrwKo, formatPct, formatQuantity, gradeOf, groupLabel, statusCountText, resizeText, shortMoney, TOSS_TEXT, TOUCH_HINT,
 } from '../../copy.js'
-import { ASSET_GROUPS, KRW_CASH, SLOT_KEY, assetGroup, assetKey, assetSlice, cashDrag, cashStep, cellHasMark, mapHeight, markCount, dragQuantity, popPlace, resizePreview, toNumber } from '../../portfolio.js'
+import { ASSET_GROUPS, KRW_CASH, SLOT_KEY, assetGroup, assetKey, assetSlice, cashDrag, cashStep, cellHasMark, mapHeight, markCount, dragQuantity, nearGrip, popPlace, resizePreview, toNumber } from '../../portfolio.js'
 import { useAuthStore } from '../../stores/auth.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
 import { homeSky, skyLens } from '../../sky.js'
@@ -22,7 +22,7 @@ import NewMoneyForm from './NewMoneyForm.vue'
 // '주식' 하위 칸만 '묶음' 단추로 군집별로 다시 나눌 수 있다.
 // 평가 결과가 없으면(종목이 없음) 빈 자산군 칸만 그린다. 점검 항목은 그 칸의 느낌표로 보인다. 자산군 칸의 +로 종목·현금을 더한다.
 // 칸 글자는 이름만 둔다(넓이가 비율, 색이 등급이라). 마우스를 올리면(휴대폰은 누르면) 칸 아래에 종목 정보 창,
-// 누르면(휴대폰은 꾹 누르면) 수량 입력 창이 뜨고 입력하는 즉시 칸 넓이가 바뀐다(사용자 피드백 2026-12-21)
+// 누르면(손가락은 꾹 눌렀다 떼면) 수량 입력 창이 뜨고 입력하는 즉시 칸 넓이가 바뀐다(사용자 피드백 2026-12-21)
 // fill: 두 칸으로 놓는 넓은 화면(64rem 이상)에서 판이 남은 창 높이를 채운다(사용자 결정 2026-12-22)
 // embedded: 처음 구성·진단 비교(명세서 5.3)처럼 편집 표가 아닌 구성(result)만 그린다. 단추·수량 입력·점검 느낌표를 두지 않는다
 // budget: 처음 구성의 { ratios(정수 %), amounts(원), unallocatedStockKrw, minStock, maxQty(끌 수 있는 종목 키 → 최대 주 수), from(크기를 바꾼 종목 키 → 바꾸기 전 주 수) }.
@@ -112,6 +112,8 @@ onMounted(() => {
   window.addEventListener('keydown', onKey)
   window.addEventListener('scroll', closeInfo, { passive: true })
   document.addEventListener('pointerdown', onOutside)
+  // Vue의 @touchmove로는 passive를 끌 수 없는 브라우저가 있어 직접 건다. 처음부터 걸려 있어야 iOS가 누르는 중에 막는 것을 받아 준다
+  for (const t of ['touchmove', 'touchend']) box.value.addEventListener(t, holdTouch, { passive: false })
 })
 onBeforeUnmount(() => {
   observer?.disconnect()
@@ -490,7 +492,7 @@ function onEdgeKey(e, edge) {
 }
 
 // 칸 끌기(설계 2026-12-23-treemap-resize): 칸 안쪽 변을 끌면 그 칸의 수량이 정수 주로 바뀐다. 끄는 동안 줄 나눔을 고정(plan)하고
-// 놓으면 다시 정렬한다. 손가락은 스크롤·꾹 누르기와 겹쳐 끌지 않고 수량 입력 창을 쓴다
+// 놓으면 다시 정렬한다. 손가락은 스크롤과 겹치므로 꾹 눌러 칸을 잡은 뒤에만 끈다(onDown)
 const GRIPS = [
   { side: 'left', axis: 'w', sign: -1 }, { side: 'right', axis: 'w', sign: 1 }, { side: 'top', axis: 'h', sign: -1 }, { side: 'bottom', axis: 'h', sign: 1 },
 ]
@@ -552,7 +554,7 @@ function spring() {
   springTimer = setTimeout(() => { springy.value = false }, SPRING_MS)
 }
 
-// 칸 버리기(사용자 요청 2026-12-23): 마우스로 칸 가운데를 잡아 판 밖에 놓으면 그 종목을 뺀다. 현금은 버리면 총액이 줄어 버리지 않는다. 칸째로 손을 따라오고
+// 칸 버리기(사용자 요청 2026-12-23): 칸 가운데를 잡아 판 밖에 놓으면 그 종목을 뺀다. 현금은 버리면 총액이 줄어 버리지 않는다. 칸째로 손을 따라오고
 // 손이 판을 벗어나면 절반만 따라와 당겨지는 느낌을 주다가, TOSS_OUT만큼 벗어나는 순간 손끝으로 튀어나가고 '삭제하기'가 보인다.
 // 칸은 겹침 순서와 판 밖 잘림 때문에 화면 전체를 덮는 svg(.fly)에 따로 그리고 제자리 칸은 감춘다
 const TOSS_OUT = 44
@@ -618,6 +620,9 @@ function onGripDown(e, c, grip) {
   e.currentTarget.setPointerCapture(e.pointerId)
   // 끈 뒤 화살표로 한 주씩 다듬는다
   e.currentTarget.parentNode.focus({ preventScroll: true })
+  startSize(c, grip, e.clientX, e.clientY)
+}
+function startSize(c, grip, x, y) {
   sized = false
   info.value = null
   edit.value = null
@@ -631,10 +636,10 @@ function onGripDown(e, c, grip) {
   const s = sizeBase(c)
   const size = c[grip.axis]
   if (c.a.cash_currency) {
-    sizing.value = { ...s, ...grip, ...cashBase(c), x: e.clientX, y: e.clientY }
+    sizing.value = { ...s, ...grip, ...cashBase(c), x, y }
     return
   }
-  sizing.value = { ...s, ...grip, size, x: e.clientX, y: e.clientY, items: items.value, budget: props.budget, unit: Math.max(1, Math.ceil((STEP_PX * s.from) / size)) }
+  sizing.value = { ...s, ...grip, size, x, y, items: items.value, budget: props.budget, unit: Math.max(1, Math.ceil((STEP_PX * s.from) / size)) }
 }
 function onGripMove(e) {
   const s = sizing.value
@@ -666,6 +671,9 @@ function endSize() {
   spring()
   settle()
 }
+// 손가락 끌기는 칸이 받는다(onMove·onUp). 손잡이에 닿은 둘째 손가락이 첫 손가락의 끌기를 바꾸거나 끝내지 않게 한다
+const gripMove = (e) => { if (e.pointerType !== 'touch') onGripMove(e) }
+const gripEnd = (e) => { if (e.pointerType !== 'touch') endSize() }
 const onGripClick = (e) => { if (sized) e.stopPropagation() }
 // 화살표로 한 주씩(Shift는 10주). 바꾼 뒤 초점을 옮길 때까지 말풍선을 남긴다
 const keyed = ref(null)
@@ -863,6 +871,10 @@ async function removeEdit() {
   document.getElementById('holdings-map-title')?.focus()
 }
 function onOutside(e) {
+  if (e.pointerType === 'touch' && !box.value.contains(e.target)) {
+    away = true
+    wakeLights()
+  }
   // '조정할 게 없어요' 팝업은 어디를 누르든 닫는다
   store.proposalNone = false
   // 휴대폰에서 짧게 눌러 연 정보 창은 칸 밖을 누르면 닫는다(칸 누르기는 onClick·onUp이 다시 연다)
@@ -871,12 +883,48 @@ function onOutside(e) {
   if (adding.value && !addRoot.value?.contains(e.target)) adding.value = null
 }
 
-// 손가락: 짧게 누르면 정보 창, 0.5초 넘게 누르면 수량 입력 창. 움직이면(스크롤) 취소한다.
+// 손가락: 짧게 누르면 정보 창. 0.5초 누르면 칸이 잡히고(armed), 그대로 떼면 수량 입력 창, 움직이면 마우스처럼 변은 크기 조절·가운데는 버리기다.
+// 잡히기 전에 움직이면 스크롤이라 취소한다. 입력 창은 뗄 때 연다: 누르는 중에 열면 뗄 때 따라오는 마우스 이벤트가 초점을 칸으로 옮긴다.
 // 손가락으로 누른 뒤 따라오는 click은 무시한다(click은 마우스·키보드의 수량 입력 창 열기다)
 const PRESS_MS = 500
+const PRESS_SLOP = 8
 let pressTimer = 0
 let press = null
+const armed = ref(null)
+const coarse = window.matchMedia('(pointer: coarse)').matches
+const touchHint = computed(() => (!coarse || !cells.value.some((c) => resizable(c) || removable(c)) ? null : props.embedded ? TOUCH_HINT.embedded : TOUCH_HINT.main))
+function arm(el, pointerId) {
+  const c = cells.value.find((x) => x.key === press.key)
+  // 할 수 있는 일이 없는 칸은 잡지 않는다. 떼면 짧게 누른 것처럼 정보 창이 뜬다
+  if (!c || !(resizable(c) || removable(c))) return
+  press.long = true
+  armed.value = c.key
+  info.value = null
+  // 손가락은 처음 닿은 요소(변 손잡이·로고)가 이벤트를 붙잡는다. 칸이 받아야 끄는 동안 한곳에서 처리된다
+  el.setPointerCapture(pointerId)
+  navigator.vibrate?.(10)
+}
+// 잡은 칸을 처음 움직였을 때 무엇을 할지 정한다
+function startTouchDrag(c) {
+  const r = box.value.getBoundingClientRect()
+  const grip = resizable(c) ? nearGrip(c, press.x - r.left - c.x, press.y - r.top - c.y, gripsOf(c), !removable(c)) : null
+  press.moved = true
+  if (grip) startSize(c, grip, press.x, press.y)
+  else if (removable(c)) {
+    edit.value = null
+    adding.value = null
+    pin.value = null
+    clearTimeout(tossTimer)
+    toss.value = null
+    grab = { c, x: press.x, y: press.y }
+  }
+}
+// 잡은 뒤에는 화면이 스크롤되지 않게 한다. 브라우저가 스크롤을 시작하면 pointercancel이 와서 끌기가 끊긴다.
+// touchend도 막아 뒤따르는 마우스 이벤트가 입력칸의 초점을 뺏지 않게 한다
+const holdTouch = (e) => { if (press?.long && e.cancelable) e.preventDefault() }
 function onDown(e, c) {
+  // 둘째 손가락이 끄는 중인 칸을 바꾸지 않게 한다
+  if (!e.isPrimary) return
   // 변 손잡이가 먼저 받은 누르기가 여기까지 올라온다
   if (!sizing.value && e.button === 0) dentIn(c.key)
   if (e.pointerType !== 'touch') {
@@ -890,24 +938,41 @@ function onDown(e, c) {
     e.currentTarget.setPointerCapture(e.pointerId)
     return
   }
-  press = { key: c.key, x: e.clientX, y: e.clientY, long: false }
+  sized = false
+  press = { key: c.key, x: e.clientX, y: e.clientY, long: false, moved: false }
   clearTimeout(pressTimer)
-  pressTimer = setTimeout(() => { press.long = true; openEdit(c) }, PRESS_MS)
+  const { currentTarget: el, pointerId } = e
+  pressTimer = setTimeout(() => arm(el, pointerId), PRESS_MS)
 }
 function onMove(e, c) {
+  if (e.pointerType === 'touch' && !e.isPrimary) return
+  // 떼고 나서도 press가 남아 있어, 마우스를 함께 쓰는 기기에서 올리기만 해도 끌리지 않게 손가락만 받는다
+  if (e.pointerType === 'touch' && press?.long) {
+    if (!press.moved && Math.hypot(e.clientX - press.x, e.clientY - press.y) > PRESS_SLOP) startTouchDrag(c)
+    if (sizing.value) return onGripMove(e)
+  }
   if (grab) return onGrabMove(e)
   // 끄는 동안 칸이 마우스 밑에서 옮겨 가면 들어옴·나감이 어긋나 다른 칸의 정보 창이 남거나 안 뜬다. 움직일 때마다 맞춘다
   if (e.pointerType === 'mouse' && !e.buttons && info.value !== c.key) enter(e, c)
-  if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) { clearTimeout(pressTimer); press = null }
+  if (press && !press.long && Math.hypot(e.clientX - press.x, e.clientY - press.y) > PRESS_SLOP) { clearTimeout(pressTimer); press = null }
 }
 function onUp(e, c) {
+  if (e.pointerType === 'touch' && !e.isPrimary) return
+  armed.value = null
+  if (press?.long) endSize()
   if (grab) return onGrabUp()
   if (e.pointerType !== 'touch' || !press) return
   clearTimeout(pressTimer)
   if (!press.long) info.value = info.value === c.key ? null : c.key
+  else if (press.moved) return
+  // 수량 입력 창이 없는 칸(편집 표가 아닌 구성, 현금)은 정보 창으로 답한다
+  else if (readOnly.value || c.a.cash_currency) info.value = c.key
+  else openEdit(c)
 }
 function onCancel() {
   clearTimeout(pressTimer)
+  armed.value = null
+  if (press?.long) endSize()
   press = null
   dropBack()
 }
@@ -932,7 +997,8 @@ function goStock(link) {
 
 // 빛은 판 뒤에 하나뿐이고 마우스를 따라다닌다(사용자 요청 2026-12-23). 누르고 있는 동안은 자리를 지켜, 유리가 비켜난 자리와 틈에서 맨빛이 보인다.
 // 판 가장자리에 가까워지면 짧은 구간에서 급히 어두워져 완전히 꺼지고, 마우스가 판을 떠나도 꺼진다(사용자 요청 2026-12-23).
-// 아직 올린 적이 없으면(휴대폰도) 꺼져 있고, 처음 올리면 가까운 변의 바깥에서 마우스 자리로 빠르게 들어온다(사용자 요청 2026-12-23).
+// 아직 올린 적이 없으면 꺼져 있고, 처음 올리면 가까운 변의 바깥에서 마우스 자리로 빠르게 들어온다(사용자 요청 2026-12-23).
+// 손가락은 누른 자리에서 켜지고 떼도 남는다: 짧게 누르면 켜지기도 전에 꺼진다. 판 밖을 누르면 꺼진다(사용자 요청 2026-12-23)
 // 매 장면 Vue로 다시 그리면 무거워 유리 캔버스만 다시 그리고, 다 멎으면 멈춘다
 const SPREAD = 0.6
 // 이 거리(px) 안쪽에서 꺼진다. 낮은 판에서는 짧은 변의 22%까지만 차지한다
@@ -941,6 +1007,8 @@ const calm = window.matchMedia('(prefers-reduced-motion: reduce)')
 const light = { x: null, y: null, on: 0 }
 let pressed = false
 let away = false
+// 빛을 손가락으로 켰는가. 휴대폰의 채권·현금 칸은 통째로 가장자리 구간에 들어, 어둡게 하면 눌러도 빛이 없다
+let byTouch = false
 // 칸 키 → 화면에 지금 보이는 자리와 눌린 배율
 const spots = new Map()
 // 하이라이트가 돈 각(도). 기기를 기울이면 빛이 도는 iOS처럼 마우스를 따라 조금 돈다
@@ -989,6 +1057,7 @@ function aimLight(e) {
   // 누른 채로 움직이는 동안은 누른 순간의 자리에 둔다
   if (pressed) return
   away = false
+  byTouch = false
   aimAt(e)
 }
 function aimAt(e) {
@@ -996,7 +1065,11 @@ function aimAt(e) {
   aim.value = { x: ((e.clientX - b.left) / b.width) * width.value, y: ((e.clientY - b.top) / b.height) * height.value }
 }
 function holdLight(e) {
-  if (e.pointerType !== 'mouse') return
+  if (!e.isPrimary) return
+  // 지난 누르기는 새로 누를 때 비운다. 칸을 버리면 그 칸이 사라져 touchend가 판까지 올라오지 않는다
+  press = null
+  clearTimeout(pressTimer)
+  byTouch = e.pointerType === 'touch'
   pressed = true
   away = false
   aimAt(e)
@@ -1038,6 +1111,8 @@ function moveLights(dt) {
   if (aim.value) {
     const to = { x: clamp(aim.value.x, 0, width.value), y: clamp(aim.value.y, 0, height.value) }
     // 바깥에서는 어차피 꺼져 보이므로(아래 inside) 처음부터 켜 두면 판에 들어서며 저절로 밝아진다
+    // 손가락은 지나온 길이 없어, 꺼져 있었으면 누른 자리에서 바로 밝아진다
+    if (byTouch && light.on < 0.05) Object.assign(light, to)
     if (light.x === null) Object.assign(light, lightEntry(to, width.value, height.value), { on: 1 })
     // 손을 바로 뒤따르되 끊겨 보이지 않을 만큼만 늦춘다
     const near = calm.matches ? 1 : 1 - Math.exp(-dt * 14)
@@ -1052,7 +1127,7 @@ function moveLights(dt) {
   // 아직 올린 적이 없으면 자리가 없다. 꺼져 있어(on 0) 어디로 두든 보이지 않는다
   const [lx, ly] = [light.x ?? 0, light.y ?? 0]
   const side = Math.min(lx, ly, width.value - lx, height.value - ly)
-  const inside = clamp((side - 6) / Math.min(DIM, Math.min(width.value, height.value) * 0.22), 0, 1)
+  const inside = byTouch ? 1 : clamp((side - 6) / Math.min(DIM, Math.min(width.value, height.value) * 0.22), 0, 1)
   const power = light.on * inside * inside * (3 - 2 * inside)
   const turn = aim.value && !calm.matches ? (aim.value.x / width.value - 0.5) * 2 * TILT : 0
   tilt += (turn - tilt) * (1 - Math.exp(-dt * 6))
@@ -1190,10 +1265,10 @@ onBeforeUnmount(() => clearTimeout(bakeTimer))
           <title>{{ f.name }} {{ f.shareText }}</title>
         </g>
         <!-- 칸 설명은 브라우저 title 대신 칸 아래 정보 창으로 띄운다(title은 느낌표 목록과 겹쳐 떴다) -->
-        <!-- 휴대폰은 누르는 것이 44px 이상이라(명세서 5.5) 자산군 단추(+·느낌표·묶음)에 투명한 누르기 영역을 깐다.
+        <!-- 터치 기기는 누르는 것이 44px 이상이라(명세서 5.5) 자산군 단추(+·느낌표·묶음)에 투명한 누르기 영역을 깐다.
              칸과 보이는 단추보다 먼저 그려, 겹치면 보이는 단추와 칸이 이기고 영역은 띠의 빈 자리만 받는다(리뷰 2026-12-22).
              칸 느낌표는 영역을 두지 않고 휴대폰에서는 칸을 누르면 뜨는 정보 창에 항목을 보인다 -->
-        <g v-if="narrow" class="hits" aria-hidden="true">
+        <g v-if="narrow || coarse" class="hits" aria-hidden="true">
           <rect v-for="f in frames.filter(groupable)" :key="`hc-${f.key}`" class="hit" :x="f.x + f.w - 49" :y="f.y - 11" width="44" height="44"
             @pointerdown.stop @click.stop="byCluster = !byCluster" />
           <rect v-for="f in frames.filter((x) => canAdd(x))" :key="`hp-${f.key}`" class="hit" :x="plusAt(f).x - 13.5" :y="plusAt(f).y - 13.5" width="44" height="44"
@@ -1201,7 +1276,7 @@ onBeforeUnmount(() => clearTimeout(bakeTimer))
           <rect v-for="f in frames.filter((x) => x.marks.length)" :key="`hm-${f.key}`" class="hit" :x="markAt('frame', f).x - 13.5" :y="markAt('frame', f).y - 13.5" width="44" height="44"
             @click.stop="togglePin('frame', f.key)" />
         </g>
-        <g v-for="c in cells" :key="c.key" :data-key="c.key" class="cell" :class="{ editing: edit === c.key || highlight === c.key, tossed: toss?.c.key === c.key, tight: c.tight }" :style="{ transform: `translate(${c.x}px, ${c.y}px)`, '--in': `${padOf(c)}px`, '--r': `${radiusOf(c)}px` }"
+        <g v-for="c in cells" :key="c.key" :data-key="c.key" class="cell" :class="{ editing: edit === c.key || armed === c.key || highlight === c.key, tossed: toss?.c.key === c.key, tight: c.tight }" :style="{ transform: `translate(${c.x}px, ${c.y}px)`, '--in': `${padOf(c)}px`, '--r': `${radiusOf(c)}px` }"
           role="button" tabindex="0" :aria-label="embedded || c.a.cash_currency ? aria(c) : `${aria(c)}, 수량 고치기`" :aria-keyshortcuts="resizable(c) ? 'ArrowUp ArrowDown ArrowLeft ArrowRight' : undefined" :aria-expanded="embedded ? undefined : edit === c.key"
           @pointerenter="enter($event, c)" @pointerleave="leave($event, c)"
           @pointerdown="onDown($event, c)" @pointermove="onMove($event, c)" @pointerup="onUp($event, c)" @pointercancel="onCancel"
@@ -1221,7 +1296,7 @@ onBeforeUnmount(() => clearTimeout(bakeTimer))
           <text v-if="fits(c) && bondNote(c)" x="10" :y="big(c) ? 66 : 58" class="badge" :style="{ fill: c.look.fg }">{{ bondNote(c) }}</text>
           <template v-if="resizable(c)">
             <rect v-for="g in gripsOf(c)" :key="g.side" class="grip" :class="[g.axis, { on: sizing?.key === c.key && sizing.side === g.side }]" v-bind="gripRect(c, g.side)"
-              @pointerdown="onGripDown($event, c, g)" @pointermove="onGripMove" @pointerup="endSize" @pointercancel="endSize" @lostpointercapture="endSize" @click="onGripClick" />
+              @pointerdown="onGripDown($event, c, g)" @pointermove="gripMove" @pointerup="gripEnd" @pointercancel="gripEnd" @lostpointercapture="gripEnd" @click="onGripClick" />
           </template>
           <!-- 점검 느낌표. 누르기가 수량 입력 창·정보 창으로 번지지 않게 막는다. 아주 작은 칸은 칸 이름(aria)에만 개수를 둔다 -->
           <g v-if="cellMark(c)" class="mark" :transform="`translate(${c.w - 21} 4)`"
@@ -1253,7 +1328,7 @@ onBeforeUnmount(() => clearTimeout(bakeTimer))
           <rect class="chip" width="40" height="17" /><text x="20" y="13" text-anchor="middle">묶음</text>
         </g>
         <!-- 자산군 칸의 + 단추. 누르면 그 칸 아래에 추가 창(AddAssetPop). 창 밖 누르기 처리(onOutside)가 단추 누르기를 닫기로 먹지 않게 막는다 -->
-        <g v-for="f in frames.filter((x) => x.level === 1 && !readOnly)" :key="`p-${f.key}`" class="plus" :transform="`translate(${plusAt(f).x} ${plusAt(f).y})`"
+        <g v-for="f in frames.filter((x) => canAdd(x))" :key="`p-${f.key}`" class="plus" :transform="`translate(${plusAt(f).x} ${plusAt(f).y})`"
           role="button" tabindex="0" :aria-label="`${f.name}에 추가`" :aria-expanded="adding === f.key"
           @pointerdown.stop @click.stop="toggleAdd(f.key)" @keydown.enter.stop.prevent="toggleAdd(f.key)" @keydown.space.stop.prevent="toggleAdd(f.key)">
           <title>{{ f.name }}에 추가</title>
@@ -1337,7 +1412,8 @@ onBeforeUnmount(() => clearTimeout(bakeTimer))
       <li v-for="(n, i) in GRADE_NAMES" :key="n"><span class="swatch" :style="{ background: `var(--tile-${i + 1})` }"></span>{{ n }}</li>
       <li><span class="swatch" style="background: var(--tile-cash)"></span>현금</li>
     </ul>
-    <!-- 넓이·색·누르기 설명 문구는 두지 않는다(사용자 피드백 2026-12-21). 빠진 자산 개수만 둔다 -->
+    <!-- 넓이·색 설명 문구는 두지 않는다(사용자 피드백 2026-12-21). 꾹 누르기는 보이는 단서가 없어 터치 기기에만 알린다(사용자 승인 2026-12-23) -->
+    <p v-if="touchHint" class="caption">{{ touchHint }}</p>
     <p v-if="!embedded && empty > 0" class="caption" role="status">{{ emptyNote(empty) }}</p>
     <p v-if="hidden" class="caption">{{ TREEMAP_HIDDEN(hidden) }}</p>
     <ChangeTable v-if="!embedded" />
