@@ -473,6 +473,20 @@ export function resizePreview(items, budget, { key, price, from }, quantity) {
   return { items: next.map((i) => (i === cash ? { ...i, value: Math.max(0, i.value - cost) } : i)), budget }
 }
 
+// 현금 칸 끌기의 한 칸(원·달러). 총액의 1/10000~1/1000이 되는 10의 거듭제곱이라 끄는 동안 부드럽고 금액은 둥글게 떨어진다
+export const cashStep = (total, price) => 10 ** Math.max(0, Math.floor(Math.log10(total / price / 1000)))
+
+// 현금 칸의 변을 d(px)만큼 옮긴 손에 맞는 금액. 종목과 달리 다른 칸이 차액을 받지 않아 총액이 바뀌므로 비율에서 거꾸로 푼다.
+// 판을 다 덮으려면 금액이 끝없이 커져 90%에서 멈추고, 0원 행은 저장이 막혀 한 칸은 남긴다(빼기는 판 밖으로 끌어서 한다)
+// 두 통화는 한 자산군 안에 쌓이므로 다른 통화(other)까지 합친 비율로 풀고 뺀다
+export function cashDrag({ from, price, rest, other = 0, along, step }, d) {
+  const cash = from * price + other
+  const now = cash / (cash + rest)
+  const share = Math.min(Math.max(0.9, now), Math.max(0, now + d / along))
+  const q = Math.round(((rest * share) / (1 - share) - other) / price / step) * step
+  return d < 0 ? Math.min(from, Math.max(step, q)) : Math.max(from, q)
+}
+
 // 저장본과 지금 표에서 수량이 다른(더했거나 뺀 것 포함) 행의 키
 export function editedKeys(saved, rows) {
   const q = (list) => new Map(list.map((r) => [r.key, parseAmount(r.quantity)]))

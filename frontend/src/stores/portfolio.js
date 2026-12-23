@@ -209,6 +209,12 @@ export const usePortfolioStore = defineStore('portfolio', {
       putCash(this, left)
       this.changed()
     },
+    // 트리맵 현금 칸 끌기. 금액을 직접 고친 것과 같지만, 끌기 전 금액으로 돌아오면(Esc) 종목이 현금과 주고받은 기록(base.moved)도 되살린다.
+    // 비운 채 두면 그 종목을 되돌릴 때 현금이 따라 돌아가지 않아 총액이 부푼다
+    resizeCash(key, quantity, base) {
+      this.update(key, { quantity })
+      if (quantity === base.quantity) this.cashMoved = { ...base.moved }
+    },
     // 트리맵 칸을 판 밖에 버리기. 칸 끌기와 같은 규칙으로 평가액은 원화 현금이 받아 총액이 그대로다
     discard(key, krw) {
       const got = Math.round(krw)

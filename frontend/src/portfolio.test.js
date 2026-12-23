@@ -2,7 +2,7 @@ import test, { mock } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   SLOT_KEY, assetGroup, assetSlice, cellHasMark, changeRows, markCount, proposalView, withoutZeroRows, editedKeys, nestedSquarify, squarify,
-  CSV_TEMPLATE, portfolioCsv, dragQuantity, resizePreview, resizeQuantity, applyProposalRows, assetKey, clusterBars, debounce, evaluatePayload, latest, mapHeight, parseAmount, popPlace, blendProposalRows, rowMoves,
+  CSV_TEMPLATE, portfolioCsv, cashDrag, cashStep, dragQuantity, resizePreview, resizeQuantity, applyProposalRows, assetKey, clusterBars, debounce, evaluatePayload, latest, mapHeight, parseAmount, popPlace, blendProposalRows, rowMoves,
   receipt, rowChanges, sameHoldings, savePayload, toHolding, toRow, withoutExcluded, zoneOf,
 } from './portfolio.js'
 
@@ -507,4 +507,21 @@ test('assetSlice: 아주 작은 자산군도 least보다 짧아지지 않고 판
   const col = top({ dir: 'col', least: 50 })
   assert.ok(near(col[2].h, 50) && col[2].head, '위아래로 나누면 이름 띠가 들어간다')
   assert.ok(near(col.reduce((t, f) => t + f.h, 0), 400))
+})
+
+test('cashDrag: 현금 칸이 손만큼 넓어지게 금액을 풀고, 한 칸 아래와 90% 위로는 가지 않는다', () => {
+  assert.equal(cashStep(19_364_034, 1), 10_000)
+  assert.equal(cashStep(50_000, 1), 10)
+  assert.equal(cashStep(19_364_034, 1400), 10, '달러는 환율로 나눈 총액에서 센다')
+  assert.equal(cashStep(500, 1), 1)
+  const at = { from: 1_000_000, price: 1, rest: 9_000_000, along: 1000, step: 10_000 }
+  // 10%에서 100px(10%p) 넓히면 20%: 900만 ÷ 0.8 × 0.2
+  assert.equal(cashDrag(at, 100), 2_250_000)
+  assert.equal(cashDrag(at, -50), 470_000)
+  assert.equal(cashDrag(at, -900), 10_000)
+  assert.equal(cashDrag(at, 5000), 81_000_000)
+  assert.equal(cashDrag({ ...at, from: 400_000, other: 600_000 }, 100), 1_650_000, '다른 통화까지 합친 현금이 20%가 된다')
+  assert.equal(cashDrag({ ...at, from: 7 }, -5), 7, '한 칸보다 적은 현금은 줄이다 늘지 않는다')
+  assert.equal(cashDrag({ ...at, from: 200_000_000 }, 10), 200_000_000, '이미 90%를 넘었으면 그대로다')
+  assert.ok(cashDrag({ ...at, from: 200_000_000 }, -1) > 190_000_000, '90%를 넘은 현금을 줄여도 튀지 않는다')
 })

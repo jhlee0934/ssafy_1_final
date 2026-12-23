@@ -506,6 +506,23 @@ test('한 종목 되돌리기: 끌거나 버리며 현금이 주고받은 돈까
   assert.deepEqual(read(), { ...start, 'cash:KRW': 700 })
 })
 
+test('현금 칸 끌기: 끌다 취소하면 종목이 현금에 더한 돈도 기억해 되돌려도 총액이 부풀지 않는다', () => {
+  const store = fresh(async () => json(200, { assets: [], warnings: [] }))
+  store.applySaved({ id: 1, holdings: [stock('000001', 4), { cash_currency: 'KRW', quantity: 500 }], evaluation: { assets: [] }, updated_at: null })
+  const cash = () => Number(store.rows.find((r) => r.key === 'cash:KRW').quantity)
+  store.resize('kr:000001', 1, { quantity: 4, cash: 500, price: 100 })
+  const base = { quantity: 800, moved: store.cashMoved }
+  store.resizeCash('cash:KRW', 900, base)
+  store.resizeCash('cash:KRW', 800, base)
+  store.restore(store.saved.find((r) => r.key === 'kr:000001'))
+  assert.equal(cash(), 500)
+  // 실제로 바꾼 금액은 직접 고친 것과 같아 지킨다
+  store.resize('kr:000001', 1, { quantity: 4, cash: 500, price: 100 })
+  store.resizeCash('cash:KRW', 900, { quantity: 800, moved: store.cashMoved })
+  store.restore(store.saved.find((r) => r.key === 'kr:000001'))
+  assert.equal(cash(), 900)
+})
+
 test('한 종목 되돌리기: A를 줄여 B를 늘렸으면 어느 순서로 되돌려도 총액이 그대로다', () => {
   const store = fresh(async () => json(200, { assets: [], warnings: [] }))
   const read = () => Object.fromEntries(store.rows.map((r) => [r.key, Number(r.quantity)]))
