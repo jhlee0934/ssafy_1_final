@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { clusterMap, findCluster, mapLayers, mapLevel, openPath, hazeSpots, heldKeys, memberSpots, heldByCluster, heldClusters, heldStatus, memberRows, pickedItems, shouldLoadHoldings, seedUnit, shiftBy, shiftDot, strongLinks, dotLook, warmSpots, keepInside, starField, ballDepth, wrapName } from './clusters.js'
+import { clusterMap, findCluster, findRegion, leadStyle, mapLayers, mapLevel, openPath, hazeSpots, heldKeys, memberSpots, heldByCluster, heldClusters, heldStatus, memberRows, pickedItems, shouldLoadHoldings, seedUnit, shiftBy, shiftDot, strongLinks, dotLook, warmSpots, keepInside, starField, ballDepth, wrapName } from './clusters.js'
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 
@@ -539,4 +539,29 @@ test('영역 이름은 띄어쓰기와 업종 사이에서 세 줄까지 나누�
   assert.deepEqual(wrapName('미국 금융/운송 대형', clip(6)), ['미국 금융/', '운송 대형'])
   assert.deepEqual(wrapName('고변동 미국 반도체·전자/에너지/금융', clip(7)), ['고변동 미국', '반도체·전자/', '에너지/금융'])
   assert.deepEqual(wrapName('고변동 반도체·전자/에너지/금융/운송', clip(7)), ['고변동', '반도체·전자/', '에너지/금융/…'])
+})
+
+test('findRegion: 스타일·상위 id로 그 안의 하위 묶음을 모은다', () => {
+  const tree = {
+    styles: [{ id: 'gs-1', name: '반도체·전자/에너지', size: 90, parents: ['gp-1', 'gp-2'] }],
+    parents: [
+      { id: 'gp-1', style: 'gs-1', name: '반도체', size: 60, children: [{ id: 'g-1' }, { id: 'g-2' }] },
+      { id: 'gp-2', style: 'gs-1', name: '에너지', size: 30, children: [{ id: 'g-3' }] },
+      { id: 'gp-3', style: 'gs-2', name: '금융', size: 10, children: [{ id: 'g-4' }] },
+    ],
+  }
+  const ids = (r) => r.children.map((c) => c.id)
+  assert.deepEqual(ids(findRegion(tree, 'gs-1')), ['g-1', 'g-2', 'g-3'])
+  assert.deepEqual([findRegion(tree, 'gp-2').name, ids(findRegion(tree, 'gp-2'))], ['에너지', ['g-3']])
+  // 하위 묶음 id와 없는 id는 영역이 아니다
+  assert.equal(findRegion(tree, 'g-1'), null)
+  assert.equal(findRegion(TREE, 'gs-9'), null)
+})
+
+test('leadStyle: 내 위험이 가장 몰린 스타일, 없으면 종목이 가장 많은 스타일', () => {
+  const map = { styles: [{ id: 'a', size: 5 }, { id: 'b', size: 9 }], clusters: [{ id: 'g-1', style: 'a' }, { id: 'g-2', style: 'b' }] }
+  assert.equal(leadStyle(map, new Map()).id, 'b')
+  assert.equal(leadStyle(map, new Map([['g-2', { riskShare: 0.2 }], ['g-1', { riskShare: 0.6 }]])).id, 'a')
+  assert.equal(leadStyle(map, new Map([['kr-sector-x', { riskShare: 1 }]])).id, 'b')
+  assert.equal(leadStyle({ styles: [], clusters: [] }, new Map()), null)
 })

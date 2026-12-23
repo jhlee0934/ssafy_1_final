@@ -505,7 +505,9 @@ test('rowMoves: 바뀐 자산만 수량과 금액으로', () => {
 test('popPlace: 칸 아래 → 칸 위 → 칸 안 순으로, 판 아래 끝을 넘지 않는 자리', () => {
   assert.deepEqual(popPlace({ y: 0, h: 100 }, 500), { top: 100 })
   assert.deepEqual(popPlace({ y: 300, h: 200 }, 500), { bottom: 200 })
-  assert.deepEqual(popPlace({ y: 20, h: 480 }, 500), { bottom: 0 })
+  // 판 높이를 다 쓰는 칸은 이름 두 줄 바로 아래, 그럴 높이가 없으면 칸 아래 끝에 맞춘다
+  assert.deepEqual(popPlace({ y: 20, h: 480 }, 500), { top: 76 })
+  assert.deepEqual(popPlace({ y: 200, h: 100 }, 420), { bottom: 120 })
 })
 
 test('portfolioCsv: 템플릿과 같은 형식이고 수량을 못 읽는 행은 빼며 남는 행이 없으면 null', () => {

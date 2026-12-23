@@ -54,8 +54,11 @@ const comparing = computed(() => hasMap.value && !building.value && !isPerf.valu
 const proposalSplit = ref(false)
 watch(() => !!store.proposal, () => { proposalSplit.value = false })
 // 처음 구성(명세서 5.3): 저장본도 편집 표도 빈 포트폴리오에서만 보인다. 직접 입력·CSV로 표에 행이 생기면 평소 화면이 되고,
-// 그 행을 지우면 하던 구성으로 돌아온다. 받기에 실패해 표가 비어 보이는 때에는 띄우지 않는다
-const isEmpty = computed(() => !store.rows.length && !store.saved.length && !store.dirty && !store.error)
+// 그 행을 지우면 하던 구성으로 돌아온다. 받기에 실패해 표가 비어 보이는 때에는 띄우지 않는다.
+// 서랍에서 더하고 수량을 아직 넣지 않은 행만 있으면 그릴 것이 없으므로 서랍 뒤에 보이던 판을 그대로 둔다
+const isEmpty = computed(() => store.blank && !store.error)
+// 첫 수량을 넣고 계산을 기다리는 동안에도 판이 사라지지 않게 빈 자산군 칸을 둔다. 계산하지 못한 까닭이 있으면 그 안내만 보인다
+const waiting = computed(() => !store.result && !store.error && !Object.values(store.rowErrors).some((e) => Object.keys(e).some((f) => f !== 'quantity')))
 // 추가 투자(builder.held)도 같은 판에서 한다. 표를 고치기 시작하면 담던 것이 옛 표 위의 것이 되므로 평소 화면으로 돌아간다
 // 빈 칸을 채우러 가는 중(builder.back)에는 평소 트리맵 그대로다
 const building = computed(() => !builder.back && (builder.held ? !store.dirty : isEmpty.value) && builder.isFor(store.rowsId))
@@ -103,7 +106,8 @@ onMounted(async () => {
   if (key) drawer.value?.open(key)
 })
 
-onBeforeRouteLeave(async (to) => ((builder.back && to.query.mode === 'builder') || (await confirmLeave(store))) && (!building.value || confirmBuilderLeave(builder, to)))
+// 구성 판이 보이는 동안 표에 남을 수 있는 것은 수량 없는 행뿐이라 구성만 묻는다. 표까지 물으면 주식 칸을 누른 전환 도중에 창이 뜬다
+onBeforeRouteLeave((to) => (building.value ? confirmBuilderLeave(builder, to) : (builder.back && to.query.mode === 'builder') || confirmLeave(store)))
 guardUnload(() => store.dirty || store.proposalHasEdits || building.value)
 // 눌러 온 알림은 그 방문에만 띠 위에 남긴다. 다른 화면에 다녀오면 내린다
 onBeforeUnmount(() => { store.pickedAlertId = null })
@@ -241,7 +245,7 @@ function download(text, name) {
           <!-- 종목이 없어도 성향 기준 비율의 빈 자산군 칸을 보여 준다(사용자 피드백 2026-12-21).
                마지막 종목을 지운 뒤 디바운스 재계산 전까지 옛 결과가 빈 트리맵과 함께 그려지지 않게 행 유무도 본다(MR !107 리뷰) -->
           <!-- 점검 항목은 따로 칸을 두지 않고 트리맵 칸·예상 변동성 옆 느낌표로 붙인다(사용자 피드백 2026-12-21) -->
-          <div v-if="!building && (hasMap || !store.rows.length)" class="map">
+          <div v-if="!building && (hasMap || !store.rows.length || waiting)" class="map">
             <ProposalCompare v-if="comparing" v-model:split="proposalSplit" :result="store.result" :profile-name="profileName" />
             <HoldingsTreemap v-else :result="hasMap ? store.result : null" :profile-name="profileName" fill @explore="onSlot" />
           </div>

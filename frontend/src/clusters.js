@@ -473,6 +473,21 @@ export function findCluster(tree, id) {
   return null
 }
 
+// 지도에서 닫힌 영역(스타일 gs-…, 상위 gp-…)을 눌렀을 때 목록이 보일 것: 그 안의 하위 묶음들(명세서 5.2)
+export function findRegion(tree, id) {
+  const style = tree.styles?.find((s) => s.id === id)
+  const parents = tree.parents.filter((p) => (style ? p.style === id : p.id === id))
+  if (!parents.length) return null
+  const { name, size } = style ?? parents[0]
+  return { id, name, size, children: parents.flatMap((p) => p.children) }
+}
+
+// 전체 보기에서 확대할 때 다가갈 스타일: 내 위험이 가장 몰린 묶음이 든 스타일, 내 종목이 없으면 종목이 가장 많은 스타일
+export function leadStyle(map, held) {
+  const top = [...held].sort(([, a], [, b]) => (b.riskShare ?? 0) - (a.riskShare ?? 0)).map(([id]) => map.clusters.find((c) => c.id === id)).find(Boolean)
+  return map.styles.find((s) => s.id === top?.style) ?? [...map.styles].sort((a, b) => b.size - a.size)[0] ?? null
+}
+
 // 대체 묶음(kr-sector-…, asset-…)에 든 보유 자산은 트리에 고를 칸이 없으므로 칩으로 내지 않는다
 export function heldClusters(tree, held) {
   return [...held.entries()]

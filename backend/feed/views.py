@@ -13,7 +13,7 @@ from rest_framework.throttling import UserRateThrottle
 from alerts import kafka
 from feed import commentary, es, summary, topics
 from feed.models import UserEvent
-from feed.scoring import cap_per_symbol, dedupe, holding_weights, key, symbol_weights
+from feed.scoring import cap_per_symbol, dedupe, holding_weights, key, merge_symbols, symbol_weights
 from market.models import Disclosure, Instrument, Watchlist
 from portfolio.models import Holding
 from market.queries import Unavailable, get_instrument, score_as_of
@@ -306,7 +306,7 @@ def feed(request):
         if fallback:
             # 보유·관심·누른 기록이 없으면(현금만 있는 경우 포함) 관심도 상위 종목을 같은 비중으로 보여 준다
             weights = {key(r["market"], r["symbol"]): 1.0 for r in attention_cached()}
-        items = cap_per_symbol(dedupe(es.feed(weights)), es.PER_SYMBOL)[:es.FEED_SIZE] if weights else []
+        items = cap_per_symbol(merge_symbols(dedupe(es.feed(weights))), es.PER_SYMBOL)[:es.FEED_SIZE] if weights else []
     except es.FeedUnavailable as e:
         return _unavailable(e)
     # 요약은 내 종목(보유·즐겨찾기)만 본다. 대체 목록(관심도 상위)이면 랭킹과 같은 말이라 주지 않는다.
@@ -316,4 +316,5 @@ def feed(request):
         summary = feed_summary(mine) if mine else None
     except es.FeedUnavailable:
         summary = None
-    return Response({"results": with_names(items), "fallback": fallback, "summary": summary, "method": "feed@1"})
+    results = [{**r, "symbols": with_names(r["symbols"])} for r in with_names(items)]
+    return Response({"results": results, "fallback": fallback, "summary": summary, "method": "feed@1"})

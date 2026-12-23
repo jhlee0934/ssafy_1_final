@@ -144,8 +144,8 @@ const lens = computed(() => skyLens(sky.value))
 // 몫이 0인 자산군 칸은 이름·'0.0%'·느낌표가 겨우 들어가는 만큼만 둔다(사용자 피드백 2026-12-21).
 // 좌우로 나누면 셋을 위아래로 쌓아 '0.0%'(약 30px)에 좌우 여백 8px, 위아래로 나누면 한 줄 높이
 const thin = computed(() => (narrow.value ? 24 : 46))
-// 0이 아닌 자산군의 최소 길이. 위아래로 나누면 이름 띠(20px)와 그 아래 칸이 함께 들어가야 해 더 길다(portfolio.js frameInner)
-const least = computed(() => (narrow.value ? 50 : 46))
+// 0이 아닌 자산군의 최소 길이. 좌우로 나누면 현금 칸에 '5,000만'이 들어가는 폭이다. 위아래로 나누면 이름 띠(20px)와 그 아래 칸이 함께 들어가야 해 더 길다(portfolio.js frameInner)
+const least = computed(() => (narrow.value ? 50 : 62))
 
 // 배치가 바뀔 때만 칸이 미끄러져 옮겨 간다. 창 너비가 바뀔 때까지 움직이면 칸이 판을 늦게 따라와 늘 켜 두지 않는다
 const animate = ref(false)
@@ -349,11 +349,12 @@ const frames = computed(() => {
 // 좁은 빈 자산군 칸(thin)은 띠 대신 이름·%·+·느낌표를 직접 놓는다: 좌우로 나누면 가운데 맞춰 위아래로, 위아래로 나누면 한 줄로
 // 세로로 좁은 칸(tight)도 이름·%를 두 줄로 쓰고 +·느낌표를 그 아래 나란히 둔다. 종목 칸은 그 밑에서 시작한다(portfolio.js tightHead)
 const stacked = (f) => f.level === 1 && (f.thin || f.tight)
-const thinAt = (f) => (f.tight
-  ? { name: [f.w / 2, 16], share: [f.w / 2, 32], plus: [f.w / 2 - MARK - 1, 38], mark: [f.w / 2 + 1, 38], anchor: 'middle' }
-  : narrow.value
-  ? { name: [9, f.h / 2 + 4], share: [45, f.h / 2 + 4], plus: [84, f.h / 2 - MARK / 2], mark: [104, f.h / 2 - MARK / 2], anchor: 'start' }
-  : { name: [f.w / 2, 16], share: [f.w / 2, 32], plus: [f.w / 2 - MARK / 2, 38], mark: [f.w / 2 - MARK / 2, 58], anchor: 'middle' })
+const thinAt = (f) => {
+  if (!f.tight && narrow.value) return { name: [9, f.h / 2 + 4], share: [45, f.h / 2 + 4], plus: [84, f.h / 2 - MARK / 2], mark: [104, f.h / 2 - MARK / 2], anchor: 'start' }
+  // +와 느낌표가 둘 다 있으면 나란히, 하나면 가운데
+  const both = canAdd(f) && f.marks.length > 0
+  return { name: [f.w / 2, 16], share: [f.w / 2, 32], plus: [f.w / 2 - (both ? MARK + 1 : MARK / 2), 38], mark: [f.w / 2 + (both ? 1 : -MARK / 2), 38], anchor: 'middle' }
+}
 // 가상 상자는 그 자산군 칸의 시작 자리에서 기준 비율 길이(layout.goal)로 늘고 준다. 판 끝을 넘으면 안쪽으로 당긴다
 const goalBoxes = computed(() => {
   if (goalPhase.value === 'off') return []
@@ -448,8 +449,9 @@ const slot = computed(() => {
   const c = layout.value.cells.find((x) => x.key === SLOT_KEY)
   if (!c) return null
   const text = stockSlotText(props.budget ? props.budget.unallocatedStockKrw : empty.value)
-  const lines = c.w > 190 && c.h > 60 ? [text, '탐색하기'] : c.w > 90 && c.h > 30 ? ['주식 채우기'] : []
-  return { ...c, text, lines }
+  const rich = c.w > 220 && c.h > 110
+  const compact = !rich && c.w > 110 && c.h > 40
+  return { ...c, text, rich, compact, r: radiusOf(c) }
 })
 const slotEl = ref(null)
 // 빈 칸은 평소에 막아 두고 누르면 덮개가 그 안에 하늘을 띄운다. 판 뒤의 하늘과 같은 자리에서 이어지게 시선을 창 좌표로 함께 보낸다
@@ -471,6 +473,11 @@ const edges = computed(() => layout.value.edges.filter((e) => !props.budget.limi
   return { ...e, pct: at, lo, hi, text, style: narrow.value ? { top: pos } : { left: pos } }
 }))
 const focusedEdge = ref(null)
+// 놓으면 말풍선을 닫는다. 초점은 남아 있어(화살표로 다듬기) 초점만 보고 띄우면 옆 칸 제목을 계속 가린다. 화살표를 누르면 다시 뜬다
+function endEdge() {
+  dragging.value = null
+  focusedEdge.value = null
+}
 const snap = (v, by) => Math.round(v / by) * by
 function onEdgeDown(e, key) {
   e.currentTarget.setPointerCapture(e.pointerId)
@@ -488,6 +495,7 @@ function onEdgeKey(e, edge) {
   const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key]
   if (!step) return
   e.preventDefault()
+  focusedEdge.value = edge.key
   emit('ratio', { edge: edge.key, pct: edge.pct + step * (e.shiftKey ? 5 : 1) * (props.budget.step ?? 1) })
 }
 
@@ -496,12 +504,19 @@ function onEdgeKey(e, edge) {
 const GRIPS = [
   { side: 'left', axis: 'w', sign: -1 }, { side: 'right', axis: 'w', sign: 1 }, { side: 'top', axis: 'h', sign: -1 }, { side: 'bottom', axis: 'h', sign: 1 },
 ]
+// 현금은 끌 수 있는 변이 하나뿐이라 넓게 잡고(칸 사이 틈까지) 막대로 자리를 보인다. 종목 칸은 네 변이 다 되고 가운데가 버리기라 좁게 둔다
+const CASH_GRIP = { in: 14, out: 5 }
 const gripRect = (c, side) => {
+  if (c.a.cash_currency) {
+    const { out } = CASH_GRIP
+    return side === 'left' ? { x: -out, y: 0, width: out + Math.min(CASH_GRIP.in, c.w / 3), height: c.h } : { x: 0, y: -out, width: c.w, height: out + Math.min(CASH_GRIP.in, c.h / 3) }
+  }
   const [tw, th] = [Math.min(8, c.w / 4), Math.min(8, c.h / 4)]
   return side === 'left' || side === 'right'
     ? { x: side === 'left' ? 0 : c.w - tw, y: 0, width: tw, height: c.h }
     : { x: tw, y: side === 'top' ? 0 : c.h - th, width: c.w - 2 * tw, height: th }
 }
+const cashBar = (c) => (narrow.value ? { x: c.w / 2 - 16, y: 3, width: 32, height: 4 } : { x: 3, y: c.h / 2 - 16, width: 4, height: 32 })
 // 현금은 맨 끝 자산군이라 앞쪽 변만 움직인다. 나머지 변은 판 끝에 붙어 있어 끌어도 그대로다
 const gripsOf = (c) => (c.a.cash_currency ? GRIPS.filter((g) => g.side === (narrow.value ? 'top' : 'left')) : GRIPS)
 const quantityOf = (c) => (props.embedded ? c.a.quantity : rowQty.value.get(c.key))
@@ -744,11 +759,13 @@ const movedFrom = (c) => {
   return from > 0 && from !== heldQty(c) ? from : null
 }
 const textW = (text) => [...text].reduce((t, ch) => t + charW(ch), 0)
+// 좁은 칸의 주 수·금액(12px) 폭. 넉넉한 어림값(charW)으로 재면 들어갈 금액도 못 쓴다
+const slimW = (text) => [...text].reduce((t, ch) => t + (/[ ,.]/.test(ch) ? 3.6 : /[ㄱ-힣]/.test(ch) ? 12 : 7.2), 0)
 const heldAt = (c) => {
   const now = heldText(c)
   if (!now) return null
   // 좁아서 이름도 못 쓰는 칸(폭이 최소인 현금)은 가운데에 맞춘다
-  if (!fits(c)) return c.h > 30 && textW(now) <= c.w - 2 ? { text: now, x: (c.w - textW(now)) / 2, y: c.h > 48 ? 40 : 22 } : null
+  if (!fits(c)) return c.h > 30 && slimW(now) <= c.w - 2 ? { text: now, x: (c.w - slimW(now)) / 2, y: c.h > 48 ? 40 : 22 } : null
   const from = movedFrom(c)
   const before = from === null ? null : amountText(c, from)
   // 줄인 금액이 같으면(137만 → 137만) 바뀐 것이 보이지 않아 지금 값만 쓴다
@@ -759,6 +776,8 @@ const heldAt = (c) => {
   const text = (moved ? [`${before} → ${now}`, now] : [now]).find((t) => textW(t) <= room)
   // 자를 때 쓰는 어림값(charW)은 넉넉해 알약에 쓰면 오른쪽이 남는다. 빈칸·쉼표를 좁게 세고 글자를 가운데에 맞춘다
   const w = text && [...text].reduce((t, ch) => t + (/[ ,.]/.test(ch) ? 3.6 : charW(ch)), 0)
+  // 현금은 금액이 빠지면 '₩'만 남아 무슨 칸인지 읽히지 않는다. 여백을 줄여서라도 쓴다
+  if (!text && c.a.cash_currency && !low && slimW(now) <= c.w - 6) return { text: now, x: Math.min(10, c.w - 3 - slimW(now)), y: 41 }
   return text ? { text, x, y: low ? 22 : big(c) ? 47 : 41, moved, w } : null
 }
 const bondNote = (c) => (c.a.isDefault && c.h > 68 ? clipTo(BUILDER_TEXT.bondBadge, c.w - 18) : null)
@@ -1215,10 +1234,10 @@ onBeforeUnmount(() => clearTimeout(bakeTimer))
           <!-- 변경 전·후는 단추 하나로 오가고, 글자는 지금 보이는 쪽이다(사용자 피드백 2026-12-21) -->
           <button type="button" class="button secondary small"
             :title="savedView ? '변경 후 보기' : '변경 전 보기'" @click="toggleSaved">{{ savedView ? '변경 전' : '변경 후' }}</button>
-          <button type="button" class="button secondary small icon" aria-label="저장본으로 되돌리기" title="저장본으로 되돌리기" @click="store.revert()">
+        </template>
+        <button v-if="store.canRevert" type="button" class="button secondary small icon" aria-label="저장본으로 되돌리기" title="저장본으로 되돌리기" @click="store.revert()">
             <Icon name="undo" :size="16" />
           </button>
-        </template>
         <!-- 저장한 적 없는 포트폴리오는 견줄 저장본이 없어도 저장은 해야 하므로 위 묶음과 따로 둔다 -->
         <button v-if="store.dirty" type="button" class="button small" :disabled="!store.canSave || store.saving" @click="store.save()">{{ store.saving ? '저장 중' : '저장' }}</button>
         <p v-if="checkCount" class="check-count" :title="statusCountText(checkCount)">
@@ -1295,8 +1314,9 @@ onBeforeUnmount(() => clearTimeout(bakeTimer))
           </template>
           <text v-if="fits(c) && bondNote(c)" x="10" :y="big(c) ? 66 : 58" class="badge" :style="{ fill: c.look.fg }">{{ bondNote(c) }}</text>
           <template v-if="resizable(c)">
-            <rect v-for="g in gripsOf(c)" :key="g.side" class="grip" :class="[g.axis, { on: sizing?.key === c.key && sizing.side === g.side }]" v-bind="gripRect(c, g.side)"
+            <rect v-for="g in gripsOf(c)" :key="g.side" class="grip" :class="[g.axis, { cash: c.a.cash_currency, on: sizing?.key === c.key && sizing.side === g.side }]" v-bind="gripRect(c, g.side)"
               @pointerdown="onGripDown($event, c, g)" @pointermove="gripMove" @pointerup="gripEnd" @pointercancel="gripEnd" @lostpointercapture="gripEnd" @click="onGripClick" />
+            <rect v-if="c.a.cash_currency" class="grip-bar" v-bind="cashBar(c)" rx="2" />
           </template>
           <!-- 점검 느낌표. 누르기가 수량 입력 창·정보 창으로 번지지 않게 막는다. 아주 작은 칸은 칸 이름(aria)에만 개수를 둔다 -->
           <g v-if="cellMark(c)" class="mark" :transform="`translate(${c.w - 21} 4)`"
@@ -1306,10 +1326,20 @@ onBeforeUnmount(() => clearTimeout(bakeTimer))
             <circle cx="8.5" cy="8.5" r="8" /><text x="8.5" y="13" text-anchor="middle">!</text>
           </g>
         </g>
-        <g v-if="slot" class="slot" :style="{ transform: `translate(${slot.x}px, ${slot.y}px)` }" role="button" tabindex="0" :aria-label="`${slot.text}, 탐색하기`"
+        <g v-if="slot" class="slot" :style="{ transform: `translate(${slot.x}px, ${slot.y}px)` }" role="button" tabindex="0" :aria-label="`${slot.text}, ${BUILDER_TEXT.slotTitle}`"
           @click="explore" @keydown.enter.prevent="explore" @keydown.space.prevent="explore">
-          <rect ref="slotEl" x="3" y="3" v-bind="dims(slot, 3)" :style="size(slot, 3)" />
-          <text v-for="(line, i) in slot.lines" :key="i" :x="slot.w / 2" :y="slot.h / 2 + 5 + (i - (slot.lines.length - 1) / 2) * 22" text-anchor="middle" :class="{ go: i === 1 }">{{ line }}</text>
+          <rect ref="slotEl" class="slot-box" x="3" y="3" :rx="slot.r" v-bind="dims(slot, 3)" :style="size(slot, 3)" />
+          <rect class="slot-ring" x="3" y="3" :rx="slot.r" v-bind="dims(slot, 3)" :style="size(slot, 3)" aria-hidden="true" />
+          <template v-if="slot.rich">
+            <text class="slot-sub" :x="slot.w / 2" :y="slot.h / 2 - 34" text-anchor="middle">{{ slot.text }}</text>
+            <text class="slot-title" :x="slot.w / 2" :y="slot.h / 2 - 8" text-anchor="middle">{{ BUILDER_TEXT.slotTitle }}</text>
+            <rect class="slot-cta" :x="slot.w / 2 - 72" :y="slot.h / 2 + 12" width="144" height="36" rx="18" />
+            <text class="slot-cta-text" :x="slot.w / 2" :y="slot.h / 2 + 35" text-anchor="middle">{{ BUILDER_TEXT.slotCta }}</text>
+          </template>
+          <template v-else-if="slot.compact">
+            <rect class="slot-cta" :x="slot.w / 2 - 54" :y="slot.h / 2 - 14" width="108" height="28" rx="14" />
+            <text class="slot-cta-text" :x="slot.w / 2" :y="slot.h / 2 + 5" text-anchor="middle">{{ BUILDER_TEXT.slotCompactCta }}</text>
+          </template>
         </g>
         <!-- 기준 비율 가상 상자(초록 테두리). 실제 칸은 움직이지 않는다. 눌리지 않게 두어 느낌표 올리기가 끊기지 않는다 -->
         <g v-if="goalBoxes.length" class="goal" :class="goalPhase" aria-hidden="true">
@@ -1346,7 +1376,7 @@ onBeforeUnmount(() => clearTimeout(bakeTimer))
       <div v-for="e in edges" :key="e.key" class="edge" :class="{ col: narrow, on: dragging === e.key }" :style="e.style"
         role="slider" tabindex="0" :aria-label="EDGE_NAMES[e.key]" :aria-orientation="narrow ? 'vertical' : 'horizontal'"
         :aria-valuemin="Math.round(e.lo)" :aria-valuemax="Math.round(e.hi)" :aria-valuenow="Math.round(e.pct)" :aria-valuetext="e.text"
-        @pointerdown.prevent="onEdgeDown($event, e.key)" @pointermove="onEdgeMove($event, e.key)" @pointerup="dragging = null" @pointercancel="dragging = null"
+        @pointerdown.prevent="onEdgeDown($event, e.key)" @pointermove="onEdgeMove($event, e.key)" @pointerup="endEdge" @pointercancel="endEdge"
         @lostpointercapture="dragging = null" @keydown="onEdgeKey($event, e)" @focus="focusedEdge = e.key" @blur="focusedEdge = null">
         <span class="edge-tip" v-if="dragging === e.key || focusedEdge === e.key">{{ budget.blocked ? BUILDER_TEXT.edgeBlocked : e.text }}</span>
       </div>
@@ -1473,12 +1503,21 @@ onBeforeUnmount(() => clearTimeout(bakeTimer))
 @media (prefers-reduced-motion: reduce) { .goal.to .goal-box, .goal.back .goal-box, .goal.to .goal-box rect, .goal.back .goal-box rect, .goal .goal-text { transition: none; } }
 .badge { font-size: var(--fs-sm); }
 .slot { cursor: pointer; }
-.slot rect { fill: var(--surface); stroke: var(--text-muted); stroke-width: 1.5; stroke-dasharray: 6 5; }
-.slot text { font-size: var(--fs-sm); font-weight: 600; fill: var(--text); }
-.slot .go { fill: var(--accent); }
-.slot:hover rect { fill: var(--accent-soft); stroke: var(--accent); }
+.slot-box { fill: var(--background); stroke: var(--border-control); stroke-width: 1.5; stroke-dasharray: 6 5; transition: fill 150ms; }
+/* 클릭 전 우주는 가려 두고, 테두리만 은은하게 숨 쉬어 누를 수 있는 칸임을 알린다 */
+.slot-ring { fill: none; stroke: var(--accent); stroke-width: 1.75; stroke-dasharray: 6 5; pointer-events: none; animation: slot-pulse 2.6s ease-in-out infinite; }
+@keyframes slot-pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 0.9; } }
+.slot-sub { font-size: var(--fs-sm); font-weight: 600; fill: var(--text-muted); }
+.slot-title { font-size: var(--fs-h2); font-weight: 700; fill: var(--text); }
+.slot-cta { fill: var(--accent); transition: fill 150ms; }
+.slot-cta-text { font-size: var(--fs-sm); font-weight: 700; fill: var(--on-accent); }
+.slot:hover .slot-box { fill: var(--accent-soft); }
+.slot:hover .slot-ring { animation: none; opacity: 1; }
+.slot:hover .slot-sub { fill: var(--accent-strong); }
+.slot:hover .slot-cta { fill: var(--accent-strong); }
 .slot:focus-visible { outline: none; }
-.slot:focus-visible rect { stroke: var(--accent); stroke-width: 3; }
+.slot:focus-visible .slot-box { stroke: var(--accent); stroke-width: 3; }
+@media (prefers-reduced-motion: reduce) { .slot-ring { animation: none; opacity: 0.65; } }
 .edge { position: absolute; z-index: 5; top: 0; bottom: 0; width: 12px; margin-left: -6px; cursor: col-resize; touch-action: none; }
 .edge.col { top: auto; bottom: auto; left: 0; right: 0; width: auto; height: 24px; margin: -12px 0 0; cursor: row-resize; }
 .edge::before { content: ''; position: absolute; left: 5px; top: 0; bottom: 0; width: 2px; background: var(--border); }
@@ -1524,12 +1563,12 @@ onBeforeUnmount(() => clearTimeout(bakeTimer))
 .pop-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2); }
 /* 배치가 바뀌면(기준 바꾸기·자산군 느낌표로 기준 크기 보기) 칸이 새 자리·크기로 미끄러진다(사용자 요청, 명세서 5.5의 예외) */
 svg.animate .cell, svg.animate .frame, svg.animate .slot { transition: transform 450ms cubic-bezier(0.2, 0.8, 0.2, 1); }
-svg.animate rect { transition: width 450ms cubic-bezier(0.2, 0.8, 0.2, 1), height 450ms cubic-bezier(0.2, 0.8, 0.2, 1); }
-@media (prefers-reduced-motion: reduce) { svg.animate .cell, svg.animate .frame, svg.animate .slot, svg.animate rect { transition: none; } }
+svg.animate .cell rect, svg.animate .frame rect, svg.animate .slot-box, svg.animate .slot-ring { transition: width 450ms cubic-bezier(0.2, 0.8, 0.2, 1), height 450ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+@media (prefers-reduced-motion: reduce) { svg.animate .cell, svg.animate .frame, svg.animate .slot, svg.animate .cell rect, svg.animate .frame rect, svg.animate .slot-box, svg.animate .slot-ring { transition: none; } }
 /* 칸을 끄는 동안: 한 주가 바뀌면 새 크기를 아주 조금만 지나쳤다가 한 번에 붙는다. 되풀이해 출렁이지 않는다(사용자 요청 2026-12-23, 명세서 5.5의 예외).
    종목 칸만 튕긴다 */
 svg.notch .cell, svg.notch .slot { transition: transform 240ms cubic-bezier(0.25, 1.35, 0.45, 1); }
-svg.notch .cell rect, svg.notch .slot rect { transition: width 240ms cubic-bezier(0.25, 1.35, 0.45, 1), height 240ms cubic-bezier(0.25, 1.35, 0.45, 1); }
+svg.notch .cell rect, svg.notch .slot-box, svg.notch .slot-ring { transition: width 240ms cubic-bezier(0.25, 1.35, 0.45, 1), height 240ms cubic-bezier(0.25, 1.35, 0.45, 1); }
 /* 자산군 칸의 머리글은 글자라 바로 새 자리로 간다. 칸이 뒤늦게 따라오면 옆 머리글이나 종목 칸 글자와 잠깐 겹친다(사용자 피드백 2026-12-23).
    그래서 끄는 동안 자산군 칸은 바로 옮기고, 머리글이 세 줄로 높아지는 좁은 자산군(tight)의 종목 칸도 미끄러지지 않는다 */
 svg.notch .cell.tight, svg.animate .cell.tight { transition: none; }
@@ -1551,6 +1590,9 @@ svg.notch .cell.tight, svg.animate .cell.tight { transition: none; }
 .grip.w { cursor: ew-resize; }
 .grip.h { cursor: ns-resize; }
 .grip:hover, .grip.on { fill: var(--ink); fill-opacity: 0.55; }
+.grip.cash:hover, .grip.cash.on { fill-opacity: 0.12; }
+.grip-bar { fill: var(--text-muted); pointer-events: none; transition: fill 150ms; }
+.grip.cash:hover + .grip-bar, .grip.cash.on + .grip-bar { fill: var(--accent); }
 .cell.tossed { opacity: 0; }
 .held { font-size: var(--fs-sm); }
 .held.up, .held.down { font-weight: 700; }

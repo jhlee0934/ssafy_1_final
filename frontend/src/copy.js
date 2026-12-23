@@ -123,10 +123,21 @@ export function groupName(cluster) {
 // 같은 응답 안에 이름이 겹치는 묶음이 있으면 시장을 붙여 경고·진단·조정안이 같은 이름을 쓰게 한다
 export const MARKET_NAMES = { kr: '국내', us: '미국' }
 
+const sectorOf = (cluster) => groupName(cluster).split(' · ')[0]
+// 군집별 배분의 한 줄. 이름은 업종만 짧게 쓰고, 업종이 겹치는 줄은 담은 종목의 시장을 앞에 붙여 가른다
+export function clusterRowText(cluster, clusters, assets) {
+  const name = sectorOf(cluster)
+  const mine = assets.filter((a) => a.cluster_id === cluster.cluster_id && !a.cash_currency)
+  const clash = clusters.some((x) => x.cluster_id !== cluster.cluster_id && sectorOf(x) === name)
+  const markets = clash ? Object.keys(MARKET_NAMES).filter((m) => mine.some((a) => a.market === m)).map((m) => MARKET_NAMES[m]).join('·') : ''
+  return { name, note: [markets, mine.map(assetLabel).join(', ')].filter(Boolean).join(' · ') }
+}
+
 export function groupLabel(cluster, clusters) {
   const name = groupName(cluster)
   const market = MARKET_NAMES[cluster.cluster_id.split('-')[0]]
-  const clash = clusters.some((x) => x.cluster_id !== cluster.cluster_id && groupName(x) === name)
+  // 하위 군집 이름은 '업종 · 대표 종목들'이라 업종만 견준다. 업종 묶음(이름이 업종뿐)이 그 군집과 같은 것으로 읽힌다
+  const clash = clusters.some((x) => x.cluster_id !== cluster.cluster_id && sectorOf(x) === name)
   return clash && market ? `${name} (${market})` : name
 }
 
@@ -265,11 +276,18 @@ export const NEW_MONEY_TEXT = {
 }
 export const newMoneyChange = (before, after) => `예상 변동성 ${formatPct(before)} → ${formatPct(after)}`
 
+export const BUILDER_STEPS = ['금액 입력', '비율 나누기', '주식 칸 눌러 종목 고르기']
+
 export const BUILDER_TEXT = {
   seedTitle: '투자할 금액으로 처음 구성하기',
   seedLead: '금액을 넣으면 투자성향의 기준 비율로 주식·채권·현금을 나눕니다. 비율은 경계를 끌어 바꿀 수 있습니다.',
   seedError: '10만 원부터 1조 원까지 숫자로 넣어 주세요.',
   bypass: '이미 가진 종목이 있으면',
+  slotGuide: '경계를 끌어 비율을 맞춘 뒤, 아래 주식 칸을 눌러 종목 지도에서 담을 종목을 골라 보세요.',
+  slotDoneGuide: '주식 칸을 다시 눌러 종목을 더 담거나, 아래에서 포트폴리오 진단을 받아 보세요.',
+  slotTitle: '종목 지도에서 고르기',
+  slotCta: '탐색하기 →',
+  slotCompactCta: '주식 채우기 →',
   edgeBlocked: '담긴 주식 금액 이하로는 줄일 수 없습니다',
   bondBadge: '기본 추천(변경 가능)',
   bondNone: '담지 않음(현금으로)',
@@ -315,6 +333,15 @@ export function moveText({ item, before, after, krw }) {
 export function pointDiff(d) {
   const v = Math.round(d * 1000) / 10
   return `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}%p`
+}
+// 진단 비교에서 고른 안의 변동성이 내 구성보다 오를 때 그 까닭. 늘어난 금액의 절반 이상을 현금으로 채운 경우만 쓴다(다른 까닭은 짐작하지 않는다).
+// 종목끼리 바꾸며 정수 주 자투리로 현금이 조금 준 것까지 까닭으로 쓰면 틀린 설명이 된다
+export function riseNote(before, after, moves) {
+  if (!(Math.round((after - before) * 1000) > 0)) return null
+  const cash = moves.find((m) => m.item.cash_currency && m.krw < 0)
+  const added = moves.filter((m) => !m.item.cash_currency && m.krw > 0).sort((a, b) => b.krw - a.krw)
+  if (!cash || !added.length || -cash.krw < added.reduce((sum, m) => sum + m.krw, 0) / 2) return null
+  return `기준 비율에 맞추려고 원화 현금 ${formatKrwKo(-cash.krw)}으로 ${assetLabel(added[0].item)}${added.length > 1 ? ' 등' : ''}을 채워 예상 변동성이 ${pointDiff(after - before).slice(1)} 오릅니다. 현금은 가격이 흔들리지 않는 자산입니다.`
 }
 export const allocLine = (label, x) => `${label}: 주식 ${Math.round(x.stock * 100)}% · 채권 ${Math.round(x.bond * 100)}% · 현금 ${Math.round(x.cash * 100)}%`
 export const autoFillLabel = (count, left) => (count ? (left ? `나머지 ${formatKrwKo(left)} 자동 채우기` : '자동 채우기') : '성향·분산 기준 자동 구성')
@@ -621,11 +648,19 @@ export function trendDownText(asset) {
 }
 
 // 설계 4.6 '내 정보' 미리 보기. allocation-preview 응답(명세서 4.3)
-export function previewText({ applied, target_sigma, sentiment }) {
+// 두 시장 지수를 내 시장 몫으로 섞은 값이라 한 시장의 지수로 읽히지 않게 시장별 숫자와 섞은 몫을 함께 쓴다
+function sentimentBasis({ markets, zone, score }, share) {
+  const mixed = `${SENTIMENT_ZONES[zone]} ${Math.round(score)}`
+  const used = Object.keys(MARKET_NAMES).filter((m) => Number.isFinite(markets?.[m]) && share?.[m] > 0)
+  if (used.length < 2) return used.length ? `${MARKET_NAMES[used[0]]} ${mixed}` : mixed
+  const kr = Math.round(share.kr * 100)
+  return `국내 ${Math.round(markets.kr)}·미국 ${Math.round(markets.us)} 지수를 내 시장 비중 ${kr}:${100 - kr} 비율로 섞어 ${mixed}`
+}
+export function previewText({ applied, target_sigma, sentiment, market_share }) {
   const ratios = `주식 ${Math.round(applied.stock * 100)}% / 채권 ${Math.round(applied.bond * 100)}% / 현금 ${Math.round(applied.cash * 100)}%`
   const tail = `${ratios}, 예상 변동성 목표 ${formatPct(target_sigma)}`
   if (!sentiment?.zone || !Number.isFinite(sentiment.score)) return `시장 심리 지수가 없어 기준 비율 그대로 ${tail}`
-  return `지금 시장 심리(${SENTIMENT_ZONES[sentiment.zone]} ${Math.round(sentiment.score)})를 반영하면 ${tail}`
+  return `지금 시장 심리(${sentimentBasis(sentiment, market_share)})를 반영하면 ${tail}`
 }
 
 // 성과 화면(명세서 5.2). 벤치마크 둘은 서버 값(kodex200·spy)과 같다
@@ -767,7 +802,7 @@ export const HOME_TAGLINE = '주가 대신 변동성을 예측해 포트폴리�
 export const BRAND_MEANING = '파고(波高): 파도의 높이'
 export const LOGIN_REQUIRED_NOTE = '파고의 모든 화면은 로그인한 뒤에 보입니다.'
 export const HOME_PRINCIPLES = [
-  { title: '판정 대신 사실', text: '사고팔 신호나 가격 판정을 내지 않고, 위험을 등급·비율·원화 금액으로 보여 줍니다' },
+  { title: '판정 대신 사실', text: '사고팔 신호나 가격 판정 대신, 위험이 어느 종목과 묶음에서 오는지 보여 줍니다' },
   { title: '한 값 대신 범위', text: '"20일 뒤 X원" 대신 일어날 수 있는 가격 범위를 보여 줍니다' },
   { title: '공식 데이터만', text: 'DART·SEC EDGAR·KIS 같은 공식 API와 공개 파일만 씁니다' },
 ]
@@ -921,20 +956,42 @@ export const EVENT_NAMES = {
   auditor_change: '감사인 변경',
   late_filing: '보고서 제출 지연',
 }
+// SEC 공시 제목은 양식 코드(와 8-K의 항목 번호)뿐이라 무슨 문서인지 짧게 풀어 쓴다. 코드 목록은 us_sec.py FILING_FORMS와 같다
+const SEC_FORMS = {
+  '10-K': '연간 보고서', '10-Q': '분기 보고서', '8-K': '주요 사항 공시', '20-F': '외국 기업 연간 보고서', '40-F': '캐나다 기업 연간 보고서', '6-K': '외국 기업 수시 보고',
+  'S-1': '증권 신고서', 'S-3': '증권 일괄신고서', 'S-3ASR': '증권 일괄신고서', 'F-1': '외국 기업 증권 신고서', 'F-3': '외국 기업 증권 일괄신고서',
+  '424B1': '투자 설명서', '424B2': '투자 설명서', '424B3': '투자 설명서', '424B4': '투자 설명서', '424B5': '투자 설명서',
+  'SC 13D': '지분 대량 보유 보고', 'NT 10-K': '연간 보고서 제출 지연 통지', 'NT 10-Q': '분기 보고서 제출 지연 통지', '25-NSE': '일부 증권 상장 종료 통지',
+}
+export function secFormText(market, title) {
+  if (market !== 'us' || !title) return null
+  // 'NT 10-K'·'SC 13D'는 두 낱말이고, '8-K 2.02,9.01'은 뒤가 항목 번호다
+  const words = title.split(' ')
+  return SEC_FORMS[words.slice(0, 2).join(' ')] ?? SEC_FORMS[words[0]] ?? null
+}
 const eventName = (t) => EVENT_NAMES[t] ?? '기타 주의 공시'
 const md = (iso) => kstDate(iso).slice(5).replace('-', '/')
 
 // 명세서 4.3 digest: 숫자를 옮긴 사실 문장만 쓴다(기사 내용을 해석하지 않는다). 뉴스 검색 서버가 꺼졌으면 null
-// asOf는 건수 창의 끝(직전 01시). 그 뒤 매시 들어온 기사는 건수에 없어, 0건이어도 '없다'고만 쓰지 않는다
+// asOf는 건수 창의 끝(직전 01시). 그 뒤 매시 들어온 기사는 건수에 없어, 0건이어도 '없다'고만 쓰지 않고
+// '최근 24시간' 대신 몇 시까지인지 쓴다: 매시 세는 AI 요약의 건수와 나란히 놓이면 서로 틀린 숫자로 보였다(0건과 288건)
 export function newsDigestText(n, asOf) {
   if (!n) return null
   if (!n.count_7d) {
     if (n.latest_at && asOf && new Date(n.latest_at) > new Date(asOf)) return `${md(asOf)} 01시까지 7일 동안 기사가 없었고, 그 뒤 새 기사가 있습니다.`
     return n.latest_at ? `최근 7일 기사가 없습니다. 마지막 기사는 ${md(n.latest_at)}입니다.` : '받은 기사가 없습니다.'
   }
-  const head = `최근 24시간 기사 ${n.count_24h}건, 7일 ${n.count_7d}건`
+  const head = `${slotText(asOf)}까지 24시간 기사 ${n.count_24h}건, 7일 ${n.count_7d}건`
   return n.ratio != null ? `${head}으로 평소(직전 7일 하루 평균)의 ${n.ratio.toFixed(1)}배입니다.` : `${head}입니다.`
 }
+
+// 접힌 '뉴스' 제목 옆 한 줄. AI 요약이 센 건수가 있으면 펼쳤을 때 보이는 그 숫자를 그대로 쓴다
+export function newsGist(digest, summary) {
+  if (summary?.to && summary.count != null) return `${slotText(summary.to)}까지 24시간 기사 ${summary.count}건`
+  return newsDigestText(digest?.news, digest?.as_of) ?? ''
+}
+// 위 건수 문장 옆의 풀이. 매시 세는 AI 요약과 창 끝이 다른 까닭을 밝힌다
+export const DIGEST_BASIS = '평소와 견주는 건수는 하루 한 번 01시까지로 셉니다'
 
 export function disclosureDigestText(d) {
   if (!d) return null
@@ -1036,6 +1093,7 @@ export const PANE_BACK = '목록'
 export const SCOPES = [{ value: 'all', label: '전체' }, { value: 'mine', label: '내 종목' }, { value: 'fav', label: '즐겨찾기' }]
 export const MINE_EMPTY = '포트폴리오에 담은 종목이 없습니다.'
 export const PICKED_CLUSTER_NOTE = '이 묶음의 시가총액 상위 종목입니다. 지도의 빈 곳을 누르면 전체 목록으로 돌아갑니다.'
+export const PICKED_REGION_NOTE = '이 묶음 안 하위 묶음마다 시가총액 상위 종목입니다. 하위 묶음 이름을 누르면 그 묶음만 봅니다.'
 export const STAR_LEGEND = '고른 종목·묶음'
 export const OFF_MAP_TITLE = '이 종목은 지도에 없습니다'
 

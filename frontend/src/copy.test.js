@@ -267,6 +267,10 @@ test('위험 종목·카드 관계·하락 전환 문장은 판정어 없이', (
 test('내 정보 미리 보기 문장', () => {
   const t = previewText({ applied: { stock: 0.69, bond: 0.15, cash: 0.16 }, target_sigma: 0.224, sentiment: { score: 78.2, zone: 'greed' } })
   assert.equal(t, '지금 시장 심리(탐욕 78)를 반영하면 주식 69% / 채권 15% / 현금 16%, 예상 변동성 목표 22.4%')
+  // 시장별 값과 몫이 있으면 어느 시장 기준인지 밝힌다
+  const mixed = (markets, market_share) => previewText({ applied: { stock: 0.56, bond: 0.3, cash: 0.14 }, target_sigma: 0.21, sentiment: { score: 42.6, zone: 'fear', markets }, market_share })
+  assert.match(mixed({ kr: 48.9, us: 35.4 }, { kr: 0.534, us: 0.466 }), /^지금 시장 심리\(국내 49·미국 35 지수를 내 시장 비중 53:47 비율로 섞어 공포 43\)를 반영하면/)
+  assert.match(mixed({ kr: 42.6, us: null }, { kr: 0.5, us: 0.5 }), /^지금 시장 심리\(국내 공포 43\)/)
   assert.equal(previewText({ applied: { stock: 0.55, bond: 0.3, cash: 0.15 }, target_sigma: 0.2, sentiment: { score: 50, zone: null } }),
     '시장 심리 지수가 없어 기준 비율 그대로 주식 55% / 채권 30% / 현금 15%, 예상 변동성 목표 20.0%')
   for (const w of BANNED_WORDS) assert.ok(!t.includes(w), w)
@@ -414,9 +418,10 @@ test('시장 심리 칸과 계산 방법 문장', async () => {
 
 test('뉴스·공시 요약 문장은 숫자를 옮긴 사실만 쓴다(명세서 4.3 digest)', async () => {
   const { newsDigestText, disclosureDigestText, feedSummaryLines, digestAsOfText, BANNED_WORDS, EVENT_NAMES } = await import('./copy.js')
-  assert.equal(newsDigestText({ count_24h: 12, count_7d: 30, ratio: 3, latest_at: 'x' }), '최근 24시간 기사 12건, 7일 30건으로 평소(직전 7일 하루 평균)의 3.0배입니다.')
+  const slot = '2026-12-15T01:00:00+09:00'
+  assert.equal(newsDigestText({ count_24h: 12, count_7d: 30, ratio: 3, latest_at: 'x' }, slot), '12/15 01시까지 24시간 기사 12건, 7일 30건으로 평소(직전 7일 하루 평균)의 3.0배입니다.')
   // 배수가 없으면(문턱 미만·직전 자료 부족) 건수만
-  assert.equal(newsDigestText({ count_24h: 2, count_7d: 9, ratio: null, latest_at: 'x' }), '최근 24시간 기사 2건, 7일 9건입니다.')
+  assert.equal(newsDigestText({ count_24h: 2, count_7d: 9, ratio: null, latest_at: 'x' }, slot), '12/15 01시까지 24시간 기사 2건, 7일 9건입니다.')
   assert.equal(newsDigestText({ count_24h: 0, count_7d: 0, ratio: null, latest_at: '2026-11-24T20:00:00Z' }), '최근 7일 기사가 없습니다. 마지막 기사는 11/25입니다.')
   assert.equal(newsDigestText({ count_24h: 0, count_7d: 0, ratio: null, latest_at: null }), '받은 기사가 없습니다.')
   assert.equal(newsDigestText(null), null)
@@ -443,7 +448,13 @@ test('뉴스·공시 요약 문장은 숫자를 옮긴 사실만 쓴다(명세�
   const { FEED_BRIEF_TITLE, FEED_LIST_TITLE, FEED_LIST_ORDER, feedQuietText } = await import('./copy.js')
   // 기사가 평소보다 많은 종목이 없다는 말은 AI 요약 칸이 쓰므로, 이 줄은 공시만 말한다(같은 말이 두 번 나오지 않게)
   assert.equal(feedQuietText(7), '보유·즐겨찾기 종목에 최근 7일 주의 공시가 난 곳이 없습니다.')
-  const all = [...lines, ...Object.values(EVENT_NAMES), newsDigestText({ count_24h: 1, count_7d: 1, ratio: 1 }), STORIES_TITLE, storyCountText(2), FEED_STORIES_TITLE,
+  // 접힌 줄은 AI 요약이 센 건수와 같은 숫자를 쓰고, 그 숫자가 없으면(로그인 전·하루 상한) 01시 건수를 쓴다
+  const { DIGEST_BASIS, newsGist } = await import('./copy.js')
+  const digest = { as_of: slot, news: { count_24h: 0, count_7d: 620, ratio: null, latest_at: 'x' } }
+  assert.equal(newsGist(digest, { summary: '- a', count: 288, to: '2026-12-15T15:00:00+09:00' }), '12/15 15시까지 24시간 기사 288건')
+  for (const s of [null, 'loading', { summary: null, reason: 'daily_limit' }]) assert.equal(newsGist(digest, s), '12/15 01시까지 24시간 기사 0건, 7일 620건입니다.')
+  assert.equal(newsGist(null, null), '')
+  const all = [...lines, ...Object.values(EVENT_NAMES), newsDigestText({ count_24h: 1, count_7d: 1, ratio: 1 }, slot), DIGEST_BASIS, STORIES_TITLE, storyCountText(2), FEED_STORIES_TITLE,
     FEED_BRIEF_TITLE, FEED_LIST_TITLE, FEED_LIST_ORDER, feedQuietText(7)].join(' ')
   for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
 })
@@ -638,4 +649,45 @@ test('numberParts: 숫자와 단위만 짚고 기간은 두며, 이어 붙이면
   assert.deepEqual(nums('10%-20%, -5%~-3%'), ['10%', '20%', '-5%', '-3%'])
   for (const t of ['5종목이 -2.5% 내렸다', '숫자 없는 문장', '']) assert.equal(numberParts(t).map((p) => p.text).join(''), t)
   assert.deepEqual(numberParts(null), [])
+})
+
+test('secFormText: SEC 양식 코드를 짧게 풀고 모르는 코드·국내 공시는 풀지 않는다', async () => {
+  const { secFormText } = await import('./copy.js')
+  assert.equal(secFormText('us', '8-K 2.02,9.01'), '주요 사항 공시')
+  assert.equal(secFormText('us', '10-K'), '연간 보고서')
+  assert.equal(secFormText('us', 'NT 10-K'), '연간 보고서 제출 지연 통지')
+  assert.equal(secFormText('us', 'DEF 14A'), null)
+  assert.equal(secFormText('kr', '분기보고서 (2026.09)'), null)
+  assert.equal(secFormText('us', null), null)
+  const all = ['10-K', '10-Q', '8-K', '20-F', '40-F', '6-K', 'S-1', 'S-3', 'S-3ASR', 'F-1', 'F-3', '424B5', 'SC 13D', 'NT 10-K', 'NT 10-Q', '25-NSE'].map((f) => secFormText('us', f))
+  assert.ok(all.every(Boolean))
+  for (const w of BANNED_WORDS) assert.ok(!all.join(' ').includes(w), w)
+})
+
+test('clusterRowText: 업종이 같은 묶음은 시장과 종목으로 가르고, 업종 묶음 이름에는 시장을 붙인다', async () => {
+  const { clusterRowText, groupLabel } = await import('./copy.js')
+  const clusters = [
+    { cluster_id: 'g-42', name: '반도체·전자 · 삼성전자, SK하이닉스' }, { cluster_id: 'us-sector-반도체·전자', name: '반도체·전자' },
+    { cluster_id: 'asset-cash', name: null },
+  ]
+  const assets = [{ cluster_id: 'g-42', market: 'kr', symbol: '005930', name: '삼성전자' }, { cluster_id: 'us-sector-반도체·전자', market: 'us', symbol: 'AAPL', name: 'Apple Inc.' },
+    { cluster_id: 'asset-cash', cash_currency: 'KRW' }]
+  assert.deepEqual(clusters.map((c) => clusterRowText(c, clusters, assets)), [
+    { name: '반도체·전자', note: '국내 · 삼성전자' }, { name: '반도체·전자', note: '미국 · Apple Inc.' }, { name: '현금', note: '' }])
+  assert.equal(clusterRowText(clusters[0], [clusters[0]], assets).note, '삼성전자')
+  assert.equal(groupLabel(clusters[1], clusters), '반도체·전자 (미국)')
+})
+
+test('riseNote: 현금으로 채워 변동성이 오를 때만 까닭을 쓴다', async () => {
+  const { riseNote } = await import('./copy.js')
+  const cash = { item: { cash_currency: 'KRW' }, krw: -12_000_000 }
+  const etf = { item: { market: 'kr', symbol: '069500', name: 'KODEX 200' }, krw: 11_000_000 }
+  const t = riseNote(0.1, 0.112, [cash, etf])
+  assert.match(t, /12,000,000원으로 KODEX 200을 채워 예상 변동성이 1\.2%p 오릅니다/)
+  for (const w of BANNED_WORDS) assert.ok(!t.includes(w), w)
+  assert.equal(riseNote(0.112, 0.1, [cash, etf]), null)
+  assert.equal(riseNote(0.1, 0.112, [etf]), null)
+  // 종목을 바꾼 것이 까닭이고 현금은 자투리만 줄었다
+  const sold = { item: { market: 'kr', symbol: '005930', name: '삼성전자' }, krw: -10_980_000 }
+  assert.equal(riseNote(0.1, 0.112, [{ ...cash, krw: -20_000 }, sold, etf]), null)
 })

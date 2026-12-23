@@ -1,7 +1,7 @@
 <script setup>
 import { nextTick, ref } from 'vue'
 import Icon from '../Icon.vue'
-import { confirmBuilderLeave, confirmLeave } from '../../leave.js'
+import { confirmSwitch } from '../../leave.js'
 import { useAuthStore } from '../../stores/auth.js'
 import { useBuilderStore } from '../../stores/builder.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
@@ -20,7 +20,7 @@ const nameInput = ref(null)
 
 // 표를 고친 채로 다른 포트폴리오를 열면 고친 내용이 사라진다. 화면 이동과 같은 '저장 / 저장 안 함 / 취소' 창으로 묻는다.
 // 하던 처음 구성도 다른 포트폴리오를 열면 버려지므로(builder.keepFor) 함께 묻는다
-const leaveOk = async () => (await confirmLeave(store)) && confirmBuilderLeave(builder)
+const leaveOk = () => confirmSwitch(store, builder)
 
 async function onSelect(e) {
   const id = Number(e.target.value)

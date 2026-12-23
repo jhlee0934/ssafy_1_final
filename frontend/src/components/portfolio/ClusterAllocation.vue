@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { assetLabel, formatPct } from '../../copy.js'
+import { clusterRowText, formatPct } from '../../copy.js'
 import { INDEX_GROUP, clusterBars } from '../../portfolio.js'
 import Term from '../Term.vue'
 
@@ -14,11 +14,12 @@ const max = computed(() => Math.max(1, ...bars.value.risk, ...bars.value.weight)
 const at = (v) => `${((Math.max(0, v) / max.value) * 100).toFixed(1)}%`
 const rows = computed(() => bars.value.ids.map((id, i) => ({
   id,
-  name: bars.value.names[i],
+  // 줄이지 않은 묶음 이름은 올렸을 때(title) 보인다
+  full: bars.value.names[i],
+  ...clusterRowText(props.result.clusters.find((c) => c.cluster_id === id), props.result.clusters, props.result.assets),
   weight: bars.value.weight[i],
   risk: bars.value.risk[i],
   over: !bars.value.exempt[i] && bars.value.risk[i] > bars.value.limit + 1e-9,
-  held: props.result.assets.filter((a) => a.cluster_id === id && !a.cash_currency).map(assetLabel).join(', '),
   link: id.startsWith('g-') ? { path: '/stocks', query: { c: id } } : null,
 })))
 </script>
@@ -35,9 +36,9 @@ const rows = computed(() => bars.value.ids.map((id, i) => ({
     <ul class="rows">
       <li v-for="r in rows" :key="r.id" class="row">
         <div class="who">
-          <RouterLink v-if="r.link" :to="r.link" class="name">{{ r.name }}</RouterLink>
+          <RouterLink v-if="r.link" :to="r.link" class="name" :title="r.full">{{ r.name }}</RouterLink>
           <span v-else class="name">{{ r.name }}</span>
-          <span v-if="r.held" class="held caption">{{ r.held }}</span>
+          <span v-if="r.note" class="held caption" :title="r.note">{{ r.note }}</span>
         </div>
         <div class="bars">
         <span class="mini">
@@ -65,7 +66,7 @@ const rows = computed(() => bars.value.ids.map((id, i) => ({
 .bars { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-4); }
 .head { padding-bottom: var(--space-1); }
 .who { display: flex; gap: var(--space-2); align-items: baseline; min-width: 0; }
-.name { font-weight: 600; font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name { flex: none; font-weight: 600; font-size: var(--fs-sm); }
 a.name { text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; }
 a.name:hover { text-decoration-color: var(--text); }
 .held { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

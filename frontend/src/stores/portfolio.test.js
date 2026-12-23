@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createPinia, setActivePinia } from 'pinia'
 import { SAVE_BLOCKED, SAVE_STALE } from '../copy.js'
+import { useBuilderStore } from './builder.js'
 import { usePortfolioStore } from './portfolio.js'
 
 const json = (status, body) => ({ ok: status < 400, status, text: async () => JSON.stringify(body) })
@@ -668,4 +669,51 @@ test('이대로 저장: 저장을 보내지 못하면 재계산 뒤에도 까닭
   await settled()
   assert.equal(store.error, SAVE_STALE)
   assert.deepEqual(puts, [])
+})
+
+test('저장 중에 다시 불러도 PUT은 한 번만 나간다', async () => {
+  let release
+  const puts = []
+  const store = fresh((url, { method } = {}) => {
+    if (method === 'PUT') puts.push(url)
+    return new Promise((r) => { release = r })
+  })
+  store.add(stock('005930', '1'))
+  const first = store.save()
+  await store.save()
+  await new Promise((r) => setTimeout(r, 0))
+  release(json(200, { id: null, holdings: [stock('005930', 1)], evaluation: { assets: [] }, updated_at: 'x' }))
+  await first
+  assert.equal(puts.length, 1)
+  assert.equal(store.saving, false)
+})
+
+test('현금 행이 비었으면 수량이 아니라 금액을 넣으라고 한다', async () => {
+  const store = fresh(async () => json(200, { assets: [], warnings: [] }))
+  const key = store.addCash('KRW')
+  await store.evaluateNow()
+  assert.deepEqual(store.rowErrors[key].quantity, ['금액을 넣어 주세요.'])
+  store.update(key, { quantity: '0' })
+  await store.evaluateNow()
+  assert.deepEqual(store.rowErrors[key].quantity, ['금액이 0인 행은 지워야 저장할 수 있습니다.'])
+})
+
+test('현금 칸만 끌어 빈 칸을 만들어도 저장본으로 되돌릴 수 있다', () => {
+  const store = fresh(async () => json(200, { assets: [], warnings: [] }))
+  store.applySaved({ id: null, holdings: [stock('005930', 1), { cash_currency: 'KRW', quantity: 1000 }], evaluation: { assets: [] }, updated_at: 'x' })
+  assert.equal(store.canRevert, false)
+  store.moveCash(400)
+  assert.deepEqual([store.dirty, store.freedKrw, store.canRevert], [false, 600, true])
+  store.revert()
+  assert.deepEqual([store.freedKrw, store.canRevert], [0, false])
+})
+
+test('다른 포트폴리오를 받기 시작하면 하던 구성을 바로 버린다', async () => {
+  const store = fresh(() => new Promise(() => {}))
+  const builder = useBuilderStore()
+  Object.assign(builder, { active: true, portfolioId: 1, seedKrw: 1000 })
+  store.load(1)
+  assert.equal(builder.active, true)
+  store.load(2)
+  assert.equal(builder.active, false)
 })

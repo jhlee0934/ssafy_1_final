@@ -11,7 +11,7 @@ from elasticsearch import Elasticsearch, helpers
 
 from feed import es as feed_es
 from feed.models import UserEvent
-from feed.scoring import cap_per_symbol, dedupe, holding_weights, symbol_weights
+from feed.scoring import cap_per_symbol, dedupe, holding_weights, merge_symbols, symbol_weights
 from feed.tests.test_news import news
 from market.models import Disclosure, FxDaily, Instrument, PriceDaily, Watchlist
 from portfolio.models import Holding, Portfolio
@@ -39,6 +39,14 @@ class WeightTests(SimpleTestCase):
         # 공시 제목은 양식 이름(10-Q, 분기보고서)이라 종목끼리 겹친다. 종목이 다르면 둘 다 보여야 한다
         items = [{"type": "disclosure", "market": "us", "symbol": s, "title": "10-Q", "score": 1.0} for s in ("AAPL", "MSFT")]
         assert len(dedupe(items)) == 2
+
+    def test_same_article_in_two_symbols_merged(self):
+        # 한 기사가 두 종목에 걸리면 한 항목에 종목 둘이 붙는다. 자리는 점수가 높은 쪽
+        news_item = {"type": "news", "market": "kr", "title": "반도체 수출 증가", "url": "https://n/1"}
+        filing = {"type": "disclosure", "market": "us", "title": "10-Q", "url": None}
+        got = merge_symbols([{**news_item, "symbol": "A", "score": 3.0}, {**filing, "symbol": "X", "score": 2.5},
+                             {**news_item, "symbol": "B", "score": 2.0}, {**filing, "symbol": "Y", "score": 1.0}])
+        assert [(i["symbol"], [s["symbol"] for s in i["symbols"]]) for i in got] == [("A", ["A", "B"]), ("X", ["X"]), ("Y", ["Y"])]
 
     def test_cap_per_symbol(self):
         # 비중이 큰 종목의 새 기사가 많아도 한 종목이 피드를 다 차지하지 않는다
@@ -162,7 +170,8 @@ class FeedViewTests(TestCase):
         (weights,), _ = m.call_args
         self.assertAlmostEqual(weights["kr:005930"], 0.1 + 0.05)
         assert body["fallback"] is False and body["method"] == "feed@1"
-        assert body["results"] == [{**item, "name": "삼성전자"}]
+        assert body["results"] == [{**item, "name": "삼성전자",
+                                    "symbols": [{"market": "kr", "symbol": "005930", "name": "삼성전자"}]}]
         # 요약은 내 종목(보유·즐겨찾기)만 본다
         assert b.call_args.args[0] == [("kr", "005930")]
         assert body["summary"]["busy"] == [{**busy[0], "name": "삼성전자"}]

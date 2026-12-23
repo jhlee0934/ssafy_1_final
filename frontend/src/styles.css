@@ -298,6 +298,9 @@ select:focus-visible, .input:focus-visible { border-color: var(--accent); box-sh
   transition: transform var(--t-move) var(--ease-spring), width var(--t-move) var(--ease-out); }
 .seg[data-slide] button[aria-pressed='true'] { background: transparent; box-shadow: inset 0 0 transparent; }
 
+/* 포트폴리오를 바꿔 받는 동안 글이 짧아져 스크롤바가 사라졌다 돌아오면, 그 폭만큼 트리맵이 옛 너비로 그려져 오른쪽이 잘린다 */
+html:has(.board) { scrollbar-gutter: stable; }
+
 /* 오른쪽 서랍(<dialog>): 닫힐 때도 다 밀려 나간 뒤 사라지게 display·overlay를 늦춘다 */
 .drawer { transform: translateX(100%); transition: transform var(--t-move) var(--ease-out), overlay var(--t-move) allow-discrete, display var(--t-move) allow-discrete; }
 .drawer[open] { transform: none; }

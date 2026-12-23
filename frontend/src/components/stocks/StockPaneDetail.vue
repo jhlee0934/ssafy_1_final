@@ -19,7 +19,7 @@ import RiskScoreCard from './RiskScoreCard.vue'
 import VolCompare from './VolCompare.vue'
 import {
   BUILDER_TEXT, LOADING, MARKET_NAMES, NOT_COMPUTED, OFF_MAP_TITLE, PANE_BACK, SCREEN_TEXT, SUSPENDED_PRICE_NOTE, businessGist, disclosureDigestText, displayScore, factorsGist,
-  formatKrw, formatPrice, gradeName, gradeOf, kstDate, levelGist, newsDigestText, offMapText, priceRangeText, suspendedText, trendText,
+  formatKrw, formatPrice, gradeName, gradeOf, kstDate, levelGist, newsGist, secFormText, offMapText, priceRangeText, suspendedText, trendText,
 } from '../../copy.js'
 import { logOpen } from '../../events.js'
 import { latest } from '../../portfolio.js'
@@ -248,6 +248,7 @@ function tryInPortfolio() {
                   <span class="date">{{ kstDate(d.filed_at) }}</span>
                   <span class="item">
                     <a :href="d.url" target="_blank" rel="noopener noreferrer" @click="logOpen(!!auth.user, { event: 'open_disclosure', market: inst.market, symbol: inst.symbol })">{{ d.title }}</a>
+                    <span v-if="secFormText(inst.market, d.title)" class="gloss">{{ secFormText(inst.market, d.title) }}</span>
                     <span v-if="d.event_type === 'dilution'" class="chip danger">희석성</span>
                   </span>
                 </li>
@@ -259,7 +260,7 @@ function tryInPortfolio() {
           </SmoothFold>
 
           <SmoothFold>
-            <template #summary><span class="sum-row"><span class="fold-name">뉴스</span><span class="gist">{{ digest ? (newsDigestText(digest.news, digest.as_of) ?? '') : '' }}</span></span></template>
+            <template #summary><span class="sum-row"><span class="fold-name">뉴스</span><span class="gist">{{ newsGist(digest, newsSummary) }}</span></span></template>
             <div class="fold-body"><NewsCard :market="inst.market" :symbol="inst.symbol" :digest="digest" :news-summary="newsSummary" /></div>
           </SmoothFold>
         </div>
@@ -285,7 +286,8 @@ function tryInPortfolio() {
 .view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .pane-head { display: flex; flex-direction: column; gap: var(--space-1); padding: 1rem 1.25rem 0.75rem; border-bottom: 1px solid var(--border); }
 .pick { margin-left: auto; }
-.pane-body { flex: 1; min-height: 0; overflow-y: auto; padding: 1rem 1.25rem; }
+/* position: 이유는 StockPaneList의 같은 규칙과 같다 */
+.pane-body { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: 1rem 1.25rem; }
 .pane-foot { display: flex; align-items: flex-end; gap: var(--space-2); padding: 0.75rem 1.25rem; border-top: 1px solid var(--border); }
 .pane-foot .button { flex: 1; }
 .target { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
@@ -315,7 +317,8 @@ function tryInPortfolio() {
 .list li { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: 0.625rem; padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
 .date { color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .item { min-width: 0; overflow-wrap: anywhere; }
-.item .chip { margin-left: var(--space-1); }
+.item .chip, .gloss { margin-left: var(--space-1); }
+.gloss { color: var(--text-muted); }
 .list a { color: var(--text); }
 .list a:hover { color: var(--accent); }
 .link-btn { padding: 0; border: 0; background: none; font: inherit; color: var(--accent); cursor: pointer; text-align: left; text-decoration: underline; text-underline-offset: 3px; }

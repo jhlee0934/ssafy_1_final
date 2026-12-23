@@ -109,13 +109,14 @@ input {
 }
 input:hover { border-color: var(--border-strong); }
 input:focus-visible { border-color: var(--accent); box-shadow: var(--shadow-focus); outline: none; }
+/* 서랍에서는 바로 아래 구역의 제목·단추 위에 뜬다. 투명도로 나타나면(--a-pop) 그동안 두 글자가 섞여 보여 처음부터 불투명하게 띄운다 */
 .list {
   position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 6px); margin: 0; padding: 0.3rem;
-  list-style: none; color: var(--text); background: var(--background); border: 1px solid var(--border-control); border-radius: var(--radius-md);
-  box-shadow: var(--shadow-pop); max-height: 20rem; overflow-y: auto; transform-origin: top; animation: var(--a-pop);
+  list-style: none; color: var(--text); background: var(--surface-elevated); border: 1px solid var(--border-control); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-pop); max-height: 20rem; overflow-y: auto;
 }
 li { display: flex; gap: 0.5rem; align-items: baseline; padding: 0.45rem 0.65rem; border-radius: var(--radius-sm); cursor: pointer; transition: background-color 120ms; }
-/* 목록 면이 --background라 고른 줄은 그 위에 옅은 흰색을 얹는다 */
+/* 고른 줄은 목록 면 위에 옅은 흰색을 얹는다 */
 li.active { background: rgb(255 255 255 / 0.08); }
 .message { color: var(--text-muted); cursor: default; font-size: var(--fs-sm); }
 .market { font-size: var(--fs-sm); color: var(--text-muted); min-width: 2rem; }

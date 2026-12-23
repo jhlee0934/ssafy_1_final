@@ -16,6 +16,8 @@ import { BRANCHES, SECTORS, SORT_COLUMNS, ZONES, nextSort, orderOf, shortName, s
 const props = defineProps({
   data: { type: Object, required: true },
   loading: { type: Boolean, default: false },
+  // 보유 종목인지(행 → 참거짓). 압축 목록과 같은 판단을 쓴다
+  isHeld: { type: Function, default: () => false },
   // GET /ranking/attention 응답. 검색 서버가 꺼졌으면 null이라 띠를 숨기고 열은 '-'
   ranking: { type: Object, default: null },
 })
@@ -122,7 +124,7 @@ const attentionOf = (r) => attentionRatios.value.get(`${r.market}:${r.symbol}`) 
             <td class="logo-col"><StockLogo :market="r.market" :symbol="r.symbol" /></td>
             <td class="star-col"><StarButton :market="r.market" :symbol="r.symbol" :name="shortName(r.name, r.market)" /></td>
             <th scope="row">
-              <button type="button" class="name" :title="shortName(r.name, r.market) !== r.name ? r.name : undefined" @click="emit('open', r)">{{ shortName(r.name, r.market) }}</button>
+              <button type="button" class="name" :title="shortName(r.name, r.market) !== r.name ? r.name : undefined" :aria-label="shortName(r.name, r.market)" @click="emit('open', r)">{{ shortName(r.name, r.market) }}</button>
               <span class="code">{{ r.market === 'kr' ? '국내' : '미국' }} · {{ r.symbol }}</span>
             </th>
             <td class="sector">{{ r.is_etf ? 'ETF' : (r.sector ?? '-') }}</td>
@@ -138,6 +140,7 @@ const attentionOf = (r) => attentionRatios.value.get(`${r.market}:${r.symbol}`) 
             <!-- 랭킹은 상위 10만 준다(feed/es.py TOP). 나머지의 '-'가 '자료 없음'으로 읽히지 않게 이유를 붙인다 -->
             <td class="num"><template v-if="attentionOf(r) != null">{{ attentionOf(r).toFixed(1) }}배</template><span v-else :title="ranking ? '관심도 상위 10에 들지 않음' : undefined">-</span></td>
             <td>
+              <span v-if="isHeld(r)" class="chip flag">보유</span>
               <span v-for="f in r.flags" :key="f" class="chip flag" :title="FLAG_TEXT[f]">{{ FLAG_SHORT[f] ?? f }}</span>
             </td>
           </tr>
@@ -169,7 +172,8 @@ const attentionOf = (r) => attentionRatios.value.get(`${r.market}:${r.symbol}`) 
 .sector { white-space: nowrap; }
 .sort { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
 .sort:hover { color: var(--text); }
-.flag { margin: 0 var(--space-1) var(--space-1) 0; cursor: help; }
+.flag { margin: 0 var(--space-1) var(--space-1) 0; }
+.flag[title] { cursor: help; }
 @media (max-width: 48rem) {
   .name, .sort { min-height: 2.75rem; }
 }

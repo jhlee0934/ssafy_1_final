@@ -59,26 +59,28 @@ onBeforeUnmount(() => {
       <div class="from-left">
         <HoldingsTreemap embedded fill :reserve="reserve" :title="afterName" :result="after" :draft="draft" :profile-name="profileName" :highlight="hover"
           @hover="hover = $event" @resize="emit('resize', $event)" @discard="emit('discard', $event)" />
+        <!-- 안내는 바꾼 안에서 무엇이 달라졌는지라 그 트리맵 바로 아래에 둔다 -->
+        <p class="caption line" aria-live="polite">{{ lineOf(hover) }}</p>
       </div>
     </div>
     <HoldingsTreemap v-else embedded fill :reserve="reserve" :title="singleTitle" :result="showAfter ? after : before" :draft="split && showAfter ? draft : null" :profile-name="profileName"
       @resize="emit('resize', $event)" @discard="emit('discard', $event)" />
-    <p v-if="split && !phone" class="caption line" aria-live="polite">{{ lineOf(hover) }}</p>
   </div>
 </template>
 
 <style scoped>
 .compare { display: flex; flex-direction: column; gap: var(--space-2); }
 .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; }
-.line { margin: 0; min-height: 1.25rem; }
+.line { margin: var(--space-2) 0 0; min-height: 1.25rem; }
 .seg { align-self: flex-start; }
 .seg button { min-height: 2.75rem; }
 /* 한 장이 가운데에서 좌우로 갈라져 나오는 것처럼 보인다(명세서 5.5의 예외) */
-/* 가운데에서 두 장이 겹치는 앞부분은 투명하게 두어 글자가 포개져 보이지 않게 한다 */
-@keyframes part { from { opacity: 0; transform: translateX(var(--from)); } 55% { opacity: 0; } to { opacity: 1; transform: none; } }
+/* 방금까지 보이던 바꾼 안은 처음부터 불투명하게 미끄러지고, 내 구성은 그 뒤에서 나온다. 둘 다 투명하게 시작하면 그동안 화면이 빈다.
+   바꾼 안이 위에 있고 바탕이 불투명해 겹치는 동안에도 글자가 포개져 보이지 않는다 */
+@keyframes part { from { transform: translateX(var(--from)); } to { transform: none; } }
 .two > * { min-width: 0; }
 .parting > * { animation: part 400ms ease-out; }
-.from-right { --from: 22%; }
-.from-left { --from: -22%; }
+.from-right { --from: 50%; }
+.from-left { --from: -50%; position: relative; z-index: 1; background: var(--surface); }
 @media (prefers-reduced-motion: reduce) { .parting > * { animation: none; } }
 </style>
