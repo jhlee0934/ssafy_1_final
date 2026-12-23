@@ -80,6 +80,12 @@ test('묶음·자산 이름', () => {
   assert.equal(assetLabel({ market: 'us', symbol: 'CG', name: 'The Carlyle Group Inc. - Common Stock' }), 'The Carlyle Group Inc.')
 })
 
+test('주인공 숫자 아래 95% 문구는 손실이 0이면 붙이지 않는다', async () => {
+  const { heroLossNote } = await import('./copy.js')
+  assert.equal(heroLossNote(0), '')
+  assert.match(heroLossNote(12_953_441), /^ · 20달 중 1달은 .+원보다 클 수 있음$/)
+})
+
 test('예상 월 손실 문장과 차이 표시', () => {
   assert.equal(monthlyLossText(122000), '95% 확률로 한 달 손실 122,000원 이내')
   assert.deepEqual(formatDiff(1500, 'krw'), { sign: '+', text: '1,500원' })

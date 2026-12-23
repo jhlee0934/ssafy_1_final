@@ -152,6 +152,7 @@ def evaluate_holdings(holdings: list[dict], profile_key: str, base: dict | None 
         "total_krw": round(total),
         "sigma_p": result.sigma_p,
         "monthly_loss_krw": round(result.monthly_loss_krw),
+        "monthly_avg_loss_krw": round(result.monthly_avg_loss_krw),
         "price_range_krw": [round(v) for v in result.price_range_krw],
         "effective_n": result.effective_n,
         "diversification": result.diversification,
@@ -192,6 +193,7 @@ def _summary(result: PortfolioRisk, ids: list[str]) -> dict:
     # 명세서 4.3: max_risk_share는 자산과 묶음의 위험 기여 중 가장 큰 값
     shares = [*result.risk_share, *group_risk_share(result.risk_share, ids).values()]
     return {"sigma_p": result.sigma_p, "monthly_loss_krw": round(result.monthly_loss_krw),
+            "monthly_avg_loss_krw": round(result.monthly_avg_loss_krw),
             "max_risk_share": float(max(shares))}
 
 

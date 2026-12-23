@@ -3,7 +3,7 @@ import SmoothFold from '../SmoothFold.vue'
 import { computed } from 'vue'
 import {
   FILL_MODE_TEXT, GROUP_NAME, KEEP_CASH_NOTE, MARKET_NAMES, RATIONALE_NOTE, assetLabel, NOTHING_TO_DO, PROPOSAL_TO_CURATION_NOTE, formatKrw, formatPct, formatQuantity,
-  lossChangeText, proposalNote, proposalStepText, remainingText, riskyText,
+  HERO_LOSS_LABEL, lossChangeText, proposalNote, proposalStepText, remainingText, riskyText,
 } from '../../copy.js'
 import { assetKey, receipt } from '../../portfolio.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
@@ -89,7 +89,7 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
       <!-- 뺀 위험 종목은 서버가 보지 못해 nothing_to_do가 올 수 있다. 그때도 뺀 종목의 덜기·되돌리기·반영은 남긴다 -->
       <p v-if="p.nothing_to_do && !store.excluded.length" class="nothing">{{ NOTHING_TO_DO }}</p>
       <template v-else>
-        <p v-if="p.steps.length" class="loss-change"><Term k="monthly_loss">월간 예상 최대 손실</Term> {{ lossChangeText(p.before.monthly_loss_krw, p.after.monthly_loss_krw) }}</p>
+        <p v-if="p.steps.length" class="loss-change"><Term k="monthly_loss">{{ HERO_LOSS_LABEL }}</Term> {{ lossChangeText(p.before.monthly_avg_loss_krw, p.after.monthly_avg_loss_krw) }}</p>
         <!-- 조정 뒤 모습은 위 트리맵이 보이고, 덜기·채우기·위험 종목 같은 상세는 접어 둔다(사용자 피드백 2026-12-21) -->
         <SmoothFold class="detail">
           <template #summary>조정안 상세</template>

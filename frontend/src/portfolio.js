@@ -481,7 +481,7 @@ export function editedKeys(saved, rows) {
 }
 
 // 트리맵 아래 '바뀐 값': 저장본 평가와 지금 평가의 지표, 고친 자산의 수량·비중·위험 기여
-const CHANGE_METRICS = [['total_krw', 'krw'], ['monthly_loss_krw', 'krw'], ['sigma_p', 'pct'], ['diversification', 'pct'], ['effective_n', 'num']]
+const CHANGE_METRICS = [['total_krw', 'krw'], ['monthly_avg_loss_krw', 'krw'], ['sigma_p', 'pct'], ['diversification', 'pct'], ['effective_n', 'num']]
 export function changeRows(before, after, keys, saved, rows) {
   const out = CHANGE_METRICS.map(([k, kind]) => ({ key: k, metric: k, kind, before: before[k], after: after[k] }))
   const find = (r, key) => r.assets.find((a) => assetKey(a) === key)

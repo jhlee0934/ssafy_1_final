@@ -30,7 +30,7 @@ const toHolding = (i) => (i.cash_currency ? { cash_currency: i.cash_currency, qu
 const evaluateItems = (items) => api('/portfolio/evaluate', { method: 'POST', body: { holdings: items.map(toHolding) } })
 // 명세서 4.3: 가장 큰 위험 기여는 자산과 묶음의 위험 기여 중 가장 큰 값이다(조정안 응답 before·after와 같은 뜻)
 const metricsOf = (r) => ({
-  sigma_p: r.sigma_p, monthly_loss_krw: r.monthly_loss_krw,
+  sigma_p: r.sigma_p, monthly_avg_loss_krw: r.monthly_avg_loss_krw,
   max_risk_share: Math.max(0, ...r.assets.map((a) => a.risk_share), ...r.clusters.map((c) => c.risk_share)),
 })
 

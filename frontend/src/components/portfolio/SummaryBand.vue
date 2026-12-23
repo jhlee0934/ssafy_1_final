@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import {
-  HERO_LOSS_LABEL, HERO_LOSS_NOTE, checkPlaces, formatDiff, formatKrwKo, formatPct,
+  HERO_LOSS_LABEL, checkPlaces, formatDiff, formatKrwKo, formatPct, heroLossNote,
 } from '../../copy.js'
 import CheckMark from '../CheckMark.vue'
 import Num from '../Num.vue'
@@ -9,8 +9,8 @@ import Term from '../Term.vue'
 import { useAuthStore } from '../../stores/auth.js'
 import { useTween } from '../../tween.js'
 
-// 명세서 5.3의 3번. 주인공 숫자는 월간 예상 최대 손실 하나이고, 바로 옆에 예상 변동성과 목표 변동성을 작게 붙인다.
-// 월간 손실은 예상 변동성을 한 달·95%로 줄여 원화로 바꾼 값이라 같은 위험을 두 단위로 보인다(사용자 피드백 2026-12-21).
+// 명세서 5.3의 3번. 주인공 숫자는 손실이 난 달의 평균 손실 하나이고, 바로 옆에 예상 변동성과 목표 변동성을 작게 붙인다.
+// 월간 손실은 예상 변동성을 한 달로 줄여 원화로 바꾼 값이라 같은 위험을 두 단위로 보인다(사용자 피드백 2026-12-21).
 // 목표를 넘으면 예상 변동성 옆 느낌표가 점검 항목을 보여 준다.
 // 평가액 범위·분산 지표·기준일은 '자세한 위험 분석'(RiskDetails)으로 접었다(설계 2026-12-20).
 // saved(직전 저장 상태의 평가)와의 차이는 색이 아니라 부호와 숫자로 쓴다
@@ -25,14 +25,14 @@ const auth = useAuthStore()
 const profileClass = computed(() => `profile-${auth.user?.risk_profile ?? 'neutral'}`)
 const none = { sign: '', text: '' }
 const diff = (get, kind) => (props.saved ? formatDiff(get(props.result) - get(props.saved), kind) : none)
-const lossDiff = computed(() => diff((x) => x.monthly_loss_krw, 'krw'))
-const lossShare = computed(() => (props.result.total_krw > 0 ? props.result.monthly_loss_krw / props.result.total_krw : 0))
+const lossDiff = computed(() => diff((x) => x.monthly_avg_loss_krw, 'krw'))
+const lossShare = computed(() => (props.result.total_krw > 0 ? props.result.monthly_avg_loss_krw / props.result.total_krw : 0))
 
 const target = computed(() => props.result.profile.target_sigma)
 const sigmaChecks = computed(() => checkPlaces(props.result, props.profileName).sigma)
 const sigmaDiff = computed(() => diff((x) => x.sigma_p, 'pct'))
 const totalNow = useTween(() => props.result.total_krw)
-const lossNow = useTween(() => props.result.monthly_loss_krw)
+const lossNow = useTween(() => props.result.monthly_avg_loss_krw)
 const sigmaNow = useTween(() => props.result.sigma_p)
 </script>
 
@@ -63,7 +63,7 @@ const sigmaNow = useTween(() => props.result.sigma_p)
       </dl>
     </div>
     <p class="caption">
-      평가액의 {{ formatPct(lossShare) }} · {{ HERO_LOSS_NOTE }}
+      평가액의 {{ formatPct(lossShare) }}{{ heroLossNote(result.monthly_loss_krw) }}
       <span v-if="lossDiff.text">· 직전 저장보다 {{ lossDiff.sign }}{{ lossDiff.text }}</span>
       <span v-if="sigmaDiff.text">· 예상 변동성 직전 저장보다 {{ sigmaDiff.sign }}{{ sigmaDiff.text }}</span>
     </p>
