@@ -112,6 +112,14 @@ class IndexVariantTests(TestCase):
         assert propose.call_args.args[0] == [{"cash_currency": "KRW", "quantity": 10_000_000}]
         assert propose.call_args.kwargs == {"cards": None}
 
+    def test_fill_mode_reaches_service_except_index(self):
+        managed, hold, index = states(["neutral"], [10_000_000], ("managed", "hold", "index"), "auto", (2,))
+        propose = self.run_checks(managed, [date(2020, 1, 2)])
+        assert propose.call_args.kwargs == {"cards": None, "fill_mode": "auto"}
+        assert hold.fill_mode == "auto"
+        # 지수 변형은 cards=[]라 auto면 hybrid로 풀려 비교의 전제가 바뀐다
+        assert index.fill_mode == "stock"
+
 
 @override_settings(CACHES=LOCMEM)
 class RunCheckTests(TestCase):

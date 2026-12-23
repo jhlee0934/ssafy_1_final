@@ -1,9 +1,10 @@
+import json
 import tempfile
 from datetime import date
 from pathlib import Path
 from unittest import mock
 
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.test import TestCase
 
 from market.models import Cluster, FxDaily, PriceDaily, VolForecast
@@ -75,6 +76,28 @@ class CommandTests(TestCase):
         assert len(Simulation.objects.get(variant="hold").checks) == 1
         assert not VolForecast.objects.filter(as_of__in=[DAY0, DAY1]).exists()
         assert not Cluster.objects.filter(as_of__in=[FRIDAY0, FRIDAY1]).exists()
+
+    def test_output_writes_file_and_leaves_table(self):
+        out = Path(self.tmp.name) / "new" / "runs.json"
+        with open(Path(self.tmp.name) / "log.txt", "w", encoding="utf-8") as log:
+            call_command("run_simulation", inputs=str(self.folder), profiles="neutral", seeds="10000000", months="2",
+                         variants="managed,hold,index", fill_mode="auto", output=str(out), stdout=log)
+        assert not Simulation.objects.exists()
+        managed, hold, index = json.loads(out.read_text(encoding="utf-8"))
+        assert (managed["variant"], managed["check_months"], hold["variant"]) == ("managed", 2, "hold")
+        assert managed["method"] == "sim@1+auto" and managed["summary"]["errors"] == 0, managed["checks"]
+        assert index["method"] == "sim@1"
+        # auto는 지수 ETF를 코어로 담는다
+        assert managed["checks"][0]["fill_mode"] in ("core", "hybrid")
+        assert {"069500", "SPY"} <= {h.get("symbol") for h in managed["checks"][0]["holdings"]}
+
+    def test_other_fill_mode_needs_output(self):
+        with self.assertRaisesMessage(CommandError, "--output"):
+            call_command("run_simulation", inputs=str(self.folder), fill_mode="auto")
+
+    def test_rejects_months_off_grid(self):
+        with self.assertRaises(CommandError):
+            call_command("run_simulation", inputs=str(self.folder), months="3")
 
     def test_rerun_replaces_rows(self):
         self.run_command()
