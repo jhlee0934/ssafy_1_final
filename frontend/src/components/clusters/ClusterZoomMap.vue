@@ -1,10 +1,11 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { CLUSTER_ZOOM_HINT, bubbleTitle, formatPct, memberTitle, regionCount, regionTitle, signedChange, volStepName } from '../../copy.js'
-import { PARENT_ZOOM, STYLE_ZOOM, hazeSpots, heldKeys, guestSpot, mapLayers, mapLevel, memberSpots, openPath, starFocus, shiftBy, shiftDot, dotLook, warmSpots, keepInside, wrapName } from '../../clusters.js'
-import { clampLook, cloudAlpha, fitReach, gridLines, makeLens, mapReach, nebulaSpots, skyRadius, skyStars, zoomAround } from '../../sky.js'
+import { PARENT_ZOOM, STYLE_ZOOM, hazeSpots, heldKeys, guestSpot, mapLayers, mapLevel, memberSpots, openPath, starFocus, shiftBy, shiftDot, dotLook, warmSpots, keepInside, wrapName, seedUnit } from '../../clusters.js'
+import { clampLook, fitReach, gridLines, makeLens, mapReach, skyRadius, zoomAround } from '../../sky.js'
 import { mix } from '../../portfolio.js'
 import { shortName } from '../../stocks.js'
+import SkyBackdrop from '../SkyBackdrop.vue'
 
 // 종목 묶음 지도(3차 VFX 개편): 화면을 다 쓰는 어두운 우주 판.
 // 줌아웃에서는 소군집이 점이 아니라 하나의 발광 성운 덩어리로 보이고, 줌인할수록 개별 별과 상관 선이 부드럽게 맺힌다.
@@ -25,11 +26,11 @@ const props = defineProps({
   hover: { type: String, default: null },
   // 사이드바를 표로 넓게 펴면 지도가 거의 가려져 확대 단추를 감춘다
   controls: { type: Boolean, default: true },
-  // 처음 구성의 빈 칸에서 넘어왔으면 조금 멀리서 다가오며 연다(명세서 5.5)
-  entry: { type: Boolean, default: false },
+  // 처음 구성의 빈 칸에서 넘어오는 덮개(SpaceWarpOverlay)가 아직 가리고 있다. 덮개가 걷힐 때부터 종목 별이 떠오르게 기다린다
+  veiled: { type: Boolean, default: false },
 })
-// open: 종목 점 누르기, clear: 묶음 밖 빈 곳 누르기. 주소는 화면이 만든다(묶음 걸러 보기·필터를 남겨야 한다)
-const emit = defineEmits(['select', 'open', 'clear'])
+// sky: 하늘을 보는 시선 { x, y, F }. 덮개가 같은 하늘을 겹치는 데 쓴다. open: 종목 점 누르기, clear: 묶음 밖 빈 곳 누르기. 주소는 화면이 만든다(묶음 걸러 보기·필터를 남겨야 한다)
+const emit = defineEmits(['select', 'open', 'clear', 'sky'])
 
 // SVG 속성에 쓸 실제 색 값. styles.css의 변수에서 읽는다
 const root = getComputedStyle(document.documentElement)
@@ -41,10 +42,7 @@ const WHITE = css('--map-white')
 const INK = css('--text')
 const MUTED = css('--text-muted')
 const GLOW = css('--accent')
-const STAR = css('--map-star')
 const BG = css('--surface')
-// 성운 조각 색: 파랑·청록·회청 구름, 마지막은 바탕색 먼지 띠(덮어서 어둡게). 보라는 쓰지 않는다(명세서 5.5)
-const NEB = [css('--map-neb-1'), css('--map-neb-2'), css('--map-neb-3'), BG]
 
 // 줌아웃(성운 덩어리) → 줌인(개별 종목 식별) 연속 전환 구간(px)
 const DETAIL_START_PX = 48
@@ -73,23 +71,31 @@ const DOT_CAP = 0.12
 const CLUSTER_FADE = 0.55
 const depthFadeOf = (z) => CLUSTER_FADE + (1 - CLUSTER_FADE) * (z + 1) / 2
 
-// 첫 등장 순차 리빌: 상위 군집 문자가 먼저 하나씩 떠오른 뒤 군집과 고리가 차례로 밝혀진다
+// 첫 등장: 묶음이 밤하늘의 별처럼 저마다 다른 때에 서서히 밝아지고, 이름이 뒤따라 떠오른다(사용자 요청 2026-12-23)
+const ORB_SPREAD = 1300
+const INTRO_MS = 3200
 const introPhase = ref(reduceMotion ? 'done' : 'idle')
-let introTimers = []
+let introTimer = 0
+let glowAt = Infinity
 function finishIntro() {
-  introTimers.forEach(clearTimeout)
-  introTimers = []
+  clearTimeout(introTimer)
   introPhase.value = 'done'
 }
 function startIntro() {
-  if (reduceMotion) { introPhase.value = 'done'; return }
-  introTimers.forEach(clearTimeout)
-  introPhase.value = 'labels'
-  introTimers = [
-    setTimeout(() => { introPhase.value = 'glows' }, 460),
-    setTimeout(() => { introPhase.value = 'done' }, 1550),
-  ]
+  if (reduceMotion) return
+  introPhase.value = 'glows'
+  glowAt = performance.now()
+  introTimer = setTimeout(finishIntro, INTRO_MS)
 }
+// 요소마다 처음 그릴 때의 지연을 기억한다. 떠오르는 중에 확대하면 같은 묶음이 다른 요소로 바뀌는데(닫힌 덩어리 → 열린 묶음),
+// 그새 지난 시간만큼 지연을 앞당겨 두어 처음부터 다시 어두워지지 않고 이어서 밝아진다
+const delays = new Map()
+function lateBy(key, ms) {
+  if (!delays.has(key)) delays.set(key, { '--d': `${Math.round(ms - Math.max(0, performance.now() - glowAt))}ms` })
+  return delays.get(key)
+}
+const orbDelay = (kind, id) => lateBy(`${kind}-${id}`, seedUnit(String(id)) * ORB_SPREAD)
+const labelDelay = (l) => lateBy(`l-${l.key}`, 700 + Math.min(l.idx, 8) * 140)
 
 // '전체'는 지도 원점을 패널이 가리지 않은 빈자리 가운데에 두고 모든 묶음이 들어오게 맞춘다(명세서 5.2)
 const reach = computed(() => ({ x: Math.max(-props.map.minX, props.map.maxX), y: Math.max(-props.map.minY, props.map.maxY) }))
@@ -230,7 +236,6 @@ function zoomAt(px, py, factor) {
   Object.assign(view, zoomedAt(px, py, clampK(view.k * factor)))
 }
 function zoomButton(factor) {
-  finishIntro()
   const k = clampK(view.k * factor)
   const { x: cx, y: cy } = eye.value
   go({ k, tx: cx - ((cx - view.tx) * k) / view.k, ty: cy - ((cy - view.ty) * k) / view.k }, true, { duration: 420 })
@@ -245,14 +250,12 @@ const starSpot = (c) => memberSpots(c).find(isStar) ?? guestSpot(c, props.star)
 function focusSelected(animate) {
   const sc = props.star && byId.value.get(props.star.clusterId)
   if (sc) {
-    finishIntro()
     const f = starFocus(sc, starSpot(sc), { w: freeW.value, h: freeH.value }, NAME_CLUSTER_PX)
     const k = clampK(f.k)
     return go({ k, tx: eye.value.x - k * f.x, ty: eye.value.y - k * f.y }, animate, { arc: true, duration: 720 })
   }
   // 지도에 없는 종목을 골랐으면 가짜 별을 만들지 않고, 걸러 보던 묶음이 있어도 전체 보기로 둔다
   const c = props.star ? null : byId.value.get(props.selected)
-  if (c) finishIntro()
   go(c ? clusterView(c) : fitView(), animate, { arc: !!c, duration: c ? 620 : 540 })
 }
 // clusterId까지 보는 까닭: 대표 종목 밖 소속은 종목 상세 응답이 와야 묶음을 알아 그때 다시 맞춘다
@@ -288,7 +291,6 @@ function onMove(e) {
   const p = local(e)
   pointers.set(e.pointerId, p)
   if (pinch && pointers.size === 2) {
-    finishIntro()
     const [a, b] = [...pointers.values()]
     const d = Math.hypot(a.x - b.x, a.y - b.y)
     zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, d / pinch)
@@ -298,7 +300,6 @@ function onMove(e) {
     if (Math.hypot(p.x - drag.x, p.y - drag.y) > 4) {
       if (!moved) box.value.setPointerCapture?.(e.pointerId)
       moved = true
-      finishIntro()
     }
     if (moved) {
       stopGo()
@@ -320,7 +321,6 @@ function onUp(e) {
 // 스크롤 확대 스무딩: 휠을 굴릴 때마다 목표 배율을 쌓고 RAF로 부드럽게 따라간다
 function onWheel(e) {
   e.preventDefault()
-  finishIntro()
   const p = local(e)
   if (reduceMotion) {
     zoomAt(p.x, p.y, Math.exp(-e.deltaY * 0.0022))
@@ -334,15 +334,14 @@ function onWheel(e) {
     wheelFrame = requestAnimationFrame(runWheel)
   }
 }
-const pickCluster = (c) => { if (!moved) { finishIntro(); emit('select', c.id) } }
+const pickCluster = (c) => { if (!moved) emit('select', c.id) }
 // 닫힌 영역을 누르면 그 영역에 맞춰 부드럽게 확대한다. 영역이 커서 맞춤 배율이 다음 단계에 못 미치면 다음 단계 배율까지 올린다
 const openRegion = (r) => {
   if (!moved) {
-    finishIntro()
     go(clusterView(r.src, fitK.value * (r.kind === 'style' ? STYLE_ZOOM : PARENT_ZOOM) * 1.08), true, { arc: true, duration: 640 })
   }
 }
-const openStock = (m) => { if (!moved) { finishIntro(); emit('open', { market: m.market, symbol: m.symbol }) } }
+const openStock = (m) => { if (!moved) emit('open', { market: m.market, symbol: m.symbol }) }
 // 묶음·영역·종목 점·확대 단추 상자가 아닌 곳을 누르면 알린다. 끌어서 옮긴 뒤 손을 뗀 것은 누르기로 치지 않는다
 function onBlank(e) {
   if (!moved && !e.target.closest?.('.cluster, .region, .member, .zoom')) emit('clear')
@@ -366,7 +365,6 @@ function warm(deadline) {
 watch(() => props.map, () => { stopIdle(warmTimer); warmLeft = Infinity; warmTimer = idle(warm) }, { immediate: true })
 
 onMounted(() => {
-  spriteTimer = idle(buildSprites)
   observer = new ResizeObserver(([e]) => {
     const widened = e.contentRect.width !== size.w
     Object.assign(size, { w: e.contentRect.width, h: e.contentRect.height })
@@ -374,20 +372,13 @@ onMounted(() => {
     if (size.w && widened) {
       focusSelected(false)
       if (!ready && !reduceMotion) {
-        if (!props.selected && !props.star) startIntro()
+        if (!props.selected && !props.star) { if (!props.veiled) startIntro() }
         else {
           introPhase.value = 'done'
           // 포트폴리오의 군집·종목 링크로 바로 왔으면 전체에서 그 자리로 다가가, 지도의 어디인지 보이게 한다
           const to = { ...view }
           Object.assign(view, fitView())
           if (to.k !== view.k) go(to, true, { arc: true, duration: 720 })
-        }
-        // 고른 묶음·종목이 있으면 위에서 이미 그리로 다가가는 중이다. 여기서 또 움직이면 그 이동을 끊고 전체 보기에서 멈춘다
-        if (props.entry && !props.selected && !props.star) {
-          const to = { ...view }
-          const { x: cx, y: cy } = eye.value
-          Object.assign(view, { k: to.k * 0.9, tx: cx - (cx - to.tx) * 0.9, ty: cy - (cy - to.ty) * 0.9 })
-          go(to, true, { duration: 760 })
         }
       }
       ready = true
@@ -403,12 +394,10 @@ onBeforeUnmount(() => {
   halt()
   finishIntro()
   stopIdle(warmTimer)
-  stopIdle(spriteTimer)
 })
 
 // 별은 구 전체에 박혀 지도와 같은 시선으로 돈다. 확대는 (k / skyK)^0.15만 따라가 깊이 확대해도 별이 흩어져 사라지지 않고, 확대한 동안은 지도보다 느리게 흘러 먼 층처럼 보인다.
 // 움직임 줄이기면 시선을 원점·맞춤 배율에 묶어 끌어도 따라오지 않는다
-const SKY_STARS = skyStars()
 // 기준 배율은 패널과 상관없이 판 전체에 지도를 맞춘 배율이다. fitK(패널이 가리지 않은 빈자리 기준)를 쓰면 패널을 펼 때 하늘 전체가 가운데로 쪼그라들었다
 const skyK = computed(() => Math.min(size.w, size.h) / (2 * fitReach(mapReach(props.map), R.value)))
 const skyLens = computed(() => {
@@ -417,53 +406,9 @@ const skyLens = computed(() => {
     ? makeLens({ k: skyK.value, tx: eyeAt.x, ty: eyeAt.y }, eyeAt, R.value, F)
     : makeLens(view, eyeAt, R.value, F * (view.k / skyK.value) ** 0.15)
 })
-const stars = computed(() => SKY_STARS.flatMap((s, id) => {
-  const p = skyLens.value.dir(s.d)
-  return p && p.x > -2 && p.x < size.w + 2 && p.y > -2 && p.y < size.h + 2 ? [{ ...s, id, x: p.x, y: p.y }] : []
-}))
-// 반짝이지 않는 별(다섯에 넷)은 밝기 네 단계로 묶어 path 넷으로 그린다. 별마다 원을 두면 끌 때마다 원 수백 개를 고치고 그려
-// 끌기가 develop보다 무거웠다(MR !123 리뷰). 반짝이는 별은 저마다 애니메이션 박자가 달라 원으로 남긴다
-const STAR_STEPS = 4
-const starLayers = computed(() => {
-  const paths = Array.from({ length: STAR_STEPS }, () => [])
-  const twinkle = []
-  for (const s of stars.value) {
-    if (s.tw) twinkle.push(s)
-    // 밝기 0.25~0.9(skyStars)를 네 칸으로
-    else paths[Math.min(STAR_STEPS - 1, Math.floor(((s.o - 0.25) / 0.65) * STAR_STEPS))].push(`M${s.x - s.r} ${s.y}a${s.r} ${s.r} 0 1 0 ${2 * s.r} 0a${s.r} ${s.r} 0 1 0 ${-2 * s.r} 0`)
-  }
-  return { paths: paths.map((d, i) => ({ d: d.join(''), o: 0.25 + (0.65 * (i + 0.5)) / STAR_STEPS })), twinkle }
-})
-// 성운: 결 있는 조각 그림 넉 장을 처음 한 번만 캔버스로 만들고(조각당 수십 ms라 쉬는 틈에), 천구 위 고정 자리에 별과 같은 시선으로 붙인다.
-// 끌 때마다 바뀌는 것은 그림의 자리·크기뿐이다. 점마다 블러 필터를 거는 방식은 끌기 중 매번 다시 그려 무거웠다
-const NEB_SPOTS = nebulaSpots()
-const NEB_PX = 256
-const sprites = ref([])
-function makeSprite(i) {
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = NEB_PX
-  const ctx = canvas.getContext('2d')
-  const img = ctx.createImageData(NEB_PX, NEB_PX)
-  const alpha = cloudAlpha(NEB_PX, 41 + i * 7, { dark: i === 3 })
-  const [r, g, b] = [1, 3, 5].map((k) => parseInt(NEB[i].slice(k, k + 2), 16))
-  for (let p = 0; p < alpha.length; p++) img.data.set([r, g, b, alpha[p]], p * 4)
-  ctx.putImageData(img, 0, 0)
-  return canvas.toDataURL()
-}
-let spriteTimer = 0
-function buildSprites() {
-  if (sprites.value.length < NEB.length) {
-    sprites.value = [...sprites.value, makeSprite(sprites.value.length)]
-    spriteTimer = idle(buildSprites)
-  }
-}
-const nebula = computed(() => NEB_SPOTS.flatMap((n, id) => {
-  const href = sprites.value[n.sprite]
-  const p = href && skyLens.value.dir(n.d)
-  if (!p) return []
-  const w = 2 * n.size * p.s
-  return p.x + w < 0 || p.x - w > size.w || p.y + w < 0 || p.y - w > size.h ? [] : [{ ...n, id, href, x: p.x, y: p.y, w }]
-}))
+// 전체 보기에서의 하늘 시선(판 안 px). 덮개가 여기에 별을 맞춘 뒤 걷힌다
+watch(() => size.w && { ...eye.value, F: skyK.value * R.value * (reduceMotion ? 1 : (fitK.value / skyK.value) ** 0.15) }, (at) => { if (at) emit('sky', at) }, { flush: 'post' })
+watch(() => props.veiled, (v) => { if (!v && ready && introPhase.value === 'idle') startIntro() })
 // 격자: 사분면 경계 두 축(앞 둘)과 위도 원. 휜 자리로 이은 꺾은선이다
 const GRID_STEPS = computed(() => gridLines(R.value))
 const grid = computed(() => GRID_STEPS.value.map((line) => `M${line.map((p) => { const b = lens.value.at(p); return `${b.x} ${b.y}` }).join('L')}`))
@@ -646,9 +591,6 @@ const layered = computed(() => [...shown.value].sort((a, b) => (rankOf(a) - rank
 // 먼 점부터 그려 가까운 점이 위에 겹친다. 선(segsOf)은 종목 번호로 잇으므로 원래 순서의 spots를 쓴다
 const drawn = computed(() => layered.value.map((c) => (c.detail ? { ...c, byDepth: [...c.spots].sort((a, b) => a.z - b.z), segs: segsOf(c, c.spots) } : c)))
 
-// 순차 리빌용 지연 스타일
-const orbDelay = (idx) => ({ '--d': `${Math.min(idx, 12) * 75}ms` })
-const labelDelay = (idx) => ({ '--d': `${Math.min(idx, 8) * 120}ms` })
 </script>
 
 <template>
@@ -706,28 +648,17 @@ const labelDelay = (idx) => ({ '--d': `${Math.min(idx, 8) * 120}ms` })
           <stop offset="0.75" :stop-color="GLOW" stop-opacity="0.4" />
           <stop offset="1" :stop-color="GLOW" stop-opacity="0" />
         </radialGradient>
-        <!-- 판 가장자리를 바탕색으로 덮어 오목한 면의 테두리처럼 보이게 한다(성운·별 위, 지도 아래) -->
-        <radialGradient id="cm-vignette" cx="50%" cy="50%" r="72%">
-          <stop offset="0.55" :stop-color="BG" stop-opacity="0" />
-          <stop offset="1" :stop-color="BG" stop-opacity="0.75" />
-        </radialGradient>
         <!-- 블러 크기는 화면 px로 고정한다: 확대된 묶음 안에서 user 단위가 배율만큼 커지므로 배율로 나눈다 -->
         <filter id="cm-glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur :stdDeviation="5 / view.k" /></filter>
         <filter id="cm-soft-glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur :stdDeviation="3 / view.k" /></filter>
       </defs>
-      <image v-for="n in nebula" :key="n.id" :href="n.href" :x="n.x - n.w / 2" :y="n.y - n.w / 2" :width="n.w" :height="n.w" :opacity="n.opacity"
-             :transform="`rotate(${n.turn} ${n.x} ${n.y})`" preserveAspectRatio="none" />
-      <g>
-        <path v-for="(p, i) in starLayers.paths" :key="`sp-${i}`" :d="p.d" :fill="STAR" :opacity="p.o" />
-        <circle v-for="s in starLayers.twinkle" :key="s.id" :cx="s.x" :cy="s.y" :r="s.r" :fill="STAR" :fill-opacity="s.o" class="tw" :style="s.tw" />
-      </g>
-      <rect :width="size.w" :height="size.h" fill="url(#cm-vignette)" />
+      <SkyBackdrop :lens="skyLens" :w="size.w" :h="size.h" />
       <g :transform="`translate(${view.tx} ${view.ty}) scale(${view.k})`">
         <!-- 천구 격자: 앞 두 줄은 사분면 경계라 조금 더 또렷한 점선 -->
         <path v-for="(d, i) in grid" :key="`grid-${i}`" :d="d" fill="none" :stroke="MUTED" :stroke-opacity="i < 2 ? 0.22 : 0.1"
               :stroke-dasharray="i < 2 ? '4 6' : null" stroke-width="1" vector-effect="non-scaling-stroke" class="ghost" />
         <!-- 닫힌 영역 안 소군집: 줌아웃에서는 개별 점 대신 발광 성운 덩어리로 표현. 깊이 흐림은 안쪽 g에 건다(리빌 애니메이션이 바깥 g의 투명도를 덮어쓴다) -->
-        <g v-for="c in ghosts" :key="`gh-${c.id}`" class="ghost orb-reveal" :style="orbDelay(c.idx)">
+        <g v-for="c in ghosts" :key="`gh-${c.id}`" class="ghost orb-reveal" :style="orbDelay('g', c.id)">
           <g :opacity="c.depthFade">
             <g class="breathe" :style="c.idle">
               <circle :cx="c.x" :cy="c.y" :r="c.r * 1.15" :fill="`url(#cm-rg-${c.g})`" />
@@ -744,7 +675,7 @@ const labelDelay = (idx) => ({ '--d': `${Math.min(idx, 8) * 120}ms` })
         <circle v-for="s in frames" :key="`f-${s.id}`" :cx="s.x" :cy="s.y" :r="s.r" fill="none" :stroke="MUTED" stroke-opacity="0.24"
                 stroke-width="1" vector-effect="non-scaling-stroke" class="ghost" />
         <!-- 상위·스타일 영역: 부드러운 성운 베일 + 외곽 빛무리 VFX -->
-        <g v-for="r in regions" :key="`r-${r.id}`" class="region orb-reveal" :style="{ ...orbDelay(r.idx), opacity: r.fade }" @click="openRegion(r)">
+        <g v-for="r in regions" :key="`r-${r.id}`" class="region orb-reveal" :style="{ ...orbDelay('r', r.id), opacity: r.fade }" @click="openRegion(r)">
           <title>{{ regionTitle(r.kind, r) }}</title>
           <circle :cx="r.x" :cy="r.y" :r="r.r" :fill="r.hl || r.held ? 'url(#cm-region-hl)' : 'url(#cm-region-veil)'" class="region-veil" />
           <circle :cx="r.x" :cy="r.y" :r="r.r" fill="none" :stroke="r.hl || r.held ? GLOW : MUTED" :stroke-width="r.hl || r.held ? 5 : 3"
@@ -753,7 +684,7 @@ const labelDelay = (idx) => ({ '--d': `${Math.min(idx, 8) * 120}ms` })
                   :stroke-width="r.kind === 'style' ? 1.4 : 1" :stroke-dasharray="r.kind === 'style' ? null : '5 5'" vector-effect="non-scaling-stroke" class="region-ring" />
         </g>
         <!-- 열린 소군집: 줌아웃은 한 덩어리 성운, 줌인할수록 개별 종목 별과 선이 연속 페이드인 -->
-        <g v-for="c in drawn" :key="c.id" class="cluster orb-reveal" :style="orbDelay(c.idx)" @click="pickCluster(c)">
+        <g v-for="c in drawn" :key="c.id" class="cluster orb-reveal" :style="orbDelay('c', c.id)" @click="pickCluster(c)">
           <title>{{ bubbleTitle(c) }}</title>
           <!-- 1이면 그룹 투명도를 걸지 않는다: 걸면 그룹이 따로 합성되어 종목 점의 빛 섞기(bloom)가 바탕과 섞이지 않는다 -->
           <g :opacity="c.depthFade < 1 ? c.depthFade : null">
@@ -811,7 +742,7 @@ const labelDelay = (idx) => ({ '--d': `${Math.min(idx, 8) * 120}ms` })
         </g>
         <text v-for="l in labels" :key="l.key" :x="l.x" :y="l.y" :font-size="l.size" :font-weight="l.weight" :fill="l.fill" :opacity="l.opacity"
               :stroke="BG" :stroke-width="unit(3)" paint-order="stroke" text-anchor="middle"
-              class="label" :class="l.kind === 'region' ? 'region-label' : 'cluster-label'" :style="labelDelay(l.idx)">{{ l.text }}</text>
+              class="label" :class="l.kind === 'region' ? 'region-label' : 'cluster-label'" :style="labelDelay(l)">{{ l.text }}</text>
       </g>
     </svg>
     <div v-if="controls" class="zoom" :style="{ right: `${inset.r + 16}px`, bottom: `${inset.b + 16}px` }" role="group" aria-label="지도 확대">
@@ -836,30 +767,11 @@ svg { display: block; }
 /* 먼 점은 깊이 때문에 이미 흐리므로(--fade) 고정값 0.8이 아니라 자기 밝기의 0.8배로 옅어져야 올린 표시가 보인다 */
 .member:hover .dot { opacity: calc(var(--fade, 1) * 0.8); }
 
-/* 첫 등장 순차 리빌: 1) 상위 군집 문자 떠오름(labels) → 2) 군집·영역 빛무리 하나씩 밝혀짐(glows) */
-@keyframes reveal-text {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: none; }
-}
-@keyframes reveal-orb {
-  from { opacity: 0; transform: scale(0.86); }
-  to { opacity: 1; transform: scale(1); }
-}
-.space[data-intro='idle'] .region-label,
-.space[data-intro='idle'] .cluster-label,
-.space[data-intro='idle'] .orb-reveal { opacity: 0; }
-.space[data-intro='labels'] .orb-reveal,
-.space[data-intro='labels'] .cluster-label { opacity: 0; }
-.space[data-intro='labels'] .region-label {
-  animation: reveal-text 520ms cubic-bezier(0.22, 1, 0.36, 1) var(--d, 0ms) both;
-}
-.space[data-intro='glows'] .orb-reveal {
-  transform-box: fill-box; transform-origin: center;
-  animation: reveal-orb 680ms cubic-bezier(0.22, 1, 0.36, 1) var(--d, 0ms) both;
-}
-.space[data-intro='glows'] .cluster-label {
-  animation: reveal-text 480ms ease var(--d, 0ms) both;
-}
+/* 첫 등장: 묶음이 저마다의 때에(--d) 별처럼 서서히 밝아지고 이름이 뒤따른다. 끝 값을 적지 않아 저마다의 투명도(영역 fade)로 이어진다 */
+@keyframes reveal { from { opacity: 0; } }
+.space[data-intro='idle'] :is(.region-label, .cluster-label, .orb-reveal) { opacity: 0 !important; }
+.space[data-intro='glows'] .orb-reveal { animation: reveal 1800ms ease-in-out var(--d, 0ms) backwards; }
+.space[data-intro='glows'] :is(.region-label, .cluster-label) { animation: reveal 1000ms ease-out var(--d, 0ms) backwards; }
 
 /* 떠 있는 유리 패널. 어두운 판 위라 반투명 배경에 블러를 둔다(명세서 5.5의 예외) */
 .zoom { position: absolute; z-index: 3; display: flex; align-items: center; gap: 0.25rem; padding: 0.35rem; background: var(--map-panel);
@@ -873,8 +785,6 @@ svg { display: block; }
 /* 끝없이 도는 애니메이션에는 opacity·transform을 쓰지 않는다: 브라우저가 요소마다(겹친 이웃까지) 합성 레이어를 따로 만드는데,
    최대로 확대하면 레이어 하나가 6000×7000px쯤이라 끌 때마다 수십 장을 다시 칠하느라 화면이 깨졌다(2026-12-23 측정 96장 8.4억 화소).
    fill-opacity·stroke-dashoffset·r은 레이어를 만들지 않고 보이는 곳만 칠한다 */
-@keyframes tw { 0%, 100% { fill-opacity: 0.15; } 50% { fill-opacity: 0.95; } }
-.tw { animation: tw 5s ease-in-out infinite; }
 @keyframes pulse { 0% { r: var(--r); stroke-opacity: 0.85; } 100% { r: calc(var(--r) * 1.35); stroke-opacity: 0; } }
 .pulse { animation: pulse 2.4s ease-out infinite; }
 /* 점선 무늬(7px, 6px)의 배수만큼 밀어야 되풀이할 때 튀지 않는다 */
@@ -896,7 +806,7 @@ svg { display: block; }
 @keyframes flare { 0%, 100% { fill-opacity: 0.45; } 50% { fill-opacity: 1; } }
 .flare { animation: flare var(--hw) ease-in-out var(--hwd) infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .tw, .pulse, .orbit, .star-orbit, .glint, .breathe, .halo, .flare,
+  .pulse, .orbit, .star-orbit, .glint, .breathe, .halo, .flare,
   .region-label, .cluster-label, .orb-reveal { animation: none; }
 }
 /* 오른쪽 사이드바가 빈자리를 줄여, 좁은 창에서는 안내 글이 왼쪽 아래 범례와 겹친다 */

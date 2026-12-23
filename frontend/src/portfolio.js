@@ -173,35 +173,10 @@ export function debounce(fn, ms) {
   return wrapped
 }
 
-// 글자 대비를 맞출 때 배경을 조금씩 어둡게 섞는다
+// 두 색을 t만큼 섞는다
 export function mix(from, to, t) {
   const c = (hex, i) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16)
   return `#${[0, 1, 2].map((i) => Math.round(c(from, i) + (c(to, i) - c(from, i)) * t).toString(16).padStart(2, '0')).join('')}`
-}
-
-const DARK_TEXT = '#1f2328'
-const LIGHT_TEXT = '#ffffff'
-
-function luminance(hex) {
-  const lin = (i) => {
-    const v = parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) / 255
-    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
-  }
-  return 0.2126 * lin(0) + 0.7152 * lin(1) + 0.0722 * lin(2)
-}
-
-export function contrast(a, b) {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
-  return (hi + 0.05) / (lo + 0.05)
-}
-
-// 칸 배경과 글자색. WCAG AA(4.5:1)를 넘는 쪽 글자를 고르고, 중간 밝기라 둘 다 모자라면 배경을 조금씩 어둡게 해 흰 글자를 쓴다.
-// lift는 칸 위에 얹는 흰 윤기의 가장 짙은 불투명도(트리맵): 흰 글자는 윤기가 가장 밝은 자리에서도 4.5:1을 넘게 고른다
-export function cellColors(bg, lift = 0) {
-  if (contrast(DARK_TEXT, bg) >= 4.5) return { bg, fg: DARK_TEXT }
-  let c = bg
-  while (contrast(LIGHT_TEXT, mix(c, '#ffffff', lift)) < 4.5) c = mix(c, '#000000', 0.05)
-  return { bg: c, fg: LIGHT_TEXT }
 }
 
 // backend portfolio/csv_import.py가 읽는 형식(명세서 4.3)
@@ -381,7 +356,7 @@ export const ASSET_GROUPS = ['stock', 'bond', 'cash']
 // items: { key, value, group: 'stock'|'bond'|'cash', etf: boolean, cluster }, target: { stock, bond, cash } 0~1. frames의 level은 바깥 1, 하위 2, 군집 3
 export const SLOT_KEY = 'slot:stock-empty'
 const TIGHT = { min: 40, max: 92, height: 120 }
-export function assetSlice(items, target, width, height, { dir = 'row', thin = 8, least = 0, pad = 3, head = 20, tightHead = 58, byCluster = false, budget = null, plan = null } = {}) {
+export function assetSlice(items, target, width, height, { dir = 'row', thin = 8, least = 0, pad = 3, subPad = pad, head = 20, tightHead = 58, byCluster = false, budget = null, plan = null } = {}) {
   const row = dir === 'row'
   const along = row ? width : height
   const rect = (start, len) => (row ? { x: start, y: 0, w: len, h: height } : { x: 0, y: start, w: width, h: len })
@@ -429,7 +404,7 @@ export function assetSlice(items, target, width, height, { dir = 'row', thin = 8
     const subs = [['stock-stock', false], ['stock-etf', true]]
       .map(([id, etf]) => ({ id, items: mine.filter((i) => !!i.etf === etf) }))
       .filter((s2) => s2.items.some((i) => i.value > 0))
-    const nested = nestedSquarify(subs, inner.w, inner.h, { pad, head, plan, id: g })
+    const nested = nestedSquarify(subs, inner.w, inner.h, { pad: subPad, head, plan, id: g })
     frames.push(...shift(nested.frames, inner, { level: 2 }))
     for (const sub of nested.frames) {
       const mineSub = nested.cells.filter((c) => c.group === sub.key)
@@ -437,10 +412,10 @@ export function assetSlice(items, target, width, height, { dir = 'row', thin = 8
         cells.push(...shift(mineSub, inner))
         continue
       }
-      const box = frameInner(sub, pad, head)
+      const box = frameInner(sub, subPad, head)
       const stocks = subs.find((x) => x.id === sub.key).items
       const ids = [...new Set(stocks.map((i) => i.cluster))]
-      const groups = nestedSquarify(ids.map((id) => ({ id, items: stocks.filter((i) => i.cluster === id) })), box.w, box.h, { pad, head, plan, id: 'cluster' })
+      const groups = nestedSquarify(ids.map((id) => ({ id, items: stocks.filter((i) => i.cluster === id) })), box.w, box.h, { pad: subPad, head, plan, id: 'cluster' })
       frames.push(...shift(shift(groups.frames, box, { level: 3 }), inner))
       cells.push(...shift(shift(groups.cells, box), inner))
     }

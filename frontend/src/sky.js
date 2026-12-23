@@ -65,6 +65,15 @@ export function makeLens(view, center, R, F = null) {
   }
 }
 
+// 지도 없이 하늘만 그릴 때의 시선 {x, y, F}. 보는 방향은 지도의 '전체' 보기와 같은 극이고, F는 지도를 판 전체에 맞췄을 때의 px/라디안이라
+// (ClusterZoomMap의 skyK·R과 같은 값: 지도 크기가 약분된다) 지도와 별 간격이 같다
+export function homeSky(freeW, freeH, w = freeW, h = freeH) {
+  const F = Math.min(w, h) / (4 * Math.tan(SKY_REACH / 2))
+  // 아주 납작한 판은 끝이 시선에서 100° 넘게 벌어져 별이 비므로(makeLens dir) 끝까지 담기는 만큼 키운다
+  return { x: freeW / 2, y: freeH / 2, F: Math.max(F, Math.hypot(w, h) / 4.6) }
+}
+export const skyLens = ({ x, y, F }) => makeLens({ tx: x, ty: y, k: 1 }, { x, y }, 1, F)
+
 // 시선이 원점일 때 지도 거리 reach가 화면에서 차지하는 거리(배율 1). '전체' 맞춤이 가장자리가 커지는 만큼 덜 확대하게 한다
 export const fitReach = (reach, R) => 2 * R * Math.tan(reach / (2 * R))
 

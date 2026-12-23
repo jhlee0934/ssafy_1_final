@@ -10,6 +10,19 @@
   --grade-3-ring: #c9b994;
   --grade-4: #e89960;
   --grade-5: #c04732;
+  /* 트리맵 칸은 뒤에서 빛을 비춘 불투명 유리다. --glass는 빛이 닿지 않은 유리, --tile-*는 백색 빛이 지나며 물드는 유리의 색(등급 순서는 --grade-*와 같다).
+     빛의 세기는 glass.js가 정한다 */
+  --glass: #0c1119;
+  --tile-1: #12b5a0;
+  --tile-2: #8fd08a;
+  --tile-3: #e0cf9a;
+  --tile-4: #f0913e;
+  --tile-5: #f0483e;
+  --tile-cash: #7486a6;
+  /* 트리맵 자산군 박스의 윗선. 면에는 색을 넣지 않는다 */
+  --group-stock: #7fa8ee;
+  --group-bond: #6cc3d5;
+  --group-cash: #8b95a5;
 
   --text: #e8ecf2;
   /* 주 버튼·고른 단추·굵은 선의 면. 어두운 바탕이라 밝은 면이고 그 위 글자(--on-ink)가 어둡다 */

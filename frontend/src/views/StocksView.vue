@@ -3,10 +3,12 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import ClusterZoomMap from '../components/clusters/ClusterZoomMap.vue'
+import SkyBackdrop from '../components/SkyBackdrop.vue'
+import { homeSky, skyLens } from '../sky.js'
 import BuilderCartBar from '../components/stocks/BuilderCartBar.vue'
 import StockPaneDetail from '../components/stocks/StockPaneDetail.vue'
 import StockPaneList from '../components/stocks/StockPaneList.vue'
-import { clusterMap, findCluster, starField, heldByCluster, heldClusters, heldStatus, memberIndex, shouldLoadHoldings } from '../clusters.js'
+import { clusterMap, findCluster, heldByCluster, heldClusters, heldStatus, memberIndex, shouldLoadHoldings } from '../clusters.js'
 import { CLUSTER_COLOR_LEGEND, CLUSTER_MINE_LEGEND, CLUSTER_UNAVAILABLE, LOADING, SCREEN_TEXT, STAR_LEGEND, VOL_NONE, VOL_STEP_NAMES, mineStarLegend, timeText } from '../copy.js'
 import { confirmBuilderLeave, guardUnload } from '../leave.js'
 import { evaluatePayload } from '../portfolio.js'
@@ -85,9 +87,6 @@ function onLoaded(d) {
 const hoverId = ref(null)
 const onHover = (s) => { hoverId.value = s ? index.value.get(`${s.market}:${s.symbol}`) ?? null : null }
 
-// 트리를 기다리는 동안의 별빛. 지도와 같은 별 배치 함수를 쓰고 판 크기에 맞춰 늘린다
-const WAIT_STARS = starField(1600, 900)
-
 const zoomMap = ref(null)
 // 조건을 그대로 싣고 간다: '목록'이나 뒤로 가기로 돌아오면 보던 묶음·필터·쪽이 남는다
 const openStock = (s) => router.push(stockTo(s, route.query))
@@ -141,6 +140,17 @@ const liveInset = computed(() => (phone.value ? { l: 0, r: 0, t: 0, b: paneH.val
 const inset = ref(liveInset.value)
 watch([liveInset, mode], () => { if (mode.value !== 'wide') inset.value = liveInset.value })
 
+// 지도를 기다리는 동안에도 지도와 같은 하늘을 같은 자리에 둔다
+const waitW = window.innerWidth
+const waitLens = computed(() => skyLens(homeSky(waitW - inset.value.r, stageH.value - inset.value.b, waitW, stageH.value)))
+// 전환 덮개(SpaceWarpOverlay)에 지도 하늘의 자리를 창 좌표로 알린다. 화면이 들어오는 움직임(transform) 중에 재도 같도록 배치 자리를 더한다
+function landSky(at) {
+  if (!builder.warp) return
+  const to = { ...at, y: at.y - window.scrollY }
+  for (let el = stage.value; el; el = el.offsetParent) { to.x += el.offsetLeft; to.y += el.offsetTop }
+  builder.warp.to = to
+}
+
 onMounted(async () => {
   measure()
   window.addEventListener('resize', measure)
@@ -186,16 +196,10 @@ const candidates = computed(() => (found.value && held.value.has(found.value.chi
   <div ref="stage" class="stage" :data-view="mode" :class="{ building }" :style="{ height: `${stageH}px`, '--bar': `${barH}px` }">
     <p v-if="!tree && !treeError" class="sr-only" role="status">{{ LOADING }}</p>
     <Transition name="wait">
-      <svg v-if="!tree && !treeError" class="wait" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-        <defs>
-          <radialGradient id="wait-neb"><stop offset="0" class="neb" stop-opacity="0.3" /><stop offset="1" class="neb" stop-opacity="0" /></radialGradient>
-        </defs>
-        <ellipse class="cloud" cx="620" cy="450" rx="560" ry="380" fill="url(#wait-neb)" />
-        <circle v-for="(s, i) in WAIT_STARS" :key="i" class="wait-star" :class="{ tw: s.tw }" :style="s.tw" :cx="s.x" :cy="s.y" :r="s.r" :fill-opacity="s.o" />
-      </svg>
+      <svg v-if="!tree && !treeError" class="wait" aria-hidden="true"><SkyBackdrop :lens="waitLens" :w="waitW" :h="stageH" /></svg>
     </Transition>
     <ClusterZoomMap v-if="map" ref="zoomMap" :map="map" :held="held" :selected="found ? selected : null" :star="star"
-      :hover="mode === 'detail' ? null : hoverId" :inset="inset" :controls="mode !== 'wide'" :entry="building" @select="pick" @open="openStock" @clear="clear" />
+      :hover="mode === 'detail' ? null : hoverId" :inset="inset" :controls="mode !== 'wide'" :veiled="!!builder.warp && !builder.warp.open" @sky="landSky" @select="pick" @open="openStock" @clear="clear" />
     <!-- 트리를 못 받아도 목록과 종목 상세는 그대로 쓴다 -->
     <p v-else-if="treeError || tree" class="glass empty-map">{{ treeError ?? SCREEN_TEXT.clustersEmpty }}</p>
 
@@ -248,15 +252,9 @@ const candidates = computed(() => (found.value && held.value.has(found.value.chi
 
 /* 지도를 기다리는 별빛. 지도가 뜨면 그 위로 걷힌다 */
 .wait { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; pointer-events: none; }
-.neb { stop-color: var(--map-neb-1); }
-.wait-star { fill: var(--map-star); }
-@keyframes wait-tw { 50% { fill-opacity: 0.1; } }
-@keyframes wait-cloud { 50% { fill-opacity: 0.55; } }
-.wait-star.tw { animation: wait-tw 4s ease-in-out infinite; }
-.cloud { animation: wait-cloud 3.6s ease-in-out infinite; }
 .wait-leave-active { transition: opacity var(--t-move) ease; }
 .wait-leave-to { opacity: 0; }
-@media (prefers-reduced-motion: reduce) { .wait-star.tw, .cloud, .pane > * { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .pane > * { animation: none; } }
 
 .legend { left: 24px; bottom: 16px; display: flex; flex-wrap: wrap; gap: 0.25rem var(--space-3); max-width: 22rem; padding: 0.625rem 0.875rem; list-style: none;
   border-radius: var(--radius-md); font-size: var(--fs-sm); color: var(--text-muted); z-index: 3; }

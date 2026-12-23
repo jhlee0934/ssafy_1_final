@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { HOT, PEAK, SHADE, SHADE_TINT } from './glass.js'
+import { mix } from './portfolio.js'
 
 // 화면 규칙(명세서 5.5)을 파일 내용으로 확인한다
 const SRC = fileURLToPath(new URL('.', import.meta.url))
@@ -35,25 +37,24 @@ function hits(re, pick = () => true) {
 }
 
 // 2차 개편에서 완화한 예외: 종목 탭의 묶음 지도(지도 컴포넌트와 그 위 유리 패널을 둔 화면)는 어두운 우주 판이라 반투명 영역(방사형 그라데이션)·흐린 종목 점·유리 패널(블러)과
-// 별 반짝임·내 묶음 고리·고른 묶음 궤도 애니메이션, 깊이별 이동과 종목 점 반짝임·빛 번짐·광점·십자 빛·겹침 블룸(JMC-102)을 쓴다(사용자 요청, 명세서 5.5). 그 두 파일 밖에서는 여전히 금지다
-const SPACE_MAP = new Set(['components/clusters/ClusterZoomMap.vue', 'views/StocksView.vue'])
-// 트리맵 칸의 옅은 윤기(선형 그라데이션)도 예외다(사용자 요청 2026-12-11). 블러는 여전히 금지다
-const SHEEN = new Set(['components/portfolio/HoldingsTreemap.vue'])
+// 별 반짝임·내 묶음 고리·고른 묶음 궤도 애니메이션, 깊이별 이동과 종목 점 반짝임·빛 번짐·광점·십자 빛·겹침 블룸(JMC-102)을 쓴다(사용자 요청, 명세서 5.5). 그 파일들 밖에서는 여전히 금지다.
+// SkyBackdrop은 지도의 하늘(성운·별)만 떼어 낸 것이고 트리맵 뒤와 빈 칸 → 지도 전환도 이것을 쓴다(사용자 요청 2026-12-23)
+const SPACE_MAP = new Set(['components/clusters/ClusterZoomMap.vue', 'views/StocksView.vue', 'components/SkyBackdrop.vue'])
+// 트리맵에서 집어 든 칸은 뒤 화면을 뿌옇게 비추는 불투명 유리다(사용자 요청 2026-12-23)
 // 알림 서랍은 지도 위에서만 유리 패널(블러)로 보인다(사용자 결정 2026-12-22). 그라데이션은 여전히 금지다
-const GLASS = new Set(['components/AlertDrawer.vue'])
+const GLASS = new Set(['components/AlertDrawer.vue', 'components/portfolio/HoldingsTreemap.vue'])
 // 로그인·가입 화면은 지도와 같은 하늘(성운 그라데이션·유리 카드·파고 물결 VFX)을 깐다(사용자 결정 2026-12-22, 명세서 5.5)
-// 처음 구성의 빈 칸 → 지도 전환 덮개도 같은 하늘이다(설계 2026-12-22-treemap-builder-flow)
-const SKY = new Set(['components/AuthStage.vue', 'components/SpaceWarpOverlay.vue'])
+const SKY = new Set(['components/AuthStage.vue'])
 // 처음 시작하는 사용자에게 종목 탭 사이드바의 참고 종목을 흐르는 빛(그라데이션 스윕)으로 강조한다(사용자 요청 2026-12-22)
 // styles.css는 자리 표시(.skeleton)의 옅은 빛 한 줄만이다(아래 테스트가 센다)
 const SHIMMER = new Set(['styles.css', 'components/stocks/StockPaneList.vue', 'components/clusters/ClusterDetail.vue'])
 
-test('그라데이션·블러를 쓰지 않는다(종목 묶음 지도·트리맵 윤기·알림 서랍 유리·로그인 하늘·빛 흐름 예외)', () => {
-  assert.deepEqual(hits(/gradient|backdrop-filter|blur\(/i, (f) => !SPACE_MAP.has(f.rel) && !SHEEN.has(f.rel) && !GLASS.has(f.rel) && !SKY.has(f.rel) && !SHIMMER.has(f.rel)), [])
+test('그라데이션·블러를 쓰지 않는다(종목 묶음 지도·알림 서랍 유리·로그인 하늘·빛 흐름 예외)', () => {
+  assert.deepEqual(hits(/gradient|backdrop-filter|blur\(/i, (f) => !SPACE_MAP.has(f.rel) && !GLASS.has(f.rel) && !SKY.has(f.rel) && !SHIMMER.has(f.rel)), [])
   assert.deepEqual(hits(/gradient/i, (f) => GLASS.has(f.rel)), [])
   const shared = hits(/gradient/i, (f) => f.rel === 'styles.css')
   assert.ok(shared.length === 1 && shared[0].includes('.skeleton::after'), shared.join())
-  assert.deepEqual(hits(/backdrop-filter|blur\(/i, (f) => SHEEN.has(f.rel) || SHIMMER.has(f.rel)), [])
+  assert.deepEqual(hits(/backdrop-filter|blur\(/i, (f) => SHIMMER.has(f.rel)), [])
 })
 
 test('이모지·장식 기호를 쓰지 않는다', () => {
@@ -87,11 +88,11 @@ test('글자 크기는 다섯 토큰만 쓴다(성과 보기의 곁 숫자 --fs-
 // 2차 개편에서 완화한 예외(사용자 요청, 명세서 5.5): 트리맵에서 놓은 칸이 제자리로 돌아가는 탄성 이동과,
 // 맞바꾸기·크기 조절 뒤 칸이 새 자리·크기로 미끄러지는 이동(위치·폭·높이, 500ms 이하)
 const MOTION_EXCEPTIONS = new Set(['components/portfolio/HoldingsTreemap.vue transition: transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1)'])
-// 처음 구성: 주식 빈 칸이 검게 물든 뒤 화면 전체로 퍼지는 전환(설계 2026-12-22-treemap-builder-flow), 종목 상세 폴드 펼침(SmoothFold)
+// 처음 구성: 주식 빈 칸에 비치던 하늘이 화면 전체로 퍼지는 전환, 종목 상세 폴드 펼침(SmoothFold)
 const LAYOUT_MOTION = {
   'styles.css': { props: new Set(['transform']), ms: 150 },
   'components/portfolio/HoldingsTreemap.vue': { props: new Set(['transform', 'width', 'height']), ms: 500 },
-  'components/SpaceWarpOverlay.vue': { props: new Set(['clip-path', 'opacity', 'transform']), ms: 680 },
+  'components/SpaceWarpOverlay.vue': { props: new Set(['clip-path', 'opacity']), ms: 1000 },
   'components/SmoothFold.vue': { props: new Set(['grid-template-rows', 'opacity', 'transform', 'color']), ms: 260 },
   'components/clusters/ClusterZoomMap.vue': { props: new Set(['opacity', 'stroke-opacity', 'stroke']), ms: 300 },
 }
@@ -202,6 +203,20 @@ test('글자 토큰은 바탕 위 대비 4.5:1 이상이다', () => {
     const [a, b] = [luminance(TOKENS[fg]), luminance(TOKENS[bg])].sort((x, y) => y - x)
     const ratio = (a + 0.05) / (b + 0.05)
     assert.ok(ratio >= 4.5, `${fg} on ${bg} ${ratio.toFixed(2)}`)
+  }
+})
+
+test('트리맵 글자 뒤 유리는 두 빛의 한가운데가 겹쳐도 흰 글자 대비 4.5:1 이상이다', () => {
+  const glass = TOKENS['--glass']
+  const tiles = [1, 2, 3, 4, 5].map((g) => TOKENS[`--tile-${g}`])
+  for (const own of tiles) for (const other of tiles) {
+    const lit = mix(mix(glass, own, PEAK), other, PEAK)
+    // 제 불빛의 흰 알맹이가 글자 바로 뒤로 온 경우
+    const core = mix(mix(glass, own, PEAK), mix(own, '#ffffff', HOT), HOT)
+    for (const under of [lit, core]) {
+      const ratio = 1.05 / (luminance(mix(under, mix(glass, own, SHADE_TINT), SHADE)) + 0.05)
+      assert.ok(ratio >= 4.5, `${own} ${other} ${ratio.toFixed(2)}`)
+    }
   }
 })
 
