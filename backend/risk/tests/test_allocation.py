@@ -8,7 +8,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 
 from market.models import Instrument, PriceDaily, VolForecast
 from risk.allocation import (allocation_off, applied_allocation, asset_group, blended_f, current_allocation,
-                             last_check_date, market_shares, next_check_date, stock_shift, target_sigma)
+                             index_fill_shares, last_check_date, market_shares, next_check_date, stock_shift, target_sigma)
 from risk.data import us_calm_ratio
 from risk.profiles import CALM_LOOKBACK, CALM_WINDOW, PROFILES, TEMPLATES
 from risk.tests.test_evaluate import LOCMEM
@@ -57,6 +57,17 @@ class SentimentAndShareTests(SimpleTestCase):
         shares = market_shares(assets)
         self.assertAlmostEqual(shares["kr"], 0.75)
         self.assertAlmostEqual(shares["us"], 0.25)
+
+    def test_index_fill_shares_ignore_bonds(self):
+        bond = {"market": "kr", "asset_class": "bond", "value_krw": 300.0}
+        assert index_fill_shares([bond]) == {"kr": .5, "us": .5}
+        assert index_fill_shares([bond, {"market": "us", "asset_class": "equity", "value_krw": 10.0}]) == {"kr": 0, "us": 1}
+
+    def test_index_fill_shares_count_360750_as_us(self):
+        held = [{"market": "kr", "symbol": s, "asset_class": "equity", "value_krw": 100.0} for s in ("069500", "360750")]
+        assert index_fill_shares(held) == {"kr": .5, "us": .5}
+        # 목표 변동성·심리 지수에 쓰는 시장 몫은 상장 시장 그대로다
+        assert market_shares(held) == {"kr": 1, "us": 0}
 
     def test_market_shares_default_half(self):
         assert market_shares([{"cash_currency": "KRW", "asset_class": "cash", "value_krw": 600.0}]) == {"kr": .5, "us": .5}
