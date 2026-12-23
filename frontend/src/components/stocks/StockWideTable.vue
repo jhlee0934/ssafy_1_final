@@ -88,17 +88,15 @@ const attentionOf = (r) => attentionRatios.value.get(`${r.market}:${r.symbol}`) 
       <!-- 머리글 정렬만으로는 정렬할 수 있다는 것이 잘 보이지 않아 같은 상태를 쓰는 버튼을 위에도 둔다 -->
       <div class="sort-pick">
         <span id="wide-sort-label">정렬</span>
-        <div class="seg" role="group" aria-labelledby="wide-sort-label">
+        <div v-slide class="seg" role="group" aria-labelledby="wide-sort-label">
           <button v-for="c in SORT_COLUMNS" :key="c.key" type="button" :aria-pressed="filters.sort === c.key" @click="sortBy(c.key)">{{ c.label }}<span class="dir">{{ arrow(c.key) }}</span></button>
         </div>
       </div>
     </form>
 
     <template v-if="data.results.length">
-    <p class="caption">
-      <Term k="risk_score" />{{ SCREEN_TEXT.scoreLegend }}
-      <template v-if="hasUs"><br>{{ US_PRICE_BRANCH_NOTE }}</template>
-    </p>
+    <!-- 읽는 법은 표를 밀어내지 않게 풀이로 접어 둔다 -->
+    <p class="caption help"><Term :text="hasUs ? `${SCREEN_TEXT.scoreLegend} ${US_PRICE_BRANCH_NOTE}` : SCREEN_TEXT.scoreLegend">점수와 막대 읽는 법</Term></p>
     <div class="table-scroll">
       <table class="data-table list" :aria-busy="loading">
         <thead>
@@ -151,7 +149,8 @@ const attentionOf = (r) => attentionRatios.value.get(`${r.market}:${r.symbol}`) 
 </template>
 
 <style scoped>
-.wide { display: flex; flex-direction: column; gap: var(--space-3); }
+.help { align-self: flex-start; }
+.wide { display: flex; flex-direction: column; gap: var(--space-3); animation: var(--a-fade); }
 .filters { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: flex-end; }
 .filters label, .sort-pick { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--fs-sm); color: var(--text-muted); }
 .dir { font-weight: 400; }

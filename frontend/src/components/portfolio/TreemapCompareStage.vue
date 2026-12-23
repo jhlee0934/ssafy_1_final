@@ -50,7 +50,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="compare" :aria-busy="!split">
-    <div v-if="split && phone" class="seg" role="group" aria-label="볼 구성">
+    <div v-if="split && phone" v-slide class="seg" role="group" aria-label="볼 구성">
       <button type="button" :aria-pressed="side === 'before'" @click="side = 'before'">{{ BUILDER_TEXT.mine }}</button>
       <button type="button" :aria-pressed="side === 'after'" @click="side = 'after'">{{ builder.choiceName }}</button>
     </div>

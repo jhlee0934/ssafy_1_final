@@ -83,7 +83,7 @@ watch([stockKey, start, mode, amount, () => props.benchmark], async () => {
             <option v-for="m in months" :key="m" :value="m">{{ m }}</option>
           </select>
         </label>
-        <div class="seg" role="group" aria-label="매수 방식">
+        <div v-slide class="seg" role="group" aria-label="매수 방식">
           <button v-for="m in DCA_MODES" :key="m.value" type="button" :aria-pressed="mode === m.value" @click="mode = m.value">{{ m.label }}</button>
         </div>
         <label v-if="mode === 'amount'">
@@ -107,7 +107,7 @@ watch([stockKey, start, mode, amount, () => props.benchmark], async () => {
 
 <style scoped>
 .lines { display: flex; flex-direction: column; width: 100%; }
-.q { font-size: var(--fs-sm); color: var(--text-muted); }
+.q { font-size: var(--fs-sm); font-weight: 400; color: var(--text-muted); }
 .a { font-weight: 600; font-variant-numeric: tabular-nums; }
 .body { display: flex; flex-direction: column; gap: var(--space-2); padding-bottom: 0.75rem; }
 .controls { display: flex; gap: var(--space-2); align-items: flex-end; flex-wrap: wrap; }
@@ -115,7 +115,4 @@ watch([stockKey, start, mode, amount, () => props.benchmark], async () => {
 .result { display: flex; flex-direction: column; gap: var(--space-2); }
 .result p { margin: 0; }
 .busy { opacity: 0.6; transition: opacity 150ms; }
-@media (max-width: 48rem) {
-  .dca > summary { min-height: 2.75rem; }
-}
 </style>

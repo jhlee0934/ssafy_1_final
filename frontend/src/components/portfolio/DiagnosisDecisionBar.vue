@@ -1,4 +1,5 @@
 <script setup>
+import SmoothFold from '../SmoothFold.vue'
 import { computed } from 'vue'
 import { BUILDER_TEXT, NOTHING_TO_DO, formatKrwKo, formatPct, moveText, pointDiff, proposalStepText, allocLine, settleText } from '../../copy.js'
 import { useBuilderStore } from '../../stores/builder.js'
@@ -71,8 +72,8 @@ const cashNote = computed(() => (builder.choice === 'reject'
     </div>
 
     <template v-if="builder.choice !== 'reject'">
-      <details v-if="builder.moves.length">
-        <summary>덜기·채우기 상세</summary>
+      <SmoothFold v-if="builder.moves.length" class="fold">
+        <template #summary>덜기·채우기 상세</template>
         <div class="moves">
           <div v-for="[title, rows] in [['덜기', taken], ['채우기', added]]" :key="title">
             <h3>{{ title }}</h3>
@@ -80,16 +81,16 @@ const cashNote = computed(() => (builder.choice === 'reject'
             <p v-if="!rows.length" class="caption">없음</p>
           </div>
         </div>
-      </details>
-      <details>
-        <summary>왜 이렇게 제안했나요?</summary>
+      </SmoothFold>
+      <SmoothFold class="fold">
+        <template #summary>왜 이렇게 제안했나요?</template>
         <ul class="why">
           <li>{{ allocLine('이번 기준 비율', proposal.allocation.applied) }}</li>
           <li>{{ allocLine('내 구성', proposal.allocation.before) }}</li>
           <li v-for="s in proposal.steps" :key="s">{{ proposalStepText(s) }}</li>
           <li v-if="builder.choice === 'compromise'">{{ BUILDER_TEXT.compromiseWhy }}</li>
         </ul>
-      </details>
+      </SmoothFold>
     </template>
   </section>
 </template>
@@ -102,8 +103,9 @@ const cashNote = computed(() => (builder.choice === 'reject'
 .metrics dd { margin: 0.25rem 0 0; }
 .metrics .diff { font-size: var(--fs-sm); color: var(--text-muted); }
 .choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); margin: 0; padding: 0; border: 0; }
-.choice { display: flex; flex-direction: column; gap: var(--space-2); padding: 0.75rem 1rem; border: 1px solid var(--border); transition: border-color 150ms; }
-.choice.on { border-color: var(--accent); }
+.choice { display: flex; flex-direction: column; gap: var(--space-2); padding: 0.875rem 1rem; background: var(--background); border: 1px solid var(--border-control); border-radius: var(--radius-md); transition: border-color 150ms, background-color 150ms; }
+.choice:hover { border-color: var(--border-strong); background: var(--surface-elevated); }
+.choice.on { border-color: var(--accent); background: rgb(156 192 255 / 0.08); box-shadow: inset 0 0 0 1px var(--accent); }
 .choice > label:first-child { display: flex; align-items: flex-start; gap: var(--space-2); cursor: pointer; }
 .choice input[type='radio'] { margin: 0.25rem 0 0; flex: none; }
 .block { display: block; margin-top: 0.25rem; }
@@ -112,14 +114,15 @@ const cashNote = computed(() => (builder.choice === 'reject'
 .save { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); }
 .note { margin: 0; font-size: var(--fs-sm); }
 .acts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-summary { font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
-.moves { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: var(--space-3); margin-top: var(--space-2); }
+.fold { font-size: var(--fs-sm); }
+/* 두 접는 칸은 한 묶음이라 사이를 벌리지 않는다 */
+.fold + .fold { margin-top: calc(-1 * var(--space-3)); }
+.moves { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: var(--space-3); padding-bottom: var(--space-3); }
 .moves h3 { margin: 0 0 0.25rem; }
 .moves ul, .why { margin: 0; padding-left: 1.1rem; font-size: var(--fs-sm); display: flex; flex-direction: column; gap: 0.2rem; }
-.why { margin-top: var(--space-2); }
+.why { padding-bottom: var(--space-3); }
 @media (max-width: 48rem) {
   .metrics, .choices { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
   .slider input { min-height: 2.75rem; }
-  summary { min-height: 2.75rem; }
 }
 </style>

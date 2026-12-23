@@ -224,10 +224,11 @@ const motes = computed(() => {
 
 /* 지도의 유리 패널과 같은 면. 안의 입력 칸 테두리(--border)와 단차(--background)는 유리 위에서 보이게 밝힌다 */
 .glass {
-  background: var(--map-panel); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--map-line);
-  --border: rgb(255 255 255 / 0.28); --background: rgb(255 255 255 / 0.06);
+  background: var(--map-panel); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1px solid var(--map-line);
+  border-radius: var(--radius-lg); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+  --border: rgb(255 255 255 / 0.2); --background: rgb(255 255 255 / 0.06);
 }
-.card { padding: 1.5rem; }
+.card { padding: 1.75rem; }
 .card h2 { margin: 0 0 var(--space-3); }
 .card :slotted(p.muted) { margin: var(--space-3) 0 0; }
 .card :slotted(p.muted + p.muted) { margin-top: var(--space-1); }

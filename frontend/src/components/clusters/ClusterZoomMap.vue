@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { CLUSTER_ZOOM_HINT, bubbleTitle, formatPct, memberTitle, regionCount, regionTitle, signedChange, volStepName } from '../../copy.js'
-import { PARENT_ZOOM, STYLE_ZOOM, hazeSpots, heldKeys, guestSpot, mapLayers, mapLevel, memberSpots, openPath, starFocus, shiftBy, shiftDot, driftAt, dotLook, warmSpots, keepInside } from '../../clusters.js'
+import { PARENT_ZOOM, STYLE_ZOOM, hazeSpots, heldKeys, guestSpot, mapLayers, mapLevel, memberSpots, openPath, starFocus, shiftBy, shiftDot, dotLook, warmSpots, keepInside, wrapName } from '../../clusters.js'
 import { clampLook, cloudAlpha, fitReach, gridLines, makeLens, mapReach, nebulaSpots, skyRadius, skyStars, zoomAround } from '../../sky.js'
 import { mix } from '../../portfolio.js'
 import { shortName } from '../../stocks.js'
@@ -348,21 +348,6 @@ function onBlank(e) {
   if (!moved && !e.target.closest?.('.cluster, .region, .member, .zoom')) emit('clear')
 }
 
-// 떠다님 시계(초). 초당 30번만 올린다: 6~12초 주기의 느린 움직임이라 더 자주 다시 그려도 눈에 차이가 없고 계산만 는다.
-// 가장 가까운 점이 화면 기준 4px(선이 따라오므로 점에서 떨어지지 않는다), 먼 점은 dotLook의 sway만큼 덜. 8px는 너무 출렁였다(사용자 피드백 2026-12-21).
-// 움직임 줄이기면 시계를 돌리지 않고 폭도 0이다
-const DRIFT_PX = reduceMotion ? 0 : 4
-const clock = ref(0)
-let clockFrame = 0
-let clockAt = 0
-function runClock(now) {
-  if (now - clockAt >= 33) {
-    clockAt = now
-    clock.value = now / 1000
-  }
-  clockFrame = requestAnimationFrame(runClock)
-}
-
 let observer
 // 내 종목 광점이 확대했을 때와 같은 자리를 쓰도록 종목 점 자리를 쉬는 틈에 미리 계산한다(clusters.js hazeSpots).
 // warmed는 한 번 채울 때마다 올려 다시 그리게 한다. Safari에는 requestIdleCallback이 없어 짧은 타이머로 대신한다
@@ -382,7 +367,6 @@ watch(() => props.map, () => { stopIdle(warmTimer); warmLeft = Infinity; warmTim
 
 onMounted(() => {
   spriteTimer = idle(buildSprites)
-  if (!reduceMotion) clockFrame = requestAnimationFrame(runClock)
   observer = new ResizeObserver(([e]) => {
     const widened = e.contentRect.width !== size.w
     Object.assign(size, { w: e.contentRect.width, h: e.contentRect.height })
@@ -391,8 +375,15 @@ onMounted(() => {
       focusSelected(false)
       if (!ready && !reduceMotion) {
         if (!props.selected && !props.star) startIntro()
-        else introPhase.value = 'done'
-        if (props.entry) {
+        else {
+          introPhase.value = 'done'
+          // 포트폴리오의 군집·종목 링크로 바로 왔으면 전체에서 그 자리로 다가가, 지도의 어디인지 보이게 한다
+          const to = { ...view }
+          Object.assign(view, fitView())
+          if (to.k !== view.k) go(to, true, { arc: true, duration: 720 })
+        }
+        // 고른 묶음·종목이 있으면 위에서 이미 그리로 다가가는 중이다. 여기서 또 움직이면 그 이동을 끊고 전체 보기에서 멈춘다
+        if (props.entry && !props.selected && !props.star) {
           const to = { ...view }
           const { x: cx, y: cy } = eye.value
           Object.assign(view, { k: to.k * 0.9, tx: cx - (cx - to.tx) * 0.9, ty: cy - (cy - to.ty) * 0.9 })
@@ -411,7 +402,6 @@ onBeforeUnmount(() => {
   stopWheel()
   halt()
   finishIntro()
-  cancelAnimationFrame(clockFrame)
   stopIdle(warmTimer)
   stopIdle(spriteTimer)
 })
@@ -490,17 +480,8 @@ function clip(text, max) {
   return out
 }
 const unit = (px) => px / view.k
-// 영역 이름은 길어(상위 이름은 업종이 셋까지 붙는다) 띄어쓰기에서 두 줄로 나누고, 둘째 줄이 넘치면 자른다
-function wrap2(text, max) {
-  if (clip(text, max) === text) return [text]
-  const words = text.split(' ')
-  let first = ''
-  while (words.length > 1 && clip(`${first} ${words[0]}`.trim(), max) === `${first} ${words[0]}`.trim()) first = `${first} ${words.shift()}`.trim()
-  return first ? [first, clip(words.join(' '), max)].filter(Boolean) : [clip(text, max)].filter(Boolean)
-}
-
 const LOOKS = [NO_SCORE, ...GRADE_COLORS].map((color, g) => ({
-  g, color, dot: mix(color, WHITE, 0.15), light: mix(color, WHITE, 0.55), spark: mix(color, WHITE, 0.85), gradeName: volStepName(g),
+  g, color, dot: mix(color, WHITE, 0.15), light: mix(color, WHITE, 0.55), gradeName: volStepName(g),
 }))
 const mine = computed(() => heldKeys(props.held))
 
@@ -551,12 +532,14 @@ const ghostAll = computed(() => layers.value.closed.map((c, idx) => ({ ...c, ...
 // 화면 안팎은 옮긴 자리로 판단한다(가장자리에 걸친 묶음이 끄는 중에 갑자기 사라지지 않게).
 // 첫 화면·상위 단계의 하위 묶음은 모두 여기라, 묶음 사이 원근(먼 것 흐리게·먼 것부터)을 열린 묶음과 같은 식으로 건다
 const regionOf = computed(() => new Map(layers.value.regions.flatMap((r) => r.inside.map((id) => [id, r]))))
-const ghosts = computed(() => ghostAll.value.map((c) => lift(c, regionOf.value.get(c.id))).filter(onScreen).sort((a, b) => a.z - b.z).map((c) => ({ ...c, depthFade: depthFadeOf(c.z) })))
+const ghosts = computed(() => ghostAll.value.map((c) => lift(c, regionOf.value.get(c.id))).filter(onScreen).sort((a, b) => a.z - b.z).map((c) => ({ ...c, hl: c.id === props.hover, depthFade: c.id === props.hover ? 1 : depthFadeOf(c.z) })))
 const regionAll = computed(() => layers.value.regions.map((r, idx) => ({ ...r, idx, held: r.inside.some((id) => mine.value.get(id)?.size) })))
+// 영역 이름은 clip이 재는 글자(FONT)보다 2px 크게 그리므로 그만큼 좁게 잰다. 104px는 가장 긴 업종 이름 한 줄이 들어가는 폭이다
+const regionClip = (px) => (text) => clip(text, (Math.max(px * 2, 104) * FONT) / (FONT + 2))
 const regions = computed(() => regionAll.value.map(bent).filter(onScreen).map((r) => {
   const px = r.r * view.k
   const fade = regionFade(r.kind)
-  return { ...r, px, fade, hl: !!props.hover && r.inside.includes(props.hover), lines: px < 30 ? [] : [...wrap2(r.name, Math.max(px * 2, 90)), px >= 46 && regionCount(r.kind, r.kids.length)].filter(Boolean) }
+  return { ...r, px, fade, hl: !!props.hover && r.inside.includes(props.hover), lines: px < 30 ? [] : [...wrapName(r.name, regionClip(px)), px >= 46 && regionCount(r.kind, r.kids.length)].filter(Boolean) }
 }))
 // 상위 단계에서는 열린 스타일의 테두리와 이름을 옅게 남겨 어느 스타일의 상위인지 보이게 한다
 const frames = computed(() => layers.value.frames.map(bent).filter(onScreen))
@@ -620,15 +603,15 @@ const shown = computed(() => {
 // 묶음 이름·숫자는 원 그림을 모두 그린 뒤 맨 위 층에 그린다(이웃 원과 종목 점에 덮이거나 덮지 않게).
 // 크게 본 묶음의 이름은 원 안쪽 위가 아니라 원 바로 위 바깥에 둔다: 안쪽에 두면 종목 점과 이름을 가린다(사용자 피드백 2026-12-11)
 const labels = computed(() => [...layered.value.flatMap((c) => {
-  if (c.title) return [{ key: `${c.id}-t`, x: c.x, y: c.y - c.r - unit(10), text: c.title, size: unit(FONT + 1), weight: 700, fill: INK, opacity: Math.min(1, (c.alpha - 0.45) / 0.35), kind: 'cluster', idx: c.idx }]
+  if (c.title) return [{ key: `${c.id}-t`, x: c.x, y: c.y - c.r - unit(10), text: c.title, size: unit(FONT + (c.id === props.hover ? 3 : 1)), weight: 700, fill: c.id === props.hover ? WHITE : INK, opacity: Math.min(1, (c.alpha - 0.45) / 0.35), kind: 'cluster', idx: c.idx }]
   return c.lines.map((line, i) => ({
     key: `${c.id}-${i}`, x: c.x, y: c.y + unit((i - (c.lines.length - 1) / 2) * 16 + 4), text: line,
-    size: unit(i === 0 && c.held ? FONT + 3 : FONT - 1), weight: i === 0 && c.held ? 700 : 400, fill: i === 0 && c.held ? WHITE : INK, opacity: 1 - c.alpha, kind: 'cluster', idx: c.idx,
+    size: unit(i === 0 && c.held ? FONT + 3 : FONT - 1), weight: i === 0 && (c.held || c.id === props.hover) ? 700 : 400, fill: i === 0 && (c.held || c.id === props.hover) ? WHITE : INK, opacity: 1 - c.alpha, kind: 'cluster', idx: c.idx,
   }))
 }), ...regions.value.flatMap((r) => r.lines.map((line, i) => {
   const count = i === r.lines.length - 1 && r.px >= 46
   return { key: `${r.id}-${i}`, x: r.x, y: r.y + unit((i - (r.lines.length - 1) / 2) * 18 + 4), text: line,
-    size: unit(count ? FONT - 1 : FONT + 2), weight: count ? 400 : 700, fill: count ? MUTED : WHITE, opacity: r.fade, kind: 'region', idx: r.idx }
+    size: unit((count ? FONT - 1 : FONT + 2) + (r.hl ? 2 : 0)), weight: count ? 400 : 700, fill: count ? MUTED : WHITE, opacity: r.fade, kind: 'region', idx: r.idx }
 })), ...frames.value.map((s, idx) => ({ key: `f-${s.id}`, x: s.x, y: s.y - s.r - unit(10), text: s.name, size: unit(FONT + 1), weight: 700, fill: MUTED, opacity: 0.8, kind: 'frame', idx }))])
 
 // 종목 이름이 서로 겹치면 뒤의 것을 감춘다. 내 종목을 먼저, 그다음 큰 점부터 자리를 잡는다(화면 px로 잰다)
@@ -660,19 +643,8 @@ function placeNames(spots, on) {
 const rankOf = (c) => (c.held ? 1 : 0) + (c.picked || c.id === props.hover ? 2 : 0)
 const layered = computed(() => [...shown.value].sort((a, b) => (rankOf(a) - rankOf(b)) || a.z - b.z))
 
-// 가만히 있을 때의 떠다님(JMC-102): 확대한 묶음의 점·빛·이름과 선 끝이 같은 자리를 쓰도록 여기서 한꺼번에 옮긴다.
-// 이름 겹침(placeNames)은 shown에서 떠다니기 전 자리로 판단해 둔다(이름이 떠다니며 나타났다 사라지지 않게).
-// clock은 확대한 묶음이 있을 때만 읽히므로, 전체 보기에서는 시계가 돌아도 다시 계산하지 않는다
-const drawn = computed(() => layered.value.map((c) => {
-  if (!c.detail) return c
-  const amp = unit(DRIFT_PX) * c.alpha
-  const spots = c.spots.map((m) => {
-    const d = driftAt(m.wob, clock.value, amp * m.sway)
-    return { ...m, x: m.x + d.x, y: m.y + d.y }
-  })
-  // 먼 점부터 그려 가까운 점이 위에 겹친다. 선(segsOf)은 종목 번호로 잇으므로 원래 순서의 spots를 쓴다
-  return { ...c, spots, byDepth: [...spots].sort((a, b) => a.z - b.z), segs: segsOf(c, spots) }
-}))
+// 먼 점부터 그려 가까운 점이 위에 겹친다. 선(segsOf)은 종목 번호로 잇으므로 원래 순서의 spots를 쓴다
+const drawn = computed(() => layered.value.map((c) => (c.detail ? { ...c, byDepth: [...c.spots].sort((a, b) => a.z - b.z), segs: segsOf(c, c.spots) } : c)))
 
 // 순차 리빌용 지연 스타일
 const orbDelay = (idx) => ({ '--d': `${Math.min(idx, 12) * 75}ms` })
@@ -747,7 +719,7 @@ const labelDelay = (idx) => ({ '--d': `${Math.min(idx, 8) * 120}ms` })
              :transform="`rotate(${n.turn} ${n.x} ${n.y})`" preserveAspectRatio="none" />
       <g>
         <path v-for="(p, i) in starLayers.paths" :key="`sp-${i}`" :d="p.d" :fill="STAR" :opacity="p.o" />
-        <circle v-for="s in starLayers.twinkle" :key="s.id" :cx="s.x" :cy="s.y" :r="s.r" :fill="STAR" :opacity="s.o" class="tw" :style="s.tw" />
+        <circle v-for="s in starLayers.twinkle" :key="s.id" :cx="s.x" :cy="s.y" :r="s.r" :fill="STAR" :fill-opacity="s.o" class="tw" :style="s.tw" />
       </g>
       <rect :width="size.w" :height="size.h" fill="url(#cm-vignette)" />
       <g :transform="`translate(${view.tx} ${view.ty}) scale(${view.k})`">
@@ -761,6 +733,12 @@ const labelDelay = (idx) => ({ '--d': `${Math.min(idx, 8) * 120}ms` })
               <circle :cx="c.x" :cy="c.y" :r="c.r * 1.15" :fill="`url(#cm-rg-${c.g})`" />
               <circle :cx="c.x" :cy="c.y" :r="c.r * 0.85" :fill="`url(#cm-core-${c.g})`" class="bloom" />
             </g>
+            <!-- 목록에서 올린 종목의 묶음이 닫힌 영역 안에 있어도 어디인지 짚는다 -->
+            <template v-if="c.hl">
+              <circle :cx="c.x" :cy="c.y" :r="c.r * 0.85" :fill="`url(#cm-core-${c.g})`" class="bloom" />
+              <circle class="orbit" :cx="c.x" :cy="c.y" :r="c.r + unit(6)" fill="none" :stroke="WHITE" stroke-width="1.4" stroke-dasharray="2 5" vector-effect="non-scaling-stroke" />
+              <circle class="pulse" :cx="c.x" :cy="c.y" :r="c.r + unit(6)" :style="{ '--r': `${c.r + unit(6)}px` }" fill="none" :stroke="WHITE" stroke-width="1.4" vector-effect="non-scaling-stroke" />
+            </template>
           </g>
         </g>
         <circle v-for="s in frames" :key="`f-${s.id}`" :cx="s.x" :cy="s.y" :r="s.r" fill="none" :stroke="MUTED" stroke-opacity="0.24"
@@ -781,7 +759,7 @@ const labelDelay = (idx) => ({ '--d': `${Math.min(idx, 8) * 120}ms` })
           <g :opacity="c.depthFade < 1 ? c.depthFade : null">
             <template v-if="c.held">
               <circle :cx="c.x" :cy="c.y" :r="c.r" fill="none" :stroke="GLOW" stroke-width="5" opacity="0.35" filter="url(#cm-glow)" vector-effect="non-scaling-stroke" />
-              <circle class="pulse" :cx="c.x" :cy="c.y" :r="c.r + unit(3)" fill="none" :stroke="GLOW" stroke-width="1.2" vector-effect="non-scaling-stroke" />
+              <circle class="pulse" :cx="c.x" :cy="c.y" :r="c.r + unit(3)" :style="{ '--r': `${c.r + unit(3)}px` }" fill="none" :stroke="GLOW" stroke-width="1.2" vector-effect="non-scaling-stroke" />
             </template>
             <circle :cx="c.x" :cy="c.y" :r="c.r * 1.1" :fill="`url(#cm-rg-${c.g})`" />
             <!-- 발광 성운 덩어리: 줌인(alpha → 1)에 따라 서서히 옅어지며 안의 개별 별을 드러낸다 -->
@@ -796,6 +774,7 @@ const labelDelay = (idx) => ({ '--d': `${Math.min(idx, 8) * 120}ms` })
             </g>
             <circle v-if="(c.picked && !star) || c.id === hover" class="orbit" :cx="c.x" :cy="c.y" :r="c.r + unit(9)" fill="none" :stroke="WHITE" stroke-width="1"
                     stroke-dasharray="2 5" vector-effect="non-scaling-stroke" />
+            <circle v-if="c.id === hover && !c.held" class="pulse" :cx="c.x" :cy="c.y" :r="c.r + unit(9)" :style="{ '--r': `${c.r + unit(9)}px` }" fill="none" :stroke="WHITE" stroke-width="1.2" vector-effect="non-scaling-stroke" />
             <!-- 개별 종목 별과 상관 선: alpha(0→1)에 따라 부드럽게 나타난다 -->
             <g v-if="c.detail" :opacity="c.alpha">
               <line v-for="(s, i) in c.segs" :key="`l${i}`" :x1="s.x1" :y1="s.y1" :x2="s.x2" :y2="s.y2" :stroke="WHITE"
@@ -804,23 +783,21 @@ const labelDelay = (idx) => ({ '--d': `${Math.min(idx, 8) * 120}ms` })
                 <title>{{ memberTitle(m) }}</title>
                 <circle v-if="m.held" :cx="m.x" :cy="m.y" :r="m.r + unit(3)" :fill="GLOW" opacity="0.3" filter="url(#cm-glow)" />
                 <!-- 빛 번짐만 깜빡인다(사용자 피드백 2026-12-21). 밝기 폭은 깊이(--fade)에 곱해 먼 점의 번짐이 가까운 점보다 밝아지지 않게 한다 -->
-                <circle v-else :cx="m.x" :cy="m.y" :r="m.r * 1.9" :fill="`url(#cm-halo-${c.g})`" :opacity="m.fade * 0.4"
+                <circle v-else :cx="m.x" :cy="m.y" :r="m.r * 1.9" :fill="`url(#cm-halo-${c.g})`" :fill-opacity="m.fade * 0.4"
                         :style="{ ...m.idle, '--fade': m.fade }" class="halo" />
-                <!-- 반짝임은 점을 감싼 요소에 건다: 점의 투명도는 깊이별 밝기와 마우스 올림이 쓴다. 내 종목은 가장 또렷해야 해 반짝이지 않는다.
+                <!-- 반짝임은 점을 감싼 요소에 건다(fill-opacity는 안쪽 면이 물려받는다): 점의 투명도는 깊이별 밝기와 마우스 올림이 쓴다. 내 종목은 가장 또렷해야 해 반짝이지 않는다.
                      bloom(겹침 밝히기)도 이 요소에 건다: 투명도가 바뀌는 그룹 안쪽에 걸면 그룹 밖 이웃 점과 섞이지 않는다 -->
                 <g :class="{ glint: !m.held }" :style="m.idle" class="bloom">
                   <!-- 블러 필터 대신 방사형 면 하나로 흐리게 그려 점이 많아도 가볍다 -->
                   <circle :cx="m.x" :cy="m.y" :r="m.r * 1.3" :fill="m.held ? 'url(#cm-dot-held)' : `url(#cm-${m.soft ? 'soft' : 'dot'}-${c.g})`" :opacity="m.fade" :style="{ '--fade': m.fade }" class="dot" />
                   <!-- 선이 닿는 실제 종목 자리의 광점(사용자 피드백 2026-12-21). 크기는 화면 px로 고정해 확대해도 같은 바늘 끝만 하다 -->
-                  <circle :cx="m.x" :cy="m.y" :r="unit(m.spark)" :fill="m.held ? WHITE : c.spark" :opacity="Math.min(1, m.fade + 0.2)" class="spark" />
+                  <circle :cx="m.x" :cy="m.y" :r="unit(m.spark)" :fill="m.held ? WHITE : c.light" :opacity="Math.min(1, m.fade + 0.2)" class="spark" />
                 </g>
-                <!-- 가까운 점과 내 종목의 십자 빛. 바깥 g가 자리를, 안쪽 g가 크기 애니메이션을 맡는다(CSS transform이 transform 속성을 덮어쓰므로) -->
-                <g v-if="m.flare" :transform="`translate(${m.x} ${m.y})`" class="spark-at">
-                  <!-- 내 종목은 애니메이션 최고치(0.9)보다 밝게 고정한다. 다른 점의 0.5는 움직임 줄이기에서 애니메이션 대신 쓰인다 -->
-                  <g :class="{ flare: !m.held }" :style="m.idle" :opacity="m.held ? 1 : 0.5">
-                    <ellipse :rx="unit(m.spark * 4.5)" :ry="unit(0.45)" :fill="m.held ? WHITE : c.spark" />
-                    <ellipse :rx="unit(0.45)" :ry="unit(m.spark * 4.5)" :fill="m.held ? WHITE : c.spark" />
-                  </g>
+                <!-- 내 종목의 십자 빛. 흰빛은 내 종목에만 쓴다(사용자 요청 2026-12-23): 가까운 점마다 붙이니 흰 별이 무슨 뜻인지 알 수 없었다.
+                     점(반지름 1.3배)보다 길어야 흰 점에 묻히지 않는다 -->
+                <g v-if="m.held" :transform="`translate(${m.x} ${m.y})`" class="spark-at flare" :style="m.idle">
+                  <ellipse :rx="m.r * 1.3 + unit(16)" :ry="unit(1.1)" :fill="WHITE" />
+                  <ellipse :rx="unit(1.1)" :ry="m.r * 1.3 + unit(16)" :fill="WHITE" />
                 </g>
                 <!-- 고른 종목: 묶음을 고를 때 쓰는 점선 궤도를 별 크기로 줄여 두른다 -->
                 <circle v-if="m.chosen" class="star-orbit" :cx="m.x" :cy="m.y" :r="m.r * 1.3 + unit(8)" fill="none" :stroke="WHITE" stroke-width="1.2"
@@ -885,33 +862,38 @@ svg { display: block; }
 }
 
 /* 떠 있는 유리 패널. 어두운 판 위라 반투명 배경에 블러를 둔다(명세서 5.5의 예외) */
-.zoom { position: absolute; z-index: 3; display: flex; align-items: center; gap: 0.375rem; padding: 0.375rem; background: var(--map-panel);
-  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--map-line); color: var(--text); }
-.zoom button { min-height: 2.25rem; padding: 0 0.75rem; white-space: nowrap; border: 1px solid rgb(255 255 255 / 0.28); background: rgb(255 255 255 / 0.04);
-  color: var(--text); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; transition: background-color 150ms; }
-.zoom button:hover { background: rgb(255 255 255 / 0.12); }
+.zoom { position: absolute; z-index: 3; display: flex; align-items: center; gap: 0.25rem; padding: 0.35rem; background: var(--map-panel);
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1px solid var(--map-line); border-radius: var(--radius-md); color: var(--text);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08); }
+.zoom button { min-height: 2.125rem; padding: 0 0.75rem; white-space: nowrap; border: 1px solid var(--border-control); border-radius: var(--radius-sm); background: rgb(255 255 255 / 0.05);
+  color: var(--text); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; transition: background-color 150ms, border-color 150ms; }
+.zoom button:hover { background: rgb(255 255 255 / 0.14); border-color: var(--border-strong); }
 .zoom button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .hint { padding: 0 0.5rem; font-size: var(--fs-sm); color: var(--text-muted); }
-@keyframes tw { 0%, 100% { opacity: 0.15; } 50% { opacity: 0.95; } }
+/* 끝없이 도는 애니메이션에는 opacity·transform을 쓰지 않는다: 브라우저가 요소마다(겹친 이웃까지) 합성 레이어를 따로 만드는데,
+   최대로 확대하면 레이어 하나가 6000×7000px쯤이라 끌 때마다 수십 장을 다시 칠하느라 화면이 깨졌다(2026-12-23 측정 96장 8.4억 화소).
+   fill-opacity·stroke-dashoffset·r은 레이어를 만들지 않고 보이는 곳만 칠한다 */
+@keyframes tw { 0%, 100% { fill-opacity: 0.15; } 50% { fill-opacity: 0.95; } }
 .tw { animation: tw 5s ease-in-out infinite; }
-@keyframes pulse { 0% { transform: scale(1); opacity: 0.85; } 100% { transform: scale(1.35); opacity: 0; } }
-.pulse { transform-box: fill-box; transform-origin: center; animation: pulse 2.4s ease-out infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
-.orbit { transform-box: fill-box; transform-origin: center; animation: spin 40s linear infinite; }
-.star-orbit { transform-box: fill-box; transform-origin: center; animation: spin 14s linear infinite; }
-/* 가만히 있을 때 종목 점의 반짝임과 성운 덩어리의 느린 밝기 변화(JMC-102). 주기·지연은 점마다 --tw·--br로 다르다. 떠다님은 drawn이 계산한다 */
+@keyframes pulse { 0% { r: var(--r); stroke-opacity: 0.85; } 100% { r: calc(var(--r) * 1.35); stroke-opacity: 0; } }
+.pulse { animation: pulse 2.4s ease-out infinite; }
+/* 점선 무늬(7px, 6px)의 배수만큼 밀어야 되풀이할 때 튀지 않는다 */
+@keyframes orbit { to { stroke-dashoffset: -84; } }
+.orbit { animation: orbit 4s linear infinite; }
+.star-orbit { animation: orbit 5s linear infinite; }
+/* 가만히 있을 때 종목 점의 반짝임과 성운 덩어리의 느린 밝기 변화(JMC-102). 주기·지연은 점마다 --tw·--br로 다르다. */
 /* 85%까지만 어두워지면 반짝임이 보이지 않았다(사용자 피드백 2026-12-21). 색상은 그대로라 어두워져도 다른 단계 색으로 읽히지 않는다 */
-@keyframes glint { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
-@keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.78; } }
+@keyframes glint { 0%, 100% { fill-opacity: 1; } 50% { fill-opacity: 0.6; } }
+@keyframes breathe { 0%, 100% { fill-opacity: 1; } 50% { fill-opacity: 0.78; } }
 /* 빛 번짐: 점 자체 반짝임(glint)보다 빠르고 폭이 커서 둘레가 일렁이는 느낌을 준다. 색상은 그대로라 단계 색이 바뀌어 읽히지 않는다 */
-@keyframes halo { 0%, 100% { opacity: calc(var(--fade) * 0.15); } 50% { opacity: calc(var(--fade) * 0.65); } }
+@keyframes halo { 0%, 100% { fill-opacity: calc(var(--fade) * 0.15); } 50% { fill-opacity: calc(var(--fade) * 0.65); } }
 .glint { animation: glint var(--tw) ease-in-out var(--twd) infinite; }
 .breathe { animation: breathe var(--br) ease-in-out var(--brd) infinite; }
 .halo { animation: halo var(--hw) ease-in-out var(--hwd) infinite; }
 /* 블룸: 구름이 겹치는 자리가 더해져 밝아진다(빛을 더하는 screen 섞기, 사용자 피드백 2026-12-21). 점마다 블러 필터를 걸지 않고 섞기만 쓴다 */
 .bloom, .halo { mix-blend-mode: screen; }
-/* 십자 빛: 빛 번짐과 같은 박자로 길어졌다 짧아진다. 원점(종목 자리)을 중심으로 커진다 */
-@keyframes flare { 0%, 100% { transform: scale(0.55); opacity: 0.35; } 50% { transform: scale(1); opacity: 0.9; } }
+/* 내 종목의 십자 빛: 빛 번짐과 같은 박자로 밝아졌다 어두워진다 */
+@keyframes flare { 0%, 100% { fill-opacity: 0.45; } 50% { fill-opacity: 1; } }
 .flare { animation: flare var(--hw) ease-in-out var(--hwd) infinite; }
 @media (prefers-reduced-motion: reduce) {
   .tw, .pulse, .orbit, .star-orbit, .glint, .breathe, .halo, .flare,

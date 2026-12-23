@@ -775,14 +775,16 @@ export function heldRiskText(riskShare) {
   return `내 포트폴리오 위험 기여 ${formatPct(riskShare)}`
 }
 
-export const CLUSTER_MAP_NOTE = '처음에는 같이 움직이는 상위 묶음을 다시 모은 스타일 묶음(성장·기술, 경기 민감 등)이 보이고, 누르거나 확대하면 그 안의 상위 묶음, 다시 그 안의 묶음이 열립니다. 원 하나가 종목 묶음입니다. 원 넓이는 소속 종목 수, 색은 소속 종목 예측 변동성(연율) 중앙값의 단계이고, '
+export const CLUSTER_MAP_NOTE = '처음에는 같이 움직이는 상위 묶음을 다시 모은 스타일 묶음이 보이고(이름은 그 묶음에 유난히 몰린 업종), 누르거나 확대하면 그 안의 상위 묶음, 다시 그 안의 묶음이 열립니다. 원 하나가 종목 묶음입니다. 원 넓이는 소속 종목 수, 색은 소속 종목 예측 변동성(연율) 중앙값의 단계이고, '
   + '서로 비슷하게 움직이는 묶음일수록 가까이 놓았습니다. 확대하면 묶음 안 종목(시가총액 상위)이 보입니다. 가운데가 중심 종목이고 묶음을 잘 대표하는 종목일수록 가까이 놓았습니다. 점 넓이는 시가총액, '
-  + '선은 시장 영향을 걷어 낸 뒤에도 특히 같이 움직인 종목끼리 이은 것입니다. 빛나는 테두리는 내 종목이 든 묶음(가운데 숫자는 그 묶음의 위험 기여), 점선 궤도는 고른 묶음, 흰 점은 내 종목입니다. '
+  + '선은 시장 영향을 걷어 낸 뒤에도 특히 같이 움직인 종목끼리 이은 것입니다. 빛나는 테두리는 내 종목이 든 묶음(가운데 숫자는 그 묶음의 위험 기여), 점선 궤도는 고른 묶음, 십자로 빛나는 흰 별은 내 종목입니다. '
   + '점 설명의 대표성은 그 종목이 같은 묶음 다른 종목과 평균적으로 얼마나 같이 움직였는지(상관, 1에 가까울수록 함께)입니다.'
 export const CLUSTER_ZOOM_HINT = '확대하면 스타일 → 상위 → 묶음 순으로 열림 · 끌어서 이동'
 // 종목 묶음 지도(2차 개편) 패널 문구
 export const CLUSTER_MAP_LEAD = '가까울수록 수익률이 비슷하게 움직인 묶음입니다. 원 크기는 종목 수, 색은 소속 종목 예측 변동성 중앙값입니다.'
 export const CLUSTER_MINE_LEGEND = '내 종목이 든 묶음'
+// 처음 구성 중에는 장바구니에 담은 종목, 평소에는 지금 포트폴리오의 종목
+export const mineStarLegend = (building) => (building ? '담은 종목' : '내 종목')
 export const CLUSTER_COLOR_LEGEND = '색: 예측 변동성(연, 중앙값)'
 export const CLUSTER_CURATION_TITLE = '분산 후보 · 다른 묶음의 종목'
 export const CLUSTER_CURATION_NOTE = '조정안의 분산 후보와 같은 기준으로, 내 종목이 없는 묶음에서 고른 종목입니다.'
@@ -836,7 +838,7 @@ export const SCREEN_TEXT = {
   disclosuresEmpty: '최근 공시가 없습니다.',
   stocksEmpty: '조건에 맞는 종목이 없습니다. 시장·유형·업종·등급 조건을 바꿔 보세요.',
   watchEmpty: '조건에 맞는 즐겨찾기 종목이 없습니다. 종목 이름 옆 별을 누르면 즐겨찾기에 담깁니다.',
-  scoreLegend: '는 같은 시장 종목 안에서 매긴 0~100점이고, 막대는 가격 변동·하락·유동성·재무 세부 요인입니다.',
+  scoreLegend: '위험 점수는 같은 시장 종목 안에서 매긴 0~100점이고, 막대는 가격 변동·하락·유동성·재무 세부 요인입니다.',
   myRiskShare: '내 포트폴리오 위험 기여',
   withEdits: '(저장 전 편집 포함)',
 }
@@ -903,7 +905,8 @@ export function newsSummaryEmptyText(s) {
   return '지금은 요약을 만들 수 없습니다. 아래 기사 원문을 확인하세요.'
 }
 // 피드 AI 요약 칸(명세서 5.2 /feed). 종목 대시보드처럼 칸을 늘 두고 요약이 없으면 까닭을 쓴다
-export const FEED_AI_TITLE = 'AI 뉴스 요약 (기사가 평소보다 많은 내 종목)'
+export const FEED_AI_TITLE = 'AI 뉴스 요약'
+export const FEED_AI_LEAD = '기사가 평소보다 많은 내 종목만 요약합니다.'
 export const FEED_AI_EMPTY = '기사가 평소보다 많은 내 종목이 없어 요약하지 않았습니다.'
 export function newsSummarySourceText(s) {
   return `기사 ${s.count}건 기준 · ${slotText(s.to)}까지 24시간 · AI 요약, 원문을 확인하세요`
@@ -924,6 +927,22 @@ export function briefingEmptyText(s) {
 // AI 요약(종목 요약·시장 브리핑)은 소식마다 '- '로 시작하는 한 줄이다. 모델이 머리표를 빼거나 '•'를 써도 줄 단위로 항목을 만든다
 // 번호는 뒤에 공백이 올 때만 뗀다('2.5% 올랐다'의 숫자를 지우지 않게). '**강조**'의 별표도 머리표로 보지 않는다
 export const summaryItems = (text) => (text ?? '').split('\n').map((l) => l.replace(/^\s*(?:[-•·]|\*(?!\*)|\d+[.)](?=\s))\s*/, '').trim()).filter(Boolean)
+// AI 문장 속 '숫자+단위'를 갈라 화면이 굵게 짚게 한다. 문장은 서버 것 그대로이고 나누기만 한다.
+// 기간(1개월·3년·1주일)은 핵심 수치가 아니라 뺀다
+export const AI_SOURCE_BADGE = '출처'
+// 숫자나 % 바로 뒤의 '-'는 범위(10-20%, 10%-20%)라 부호로 보지 않고, '5건설사'의 '건'은 단위가 아니다
+const AI_NUMBER = /(?:(?<![\d%])[+\-−])?\d[\d,]*(?:\.\d+)?(?:(?:조|억|만)\s?\d[\d,]*(?:\.\d+)?)*\s?(?:조|억|만)?\s?(?:%p|%|원|달러|점|배|건(?!설)|개(?!월)|종목)/g
+export function numberParts(text) {
+  const parts = []
+  let at = 0
+  for (const m of (text ?? '').matchAll(AI_NUMBER)) {
+    if (m.index > at) parts.push({ text: text.slice(at, m.index), num: false })
+    parts.push({ text: m[0], num: true })
+    at = m.index + m[0].length
+  }
+  if (at < (text ?? '').length) parts.push({ text: text.slice(at), num: false })
+  return parts
+}
 // 기사가 많아 최신 3,000건에서 잘렸으면(capped) 24시간을 다 덮지 못하므로 그렇게 적는다
 export const briefingSourceText = (s) =>
   `기사 ${s.count}건 기준 · ${slotText(s.to)}까지 ${s.capped ? '최근 기사(24시간 중 일부)' : '24시간'} · AI 요약, 원문을 확인하세요`
@@ -943,6 +962,8 @@ export function feedSummaryLines(s) {
   }
   return lines
 }
+
+export const NOT_FOUND_TEXT = '주소가 바뀌었거나 없는 페이지입니다.'
 
 // 종목 탭(명세서 5.2 /stocks, 5.4): 지도 배경 위 사이드바의 목록·종목 상세
 export const STOCKS_TITLE = '종목'

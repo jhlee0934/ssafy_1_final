@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { clusterMap, findCluster, mapLayers, mapLevel, openPath, hazeSpots, heldKeys, memberSpots, heldByCluster, heldClusters, heldStatus, memberRows, pickedItems, shouldLoadHoldings, seedUnit, shiftBy, shiftDot, driftAt, strongLinks, dotLook, warmSpots, keepInside, starField, ballDepth } from './clusters.js'
+import { clusterMap, findCluster, mapLayers, mapLevel, openPath, hazeSpots, heldKeys, memberSpots, heldByCluster, heldClusters, heldStatus, memberRows, pickedItems, shouldLoadHoldings, seedUnit, shiftBy, shiftDot, strongLinks, dotLook, warmSpots, keepInside, starField, ballDepth, wrapName } from './clusters.js'
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 
@@ -272,24 +272,20 @@ test('strongLinks: 상관 높은 쌍부터 고리 없이 이어 n−1개를 넘�
   assert.equal(links[3].corr, 0.4)
 })
 
-test('dotLook: 먼 점일수록 작고 흐리고 덜 떠다니며, 내 종목은 흐려지지 않는다', () => {
+test('dotLook: 먼 점일수록 작고 흐리며, 내 종목은 흐려지지 않는다', () => {
   const far = dotLook(-1)
   const near = dotLook(0.99)
   assert.ok(far.scale < 1 && near.scale > 1 && far.scale >= 0.87 && near.scale <= 1.13)
   assert.ok(far.fade < near.fade && far.fade >= 0.38 && near.fade <= 1)
-  assert.ok(far.sway < near.sway && far.sway > 0)
   assert.equal(far.soft, true)
   assert.equal(near.soft, false)
-  // 공 테두리 점은 깊이가 0 근처라 부호만으로 번진 면과 또렷한 면이 갈리지 않는다(십자 빛 문턱 0.25와 대칭)
+  // 공 테두리 점은 깊이가 0 근처라 부호만으로 번진 면과 또렷한 면이 갈리지 않는다
   assert.equal(dotLook(-0.1).soft, false)
   assert.equal(dotLook(-0.3).soft, true)
   assert.equal(dotLook(-1, true).fade, 1)
   assert.equal(dotLook(-1, true).soft, false)
-  // 광점은 가까울수록 크고, 십자 빛은 가까운 점과 내 종목만
+  // 광점은 가까울수록 크다
   assert.ok(far.spark < near.spark && far.spark >= 1 && near.spark <= 2)
-  assert.equal(far.flare, false)
-  assert.equal(near.flare, true)
-  assert.equal(dotLook(-1, true).flare, true)
 })
 
 test('clusterMap: 묶음의 선 뼈대(bones)는 받은 선의 최대 신장 트리다', () => {
@@ -417,9 +413,6 @@ test('clusterMap·memberSpots: 깊이와 움직임 주기가 범위 안이고 �
     assert.ok(m.z >= -1 && m.z <= 1)
     assert.ok(secs(m.idle['--tw']) >= 4 && secs(m.idle['--tw']) <= 9)
     assert.ok(m.idle['--twd'].startsWith('-'))
-    // 떠다님은 CSS가 아니라 driftAt으로 계산한다(선 끝이 점을 따라가게). 주기 6~12초
-    assert.equal(m.idle['--fl'], undefined)
-    assert.ok(m.wob.px >= 6 && m.wob.px <= 12 && m.wob.py >= 6 && m.wob.py <= 12)
   }
   assert.notEqual(spots[0].z, spots[1].z)
   assert.equal(memberSpots(c)[0].idle, spots[0].idle)
@@ -442,18 +435,6 @@ test('shiftDot: 묶음 깊이 이동에 점 몫을 더하고, 점 몫은 cap 길
   assert.ok(Math.abs(Math.hypot(far.x - 350, far.y - 350) - 5) < 1e-9)
   // 세기 0(움직임 줄이기)이면 원래 자리
   assert.deepEqual(shiftDot({ x: 350, y: 37 }, 0, 0, 5, view, center), { x: 350, y: 37 })
-})
-
-test('driftAt: 폭 안에서 점마다 다른 박자로 움직이고, 폭 0이면 제자리다', () => {
-  const [a, b] = memberSpots(clusterMap(TREE).clusters.find((x) => x.id === 'g-3'))
-  for (let t = 0; t < 30; t += 0.7) {
-    const d = driftAt(a.wob, t, 2)
-    assert.ok(Math.hypot(d.x, d.y) <= 2 + 1e-9)
-  }
-  assert.notDeepEqual(driftAt(a.wob, 3, 2), driftAt(a.wob, 5, 2))
-  assert.notDeepEqual(driftAt(a.wob, 3, 2), driftAt(b.wob, 3, 2))
-  // 움직임 줄이기(폭 0)
-  assert.deepEqual(driftAt(a.wob, 3, 0), { x: 0, y: 0 })
 })
 
 test('고른 소속 종목은 보유 종목을 빼고 목록 순서대로 담을 항목이 된다', () => {
@@ -537,4 +518,13 @@ test('memberSpots: 깊이는 묶음 중심에서의 거리를 따른다(가운�
     assert.ok(Math.abs(Math.abs(m.z) - Math.sqrt(1 - rho * rho)) < 1e-9)
   }
   assert.equal(spots[0].z, 1)  // 중심 종목은 가운데이고 앞
+})
+
+test('영역 이름은 띄어쓰기와 업종 사이에서 세 줄까지 나누고, 넘치는 마지막 줄만 자른다', () => {
+  const clip = (n) => (s) => (s.length > n ? `${s.slice(0, n)}…` : s)
+  assert.deepEqual(wrapName('반도체·전자/에너지', clip(20)), ['반도체·전자/에너지'])
+  assert.deepEqual(wrapName('저변동 경기소비재/필수소비재', clip(7)), ['저변동', '경기소비재/', '필수소비재'])
+  assert.deepEqual(wrapName('미국 금융/운송 대형', clip(6)), ['미국 금융/', '운송 대형'])
+  assert.deepEqual(wrapName('고변동 미국 반도체·전자/에너지/금융', clip(7)), ['고변동 미국', '반도체·전자/', '에너지/금융'])
+  assert.deepEqual(wrapName('고변동 반도체·전자/에너지/금융/운송', clip(7)), ['고변동', '반도체·전자/', '에너지/금융/…'])
 })

@@ -5,6 +5,8 @@ import { onBeforeUnmount, ref, useId } from 'vue'
 // 움직임 줄이기 설정이면 즉시 바뀐다
 defineProps({
   framed: { type: Boolean, default: false },
+  // 글 사이에 두는 작은 접기(근거 기사, 근거 보기): 위 선을 긋지 않고 작은 글자로 쓴다
+  plain: { type: Boolean, default: false },
 })
 const emit = defineEmits(['toggle'])
 
@@ -27,7 +29,7 @@ function toggle() {
 </script>
 
 <template>
-  <div class="sfold" :class="{ open, framed, settled }">
+  <div class="sfold" :class="{ open, framed, plain, settled }">
     <button type="button" class="sfold-head" :aria-expanded="open" :aria-controls="panelId" @click="toggle">
       <svg class="chev" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
         <path d="M4 2.5L8 6L4 9.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
@@ -44,7 +46,8 @@ function toggle() {
 
 <style scoped>
 .sfold { border-top: 1px solid var(--border); }
-.sfold.framed { border: 1px solid var(--border); padding: 0 0.75rem; }
+.sfold.framed { border: 1px solid var(--border-control); border-radius: var(--radius-md); background: rgb(255 255 255 / 0.03); padding: 0.125rem 0.875rem; transition: border-color 150ms, background-color 150ms; }
+.sfold.framed:hover { border-color: var(--border-strong); }
 .sfold-head {
   display: flex; align-items: flex-start; gap: 0.5rem; width: 100%; padding: 0.625rem 0;
   border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
@@ -55,7 +58,12 @@ function toggle() {
 }
 .sfold-head:hover .chev { color: var(--text); }
 .sfold.open .chev { transform: rotate(90deg); color: var(--accent); }
-.sfold-summary { flex: 1; min-width: 0; }
+.sfold-summary { flex: 1; min-width: 0; font-weight: 600; }
+.sfold.plain { border-top: 0; font-size: var(--fs-sm); }
+.sfold.plain > .sfold-head { gap: 0.375rem; padding: 0.25rem 0; color: var(--text-muted); }
+.sfold.plain > .sfold-head:hover { color: var(--accent); }
+.sfold.plain .sfold-summary { font-weight: 400; }
+.sfold.plain .chev { margin-top: 0.25rem; }
 
 .sfold-clip {
   display: grid; grid-template-rows: 0fr; opacity: 0;

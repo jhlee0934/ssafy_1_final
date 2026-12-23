@@ -8,7 +8,7 @@ export function cssVar(name) {
 export function chartColors() {
   return {
     text: cssVar('--text'), muted: cssVar('--text-muted'), border: cssVar('--border'),
-    surface: cssVar('--surface'), track: cssVar('--track'),
+    surface: cssVar('--surface'), background: cssVar('--background'), track: cssVar('--track'),
     accent: cssVar('--accent'), accentSoft: cssVar('--accent-soft'), compare: cssVar('--compare'),
     stock: cssVar('--asset-stock'), bond: cssVar('--asset-bond'), cash: cssVar('--asset-cash'),
     grades: [1, 2, 3, 4, 5].map((g) => cssVar(`--grade-${g}`)),

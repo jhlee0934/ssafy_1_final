@@ -37,10 +37,10 @@ const heroReturn = computed(() => (perf.value?.summary && perf.value.series.leng
       </template>
       <!-- 받기가 실패해도 다른 기간·벤치마크로 다시 해 볼 수 있게 늘 둔다 -->
       <div class="tools">
-        <div class="seg" role="group" aria-label="기간">
+        <div v-slide class="seg" role="group" aria-label="기간">
           <button v-for="x in PERIODS" :key="x.label" type="button" :aria-pressed="p.months === x.months" :disabled="!!x.months && !p.lastAsOf" @click="p.months = x.months">{{ x.label }}</button>
         </div>
-        <div class="seg" role="group" aria-label="벤치마크">
+        <div v-slide class="seg" role="group" aria-label="벤치마크">
           <button v-for="b in BENCHMARKS" :key="b.value" type="button" :aria-pressed="p.benchmark === b.value" @click="p.benchmark = b.value">{{ b.label }}</button>
         </div>
       </div>

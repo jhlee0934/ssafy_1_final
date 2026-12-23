@@ -43,6 +43,7 @@ const option = computed(() => {
     legend: { top: 0, left: 0, data: ['종가', '200일선', ...(ahead.length ? ['한 달 뒤 90% 범위'] : [])], textStyle: { color: c.muted } },
     tooltip: {
       trigger: 'axis',
+      backgroundColor: c.background, borderColor: c.border, borderWidth: 1, textStyle: { color: c.text },
       formatter: (items) => {
         const rows = items.filter((x) => x.seriesType === 'line' && x.value != null)
         return rows.length ? `${items[0].axisValue}<br>${rows.map((x) => `${x.seriesName} ${fmt(x.value)}`).join('<br>')}` : ''

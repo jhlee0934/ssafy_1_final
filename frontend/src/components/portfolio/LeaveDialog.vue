@@ -30,7 +30,7 @@ const onClose = () => { if (!dialog.value?.open) answerLeave('cancel') }
 </template>
 
 <style scoped>
-.leave { max-width: min(26rem, calc(100vw - 2rem)); padding: 1.25rem 1.375rem; border: 1px solid var(--ink); background: var(--background); color: var(--text); }
+.leave { max-width: min(26rem, calc(100vw - 2rem)); padding: 1.375rem 1.5rem; border: 1px solid var(--border-control); border-radius: var(--radius-lg); background: var(--background); color: var(--text); box-shadow: var(--shadow-pop); animation: var(--a-pop); }
 .leave::backdrop { background: rgb(0 0 0 / 0.55); }
 .leave h2 { margin: 0 0 var(--space-2); font-size: var(--fs-md); }
 .leave p { margin: 0 0 var(--space-4); }

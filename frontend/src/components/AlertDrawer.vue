@@ -121,7 +121,7 @@ async function readAll() {
           <button type="button" class="button secondary small" @click="dialog.close()">닫기</button>
         </span>
       </header>
-      <div class="seg" role="group" aria-label="알림 종류">
+      <div v-slide class="seg" role="group" aria-label="알림 종류">
         <button v-for="t in ALERT_TABS" :key="t.key" type="button" :aria-pressed="tab === t.key" @click="tab = t.key">{{ t.label }}</button>
       </div>
 
@@ -161,10 +161,9 @@ async function readAll() {
 /* 오른쪽에 붙은 전체 높이 서랍. 떠 있는 면이라 바탕보다 한 단계 밝은 --background에 1px 선을 둔다(명세서 5.5) */
 .drawer {
   margin: 0 0 0 auto; padding: 0; width: min(26rem, 100vw); max-width: 100vw; height: 100dvh; max-height: 100dvh;
-  border: 0; border-left: 1px solid var(--border); background: var(--background); color: var(--text);
+  border: 0; border-left: 1px solid var(--border-control); background: var(--background); color: var(--text);
 }
-.drawer::backdrop { background: rgb(0 0 0 / 0.55); }
-.drawer.glass { background: var(--map-panel); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-left-color: var(--map-line); }
+.drawer.glass { background: var(--map-panel); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-left-color: var(--map-line); }
 /* 안의 단추(--surface)·칩(--background)이 서랍 면과 같은 색이면 묻힌다. 서랍 면이 비치게 하고 단차는 옅은 흰색으로 바꾼다.
    .drawer에 직접 두면 서랍 자신의 background까지 바뀌어 안쪽 상자에 둔다 */
 .panel { display: flex; flex-direction: column; height: 100%; --surface: transparent; --background: rgb(255 255 255 / 0.06); }

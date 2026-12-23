@@ -36,7 +36,7 @@ const at = (v) => `${((v / max.value) * 100).toFixed(1)}%`
 
 <style scoped>
 .line { position: relative; height: 2.25rem; }
-.rail { position: absolute; left: 0; right: 0; top: 0.625rem; height: 0.375rem; background: var(--track); }
+.rail { position: absolute; left: 0; right: 0; top: 0.625rem; height: 0.375rem; background: var(--track); border-radius: var(--radius-pill); }
 .median { position: absolute; top: 0.25rem; height: 1.125rem; border-left: 2px solid var(--compare); }
 .dot { position: absolute; top: 0.375rem; width: 0.875rem; height: 0.875rem; margin-left: -0.4375rem; border-radius: 50%; background: var(--accent); border: 2px solid var(--surface); }
 .end { position: absolute; bottom: 0; font-size: var(--fs-sm); color: var(--text-muted); }

@@ -50,7 +50,7 @@ onMounted(async () => {
         <img :src="mark" alt="" width="28" height="28" />
         <span class="ko">파고</span><span class="en" aria-hidden="true">PAGO</span>
       </RouterLink>
-      <nav class="menu" aria-label="주 메뉴">
+      <nav v-slide class="menu" aria-label="주 메뉴">
         <RouterLink v-for="m in menu" :key="m.to" :to="m.to" :class="{ on: isOn(m) }">{{ m.label }}</RouterLink>
       </nav>
       <div class="right">
@@ -85,25 +85,34 @@ onMounted(async () => {
 .brand { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
 .brand .ko { font-weight: 700; letter-spacing: -0.02em; }
 .brand .en { font-size: var(--fs-sm); font-weight: 600; letter-spacing: 0.2em; color: var(--header-muted); }
-.menu { display: flex; align-items: center; gap: 1.5rem; }
+.menu { position: relative; display: flex; align-items: center; gap: 1.5rem; }
 .menu a { display: inline-flex; align-items: center; color: var(--header-muted); white-space: nowrap; padding: 0.4rem 0; border-bottom: 2px solid transparent; transition: color 150ms; }
 .menu a:hover { color: var(--header-text); }
 .menu a.on { color: var(--header-text); font-weight: 600; border-bottom-color: var(--accent); }
+/* 밑줄 하나가 고른 탭으로 미끄러진다(v-slide). 자리를 재지 못했으면 탭마다의 밑줄이 그대로 보인다 */
+.menu[data-slide]::after { content: ''; position: absolute; left: 0; top: 0; width: var(--sw); height: 2px; border-radius: var(--radius-pill); background: var(--accent);
+  transform: translate(var(--sx), calc(var(--sy) + var(--sh) - 2px)); transition: transform var(--t-move) var(--ease-spring), width var(--t-move) var(--ease-out); }
+.menu[data-slide] a.on { border-bottom-color: transparent; }
 .bell {
   position: relative; display: inline-flex; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem; padding: 0;
-  border: 1px solid rgb(255 255 255 / 0.28); background: none; color: var(--header-text); cursor: pointer; transition: border-color 150ms;
+  border: 1px solid var(--border-control); border-radius: var(--radius-sm); background: var(--surface-elevated); color: var(--header-text); cursor: pointer;
+  transition: border-color 150ms, background-color 150ms;
 }
-.bell:hover, .bell[aria-expanded='true'] { border-color: var(--header-text); }
+.bell:hover, .bell[aria-expanded='true'] { border-color: var(--border-strong); background: var(--surface-hover); }
 .bell:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* 개수는 종의 오른쪽 위에 겹친다. 자리를 따로 차지하지 않아 0개↔n개로 바뀌어도 머리 띠가 밀리지 않는다 */
 .badge {
-  position: absolute; top: -0.45rem; right: -0.55rem; min-width: 1.25rem; padding: 0 0.3rem; background: var(--accent); color: var(--on-accent);
-  font-size: var(--fs-sm); font-weight: 600; line-height: 1.25rem; text-align: center;
+  position: absolute; top: -0.35rem; right: -0.45rem; min-width: 1.25rem; padding: 0 0.35rem; background: var(--accent); color: var(--on-accent);
+  border-radius: var(--radius-pill); font-size: var(--fs-sm); font-weight: 600; line-height: 1.25rem; text-align: center;
 }
 .right { margin-left: auto; display: flex; align-items: center; gap: var(--space-3); }
-.account { display: inline-flex; align-items: center; color: var(--header-text); white-space: nowrap; }
-.account:hover { color: var(--header-muted); }
+.account { display: inline-flex; align-items: center; min-height: 2.25rem; padding: 0 0.625rem; border-radius: var(--radius-sm); color: var(--header-text); white-space: nowrap; transition: background-color 150ms; }
+.account:hover { color: var(--header-text); background: var(--surface-hover); }
 .main { flex: 1; width: 100%; max-width: 72rem; margin: 0 auto; padding: var(--space-4); }
+/* 새 화면이 들어올 때만 움직인다. 나가는 화면까지 기다리면 이동이 늦어지고 처음 구성의 우주 전환과 시간이 어긋난다.
+   폭을 다 쓰는 화면(지도)은 자리로 제 높이를 재므로 투명도만 바꾼다 */
+.main > :deep(*) { animation: var(--a-page); }
+.main.bleed > :deep(*) { animation: var(--a-fade); }
 .main.wide { max-width: none; }
 .main.bleed { max-width: none; padding: 0; }
 .footer { padding: 0.75rem var(--space-4); font-size: var(--fs-sm); color: var(--text-muted); border-top: 1px solid var(--border); }
@@ -121,7 +130,8 @@ onMounted(async () => {
   .brand .ko, .brand .en { display: none; }
   .header { padding: 0.375rem 0.75rem; gap: 0.5rem; }
   .menu { gap: 0.75rem; }
-  .right { gap: 0.5rem; }
+  .right { gap: 0.25rem; }
+  .account { padding: 0 0.375rem; }
   /* 좁은 머리 띠는 위 여백이 6px뿐이라 배지를 종 안쪽으로 당긴다. 그대로 두면 '99+'가 화면 위로 잘리고 '내 정보'에 닿는다 */
   .badge { top: -0.25rem; right: -0.25rem; }
 }

@@ -1,4 +1,5 @@
 <script setup>
+import SmoothFold from '../SmoothFold.vue'
 import { computed } from 'vue'
 import { CHANGE_LABELS, CHANGE_NOTE, formatDiff, formatKrw, formatPct, formatQuantity } from '../../copy.js'
 import { changeRows, editedKeys } from '../../portfolio.js'
@@ -36,8 +37,8 @@ const shown = computed(() => rows.value.map((r) => ({ ...r, label: label(r), d: 
 
 <template>
   <section v-if="shown.length" class="changes" :class="{ stale: store.evaluating }" aria-labelledby="changes-title" aria-live="polite">
-    <details>
-      <summary><h3 id="changes-title">변경 상세표</h3></summary>
+    <SmoothFold class="fold">
+      <template #summary><span id="changes-title">변경 상세표</span></template>
       <p class="caption">{{ CHANGE_NOTE }}</p>
     <div class="table-scroll">
       <table class="data-table">
@@ -54,16 +55,15 @@ const shown = computed(() => rows.value.map((r) => ({ ...r, label: label(r), d: 
         </tbody>
       </table>
     </div>
-    </details>
+    </SmoothFold>
   </section>
 </template>
 
 <style scoped>
-.changes { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); padding-top: 0.625rem; border-top: 2px solid var(--ink); transition: opacity 150ms; }
+.changes { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); border-top: 1px solid var(--border); transition: opacity 150ms; }
 .changes.stale { opacity: 0.55; }
-summary { cursor: pointer; }
-h3 { display: inline; margin: 0; font-size: var(--fs-md); }
-details > .caption { margin: var(--space-1) 0; }
+.fold { border-top: 0; }
+.caption { margin: var(--space-1) 0; }
 .data-table { font-size: var(--fs-sm); }
 .data-table th, .data-table td { padding-top: 0.4rem; padding-bottom: 0.4rem; }
 tbody th { font-weight: 400; white-space: normal; overflow-wrap: anywhere; }

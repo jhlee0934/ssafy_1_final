@@ -492,12 +492,15 @@ def _vol_word(idx: np.ndarray, u: Universe, vol_cut: tuple[float, float] | None)
     return "고변동" if med > vol_cut[1] else "저변동" if med < vol_cut[0] else ""
 
 
+def _market_word(idx: np.ndarray, u: Universe) -> str:
+    kr = float((u.market[idx] == "kr").mean())
+    return "국내" if kr >= ONE_MARKET else "미국" if 1 - kr >= ONE_MARKET else ""
+
+
 def parent_label(idx: np.ndarray, u: Universe, big: np.ndarray, vol_cut: tuple[float, float] | None,
                  fuller: bool = False) -> str:
     """상위 이름 "{변동성} {시장} {업종1[/업종2]} {규모}"(명세서 3.5의 5번). fuller면 업종을 3개까지 붙인다(겹침 풀기용)."""
-    words = [_vol_word(idx, u, vol_cut)]
-    kr = float((u.market[idx] == "kr").mean())
-    words.append("국내" if kr >= ONE_MARKET else "미국" if 1 - kr >= ONE_MARKET else "")
+    words = [_vol_word(idx, u, vol_cut), _market_word(idx, u)]
     secs, caps = list(u.sector[idx]), list(u.cap_krw[idx])
     # 업종 이름에 '·'가 들어 있어("반도체·전자") 두 업종은 '/'로 잇는다
     words.append("/".join(cap_sectors(secs, caps, loose=True)[:3] if fuller else cap_sectors(secs, caps)))
@@ -507,49 +510,38 @@ def parent_label(idx: np.ndarray, u: Universe, big: np.ndarray, vol_cut: tuple[f
     return (" ".join(w for w in words if w) or "여러 업종")[:NAME_MAX]
 
 
-# 명세서 3.5의 5번 스타일 표. 가치·배당·고성장은 쓰지 않는다: 배당 데이터가 없고 가치·성장은 저평가·고평가 판정으로 읽힌다(CLAUDE.md)
-STYLE_OF = {
-    **dict.fromkeys(["반도체·전자", "IT·소프트웨어"], "growth"),
-    **dict.fromkeys(["필수소비재", "헬스케어", "통신·미디어"], "defensive"),
-    **dict.fromkeys(["부동산", "유틸리티"], "rate"),
-    **dict.fromkeys(["산업재", "소재·화학", "에너지", "금융", "경기소비재", "자동차·운송장비", "건설", "운송"], "cyclical"),
-}
-STYLE_NAMES = {"growth": "성장·기술", "cyclical": "경기 민감", "defensive": "경기 방어", "rate": "금리 민감"}
-
-
-# 스타일 이름에 넣는 기준: 그 묶음의 비율이 핵심 종목 전체 비율의 이 배수 이상인 스타일(두드러진 스타일)
+# 명세서 3.5의 5번 스타일 이름: 업종 비율이 핵심 종목 전체 비율의 STYLE_LIFT배 이상이고 묶음 안에서 STYLE_SHARE 이상인 업종만 쓴다
 STYLE_LIFT = 1.2
+STYLE_SHARE = 0.05
 
 
 def style_names(groups: dict[int, np.ndarray], u: Universe, vol_cut: tuple[float, float] | None) -> dict[int, str]:
-    """스타일 묶음 라벨 → 이름(명세서 3.5의 5번). 원화 시가총액 비율이 전체의 STYLE_LIFT배 이상인 스타일을 lift 순으로
-    2개까지 '·'로 잇고(없으면 비율 1위 하나), 앞에 상위와 같은 변동성 말을 붙인다. 이름이 겹치면 그 스타일 lift가 가장 큰
-    묶음만 두고 나머지는 이름에 없는 스타일 중 비율 1위를 " + "로 더한다."""
-    # 스타일을 겹치지 않게 하나씩 나눠 주면 2026-12-04에 반도체·에너지 묶음이 남은 '금리 민감'을 받았다
+    """스타일 묶음 라벨 → 이름 "{변동성} {시장} {업종1[/업종2]}"(명세서 3.5의 5번). 업종은 그 묶음에 유난히 몰린 것을
+    쏠림(비율 × ln(비율 ÷ 전체 비율)) 순으로 2개까지 쓰고, 없으면 비율 1위 하나를 쓴다. 이름이 겹치면 3개까지 붙인다."""
+    # 업종을 '성장·기술', '경기 민감' 같은 고정 분류로 바꿔 부르지 않는다: 금융이 61%인 묶음도 '경기 민감'이라 무엇이 든 묶음인지 알 수 없었다(2026-12-23)
     every = np.concatenate(list(groups.values()))
     cap = np.where(np.isfinite(u.cap_krw) & (u.cap_krw > 0), u.cap_krw, 0.0)
     w = cap if cap[every].sum() > 0 else np.ones(len(cap))
-    order = list(STYLE_NAMES)
 
     def shares(idx):
-        tot = w[idx].sum()
-        return {b: (w[idx][[STYLE_OF.get(s) == b for s in u.sector[idx]]].sum() / tot if tot else 0.0) for b in order}
+        total = Counter()
+        for i in idx:
+            if u.sector[i] is not None:
+                total[u.sector[i]] += float(w[i])
+        tot = sum(total.values())
+        return {s: v / tot for s, v in total.items()} if tot else {}
 
     base = shares(every)
-    share = {g: shares(idx) for g, idx in groups.items()}
-    lift = {g: {b: sh[b] / base[b] if base[b] else 0.0 for b in order} for g, sh in share.items()}
-    words = {}
-    for g in groups:
-        strong = sorted((b for b in order if lift[g][b] >= STYLE_LIFT), key=lambda b: (-lift[g][b], order.index(b)))[:2]
-        words[g] = strong or [max(order, key=lambda b: (share[g][b], -order.index(b)))]
-    names = {g: "·".join(STYLE_NAMES[b] for b in words[g]) for g in groups}
-    for name in {n for n in names.values() if list(names.values()).count(n) > 1}:
-        same = sorted((g for g in groups if names[g] == name), key=lambda g: (-lift[g][words[g][0]], g))
-        for g in same[1:]:
-            rest = [b for b in order if b not in words[g]]
-            extra = max(rest, key=lambda b: (share[g][b], -order.index(b)))
-            names[g] = f"{name} + {STYLE_NAMES[extra]}"
-    return {g: " ".join(x for x in (_vol_word(idx, u, vol_cut), names[g]) if x) for g, idx in groups.items()}
+
+    def label(idx, n):
+        share = shares(idx)
+        # 비율만 보면 어디에나 많은 업종이, 배수만 보면 몇 종목 안 되는 업종이 이겨 둘을 곱한다
+        strong = sorted((s for s, v in share.items() if v >= STYLE_SHARE and v >= STYLE_LIFT * base[s]),
+                        key=lambda s: (-share[s] * np.log(share[s] / base[s]), s))[:n]
+        secs = strong or sorted(share, key=lambda s: (-share[s], s))[:1]
+        return " ".join(x for x in (_vol_word(idx, u, vol_cut), _market_word(idx, u), "/".join(secs) or "여러 업종") if x)
+
+    return unique_names({g: label(idx, 2) for g, idx in groups.items()}, {g: label(idx, 3) for g, idx in groups.items()}, sorted(groups))
 
 
 def unique_names(names: dict[int, str], fuller: dict[int, str], order: list[int]) -> dict[int, str]:

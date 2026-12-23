@@ -74,12 +74,13 @@ async function submit() {
 .profiles legend { font-size: var(--fs-sm); margin-bottom: var(--space-1); }
 .profile {
   display: grid; grid-template-columns: auto 1fr; column-gap: 0.6rem; row-gap: 0.2rem;
-  padding: 0.75rem; border: 1px solid var(--border); background: transparent; cursor: pointer;
-  transition: border-color 150ms;
+  padding: 0.75rem 0.875rem; border: 1px solid var(--border-control); border-radius: var(--radius-md); background: rgb(255 255 255 / 0.03); cursor: pointer;
+  transition: border-color 150ms, background-color 150ms;
 }
-.profile input { grid-row: span 2; margin-top: 0.2rem; }
-/* 고른 칸은 파랑 테두리 두 겹(안쪽 inset). 떠 있는 요소가 아니라 바깥 그림자는 쓰지 않는다 */
-.profile.selected { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.profile:hover { border-color: var(--border-strong); background: rgb(255 255 255 / 0.06); }
+.profile input { grid-row: span 2; margin-top: 0.2rem; accent-color: var(--accent); }
+/* 고른 칸은 파랑 테두리와 은은한 파랑 면으로 구분한다 */
+.profile.selected { border-color: var(--accent); background: rgb(156 192 255 / 0.09); box-shadow: inset 0 0 0 1px var(--accent); }
 .profile-name { font-weight: 600; }
 .profile-desc { color: var(--text-muted); font-size: var(--fs-sm); }
 .profile-note { margin: 0; color: var(--text-muted); font-size: var(--fs-sm); }

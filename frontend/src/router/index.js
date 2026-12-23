@@ -21,7 +21,7 @@ const routes = [
   { path: '/feed', name: 'feed', component: () => import('../views/FeedView.vue'), meta: { title: '뉴스·공시' } },
   // 알림 내역 화면은 머리 띠의 서랍으로 옮겼다. 옛 주소만 주 화면으로 보낸다(사용자 결정 2026-12-22)
   { path: '/alerts', redirect: '/portfolio' },
-  { path: '/:pathMatch(.*)*', name: 'not-found', meta: { title: '없는 페이지' } },
+  { path: '/:pathMatch(.*)*', name: 'not-found', meta: { title: '찾을 수 없는 페이지' } },
 ].map((r) => ({ component: PlaceholderView, ...r }))
 
 const router = createRouter({ history: createWebHistory(), routes })

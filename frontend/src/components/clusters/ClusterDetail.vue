@@ -102,7 +102,7 @@ const label = (s) => shortName(s.name, s.market) || s.symbol
 .facts dt { color: var(--text-muted); white-space: nowrap; }
 .facts dd { margin: 0; }
 .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); margin: 0; }
-.stat { display: flex; flex-direction: column; gap: 0.125rem; padding: var(--space-2); border: 1px solid var(--border); min-width: 0; }
+.stat { display: flex; flex-direction: column; gap: 0.125rem; padding: 0.625rem 0.75rem; background: rgb(255 255 255 / 0.03); border: 1px solid var(--border); border-radius: var(--radius-md); min-width: 0; }
 .stat dt { font-size: var(--fs-sm); color: var(--text-muted); white-space: nowrap; }
 .stat dd { margin: 0; }
 .stat .value { font-size: var(--fs-md); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }

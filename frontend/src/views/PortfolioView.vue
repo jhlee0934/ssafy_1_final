@@ -11,6 +11,7 @@ import BuilderStage from '../components/portfolio/BuilderStage.vue'
 import SeedSetupBar from '../components/portfolio/SeedSetupBar.vue'
 import HoldingsDrawer from '../components/portfolio/HoldingsDrawer.vue'
 import HoldingsTreemap from '../components/portfolio/HoldingsTreemap.vue'
+import SmoothFold from '../components/SmoothFold.vue'
 import SentimentStrip from '../components/SentimentStrip.vue'
 import PortfolioAlerts from '../components/portfolio/PortfolioAlerts.vue'
 import PortfolioSwitcher from '../components/portfolio/PortfolioSwitcher.vue'
@@ -175,7 +176,7 @@ function download(text, name) {
     <PortfolioAlerts v-if="!loading" @go="onAlert" />
 
     <div class="switch">
-      <div class="seg" role="group" aria-label="보기">
+      <div v-slide class="seg" role="group" aria-label="보기">
         <button type="button" :aria-pressed="!isPerf" @click="show('treemap')">트리맵</button>
         <button type="button" :aria-pressed="isPerf" @click="show('perf')">성과</button>
       </div>
@@ -192,14 +193,14 @@ function download(text, name) {
     <!-- 불러오는 동안 두 칸의 자리를 그대로 잡아 둔다 -->
     <div v-if="loading" class="board" aria-busy="true">
       <p class="sr-only" role="status">{{ LOADING }}</p>
-      <div class="side"><span class="skeleton" style="width: 16rem; max-width: 100%; height: 3.25rem"></span><span class="skeleton" style="height: 9rem"></span></div>
+      <div class="side wait"><span class="skeleton" style="width: 16rem; max-width: 100%; height: 3.25rem"></span><span class="skeleton" style="height: 9rem"></span></div>
       <div class="left"><span class="skeleton" style="height: 26rem"></span></div>
     </div>
-    <!-- 요약 칸을 먼저 둔다: 좁은 화면의 순서(요약 → AI 진단 요약 → 트리맵)가 읽는 순서·초점 순서와 같다.
-         넓은 화면에서는 격자로 오른쪽에 놓는다(명세서 5.3) -->
+    <!-- 좁은 화면은 요약 → 트리맵 → AI 진단 요약 순서다(명세서 5.3): AI 글이 길어 앞에 두면 트리맵이 첫 화면 밖으로 밀린다.
+         넓은 화면에서는 격자로 오른쪽에 놓는다 -->
     <div v-else class="board" :class="{ perf: isPerf, solo: isEmpty && !isPerf }">
       <aside v-if="!isEmpty || isPerf" class="side" aria-label="요약과 AI 진단 요약">
-        <SummaryBand v-if="!isPerf && hasMap" :result="store.result" :saved="store.savedResult" :profile-name="profileName" />
+        <SummaryBand v-if="hasMap" :compact="isPerf" :result="store.result" :saved="store.savedResult" :profile-name="profileName" />
         <!-- 보기를 바꿔도 하나를 그대로 두어 진단을 다시 받지 않는다 -->
         <DiagnosisNote />
         <PriceRange v-if="isPerf && perf.range" :range="perf.range" />
@@ -220,14 +221,14 @@ function download(text, name) {
             <!-- 조정안은 트리맵이 조정 뒤 모습으로 보이고, 덜기·채우기 같은 상세는 그 아래에 접어 둔다(사용자 피드백 2026-12-21) -->
             <ProposalPanel :result="store.result" :profile-name="profileName" />
             <!-- 보조 지표와 근거는 기본 접힘(설계 2026-12-20). 열림 상태는 저장하지 않는다 -->
-            <details class="more">
-              <summary>자세한 위험 분석</summary>
+            <SmoothFold class="more">
+              <template #summary>자세한 위험 분석</template>
               <SentimentStrip class="sentiment" />
               <div class="more-grid">
                 <RiskDetails :result="store.result" :saved="store.savedResult" />
                 <ClusterAllocation :result="store.result" :profile-name="profileName" />
               </div>
-            </details>
+            </SmoothFold>
           </template>
         </template>
       </div>
@@ -251,13 +252,18 @@ function download(text, name) {
 .board { display: flex; flex-direction: column; gap: 1.75rem; }
 .side { display: flex; flex-direction: column; gap: 1.75rem; min-width: 0; }
 .left { min-width: 0; }
-/* 좁은 화면의 성과 보기는 성과가 먼저다 */
-.board.perf .side { order: 1; }
+/* 옆 칸의 상자를 풀어(contents) 요약과 AI 글 사이에 트리맵을 끼운다. 성과 보기는 성과가 먼저다 */
+@media (max-width: 63.99rem) {
+  .side:not(.wait) { display: contents; }
+  .side > :not(.summary) { order: 1; }
+  .board.perf .side > .summary { order: 1; }
+}
 .left > .card { margin-top: 1.75rem; }
+.left > * { animation: var(--a-page); }
 .map { padding-bottom: 1.75rem; border-bottom: 1px solid var(--border); }
-.more { border-bottom: 1px solid var(--border); }
-.more > summary { padding: 1.25rem 0; font-weight: 600; cursor: pointer; }
-.more > .sentiment { padding-bottom: 1.25rem; }
+.more { border-top: 0; border-bottom: 1px solid var(--border); }
+.more > :deep(.sfold-head) { padding: 1.25rem 0; }
+.sentiment { padding-bottom: 1.25rem; }
 /* 평가액 범위·분산 지표 | 군집별 배분. 두 칸 배치에서는 왼쪽 칸 폭이 창보다 많이 좁아 창 폭이 아니라 칸 폭으로 나눈다 */
 .more-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: var(--space-4) 3.5rem; padding-bottom: 1.75rem; }
 /* 넓은 화면은 [트리맵·성과 | 요약·AI 진단 요약] 두 칸(사용자 결정 2026-12-22) */
@@ -268,6 +274,6 @@ function download(text, name) {
   .side { grid-column: 2; grid-row: 1; }
   .left { grid-column: 1; grid-row: 1; }
 }
-.csv-errors { margin: 0; padding: var(--space-2) 0.75rem var(--space-2) 2rem; background: var(--danger-bg); color: var(--danger); font-size: var(--fs-sm); }
+.csv-errors { margin: 0; padding: var(--space-2) 0.875rem var(--space-2) 2rem; background: var(--danger-bg); border: 1px solid rgb(255 138 128 / 0.28); border-radius: var(--radius-sm); color: var(--danger); font-size: var(--fs-sm); }
 
 </style>

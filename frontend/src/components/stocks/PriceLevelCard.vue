@@ -48,7 +48,7 @@ const missing = computed(() => METRICS.some((m) => f.value?.[m.key] === null || 
 .metric-head strong { font-variant-numeric: tabular-nums; }
 .pos { display: grid; grid-template-columns: 5.5rem 1fr 2rem; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); margin-bottom: var(--space-1); }
 .pos-label { color: var(--text-muted); }
-.track { position: relative; height: 0.375rem; background: var(--track); }
+.track { position: relative; height: 0.375rem; background: var(--track); border-radius: var(--radius-pill); }
 .marker { position: absolute; top: 50%; width: 0.75rem; height: 0.75rem; border-radius: 50%; background: var(--accent); transform: translate(-50%, -50%); border: 2px solid var(--surface); }
 .pos-value { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-muted); }
 .note { font-size: var(--fs-sm); margin: 0; }

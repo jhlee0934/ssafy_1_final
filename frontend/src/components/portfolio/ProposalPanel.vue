@@ -1,4 +1,5 @@
 <script setup>
+import SmoothFold from '../SmoothFold.vue'
 import { computed } from 'vue'
 import {
   FILL_MODE_TEXT, GROUP_NAME, KEEP_CASH_NOTE, MARKET_NAMES, RATIONALE_NOTE, assetLabel, NOTHING_TO_DO, PROPOSAL_TO_CURATION_NOTE, formatKrw, formatPct, formatQuantity,
@@ -90,8 +91,8 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
       <template v-else>
         <p v-if="p.steps.length" class="loss-change"><Term k="monthly_loss">월간 예상 최대 손실</Term> {{ lossChangeText(p.before.monthly_loss_krw, p.after.monthly_loss_krw) }}</p>
         <!-- 조정 뒤 모습은 위 트리맵이 보이고, 덜기·채우기·위험 종목 같은 상세는 접어 둔다(사용자 피드백 2026-12-21) -->
-        <details class="detail">
-          <summary>조정안 상세</summary>
+        <SmoothFold class="detail">
+          <template #summary>조정안 상세</template>
           <div class="detail-body">
         <!-- 명세서 5.3의 7번: 주식을 채울 때만(fill_mode가 있을 때) 채우는 방식을 고른다. 값은 서버가 auto를 푼 결과다 -->
         <div v-if="p.fill_mode === 'core' || p.fill_mode === 'hybrid'" class="fill-mode" role="group" aria-label="주식 채우는 방식">
@@ -171,13 +172,13 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
           </ul>
         </div>
           </div>
-        </details>
+        </SmoothFold>
 
         <p v-if="p.steps.length || store.excluded.length" class="muted">실제로 거래한 뒤 '조정안대로 저장'을 누르면 표에 조정안 수량을 넣어 저장하고 다음 점검일을 오늘부터 다시 셉니다. 거래한 수량이 다르면 저장한 뒤 표에서 고쳐 주세요.</p>
 
         <!-- 근거는 접어 둔다(설계 2026-12-20): 결과(손실 변화·덜기·채우기)를 먼저 보이고 왜 그런지는 궁금할 때만 -->
-        <details class="why">
-          <summary>왜 이렇게 제안했나요?</summary>
+        <SmoothFold class="why">
+          <template #summary>왜 이렇게 제안했나요?</template>
           <div class="why-body">
             <div class="block">
               <h3>주식·채권·현금 비율</h3>
@@ -208,7 +209,7 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
               </div>
             </dl>
           </div>
-        </details>
+        </SmoothFold>
       </template>
 
       <!-- 면책 문구는 주 화면 아래 한 번만 둔다(명세서 5.5는 화면마다). 조정안은 결과가 있을 때만 생겨 늘 함께 보인다 -->
@@ -219,8 +220,7 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
 
 <style scoped>
 .head-actions { display: flex; gap: var(--space-2); }
-.detail > summary { cursor: pointer; font-weight: 600; }
-.detail-body { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-2); }
+.detail-body { display: flex; flex-direction: column; gap: var(--space-3); padding-bottom: var(--space-3); }
 .fill-mode { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .proposal { display: flex; flex-direction: column; gap: var(--space-3); }
 .data-table th .chip { margin-left: var(--space-1); }
@@ -232,11 +232,9 @@ h3 { margin: 0 0 0.375rem; }
 .pairs { display: grid; grid-template-columns: 4rem minmax(0, 1fr); gap: var(--space-2) 0.75rem; align-items: center; }
 .pairs > .caption { white-space: nowrap; }
 .loss-change { margin: 0; font-weight: 600; }
-.why > summary { font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
-/* <details>를 flex로 두면 오래된 브라우저에서 gap이 사라져 안쪽 div에 준다 */
-.why-body { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-3); }
-.alloc { display: flex; gap: 2px; height: 1.75rem; }
-.alloc-part { flex: 0 1 0; min-width: 0; display: flex; align-items: center; padding: 0 var(--space-2); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; overflow: hidden; color: var(--on-fill-light); }
+.why-body { display: flex; flex-direction: column; gap: var(--space-3); padding-bottom: var(--space-3); }
+.alloc { display: flex; gap: 3px; height: 1.75rem; border-radius: var(--radius-sm); overflow: hidden; }
+.alloc-part { flex: 0 1 0; min-width: 0; display: flex; align-items: center; padding: 0 var(--space-2); border-radius: var(--radius-xs); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; overflow: hidden; color: var(--on-fill-light); }
 .alloc-part:not(.stock) { padding: 0; }
 .alloc-legend { margin: var(--space-2) 0 0; padding: 0; list-style: none; display: flex; gap: var(--space-1) var(--space-3); flex-wrap: wrap; }
 .ink { color: var(--text); }
@@ -245,7 +243,7 @@ h3 { margin: 0 0 0.375rem; }
 /* min(): 300px보다 좁은 화면에서 칸이 화면 밖으로 넘치지 않게 한다 */
 .receipt { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: var(--space-4); }
 .move { width: 22%; min-width: 3rem; }
-.move-bar { display: block; height: 0.5rem; }
+.move-bar { display: block; height: 0.5rem; border-radius: var(--radius-pill); }
 .move-bar.take { background: var(--compare); margin-left: auto; }
 .move-bar.grow { background: var(--accent); }
 .side { display: flex; flex-direction: column; gap: var(--space-2); }
