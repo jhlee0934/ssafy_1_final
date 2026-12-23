@@ -5,6 +5,7 @@ import { PARENT_ZOOM, STYLE_ZOOM, hazeSpots, heldKeys, guestSpot, mapLayers, map
 import { clampLook, fitReach, gridLines, makeLens, mapReach, skyRadius, zoomAround } from '../../sky.js'
 import { mix } from '../../portfolio.js'
 import { shortName } from '../../stocks.js'
+import { cutLogoUrl, dotLogo, flagBox, flagUrl } from '../../logo.js'
 import SkyBackdrop from '../SkyBackdrop.vue'
 
 // 종목 묶음 지도(3차 VFX 개편): 화면을 다 쓰는 어두운 우주 판.
@@ -430,6 +431,20 @@ const LOOKS = [NO_SCORE, ...GRADE_COLORS].map((color, g) => ({
 }))
 const mine = computed(() => heldKeys(props.held))
 
+// 로고 주소 → 받았는지(true)·없는지(false). 없는 종목은 점만 두고, 국기는 로고가 그려진 뒤에 겹친다
+const logoState = reactive(new Map())
+function logoOf(m, r, chosen) {
+  const look = dotLogo(r, chosen)
+  const url = look && cutLogoUrl(m.market, m.symbol)
+  if (!look || logoState.get(url) === false) return null
+  // 그림 둘레에 여백이 있어 눈에 보이는 로고는 지름의 0.8배쯤이다. 국기를 그 모서리에 맞춰 로고를 가리지 않게 한다
+  const seen = look.size * 0.8
+  const f = flagBox(seen)
+  const at = (v) => v - seen / 2
+  // 점은 깊이만큼 흐려져도 로고는 흐리지 않는다: 반투명하게 두니 알아보기 어려웠다(사용자 피드백 2026-12-23)
+  return { url, size: look.size, opacity: look.opacity, flag: { x: at(f.x), y: at(f.y), width: f.w, height: f.h } }
+}
+
 // 점이 깊이만큼 옮겨지므로 선은 끌 때마다 옮긴 점으로 다시 잇는다(뼈대만이라 묶음당 많아야 19개, 기억해 두지 않는다).
 // 종목 수 밖을 가리키는 선은 strongLinks가 이미 걸렀다
 function segsOf(c, spots) {
@@ -523,7 +538,7 @@ const shown = computed(() => {
       const dl = dotLook(m.z, own || chosen)
       const r = m.r * dl.scale
       const at = lens.value.at(keepInside(shiftDot(m, DEPTH_CLUSTER * c.z, DEPTH_DOT * m.z, DOT_CAP * c.r, view, eyeAt), { x: s.ox, y: s.oy }, 0.95 * c.r - r))
-      return { ...m, ...dl, x: at.x, y: at.y, r: r * s.f, held: own, chosen }
+      return { ...m, ...dl, x: at.x, y: at.y, r: r * s.f, held: own, chosen, logo: logoOf(m, r * s.f * k, chosen) }
     }) : []
     const heldBeacons = !detail && held ? heldOnlySpots(c, isMine) : []
     const names = detail && px >= NAME_CLUSTER_PX
@@ -730,6 +745,13 @@ const drawn = computed(() => layered.value.map((c) => (c.detail ? { ...c, byDept
                   <ellipse :rx="m.r * 1.3 + unit(16)" :ry="unit(1.1)" :fill="WHITE" />
                   <ellipse :rx="unit(1.1)" :ry="m.r * 1.3 + unit(16)" :fill="WHITE" />
                 </g>
+                <!-- 확대하면 점 가운데에 종목 로고가 맺힌다(사용자 요청 2026-12-23).
+                     배율을 되돌려 화면 px로 그린다: 지도 단위로 폭이 0.5가 안 되는 SVG 그림(국기)은 Chrome이 0으로 반올림해 그리지 않았다 -->
+                <g v-if="m.logo" :key="m.logo.url" :transform="`translate(${m.x} ${m.y}) scale(${unit(1)})`" :opacity="m.logo.opacity" class="logo-at">
+                  <image :href="m.logo.url" :x="-m.logo.size / 2" :y="-m.logo.size / 2" :width="m.logo.size" :height="m.logo.size"
+                         @load="logoState.set(m.logo.url, true)" @error="logoState.set(m.logo.url, false)" />
+                  <image v-if="logoState.get(m.logo.url)" :href="flagUrl(m.market)" v-bind="m.logo.flag" />
+                </g>
                 <!-- 고른 종목: 묶음을 고를 때 쓰는 점선 궤도를 별 크기로 줄여 두른다 -->
                 <circle v-if="m.chosen" class="star-orbit" :cx="m.x" :cy="m.y" :r="m.r * 1.3 + unit(8)" fill="none" :stroke="WHITE" stroke-width="1.2"
                         stroke-dasharray="2 4" vector-effect="non-scaling-stroke" />
@@ -759,7 +781,7 @@ const drawn = computed(() => layered.value.map((c) => (c.detail ? { ...c, byDept
 .space:active { cursor: grabbing; }
 svg { display: block; }
 .cluster, .member { cursor: pointer; }
-.haze, .label, .ghost, .halo, .spark, .spark-at, .star-orbit, .region-veil { pointer-events: none; }
+.haze, .label, .ghost, .halo, .spark, .spark-at, .star-orbit, .region-veil, .logo-at { pointer-events: none; }
 .region { cursor: zoom-in; transition: opacity 280ms ease; }
 .region-ring { transition: stroke-opacity 240ms ease, stroke 240ms ease; }
 .region:hover .region-ring { stroke-opacity: 0.9; }

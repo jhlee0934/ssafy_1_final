@@ -20,7 +20,8 @@ python kis_flow.py update    # 최근 14일을 다시 받아 합친다(손으로
 python kis_quotes.py all     # KIS 현재가 스냅샷: 상장주식수·시가총액·PER·PBR 현재값 (국내 약 5분·미국 약 10분)
 python etf_holdings.py all    # ETF 구성종목·비중: 국내 KIS(상위 30종목), 미국 SEC N-PORT (약 1분)
 python kr_fsc.py             # 공공데이터포털 주식시세정보: 국내 일별 상장주식수·시가총액 (2020~, 거래일당 1회 호출)
-python shrink_logos.py       # 받아 둔 종목 로고를 화면용으로 줄인다(data/serve/logos). 먼저 pip install "pillow>=11,<13" resvg-py
+python shrink_logos.py       # 받아 둔 종목 로고를 화면용으로 줄인다(data/serve/logos). 먼저 pip install "pillow>=11,<13" resvg-py numpy scipy
+                            # ETF를 새로 넣으면 data/raw/{kr,us}/etf_logos/<ETF 이름에 든 브랜드>.png도 둔다(이미 있는 브랜드면 그대로)
 python news_naver.py hot     # NAVER API HUB 뉴스: 보유·관심 종목(서비스 DB). all은 국내 전체 + 미국 상위 300 (약 2,900회)
 ```
 

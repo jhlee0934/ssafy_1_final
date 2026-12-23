@@ -12,7 +12,9 @@ SYMBOL = re.compile(r"[A-Z0-9.$]{1,20}")
 @require_safe
 def logo(request, market, symbol):
     symbol = symbol.upper()
-    path = settings.LOGO_DIR / market / f"{symbol}.webp"
+    # cut=1: 종목 지도용 그림(밝은 별빛 위에 놓는다)
+    root = settings.LOGO_DIR / "cut" if request.GET.get("cut") == "1" else settings.LOGO_DIR
+    path = root / market / f"{symbol}.webp"
     # DRF 응답이 아니다: 세션을 읽지 않아야 브라우저가 사용자와 상관없이 캐시한다
     if market in ("kr", "us") and SYMBOL.fullmatch(symbol) and path.is_file():
         response = HttpResponse(path.read_bytes(), content_type="image/webp")
