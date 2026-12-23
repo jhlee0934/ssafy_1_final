@@ -15,7 +15,7 @@ from risk.profiles import PROFILES, TEMPLATES
 from risk.tests.fixtures import AS_OF, make_cluster, make_fx, make_index_etfs, make_instrument, make_recommend
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
-TOP_KEYS = {"as_of", "method", "total_krw", "sigma_p", "monthly_loss_krw", "price_range_krw", "effective_n",
+TOP_KEYS = {"as_of", "method", "total_krw", "sigma_p", "monthly_loss_krw", "monthly_avg_loss_krw", "price_range_krw", "effective_n",
             "diversification", "profile", "warnings", "assets", "clusters", "allocation"}
 STOCK_KEYS = {"market", "symbol", "name", "currency", "asset_class", "risk_bucket", "price", "quantity", "value_krw",
               "weight", "sigma", "risk_share", "color_ratio", "cluster_id", "score", "fallback", "role",
@@ -157,6 +157,7 @@ class EvaluateTests(TestCase):
         assert body["method"] == "har@1+lw@1+sector_fallback"
         assert np.isclose(sum(a["risk_share"] for a in body["assets"]), 1.0)
         assert isinstance(body["total_krw"], int) and isinstance(body["monthly_loss_krw"], int)
+        assert isinstance(body["monthly_avg_loss_krw"], int)
 
     def test_trend_down_on_held_stock(self):
         down, up = make_instrument("kr", "A", seed=1), make_instrument("kr", "B", seed=2)

@@ -128,7 +128,7 @@ test('진단: 두 조정안을 함께 부르고, 고른 안대로 저장하며, 
   const { builder, calls } = fresh()
   await builder.start({ seedKrw: 1_000_000, ratios: RATIOS, portfolioId: 7 })
   builder.addItem(quote('A', 50_000), 10)
-  const evalBody = { sigma_p: 0.1, monthly_loss_krw: 1, assets: [], clusters: [], allocation: {}, warnings: [] }
+  const evalBody = { sigma_p: 0.1, monthly_avg_loss_krw: 1, assets: [], clusters: [], allocation: {}, warnings: [] }
   const allocation = { base: {}, applied: {}, before: {} }
   globalThis.fetch = async (url, init) => {
     const body = init?.body ? JSON.parse(init.body) : null

@@ -227,13 +227,13 @@ test('editedKeys: 수량이 달라졌거나 더하고 뺀 행만', () => {
 })
 
 test('changeRows: 지표 다섯과 고친 자산의 수량·비중·위험 기여, 뺀 자산은 지금 값 0', () => {
-  const before = { total_krw: 100, monthly_loss_krw: 10, sigma_p: 0.3, diversification: 0.2, effective_n: 4, assets: [KCTECH, CARLYLE] }
-  const after = { total_krw: 90, monthly_loss_krw: 8, sigma_p: 0.25, diversification: 0.25, effective_n: 3, assets: [CARLYLE] }
+  const before = { total_krw: 100, monthly_avg_loss_krw: 10, sigma_p: 0.3, diversification: 0.2, effective_n: 4, assets: [KCTECH, CARLYLE] }
+  const after = { total_krw: 90, monthly_avg_loss_krw: 8, sigma_p: 0.25, diversification: 0.25, effective_n: 3, assets: [CARLYLE] }
   const saved = [{ key: 'kr:281820', quantity: '17' }, { key: 'us:CG', quantity: '23' }]
   const rows = [{ key: 'us:CG', quantity: '23' }]
   const out = changeRows(before, after, ['kr:281820'], saved, rows)
   assert.deepEqual(out.slice(0, 5).map((r) => [r.metric, r.before, r.after]),
-    [['total_krw', 100, 90], ['monthly_loss_krw', 10, 8], ['sigma_p', 0.3, 0.25], ['diversification', 0.2, 0.25], ['effective_n', 4, 3]])
+    [['total_krw', 100, 90], ['monthly_avg_loss_krw', 10, 8], ['sigma_p', 0.3, 0.25], ['diversification', 0.2, 0.25], ['effective_n', 4, 3]])
   assert.deepEqual(out.slice(5).map((r) => [r.name, r.metric, r.kind, r.before, r.after]),
     [['케이씨텍', 'quantity', 'qty', 17, 0], ['케이씨텍', 'weight', 'pct', 0.385, 0], ['케이씨텍', 'risk_share', 'pct', 0.842, 0]])
 })

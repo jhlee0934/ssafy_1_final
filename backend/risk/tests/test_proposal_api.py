@@ -112,7 +112,7 @@ class ProposalApiTests(ProposalApiBase):
     def test_response_shape(self):
         b = self.body(self.template_rows())
         assert set(b) == TOP_KEYS
-        assert set(b["before"]) == {"sigma_p", "monthly_loss_krw", "max_risk_share"}
+        assert set(b["before"]) == {"sigma_p", "monthly_loss_krw", "monthly_avg_loss_krw", "max_risk_share"}
         assert set(b["allocation"]) == {"base", "applied", "before", "after", "sentiment", "market_share"}
         assert set(b["fill"]) == {"stock", "bond", "cash"}
         assert set(b["assets"][0]) == ROW_KEYS and set(b["assets"][3]) == CASH_KEYS

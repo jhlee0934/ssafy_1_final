@@ -239,9 +239,10 @@ export function splitUnit(text) {
 
 export const LOADING = '불러오는 중'
 
-// 주 화면 주인공 숫자(명세서 5.3의 3번). 예상 월 손실(95% VaR)
-export const HERO_LOSS_LABEL = '월간 예상 최대 손실'
-export const HERO_LOSS_NOTE = '신뢰수준 95% · 한 달 손실이 이 금액을 넘을 확률 5%'
+// 주 화면 주인공 숫자(명세서 5.3의 3번). 평균은 나쁜 달의 규모를 가리므로 95% 값을 함께 쓴다(사용자 피드백 2026-12-23)
+export const HERO_LOSS_LABEL = '손실이 난 달의 평균 손실'
+// 원화 현금만 담으면 손실이 0이라 이 문구가 사실과 달라 붙이지 않는다
+export const heroLossNote = (krw) => (krw > 0 ? ` · 20달 중 1달은 ${formatKrwKo(krw)}보다 클 수 있음` : '')
 // 처음 구성(명세서 5.3). 자동으로 담는 것은 기준을 밝히고 바꿀 수 있음을 함께 쓴다. '추천'이 판정으로 읽히지 않게 기본값이라고 한정한다
 export const BUILDER_TEXT = {
   seedTitle: '투자할 금액으로 처음 구성하기',
@@ -316,7 +317,7 @@ export const TOSS_TEXT = { hint: '판 밖으로 끌면 삭제', remove: '삭제�
 export const PORTFOLIO_EMPTY = '보유 종목 편집에서 종목을 더하거나 CSV를 올리면 예상 변동성이 계산됩니다.'
 export const ASSET_GROUP_NAMES = { stock: '주식', bond: '채권', cash: '현금', 'stock-stock': '주식', 'stock-etf': 'ETF' }
 export const CHANGE_LABELS = {
-  total_krw: '평가액', monthly_loss_krw: '월간 예상 최대 손실', sigma_p: '예상 변동성(연)', diversification: '분산 효과', effective_n: '실효 종목 수',
+  total_krw: '평가액', monthly_avg_loss_krw: HERO_LOSS_LABEL, sigma_p: '예상 변동성(연)', diversification: '분산 효과', effective_n: '실효 종목 수',
   quantity: '수량', weight: '비중', risk_share: '위험 기여',
 }
 export const CHANGE_NOTE = '저장 전 값입니다. 빨강은 늘어난 값, 파랑은 줄어든 값입니다.'
@@ -374,7 +375,7 @@ export const checkLabel = (n) => `점검 항목 ${n}개`
 export function lossChangeText(before, after) {
   const d = after - before
   const change = d === 0 ? '변화 없음' : `${d < 0 ? '−' : '+'}${formatKrwKo(Math.abs(d))}`
-  // 앞의 '월간 예상 최대 손실'은 화면에서 용어 풀이(Term)로 붙이므로 여기서는 값만 쓴다
+  // 앞의 이름(HERO_LOSS_LABEL)은 화면에서 용어 풀이(Term)로 붙이므로 여기서는 값만 쓴다
   return `${formatKrwKo(before)} → ${formatKrwKo(after)} (${change})`
 }
 // 금융 화면에 쓰지 않는 홍보 문구(사용자 요청 2026-12-11)

@@ -80,7 +80,7 @@ class PreparationTests(SimpleTestCase):
 
 def risk_with_shares(shares, sigma_p=0.1):
     shares = np.array(shares)
-    return PortfolioRisk(sigma_p=sigma_p, risk_share=shares, color_ratio=shares, monthly_loss_krw=0.0,
+    return PortfolioRisk(sigma_p=sigma_p, risk_share=shares, color_ratio=shares, monthly_loss_krw=0.0, monthly_avg_loss_krw=0.0,
                          price_range_krw=(1.0, 1.0), effective_n=1.0, diversification=0.0)
 
 
@@ -95,7 +95,7 @@ class PortfolioRiskTests(SimpleTestCase):
 
     def test_krw_cash_only_is_zero_without_division(self):
         r = portfolio_risk(np.array([1.0]), np.array([0.0]), np.eye(1), 1_000_000)
-        assert r.sigma_p == 0 and r.monthly_loss_krw == 0 and r.price_range_krw == (1_000_000, 1_000_000)
+        assert r.sigma_p == 0 and r.monthly_loss_krw == 0 and r.monthly_avg_loss_krw == 0 and r.price_range_krw == (1_000_000, 1_000_000)
         assert r.risk_share.tolist() == [0.0] and r.color_ratio.tolist() == [0.0] and r.diversification == 0
 
     def test_two_asset_hand_example(self):
@@ -108,6 +108,8 @@ class PortfolioRiskTests(SimpleTestCase):
         assert np.isclose(r.effective_n, 1.923077, atol=1e-6)
         assert np.isclose(r.diversification, 0.133975, atol=1e-6)
         assert np.isclose(r.monthly_loss_krw, 96321.34, atol=0.01)
+        # 207846.10 × √(20/252) × √(2/π)
+        assert np.isclose(r.monthly_avg_loss_krw, 46719.34, atol=0.01)
         assert np.allclose(r.price_range_krw, (908172.14, 1101112.84), atol=0.01)
 
     def test_risk_share_sums_to_one_with_cash(self):

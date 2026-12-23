@@ -1,7 +1,7 @@
 <script setup>
 import SmoothFold from '../SmoothFold.vue'
 import { computed } from 'vue'
-import { BUILDER_TEXT, NOTHING_TO_DO, formatKrwKo, formatPct, moveText, pointDiff, proposalStepText, allocLine, settleText } from '../../copy.js'
+import { BUILDER_TEXT, HERO_LOSS_LABEL, NOTHING_TO_DO, formatKrwKo, formatPct, moveText, pointDiff, proposalStepText, allocLine, settleText } from '../../copy.js'
 import { useBuilderStore } from '../../stores/builder.js'
 import Term from '../Term.vue'
 
@@ -10,10 +10,10 @@ const builder = useBuilderStore()
 
 const metrics = computed(() => {
   const [b, a] = [builder.beforeMetrics, builder.activeMetrics]
-  const krw = a.monthly_loss_krw - b.monthly_loss_krw
+  const krw = a.monthly_avg_loss_krw - b.monthly_avg_loss_krw
   return [
     { k: 'portfolio_sigma', label: '예상 변동성(연)', before: formatPct(b.sigma_p), after: formatPct(a.sigma_p), diff: pointDiff(a.sigma_p - b.sigma_p) },
-    { k: 'monthly_loss', label: '월간 예상 최대 손실', before: formatKrwKo(b.monthly_loss_krw), after: formatKrwKo(a.monthly_loss_krw), diff: `${krw > 0 ? '+' : ''}${formatKrwKo(krw)}` },
+    { k: 'monthly_loss', label: HERO_LOSS_LABEL, before: formatKrwKo(b.monthly_avg_loss_krw), after: formatKrwKo(a.monthly_avg_loss_krw), diff: `${krw > 0 ? '+' : ''}${formatKrwKo(krw)}` },
     { k: 'risk_share', label: '가장 큰 위험 기여', before: formatPct(b.max_risk_share), after: formatPct(a.max_risk_share), diff: pointDiff(a.max_risk_share - b.max_risk_share) },
   ]
 })

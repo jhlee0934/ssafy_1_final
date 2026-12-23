@@ -11,6 +11,8 @@ from risk.profiles import INDEX_GROUP, Profile
 Z90 = 1.645
 # 명세서 3.3·3.4: 20거래일을 연 252거래일로 환산
 HORIZON = math.sqrt(20 / 252)
+# 명세서 3.4: 평균 0인 정규분포에서 손실이 난 경우만 모은 평균은 표준편차의 √(2/π)배다. 전체 평균·중앙값은 0이라 쓸 수 없다
+MEAN_LOSS = math.sqrt(2 / math.pi)
 
 
 def price_range(p0: float, sigma_ann: float) -> tuple[float, float]:
@@ -60,6 +62,7 @@ class PortfolioRisk:
     risk_share: np.ndarray
     color_ratio: np.ndarray
     monthly_loss_krw: float
+    monthly_avg_loss_krw: float
     price_range_krw: tuple[float, float]
     effective_n: float
     diversification: float
@@ -79,6 +82,7 @@ def portfolio_risk(weights: np.ndarray, sigmas: np.ndarray, corr: np.ndarray, to
         risk_share=risk_share,
         color_ratio=color_ratio,
         monthly_loss_krw=Z90 * sigma_p * HORIZON * total_krw,
+        monthly_avg_loss_krw=MEAN_LOSS * sigma_p * HORIZON * total_krw,
         price_range_krw=(lo, hi),
         effective_n=float(1 / np.sum(weights**2)),
         diversification=1 - sigma_p / stand_alone if stand_alone > 0 else 0.0,
