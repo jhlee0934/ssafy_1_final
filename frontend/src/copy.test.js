@@ -291,9 +291,17 @@ test('tradeText: 현금과 종목 수량 변화', async () => {
 
 test('성과 화면 추가 문구: 판정어 없음, 벤치마크별 조사', async () => {
   const c = await import('./copy.js')
-  const all = [c.PERF_INTRO, c.PERF_CHART_NOTE, c.SIM_CHART_NOTE, c.NO_SAVED_HOLDINGS, c.NO_SIMULATION, c.simIntro('중립형'),
+  const all = [c.perfChartNote(true), c.perfChartNote(false), c.PERF_SUMMARY_TITLE, c.VOL_STATE_TITLE, c.SIM_CHART_NOTE, c.NO_SIMULATION,
+    ...['empty', 'short_history', 'unavailable'].map(c.perfSummaryEmptyText), ...['llm', 'rule'].map((source) => c.perfSummarySourceText({ source, from: 'a', as_of: 'b' })),
+    ...[0.1, 0.3].flatMap((v) => Object.values(c.volState(v, 0.2, '중립형'))), c.simIntro('중립형'),
     ...Object.values(c.CHECK_STATUS), ...c.BENCHMARKS.map((b) => b.only)].join(' ')
   for (const w of BANNED_WORDS) assert.ok(!all.includes(w), w)
+  assert.equal(c.volState(0.2, 0.2, '중립형').label, '안정 범위 안')
+  assert.equal(c.volState(0.21, 0.2, '중립형').label, '기준 상회')
+  const tag = (months, whole, from) => c.perfTag({ months, whole, from, as_of: '2026-12-08' })
+  assert.deepEqual([tag(null, true, '2022-01-03'), tag(null, true, '2026-01-03'), tag(36, false, '2023-12-08'), tag(6, false, '2026-06-08')], ['2022~2026', '2026', '최근 3년', '최근 6개월'])
+  // 이력이 두 달뿐이면 3년을 골라도 '최근 3년'이라 하지 않는다
+  assert.equal(tag(36, true, '2026-10-20'), '2026')
   assert.equal(c.benchmarkOf('spy').only, 'S&P 500 (SPY)만 보유')
   assert.equal(c.benchmarkOf(undefined).label, 'KODEX 200')
 })

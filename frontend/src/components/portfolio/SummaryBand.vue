@@ -18,8 +18,6 @@ const props = defineProps({
   result: { type: Object, required: true },
   saved: { type: Object, default: null },
   profileName: { type: String, required: true },
-  // 성과 보기: 그 화면의 주인공 숫자는 수익률이라 여기는 한 단계 작게 쓴다
-  compact: { type: Boolean, default: false },
 })
 
 // 맨 위 줄은 내 투자 성향과 평가액을 크게 보인다. 성향 글자색은 성향마다 다르다(사용자 피드백 2026-12-21)
@@ -39,7 +37,7 @@ const sigmaNow = useTween(() => props.result.sigma_p)
 </script>
 
 <template>
-  <section class="summary" :class="{ compact }" aria-labelledby="hero-title">
+  <section class="summary" aria-labelledby="hero-title">
     <dl class="big">
       <div>
         <dt>내 투자 성향</dt>
@@ -77,10 +75,6 @@ const sigmaNow = useTween(() => props.result.sigma_p)
 .big { display: flex; flex-wrap: wrap; gap: var(--space-2) 2.5rem; margin: 0 0 var(--space-3); }
 .big > div { display: flex; flex-direction: column; gap: 0.125rem; }
 .big dd { font-size: var(--fs-lg); font-weight: 700; line-height: 1.1; letter-spacing: -0.03em; }
-.compact { padding-bottom: var(--space-4); }
-.compact .big { margin-bottom: var(--space-2); }
-.compact .big dd, .compact .hero-row .hero { font-size: var(--fs-h1); }
-.compact .hero :deep(.unit) { font-size: var(--fs-sm); }
 .profile { text-decoration: none; }
 .profile:hover { text-decoration: underline; }
 .profile-stable { color: var(--profile-stable); }

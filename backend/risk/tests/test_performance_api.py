@@ -1,4 +1,5 @@
 from datetime import date, datetime, timezone
+from unittest import mock
 
 import pandas as pd
 from django.contrib.auth import get_user_model
@@ -7,11 +8,13 @@ from django.test import TestCase, override_settings
 
 from market.models import FxDaily, PriceDaily, VolForecast
 from portfolio.models import Portfolio, PortfolioSnapshot
+from risk.data import Unavailable
 from risk.tests.fixtures import AS_OF, make_fx, make_instrument
 from risk.tests.test_evaluate import LOCMEM
 
 URL = "/api/portfolio/performance"
-TOP_KEYS = {"benchmark", "from", "as_of", "method", "series", "snapshots", "drawdowns", "summary", "price_range_krw"}
+TOP_KEYS = {"benchmark", "from", "as_of", "method", "series", "snapshots", "drawdowns", "summary", "price_range_krw",
+            "target_sigma"}
 STOCK = {"market": "kr", "symbol": "005930", "quantity": 100_000}
 KRW = {"cash_currency": "KRW", "quantity": 100_000}
 
@@ -53,6 +56,35 @@ class PerformanceApiTests(TestCase):
         assert body["snapshots"][1]["date"] == "2026-11-03" and body["snapshots"][1]["flow_krw"] == 100_000
         assert set(body["summary"]) == {"portfolio", "benchmark"}
         assert len(body["price_range_krw"]) == 2
+
+    def test_series_drawdown_matches_summary(self):
+        # 차트의 가장 깊은 점과 주인공 숫자(최대 낙폭)가 같아야 한다. 입출금(현금 추가)은 낙폭에 섞이지 않는다
+        self.snap(date(2026, 10, 20), [STOCK])
+        self.snap(date(2026, 11, 3), [STOCK, {"cash_currency": "KRW", "quantity": 10**12}])
+        body = self.client.get(URL).json()
+        for key, who in (("drawdown", "portfolio"), ("benchmark_drawdown", "benchmark")):
+            line = [s[key] for s in body["series"]]
+            assert line[0] == 0 and max(line) <= 0
+            assert min(line) == body["summary"][who]["max_drawdown"] < 0
+        peak = 0
+        for s in body["series"]:
+            peak = max(peak, s["index"])
+            self.assertAlmostEqual(s["drawdown"], s["index"] / peak - 1, places=3)
+
+    def test_target_sigma_matches_evaluate(self):
+        self.snap(date(2026, 10, 20), [STOCK, KRW])
+        for profile in ("neutral", "stable"):
+            self.user.risk_profile = profile
+            self.user.save()
+            want = self.client.post("/api/portfolio/evaluate", {"holdings": [STOCK, KRW], "risk_profile": profile},
+                                    content_type="application/json").json()["profile"]["target_sigma"]
+            self.assertAlmostEqual(self.client.get(URL).json()["target_sigma"], want, places=4)
+
+    def test_target_sigma_null_without_index_forecast(self):
+        self.snap(date(2026, 10, 20), [STOCK])
+        with mock.patch("risk.performance_views._allocation", side_effect=Unavailable):
+            body = self.client.get(URL).json()
+        assert body["target_sigma"] is None and body["price_range_krw"]
 
     def test_from_rebases_index(self):
         self.snap(date(2026, 10, 20), [STOCK])

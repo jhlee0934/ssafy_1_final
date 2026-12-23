@@ -4,7 +4,8 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import Disclaimer from '../components/Disclaimer.vue'
 import Icon from '../components/Icon.vue'
 import PerformancePanel from '../components/performance/PerformancePanel.vue'
-import PriceRange from '../components/performance/PriceRange.vue'
+import PerformanceSummary from '../components/performance/PerformanceSummary.vue'
+import VolatilityState from '../components/performance/VolatilityState.vue'
 import ClusterAllocation from '../components/portfolio/ClusterAllocation.vue'
 import DiagnosisNote from '../components/portfolio/DiagnosisNote.vue'
 import BuilderStage from '../components/portfolio/BuilderStage.vue'
@@ -38,6 +39,8 @@ const loading = computed(() => !ready.value || store.loading)
 // 고른 보기는 주소에 둔다(명세서 5.2). 뒤로 가기와 옛 성과 주소가 그대로 통한다
 const isPerf = computed(() => route.params.view === 'performance')
 const perf = usePerformance(store, computed(() => isPerf.value && !loading.value))
+// 막대로 견줄 수 있을 때만 값이 있다: 이틀치 이상이고 목표 변동성이 계산됐을 때
+const perfVol = computed(() => (!perf.perfError && perf.perf?.target_sigma ? perf.perf.summary?.portfolio.volatility ?? null : null))
 const show = (view) => router.push(view === 'perf' ? '/portfolio/performance' : '/portfolio')
 // 단가·손절선만 고쳐도 저장하지 않은 변경이므로 수량만 세지 않는다
 const changeCount = computed(() => {
@@ -162,7 +165,16 @@ function download(text, name) {
       </div>
     </header>
 
-    <PortfolioSwitcher />
+    <div class="strip">
+      <PortfolioSwitcher :profile-name="profileName" />
+      <div class="switch">
+        <span v-if="store.dirty && !isPerf" class="caption">{{ SAVED_BASIS_SHORT }}</span>
+        <div v-slide class="seg" role="group" aria-label="보기">
+          <button type="button" :aria-pressed="!isPerf" @click="show('treemap')">트리맵</button>
+          <button type="button" :aria-pressed="isPerf" @click="show('perf')">성과</button>
+        </div>
+      </div>
+    </div>
 
     <p v-if="store.error" class="form-error" role="alert">{{ store.error }}</p>
     <ul v-if="csvErrors.length" class="csv-errors" role="alert">
@@ -175,13 +187,6 @@ function download(text, name) {
 
     <PortfolioAlerts v-if="!loading" @go="onAlert" />
 
-    <div class="switch">
-      <div v-slide class="seg" role="group" aria-label="보기">
-        <button type="button" :aria-pressed="!isPerf" @click="show('treemap')">트리맵</button>
-        <button type="button" :aria-pressed="isPerf" @click="show('perf')">성과</button>
-      </div>
-      <span v-if="store.dirty && !isPerf" class="caption">{{ SAVED_BASIS_SHORT }}</span>
-    </div>
     <div v-if="store.dirty && isPerf" class="notice basis" role="status">
       <span>{{ savedBasisText(changeCount) }}</span>
       <span class="acts">
@@ -199,11 +204,14 @@ function download(text, name) {
     <!-- 좁은 화면은 요약 → 트리맵 → AI 진단 요약 순서다(명세서 5.3): AI 글이 길어 앞에 두면 트리맵이 첫 화면 밖으로 밀린다.
          넓은 화면에서는 격자로 오른쪽에 놓는다 -->
     <div v-else class="board" :class="{ perf: isPerf, solo: isEmpty && !isPerf }">
-      <aside v-if="!isEmpty || isPerf" class="side" aria-label="요약과 AI 진단 요약">
-        <SummaryBand v-if="hasMap" :compact="isPerf" :result="store.result" :saved="store.savedResult" :profile-name="profileName" />
-        <!-- 보기를 바꿔도 하나를 그대로 두어 진단을 다시 받지 않는다 -->
-        <DiagnosisNote />
-        <PriceRange v-if="isPerf && perf.range" :range="perf.range" />
+      <aside v-if="!isEmpty || isPerf" class="side" :aria-label="isPerf ? 'AI 성과 요약과 변동성 관리 상태' : '요약과 AI 진단 요약'">
+        <SummaryBand v-if="!isPerf && hasMap" :result="store.result" :saved="store.savedResult" :profile-name="profileName" />
+        <!-- 성과를 보고 돌아와도 진단을 다시 받지 않게 살려 둔다. 성과 주소로 바로 오면 만들지 않아 부르지도 않는다 -->
+        <KeepAlive><DiagnosisNote v-if="!isPerf" /></KeepAlive>
+        <template v-if="isPerf">
+          <PerformanceSummary :p="perf" />
+          <VolatilityState v-if="perfVol !== null" :volatility="perfVol" :target="perf.perf.target_sigma" :profile-name="profileName" />
+        </template>
       </aside>
       <div class="left">
         <PerformancePanel v-if="isPerf" :p="perf" />
@@ -246,6 +254,7 @@ function download(text, name) {
 .actions { display: flex; align-items: center; gap: var(--space-2) 0.75rem; flex-wrap: wrap; }
 .count { color: var(--text-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
 .inline { border: 0; background: none; padding: 0; font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.strip { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2) var(--space-3); padding-bottom: 0.875rem; border-bottom: 1px solid var(--border); }
 .switch { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
 .basis { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
 .acts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
@@ -256,7 +265,6 @@ function download(text, name) {
 @media (max-width: 63.99rem) {
   .side:not(.wait) { display: contents; }
   .side > :not(.summary) { order: 1; }
-  .board.perf .side > .summary { order: 1; }
 }
 .left > .card { margin-top: 1.75rem; }
 .left > * { animation: var(--a-page); }

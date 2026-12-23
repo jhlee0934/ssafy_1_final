@@ -27,6 +27,7 @@ urlpatterns = [
     path("api/portfolio/allocation-preview", risk_views.allocation_preview),
     path("api/portfolio/diagnosis", portfolio_views.diagnosis),
     path("api/portfolio/performance", performance_views.performance),
+    path("api/portfolio/performance/summary", performance_views.performance_summary_view),
     path("api/portfolio/benchmark", performance_views.benchmark),
     path("api/watchlist", market_views.watchlist),
     path("api/instruments", market_views.instrument_list),
