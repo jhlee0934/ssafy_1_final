@@ -4,13 +4,11 @@
 // 빛의 세기(유리 바탕에 섞이는 등급 색의 비율): 한가운데 0.88에서 멀어지며 0.29로. 끝을 0에 가깝게 두면 빛이 닿지 않는 곳이 검게 탁해진다
 export const PEAK = 0.88
 const FLOOR = 0.29
-export const glow = (t) => Math.exp(-((t / 0.48) ** 1.7))
 // 글자 뒤 짙은 유리의 농도와 거기 섞는 등급 색. 흰 글자 대비 4.5:1이 남는 값이다(style-rules.test.js)
 export const SHADE = 0.66
 export const SHADE_TINT = 0.24
 // 불빛 알맹이가 비친 자리의 흰빛 비율과 섞는 정도
 export const HOT = 0.55
-export const MAX_LIGHTS = 4
 
 const VERT = `
 attribute vec2 at; uniform vec2 uRes; uniform vec4 uBox; varying vec2 p;
@@ -20,13 +18,12 @@ const FRAG = `
 precision highp float;
 varying vec2 p;
 uniform vec4 uBox;       // 칸의 자리·크기(px)
-uniform float uDpr, uR, uPass, uShade, uDeep;
+uniform float uDpr, uR, uPass, uShade;
 uniform vec3 uTile, uGlass, uKey;
 uniform sampler2D uBack;  // 집어 든 유리 밑에 깔린 판
 uniform float uThru;      // 뒤 화면이 비치는 정도(0~1)
 uniform vec4 uSee;       // 판에서 이 그림의 자리(x, y)와 판의 크기. 크기가 0이면 비추지 않는다
-uniform vec4 uL[${MAX_LIGHTS}];    // 빛: x, y, 반지름, 안 씀. 첫째가 이 칸의 빛이다
-uniform vec3 uN[${MAX_LIGHTS}];    // 이웃 빛: 스미는 세기, 칸까지의 거리, 유리 뒤로 넘어온 정도
+uniform vec4 uL;          // 하나뿐인 빛: x, y, 반지름, 세기(0이면 꺼짐)
 
 float glow(float t) { return exp(-pow(t / .48, 1.7)); }
 // 둥근 네모까지의 거리(안쪽이 음수)와 바깥 방향
@@ -38,24 +35,12 @@ float edge(vec2 q, vec2 h, float r, out vec2 n) {
 }
 // q 자리로 새어 오는 빛의 양
 float light(vec2 q) {
-  float own = (${FLOOR} + ${(PEAK - FLOOR).toFixed(2)} * glow(distance(q, uL[0].xy) / uL[0].z)) * uPass;
-  for (int i = 1; i < ${MAX_LIGHTS}; i++) {
-    if (uL[i].z <= 0.) continue;
-    float d = distance(q, uL[i].xy);
-    float soft = uN[i].x * pow(1. - clamp((d - uN[i].y) / uDeep, 0., 1.), 2.4);
-    own += (1. - own) * mix(soft, ${PEAK} * uPass * glow(d / uL[i].z), uN[i].z);
-  }
-  return own;
+  return (${FLOOR} + ${(PEAK - FLOOR).toFixed(2)} * uL.w * glow(distance(q, uL.xy) / uL.z)) * uPass;
 }
 // 불빛의 알맹이. 유리를 지나며 뿌옇게 번진 밝은 점으로 비친다
 float core(vec2 q) {
-  float c = 0.;
-  for (int i = 0; i < ${MAX_LIGHTS}; i++) {
-    if (uL[i].z <= 0.) continue;
-    float d = distance(q, uL[i].xy) / clamp(uL[i].z * .1, 9., 46.);
-    c += (i == 0 ? 1. : uN[i].z) * exp(-d * d);
-  }
-  return min(c, 1.) * uPass;
+  float d = distance(q, uL.xy) / clamp(uL.z * .1, 9., 46.);
+  return exp(-d * d) * uL.w * uPass;
 }
 // 밑의 판을 조금 뿌옇게 읽는다
 vec4 back(vec2 q) {
@@ -147,7 +132,7 @@ function build() {
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
   gl.enable(gl.BLEND)
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
-  const names = ['uRes', 'uBox', 'uDpr', 'uR', 'uPass', 'uShade', 'uDeep', 'uTile', 'uGlass', 'uKey', 'uL', 'uN', 'uSee', 'uThru']
+  const names = ['uRes', 'uBox', 'uDpr', 'uR', 'uPass', 'uShade', 'uTile', 'uGlass', 'uKey', 'uL', 'uSee', 'uThru']
   return { canvas, gl, at: Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(program, n)])) }
 }
 
@@ -160,9 +145,10 @@ function glassTool() {
 }
 export const hasGlass = () => !!glassTool()
 
-// target(2D 캔버스)에 유리판들을 그린다. pane: { x, y, w, h, r, tile·glass([r, g, b] 0~1), pass(빛 통과율), shade(글자 뒤가 풀리는 높이, 0이면 없음), deep, lights: [{ x, y, r, soft, from, over }] }
+// target(2D 캔버스)에 유리판들을 그린다. pane: { x, y, w, h, r, tile·glass([r, g, b] 0~1), pass(빛 통과율), shade(글자 뒤가 풀리는 높이, 0이면 없음) }
+// light: 판에 하나뿐인 빛 { x, y, r, power(0~1) }
 // key는 하이라이트를 만드는 빛의 방향(라디안). under: 유리 밑에 비칠 판 { canvas, x, y(판에서 이 그림의 자리), w, h, thru(비치는 정도 0~1) }
-export function drawGlass(target, w, h, panes, key, under = null) {
+export function drawGlass(target, w, h, panes, light, key, under = null) {
   const t = glassTool()
   if (!t || !target) return
   const { gl, canvas, at } = t
@@ -176,23 +162,19 @@ export function drawGlass(target, w, h, panes, key, under = null) {
   gl.clear(gl.COLOR_BUFFER_BIT)
   gl.uniform2f(at.uRes, w, h)
   gl.uniform1f(at.uDpr, dpr)
+  gl.uniform4f(at.uL, light.x, light.y, Math.max(light.r, 1), light.power)
   gl.uniform3f(at.uKey, Math.cos(key), Math.sin(key), 0)
   if (under) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, under.canvas)
   gl.uniform4f(at.uSee, ...(under ? [under.x, under.y, under.w, under.h] : [0, 0, 0, 0]))
   gl.uniform1f(at.uThru, under?.thru ?? 0)
   for (const p of panes) {
     if (!(p.w > 1 && p.h > 1)) continue
-    const [L, N] = [new Float32Array(MAX_LIGHTS * 4), new Float32Array(MAX_LIGHTS * 3)]
-    p.lights.slice(0, MAX_LIGHTS).forEach((l, i) => { L.set([l.x, l.y, l.r, 0], i * 4); N.set([l.soft ?? 0, l.from ?? 0, l.over ?? 0], i * 3) })
     gl.uniform4f(at.uBox, p.x, p.y, p.w, p.h)
     gl.uniform1f(at.uR, p.r)
     gl.uniform1f(at.uPass, p.pass)
     gl.uniform1f(at.uShade, p.shade)
-    gl.uniform1f(at.uDeep, p.deep)
     gl.uniform3fv(at.uTile, p.tile)
     gl.uniform3fv(at.uGlass, p.glass)
-    gl.uniform4fv(at.uL, L)
-    gl.uniform3fv(at.uN, N)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
   }
   const ctx = target.getContext('2d')

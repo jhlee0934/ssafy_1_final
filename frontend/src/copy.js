@@ -312,8 +312,9 @@ export function shortMoney(v) {
 }
 // 트리맵 칸을 끄는 동안의 말풍선(설계 2026-12-23-treemap-resize)
 export const resizeText = (quantity, weight, blocked) => `${formatQuantity(quantity)}주 · ${formatPct(weight)}${blocked ? ' · 쓸 수 있는 원화 현금이 없습니다' : ''}`
+export const cashResizeText = (amount, currency, weight) => `${formatQuantity(amount)}${currency === 'KRW' ? '원' : '달러'} · ${formatPct(weight)}`
 // 칸을 판 밖으로 끌어 버릴 때의 문구. hint는 화면 낭독기만 읽는다
-export const TOSS_TEXT = { hint: '판 밖으로 끌면 삭제', remove: '삭제하기', toCash: '평가액은 현금으로', toBudget: '구성에서 뺍니다' }
+export const TOSS_TEXT = { hint: '판 밖으로 끌면 삭제', remove: '삭제하기', toCash: '평가액은 현금으로', cashOut: '총액에서 뺍니다', toBudget: '구성에서 뺍니다' }
 export const PORTFOLIO_EMPTY = '보유 종목 편집에서 종목을 더하거나 CSV를 올리면 예상 변동성이 계산됩니다.'
 export const ASSET_GROUP_NAMES = { stock: '주식', bond: '채권', cash: '현금', 'stock-stock': '주식', 'stock-etf': 'ETF' }
 export const CHANGE_LABELS = {

@@ -206,16 +206,16 @@ test('글자 토큰은 바탕 위 대비 4.5:1 이상이다', () => {
   }
 })
 
-test('트리맵 글자 뒤 유리는 두 빛의 한가운데가 겹쳐도 흰 글자 대비 4.5:1 이상이다', () => {
+test('트리맵 글자 뒤 유리는 빛의 한가운데가 와도 흰 글자 대비 4.5:1 이상이다', () => {
   const glass = TOKENS['--glass']
   const tiles = [1, 2, 3, 4, 5].map((g) => TOKENS[`--tile-${g}`])
-  for (const own of tiles) for (const other of tiles) {
-    const lit = mix(mix(glass, own, PEAK), other, PEAK)
-    // 제 불빛의 흰 알맹이가 글자 바로 뒤로 온 경우
-    const core = mix(mix(glass, own, PEAK), mix(own, '#ffffff', HOT), HOT)
+  for (const own of tiles) {
+    const lit = mix(glass, own, PEAK)
+    // 불빛의 흰 알맹이가 글자 바로 뒤로 온 경우
+    const core = mix(lit, mix(own, '#ffffff', HOT), HOT)
     for (const under of [lit, core]) {
       const ratio = 1.05 / (luminance(mix(under, mix(glass, own, SHADE_TINT), SHADE)) + 0.05)
-      assert.ok(ratio >= 4.5, `${own} ${other} ${ratio.toFixed(2)}`)
+      assert.ok(ratio >= 4.5, `${own} ${ratio.toFixed(2)}`)
     }
   }
 })
