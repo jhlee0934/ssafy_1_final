@@ -132,6 +132,8 @@ DAG는 `pipelines/collect/` 스크립트와 `spark-submit`을 부르기만 한�
 - 모든 태스크는 재시도 2회(`cluster`만 0회: 더 늦은 분할 안전장치·의미 검사 통과 0개처럼 다시 돌려도 같은 실패이고, driver 메모리 4g로 돈다), 실패하면 2.7의 `pipeline-log` 색인에 기록한다(Elasticsearch를 붙이기 전에는 Airflow 로그만 쓴다).
 - 휴장일에는 `calendar_*.csv`를 보고 건너뛴다(ShortCircuit).
 - `features`·`train`·`predict`·`risk_score`의 기본 `as_of`는 거래량이 있는 마지막 날이다. 미완성 봉은 받을 때 거른다: `kis_prices.py`는 받는 시각이 그날 캘린더 `close_utc` 전이면 그날 봉(미국 장 전 자리표시 행 포함)을 저장하지 않는다. 그래서 장중에 받은 raw를 언제 계산해도 그날은 `as_of`가 되지 않는다. 이 규칙 전에 장중에 받아 둔 봉은 다음 `update`가 뺀다.
+- `daily_kr`과 `daily_us`는 각각 한 번에 한 회차만 돈다(`max_active_runs=1`). 앞 회차가 끝나야 다음 회차를 만들고, 그사이 여러 회차가 밀렸으면 `catchup=False`라 가장 최근 회차만 돌고 중간 회차는 건너뛴다. 스케줄러가 꺼져 있다 켜지면 보통 꺼지기 전에 잡아 둔 다음 회차가 먼저 돌고, 끝나면 가장 최근 회차가 돈다.
+- 두 DAG의 모든 태스크는 슬롯 1개짜리 pool `daily_batch`를 함께 써서, 둘이 같이 밀려도 태스크가 하나씩만 돈다(메모리). pool은 `airflow-init`이 만들고, 없으면 태스크가 시작되지 않는다.
 - raw 적재 `dt`는 KST 날짜다. 일일 DAG의 정기 실행은 회차가 끝나는 날, 손으로 돌린 실행과 `bootstrap`은 실행한 날이다. 그래서 같은 날 `bootstrap` 뒤에 손으로 돌려도 `dt`가 앞서지 않고, silver의 '최근 `dt`가 이긴다'가 지켜진다. 반대로 더 늦은 날 손으로 돌린 뒤에 앞선 정기 회차를 clear해 다시 돌리면 새 파일이 앞선 `dt`에 올라가 silver에서 빠진다. 이때는 clear 대신 다시 손으로 실행한다.
 
 ### 2.5 Spark 배치 (`pipelines/spark/`)

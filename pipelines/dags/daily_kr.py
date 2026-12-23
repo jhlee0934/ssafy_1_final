@@ -6,7 +6,7 @@ from airflow.models.baseoperator import chain
 from airflow.operators.bash import BashOperator
 from airflow.operators.python import ShortCircuitOperator
 
-from common import DEFAULT_ARGS, RAW_DT, collect, is_trading_day, spark_submit
+from common import DAILY_POOL, DEFAULT_ARGS, RAW_DT, collect, is_trading_day, spark_submit
 
 # 18:30 KST: 장 마감(15:30) 뒤 KIS 일봉이 확정된 다음. 이 회차의 data_interval_end가 그날 18:30이라 그날을 거래일로 본다.
 with DAG(
@@ -14,7 +14,9 @@ with DAG(
     schedule="30 18 * * 1-5",
     start_date=pendulum.datetime(2026, 11, 1, tz="Asia/Seoul"),
     catchup=False,
-    default_args=DEFAULT_ARGS,
+    # 밀린 회차가 겹치면 같은 데이터를 동시에 덮어쓰고 메모리가 몰려 Docker VM이 멈춘다(명세서 2.4)
+    max_active_runs=1,
+    default_args={**DEFAULT_ARGS, "pool": DAILY_POOL},
     tags=["batch"],
 ) as dag:
     trading_day = ShortCircuitOperator(

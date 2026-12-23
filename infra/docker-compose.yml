@@ -313,6 +313,7 @@ services:
       - -c
       - >
         airflow db migrate &&
+        airflow pools set daily_batch 1 "daily_kr과 daily_us가 함께 쓰는 한 자리" &&
         (airflow users list | grep -qw admin ||
         airflow users create --role Admin --username admin --firstname admin --lastname admin
         --email admin@example.com --password "$${AIRFLOW_ADMIN_PASSWORD:?AIRFLOW_ADMIN_PASSWORD를 .env에 넣는다}")
