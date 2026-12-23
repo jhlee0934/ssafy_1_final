@@ -57,6 +57,7 @@ export const ROW_REMOVED = '저장하면 빠짐'
 // 저장하지 않고 나갈 때(명세서 5.3). 저장이 실패하면 화면에 남는다
 export const LEAVE_TITLE = '저장하지 않은 변경이 있습니다'
 export const LEAVE_BODY = '보유 종목 편집에서 바꾼 내용을 저장할까요?'
+export const LEAVE_PROPOSAL_BODY = '조정안에서 바꾼 수량으로 저장할까요? 다음 점검일도 오늘부터 다시 셉니다.'
 export const LEAVE_BUILDER_BODY = '처음 구성에서 만든 내용을 저장할까요? 담지 않은 주식 예산은 현금으로 저장됩니다.'
 export const LEAVE_ACTIONS = { cancel: '취소', discard: '저장 안 함', save: '저장' }
 export const SAVE_BLOCKED = '저장할 수 없는 칸이 있습니다. 보유 종목 편집을 확인해 주세요.'
@@ -529,8 +530,14 @@ export function attentionText({ ratio, count_24h }) {
   return `24시간 기사 ${count_24h}건 · 평소의 ${ratio.toFixed(1)}배`
 }
 
+// 조정안 비교(명세서 5.3의 4번 '조정안 보기')
+export const PROPOSAL_COMPARE = {
+  before: '내 포트폴리오', after: '조정안', off: '조정안 끄기', original: '처음 조정안', save: '이대로 저장', which: '볼 조정안', evaluating: '바꾼 수량으로 계산하는 중',
+  edited: '바꾼 조정안', hint: '조정안 칸의 변을 끌면 수량이 바뀌고 차액은 현금이 받습니다. 내 포트폴리오는 바뀌지 않습니다.',
+}
+
 // 설계 4.8 점검 카드와 조정안 영수증
-export const NOTHING_TO_DO = '지금은 조정할 것이 없습니다'
+export const NOTHING_TO_DO = '지금은 조정할 게 없어요'
 export const KEEP_CASH_NOTE = '시장 심리가 공포 구간으로 내려가면 이 현금을 채울 후보를 알려 드립니다.'
 
 export function nextCheckText(iso) {

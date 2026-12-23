@@ -68,7 +68,7 @@ function price(v) {
   return n !== null && n >= 0 ? n : undefined
 }
 
-// 수량이 정확히 0인 행을 뺀다('조정안대로 저장'). 못 읽는 칸은 그대로 두어 오류로 보이게 한다
+// 수량이 정확히 0인 행을 뺀다('이대로 저장'). 못 읽는 칸은 그대로 두어 오류로 보이게 한다
 export function withoutZeroRows(rows) {
   return rows.filter((r) => toNumber(r.quantity) !== 0)
 }
@@ -91,6 +91,45 @@ export function proposalView(proposal, result) {
   })
   return { assets, allocation: proposal.allocation, clusters: result.clusters }
 }
+
+// 조정안 트리맵에서 끌어 바꾼 수량(edits: 키 → 수량, 0이면 뺌)을 조정안에 얹는다. 차액은 원화 현금이 받아 총액이 그대로다.
+// 늘 서버의 조정안에서 다시 세므로 여러 번 끌어도 반올림이 쌓이지 않는다. 1주 값은 반올림된 비중 대신 지금 평가액에서,
+// 새로 붙는 종목은 산 금액에서 읽는다
+export function editProposal(proposal, edits, result) {
+  const now = new Map(result.assets.map((a) => [assetKey(a), a]))
+  const allocation = { ...proposal.allocation, after: { ...proposal.allocation.after } }
+  let freed = 0
+  const assets = proposal.assets.map((x) => {
+    const q = edits[assetKey(x)]
+    if (q === undefined || !(x.quantity_after > 0)) return x
+    const a = now.get(assetKey(x))
+    const unit = a?.quantity > 0 ? a.value_krw / a.quantity : x.diff_krw / x.quantity_after
+    const krw = (q - x.quantity_after) * unit
+    freed -= krw
+    allocation.after[assetGroup(x)] += krw / result.total_krw
+    return { ...x, quantity_after: q, weight_after: Math.max(0, x.weight_after + krw / result.total_krw), diff_krw: Math.round((q - x.quantity_before) * unit) }
+  })
+  allocation.after.cash += freed / result.total_krw
+  const at = assets.findIndex((x) => assetKey(x) === KRW_CASH)
+  const cash = at < 0 ? { cash_currency: 'KRW', currency: 'KRW', asset_class: 'cash', weight_before: 0, weight_after: 0, quantity_before: 0, quantity_after: 0, diff_krw: 0 } : assets[at]
+  const left = Math.max(0, Math.round(cash.quantity_after + freed))
+  assets.splice(at < 0 ? assets.length : at, 1, { ...cash, quantity_after: left, weight_after: Math.max(0, cash.weight_after + freed / result.total_krw), diff_krw: cash.diff_krw + left - cash.quantity_after })
+  const by = new Map(assets.map((x) => [assetKey(x), x]))
+  const cards = proposal.cards.map((c) => (edits[assetKey(c)] === undefined ? c : { ...c, quantity: edits[assetKey(c)], amount_krw: by.get(assetKey(c)).diff_krw }))
+  return { ...proposal, assets, allocation, cards }
+}
+
+// 조정안 트리맵(proposalView 결과)의 칸마다 끌어 늘릴 수 있는 가장 많은 주 수: 조정안에 남은 원화 현금까지
+export function proposalMax(assets) {
+  const cash = assets.find((a) => assetKey(a) === KRW_CASH)?.quantity ?? 0
+  return Object.fromEntries(assets.filter((a) => !a.cash_currency).map((a) => [assetKey(a), Math.floor(a.quantity + (cash * a.quantity) / a.value_krw)]))
+}
+
+// 명세서 4.3: 가장 큰 위험 기여는 자산과 묶음의 위험 기여 중 가장 큰 값이다(조정안 응답 before·after와 같은 뜻)
+export const metricsOf = (r) => ({
+  sigma_p: r.sigma_p, monthly_avg_loss_krw: r.monthly_avg_loss_krw,
+  max_risk_share: Math.max(0, ...r.assets.map((a) => a.risk_share), ...r.clusters.map((c) => c.risk_share)),
+})
 
 // 트리맵 위 숫자는 판에 그린 느낌표 개수다(명세서 5.3의 4번). 항목 수로 세면 한 칸에 둘이 붙거나 느낌표를 못 그리는
 // 작은 칸이 있을 때 눈으로 센 개수와 어긋난다(사용자 피드백 2026-12-21)
@@ -315,22 +354,29 @@ export function squarify(items, width, height, plan = null, id = '') {
 // pad만큼 안쪽에 그 묶음의 종목을 다시 squarify한다. 띠를 둘 만큼 높지 않은 묶음은 띠 없이 채운다
 // 묶음 칸 안에서 종목 칸이 들어갈 자리. 띠(head)는 칸이 넉넉할 때만 둔다.
 // 안쪽 여백을 두면 칸이 남지 않을 만큼 작은 묶음은 여백 없이 채운다(종목이 말없이 사라지지 않게)
-function frameInner(f, pad, head, minW = 64) {
-  const withHead = f.h >= head + 28 && f.w >= minW
-  const room = f.w - 2 * pad >= 6 && f.h - (withHead ? head : pad) - pad >= 6
-  const [left, top] = room ? [pad, withHead ? head : pad] : [0, 0]
-  return { head: withHead && room, x: f.x + left, y: f.y + top, w: room ? f.w - 2 * pad : f.w, h: room ? f.h - top - pad : f.h }
+// side면 띠를 위에 둘 만큼 높지 않은 칸은 왼쪽에 세로로 두고, 폭도 모자라면 위에 글자 없는 얇은 띠(SLIM)를 둔다
+const SLIM = 6
+function frameInner(f, pad, head, { minW = 64, minCell = 28, side = false } = {}) {
+  if (side && f.h < head + minCell && f.h - 2 * pad >= 6 && f.w >= head + minCell) {
+    return { head: false, side: true, x: f.x + head, y: f.y + pad, w: f.w - head - pad, h: f.h - 2 * pad }
+  }
+  const withHead = f.h >= head + minCell && f.w >= minW
+  const slim = side && !withHead && f.w - 2 * pad >= 6 && f.h - SLIM - pad >= 6
+  const strip = withHead ? head : slim ? SLIM : pad
+  const room = f.w - 2 * pad >= 6 && f.h - strip - pad >= 6
+  const [left, top] = room ? [pad, strip] : [0, 0]
+  return { head: withHead && room, slim, x: f.x + left, y: f.y + top, w: room ? f.w - 2 * pad : f.w, h: room ? f.h - top - pad : f.h }
 }
 const shift = (list, box, extra) => list.map((c) => ({ ...c, x: box.x + c.x, y: box.y + c.y, ...extra }))
 
-export function nestedSquarify(groups, width, height, { pad = 3, head = 20, plan = null, id = '' } = {}) {
+export function nestedSquarify(groups, width, height, { pad = 3, head = 20, strip = {}, plan = null, id = '' } = {}) {
   const sums = groups.map((g) => ({ key: g.id, value: g.items.reduce((t, i) => t + Math.max(0, i.value), 0) }))
   const byId = new Map(groups.map((g) => [g.id, g]))
   const frames = []
   const cells = []
   for (const f of squarify(sums, width, height, plan, id)) {
-    const inner = frameInner(f, pad, head)
-    frames.push({ ...f, head: inner.head })
+    const inner = frameInner(f, pad, head, strip)
+    frames.push({ ...f, head: inner.head, side: !!inner.side, slim: !!inner.slim })
     cells.push(...shift(squarify(byId.get(f.key).items, inner.w, inner.h, plan, `${id}/${f.key}`), inner, { group: f.key }))
   }
   return { frames, cells }
@@ -393,7 +439,7 @@ export function assetSlice(items, target, width, height, { dir = 'row', thin = 8
   for (const f of now) {
     const g = f.key
     const tight = row && !f.thin && f.w >= TIGHT.min && f.w < TIGHT.max && f.h >= TIGHT.height
-    const inner = tight ? frameInner(f, pad, tightHead, TIGHT.min) : frameInner(f, pad, head)
+    const inner = tight ? frameInner(f, pad, tightHead, { minW: TIGHT.min }) : frameInner(f, pad, head)
     frames.push({ ...f, head: inner.head && !tight, tight, level: 1 })
     const mine = items.filter((i) => i.group === g)
     if (budget && g === 'stock' && budget.unallocatedStockKrw > 0) mine.push({ key: SLOT_KEY, value: budget.unallocatedStockKrw })
@@ -415,7 +461,8 @@ export function assetSlice(items, target, width, height, { dir = 'row', thin = 8
       const box = frameInner(sub, subPad, head)
       const stocks = subs.find((x) => x.id === sub.key).items
       const ids = [...new Set(stocks.map((i) => i.cluster))]
-      const groups = nestedSquarify(ids.map((id) => ({ id, items: stocks.filter((i) => i.cluster === id) })), box.w, box.h, { pad: subPad, head, plan, id: 'cluster' })
+      // 군집은 띠가 묶였다는 유일한 표시라 이름이 다 들어가지 않는 좁은 칸에도 둔다. 없으면 이웃 묶음의 종목으로 보인다(사용자 피드백 2026-12-23)
+      const groups = nestedSquarify(ids.map((id) => ({ id, items: stocks.filter((i) => i.cluster === id) })), box.w, box.h, { pad: subPad, head, strip: { minW: 8, minCell: 14, side: true }, plan, id: 'cluster' })
       frames.push(...shift(shift(groups.frames, box, { level: 3 }), inner))
       cells.push(...shift(shift(groups.cells, box), inner))
     }

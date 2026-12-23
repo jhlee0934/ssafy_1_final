@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ApiError, api } from '../api.js'
-import { KRW_CASH, applyProposalRows, withoutZeroRows, assetKey, debounce, evaluatePayload, latest, parseAmount, sameHoldings, savePayload, toNumber, toRow, withoutExcluded } from '../portfolio.js'
-import { SAVE_STALE } from '../copy.js'
+import { KRW_CASH, applyProposalRows, withoutZeroRows, assetKey, debounce, editProposal, evaluatePayload, latest, metricsOf, parseAmount, sameHoldings, savePayload, toNumber, toRow, withoutExcluded } from '../portfolio.js'
+import { SAVE_BLOCKED, SAVE_STALE } from '../copy.js'
 import { useAuthStore } from './auth.js'
 import { useBuilderStore } from './builder.js'
 
@@ -16,8 +16,10 @@ const EVALUATE_DELAY = 200
 const turn = latest()
 // 조정안은 요청한 그때의 표와 짝이다. 표가 바뀌면 늦게 온 조정안을 버린다
 const proposalTurn = latest()
+const editTurn = latest()
 let inflight = null
 let schedule = null
+let editSchedule = null
 
 // 고른 포트폴리오를 새로고침 뒤에도 잇는다. 다른 계정이 남긴 id면 서버가 404를 줘 첫 포트폴리오로 돌아간다
 const CURRENT_KEY = 'portfolio.current'
@@ -75,6 +77,13 @@ export const usePortfolioStore = defineStore('portfolio', {
     proposal: null,
     proposing: false,
     proposalError: null,
+    // 조정안 트리맵에서 끌어 바꾼 수량(키 → 수량, 0이면 뺌)과 그 구성의 evaluate 결과(받기 전이면 null). 편집 표는 바꾸지 않는다
+    proposalEdits: {},
+    proposalEval: null,
+    // 바꾼 조정안을 둔 채 처음 조정안을 보는 중인지(토글). 저장도 보이는 쪽을 한다
+    proposalOriginal: false,
+    // 조정할 것이 없다는 답을 받았다. 비교 화면 대신 '조정안 보기' 단추 아래에 한 줄만 띄운다
+    proposalNone: false,
     // 설계 4.4: 사용자가 카드를 빼거나 바꾸면 고른 카드 목록을 실어 다시 부른다. null이면 서버가 고른다
     proposalCards: null,
     // '빼고 다시 보기'로 원화 현금으로 바꿔 계산한 위험 종목 키. 편집 표는 바꾸지 않는다
@@ -88,6 +97,18 @@ export const usePortfolioStore = defineStore('portfolio', {
   getters: {
     dirty: (s) => !sameHoldings(s.rows, s.saved),
     canSave: (s) => savePayload(s.rows) !== null,
+    proposalHasEdits: (s) => Object.keys(s.proposalEdits).length > 0,
+    // 지금 보이는 것이 바꾼 조정안인가
+    proposalEdited() { return this.proposalHasEdits && !this.proposalOriginal },
+    // 저장할 것이 있는가: 서버가 바꾼 단계, 뺀 위험 종목, 트리맵에서 직접 바꾼 수량
+    proposalMoved() { return !!this.proposal && (this.proposal.steps.length > 0 || this.excluded.length > 0 || this.proposalEdited) },
+    // 화면이 보이고 저장하는 조정안. 끌어 바꾼 뒤의 지표(after)와 남은 초과는 서버가 다시 계산해 주기 전까지 비운다:
+    // 바꾸기 전 숫자를 남기면 지금 트리맵과 다른 구성의 값이 된다
+    proposalNow() {
+      if (!this.proposal || !this.proposalEdited || !this.result) return this.proposal
+      const e = this.proposalEval
+      return { ...editProposal(this.proposal, this.proposalEdits, this.result), nothing_to_do: false, after: e && metricsOf(e), remaining: e?.warnings ?? [], unresolved: !!e?.warnings.length }
+    },
     current: (s) => s.portfolios.find((p) => p.id === s.currentId) ?? null,
   },
   actions: {
@@ -164,11 +185,46 @@ export const usePortfolioStore = defineStore('portfolio', {
     },
     clearProposal() {
       proposalTurn.next()
+      this.resetProposalEdits()
+      this.proposalNone = false
       this.proposal = null
       this.proposalError = null
       this.proposing = false
       this.proposalCards = null
       this.excluded = []
+    },
+    resetProposalEdits() {
+      editTurn.next()
+      editSchedule?.cancel()
+      this.proposalEdits = {}
+      this.proposalOriginal = false
+      this.proposalEval = null
+      this.proposalError = null
+    },
+    // 조정안 트리맵의 칸 끌기·버리기(0). 조정안의 수량으로 돌아오면 바꾼 것이 아니다
+    editProposalQuantity(key, quantity) {
+      const own = this.proposal?.assets.find((a) => assetKey(a) === key)
+      if (!own) return
+      const { [key]: _, ...rest } = this.proposalEdits
+      this.proposalEdits = quantity === own.quantity_after ? rest : { ...rest, [key]: quantity }
+      this.proposalEval = null
+      this.proposalError = null
+      editTurn.next()
+      if (!editSchedule) editSchedule = debounce(() => usePortfolioStore().evaluateProposal(), EVALUATE_DELAY)
+      if (this.proposalHasEdits) editSchedule()
+      else editSchedule.cancel()
+    },
+    async evaluateProposal() {
+      const token = editTurn.next()
+      // 기다리는 사이 처음 조정안으로 바꿔 볼 수 있어 proposalNow가 아니라 바꾼 조정안에서 읽는다
+      const holdings = editProposal(this.proposal, this.proposalEdits, this.result).assets.filter((a) => a.quantity_after > 0)
+        .map((a) => (a.cash_currency ? { cash_currency: a.cash_currency, quantity: a.quantity_after } : { market: a.market, symbol: a.symbol, quantity: a.quantity_after }))
+      try {
+        const body = await api('/portfolio/evaluate', { method: 'POST', body: { holdings } })
+        if (editTurn.isLatest(token)) this.proposalEval = body
+      } catch (e) {
+        if (editTurn.isLatest(token)) this.proposalError = e.detail ?? '바꾼 조정안을 계산하지 못했습니다.'
+      }
     },
     changed() {
       this.clearProposal()
@@ -374,12 +430,16 @@ export const usePortfolioStore = defineStore('portfolio', {
       const body = { ...(cards ? { holdings, cards } : { holdings }), fill_mode: this.fillMode ?? 'auto' }
       const token = proposalTurn.next()
       this.proposing = true
+      this.proposalNone = false
       this.proposalError = null
       try {
         // 되돌리기 기준(직전 '반영했어요' 저장)이 포트폴리오마다 달라 어느 것을 편집 중인지 함께 보낸다
         const reply = await api(scoped('/portfolio/proposal', this.currentId), { method: 'POST', body })
         if (proposalTurn.isLatest(token)) {
-          this.proposal = reply
+          this.resetProposalEdits()
+          // 직접 카드를 고르거나 종목을 빼던 중이면 되살릴 단추가 있는 비교 화면을 지킨다
+          this.proposalNone = !!reply.nothing_to_do && !cards && !excluded.length
+          this.proposal = this.proposalNone ? null : reply
           this.proposalCards = cards
           this.excluded = excluded
         }
@@ -421,17 +481,24 @@ export const usePortfolioStore = defineStore('portfolio', {
       // 뺀 위험 종목은 조정안 응답에 행이 없다(원화 현금으로 바꿔 계산했다). 거래한 것으로 보고 표에서도 지운다
       const gone = new Set(this.excluded)
       this.cashMoved = {}
-      this.rows = applyProposalRows(this.rows.filter((r) => !gone.has(r.key)), this.proposal.assets)
+      this.rows = applyProposalRows(this.rows.filter((r) => !gone.has(r.key)), this.proposalNow.assets)
       this.fromProposal = true
       // 재계산을 걸고 조정안을 지운다(반영한 표가 새 '현재'다)
       this.changed()
     },
-    // '조정안대로 저장'(사용자 피드백 2026-12-21): 표에 조정안 수량을 넣고 바로 저장한다. from_proposal 저장이라
+    // '이대로 저장'(사용자 피드백 2026-12-21): 표에 조정안 수량을 넣고 바로 저장한다. from_proposal 저장이라
     // 서버가 점검 기준일을 오늘로 바꾼다. 조정안대로 거래했다는 뜻이라 0인 행(다 덜어 낸 종목·다 쓴 현금, 직접 0을 넣은 행도)은
     // 모두 지운다: 남기면 저장이 0주 행에 막혀 조정안만 사라진다(리뷰 2026-12-22). 그 밖의 표 오류면 표에 넣은 상태로 남는다
     async applyProposalAndSave() {
       this.applyProposal()
       this.rows = withoutZeroRows(this.rows)
+      // 저장을 보내지 못하는 두 경우다. applyProposal이 예약한 재계산이 까닭을 지우므로 먼저 끝내고 띄운다
+      const blocked = this.rowsId !== (this.currentId ?? null) ? SAVE_STALE : this.canSave ? null : SAVE_BLOCKED
+      if (blocked) {
+        await this.evaluateNow()
+        this.error = blocked
+        return
+      }
       await this.save()
     },
     // 아래 셋은 실패하면 ApiError를 그대로 던진다. 화면이 이름 칸 옆에 fields.name을 띄운다

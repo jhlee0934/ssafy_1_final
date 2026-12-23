@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createPinia, setActivePinia } from 'pinia'
+import { SAVE_BLOCKED, SAVE_STALE } from '../copy.js'
 import { usePortfolioStore } from './portfolio.js'
 
 const json = (status, body) => ({ ok: status < 400, status, text: async () => JSON.stringify(body) })
@@ -101,7 +102,7 @@ test('조정안: 요청 본문은 evaluate와 같고, 반영하면 수량만 바
   assert.equal(store.fromProposal, false)
 })
 
-test('조정안대로 저장: 0이 된 행은 지우고 바로 from_proposal로 저장한다', async () => {
+test('이대로 저장: 0이 된 행은 지우고 바로 from_proposal로 저장한다', async () => {
   const sent = []
   const store = fresh(async (url, init) => {
     sent.push([url, JSON.parse(init.body ?? 'null')])
@@ -555,4 +556,84 @@ test('한 종목 되돌리기: A를 줄여 B를 늘렸으면 어느 순서로 �
       assert.deepEqual(read(), start)
     }
   }
+})
+
+test('조정안 트리맵에서 바꾼 수량은 표를 건드리지 않고 다시 평가되며, 이대로 저장에 실린다', async () => {
+  const sent = []
+  const A = { market: 'kr', symbol: 'A' }
+  const evaluation = { total_krw: 1000, sigma_p: 0.2, monthly_avg_loss_krw: 50, clusters: [], warnings: [], assets: [
+    { ...A, value_krw: 600, quantity: 6, risk_share: 1 }, { cash_currency: 'KRW', value_krw: 400, quantity: 400, risk_share: 0 }] }
+  const store = fresh(async (url, init) => {
+    const body = init?.body && JSON.parse(init.body)
+    sent.push([url, body])
+    if (url.includes('proposal')) return json(200, PROPOSAL({ steps: ['allocation'], allocation: { after: { stock: 0.4, bond: 0, cash: 0.6 } }, after: { sigma_p: 0.1 }, assets: [
+      { ...A, asset_class: 'equity', quantity_before: 6, quantity_after: 4, weight_after: 0.4, diff_krw: -200 },
+      { cash_currency: 'KRW', quantity_before: 400, quantity_after: 600, weight_after: 0.6, diff_krw: 200 }] }))
+    if (body && 'from_proposal' in body) return json(200, { id: null, holdings: body.holdings, evaluation, updated_at: 'x' })
+    return json(200, url.includes('evaluate') ? evaluation : [])
+  })
+  store.add(stock('A', '6'))
+  store.addCash('KRW')
+  store.update('cash:KRW', { quantity: '400' })
+  await store.evaluateNow()
+  await store.propose()
+  store.editProposalQuantity('kr:A', 5)
+  assert.equal(store.rows[0].quantity, '6')
+  // 다시 계산하기 전에는 바꾸기 전 지표를 보이지 않는다
+  assert.equal(store.proposalNow.after, null)
+  await store.evaluateProposal()
+  assert.deepEqual(sent.at(-1)[1].holdings, [{ ...A, quantity: 5 }, { cash_currency: 'KRW', quantity: 500 }])
+  assert.deepEqual(store.proposalNow.after, { sigma_p: 0.2, monthly_avg_loss_krw: 50, max_risk_share: 1 })
+  // 처음 조정안을 보는 동안은 저장도 그쪽이고, 돌아오면 바꾼 수량이 남아 있다
+  store.proposalOriginal = true
+  assert.equal(store.proposalNow, store.proposal)
+  await store.evaluateProposal()
+  assert.equal(sent.at(-1)[1].holdings[0].quantity, 5)
+  store.proposalOriginal = false
+  assert.equal(store.proposalNow.assets[0].quantity_after, 5)
+  // 조정안의 수량으로 돌아오면 바꾼 것이 아니다
+  store.editProposalQuantity('kr:A', 4)
+  assert.equal(store.proposalEdited, false)
+  assert.equal(store.proposalNow.after.sigma_p, 0.1)
+  store.editProposalQuantity('kr:A', 0)
+  await store.applyProposalAndSave()
+  assert.deepEqual(sent.find(([, b]) => b && 'from_proposal' in b)[1], { holdings: [{ cash_currency: 'KRW', quantity: 1000 }], from_proposal: true })
+  assert.equal(store.proposalEdited, false)
+})
+
+test('조정할 것이 없으면 조정안을 띄우지 않고 표시만 남기며, 표를 고치면 사라진다', async () => {
+  const store = fresh(async (url) => json(200, url.includes('proposal') ? PROPOSAL({ nothing_to_do: true }) : { assets: [], warnings: [] }))
+  store.add(stock('A', '1'))
+  await store.propose()
+  assert.deepEqual([store.proposal, store.proposalNone], [null, true])
+  // 카드를 직접 고르던 중이면 비교 화면을 지킨다
+  await store.propose({ cards: [] })
+  assert.ok(store.proposal)
+  assert.equal(store.proposalNone, false)
+  await store.propose({ cards: null })
+  store.update('kr:A', { quantity: '2' })
+  assert.equal(store.proposalNone, false)
+})
+
+test('이대로 저장: 저장을 보내지 못하면 재계산 뒤에도 까닭이 남는다', async () => {
+  const puts = []
+  const store = fresh(async (url, init) => {
+    if (init?.method === 'PUT') puts.push(url)
+    return json(200, url.includes('proposal') ? PROPOSAL({ steps: ['allocation'] }) : { assets: [], warnings: [] })
+  })
+  const settled = () => new Promise((r) => setTimeout(r, 300))
+  store.add(stock('A', '6'))
+  store.update('kr:A', { avg_price: 'x' })
+  await store.propose()
+  assert.ok(store.proposal)
+  await store.applyProposalAndSave()
+  await settled()
+  assert.equal(store.error, SAVE_BLOCKED)
+  store.update('kr:A', { avg_price: '' })
+  await store.propose()
+  store.rowsId = 99
+  await store.applyProposalAndSave()
+  await settled()
+  assert.equal(store.error, SAVE_STALE)
+  assert.deepEqual(puts, [])
 })

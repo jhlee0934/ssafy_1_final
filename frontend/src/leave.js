@@ -1,5 +1,5 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { LEAVE_BODY, LEAVE_BUILDER_BODY, SAVE_BLOCKED } from './copy.js'
+import { LEAVE_BODY, LEAVE_BUILDER_BODY, LEAVE_PROPOSAL_BODY, SAVE_BLOCKED } from './copy.js'
 
 // 저장하지 않은 변경을 두고 나갈 때 묻는 창(명세서 5.3). window.confirm은 버튼이 둘뿐이라 '저장'을 고를 수 없다.
 // 화면 이동(라우터)과 포트폴리오 바꾸기가 같은 창을 쓰도록 모듈 하나에 둔다. LeaveDialog.vue가 그린다
@@ -20,12 +20,23 @@ export function answerLeave(choice) {
 
 // 나가도 되면 true. 'save'는 저장이 끝나 더는 바뀐 것이 없을 때만 나간다(저장 실패·저장할 수 없는 칸이면 남는다)
 export async function confirmLeave(store) {
-  if (!store.dirty) return true
+  // 조정안 트리맵에서 바꾼 수량은 편집 표에 없어 dirty로는 알 수 없다. 나가면 조정안과 함께 사라진다(MR !137 리뷰)
+  const edits = store.proposalHasEdits
+  if (!store.dirty && !edits) return true
   // 저장 중이면 그 응답을 기다린다. 여기서 또 저장하면 PUT이 두 번 나간다
   if (store.saving) return false
-  const choice = await askLeave()
+  const choice = await askLeave(edits ? LEAVE_PROPOSAL_BODY : LEAVE_BODY)
   if (choice === 'discard') return true
   if (choice !== 'save') return false
+  if (edits) {
+    // 창이 떠 있는 동안 '다시 계산' 응답이 오면 바꾼 수량은 사라지고 보지 못한 조정안만 남는다. 그것을 저장하지 않는다
+    if (!store.proposalHasEdits) return false
+    // 물은 것은 바꾼 수량이다. 처음 조정안을 보던 중이어도 바꾼 쪽을 저장한다
+    store.proposalOriginal = false
+    await store.applyProposalAndSave()
+    // 바꾼 결과가 저장본과 같으면 저장에 실패해도 dirty가 아니다. fromProposal은 저장이 끝나야 풀린다
+    return !store.dirty && !store.fromProposal
+  }
   // save()는 저장할 수 없는 칸이 있으면 말없이 끝나므로, 창만 닫히고 아무 일도 없어 보이지 않게 이유를 띄운다
   if (!store.canSave) {
     store.error = SAVE_BLOCKED

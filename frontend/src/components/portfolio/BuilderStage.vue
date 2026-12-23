@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { formatSeed, parseSeed } from '../../builder.js'
-import { BUILDER_TEXT, assetLabel, formatKrwKo, formatQuantity, settleText } from '../../copy.js'
+import { BUILDER_TEXT, assetLabel, formatKrwKo, formatQuantity, moveText, settleText } from '../../copy.js'
 import { assetKey } from '../../portfolio.js'
 import { useAuthStore } from '../../stores/auth.js'
 import { useBuilderStore } from '../../stores/builder.js'
@@ -57,6 +57,12 @@ function submitSeed() {
 const bond = computed(() => builder.starterBonds[0] ?? null)
 const note = computed(() => settleText({ unallocated: builder.unallocatedStockKrw, over: builder.overStockKrw, cash: builder.finalCashKrw }))
 const comparing = computed(() => ['morphing', 'split'].includes(builder.comparePhase))
+// 비교를 닫아 사라지는 때에도 불릴 수 있어 갈라지는 중일 때만 넘긴다
+const onSplit = () => { if (builder.comparePhase === 'morphing') builder.comparePhase = 'split' }
+const lineOf = (key) => {
+  const m = builder.moves.find((x) => x.key === key)
+  return m ? moveText(m) : BUILDER_TEXT.hoverHint
+}
 const loading = computed(() => builder.comparePhase === 'loading')
 const ratiosChanged = computed(() => {
   const mine = auth.user?.allocation
@@ -66,7 +72,8 @@ const ratiosChanged = computed(() => {
 
 <template>
   <div v-if="comparing">
-    <TreemapCompareStage :profile-name="profileName" />
+    <TreemapCompareStage :profile-name="profileName" :before="builder.beforeResult" :after="builder.activeResult" :before-name="BUILDER_TEXT.mine" :after-name="builder.choiceName"
+      :line-of="lineOf" :split="builder.comparePhase === 'split'" @split="onSplit" />
     <DiagnosisDecisionBar v-if="builder.comparePhase === 'split'">
       <template #ratio>
         <label v-if="ratiosChanged" class="caption"><input v-model="builder.saveRatiosToProfile" type="checkbox" /> {{ BUILDER_TEXT.saveRatios }}</label>

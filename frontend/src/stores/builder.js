@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { api } from '../api.js'
 import { BOND_CHOICES, amountOf, budgets, evenSplit, fillQuantities, moveEdge, shrinkTo, stretchStock } from '../builder.js'
 import { BUILDER_TEXT } from '../copy.js'
-import { assetGroup, assetKey, blendProposalRows, debounce, latest, rowMoves, toRow } from '../portfolio.js'
+import { assetGroup, assetKey, blendProposalRows, debounce, latest, metricsOf, rowMoves, toRow } from '../portfolio.js'
 import { useAuthStore } from './auth.js'
 import { scoped, usePortfolioStore } from './portfolio.js'
 
@@ -28,11 +28,6 @@ const toItem = (q, extra) => ({ key: assetKey(q), ...Object.fromEntries(ITEM_FIE
 const toHolding = (i) => (i.cash_currency ? { cash_currency: i.cash_currency, quantity: i.quantity } : { market: i.market, symbol: i.symbol, quantity: i.quantity })
 
 const evaluateItems = (items) => api('/portfolio/evaluate', { method: 'POST', body: { holdings: items.map(toHolding) } })
-// 명세서 4.3: 가장 큰 위험 기여는 자산과 묶음의 위험 기여 중 가장 큰 값이다(조정안 응답 before·after와 같은 뜻)
-const metricsOf = (r) => ({
-  sigma_p: r.sigma_p, monthly_avg_loss_krw: r.monthly_avg_loss_krw,
-  max_risk_share: Math.max(0, ...r.assets.map((a) => a.risk_share), ...r.clusters.map((c) => c.risk_share)),
-})
 
 export async function fetchQuotes(items) {
   const body = await api('/instruments/quotes', { method: 'POST', body: { items: items.map(({ market, symbol }) => ({ market, symbol })) } })
