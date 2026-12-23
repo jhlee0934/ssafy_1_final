@@ -5,7 +5,7 @@ import numpy as np
 from dateutil.relativedelta import relativedelta
 
 from risk.calc import TOL
-from risk.profiles import BAND, GROUPS, SENTIMENT_SHIFT, Profile, sigma_mult
+from risk.profiles import BAND, GROUPS, SENTIMENT_SHIFT, US_INDEX_FALLBACK, Profile, sigma_mult
 
 MARKETS = ("kr", "us")
 
@@ -29,6 +29,14 @@ def market_shares(assets: list[dict]) -> dict[str, float]:
     if total <= 0:
         return {"kr": 0.5, "us": 0.5}
     return {m: held[m] / total for m in MARKETS}
+
+
+def index_fill_shares(assets: list[dict]) -> dict[str, float]:
+    """새로 채우는 주식 지수 ETF를 나눌 시장 몫(명세서 3.6 1번). 가진 주식만 본다: 채권까지 세면 기본 국내 채권만 담은
+    처음 구성이 국내 100%가 되어 주식 몫이 모두 KODEX 200으로 갔다. 주식이 없으면 반반이다.
+    360750은 조정안이 SPY 대신 담아 준 미국 몫이라 미국으로 센다. 상장 시장대로 국내로 세면 돈을 더 넣을 때마다 국내로 기운다."""
+    return market_shares([{**a, "market": "us"} if (a.get("market"), a.get("symbol")) == US_INDEX_FALLBACK else a
+                          for a in assets if asset_group(a) == "stock"])
 
 
 def blended_f(scores: dict[str, float], shares: dict[str, float]) -> float:

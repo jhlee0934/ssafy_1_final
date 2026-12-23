@@ -427,6 +427,16 @@ class FillModeApiTests(ProposalApiBase):
         super().setUp()
         self.index = Instrument.objects.get(market="kr", symbol="069500")
         set_close(self.index, 10_000)
+        # 가진 주식이 없으면 지수 몫을 국내·미국에 반씩 나눈다. 미국 몫은 SPY(7만 원)나 360750(2만 원)에 담긴다
+        make_fx()
+        make_index_etfs(("us",))
+        self.spy = Instrument.objects.get(market="us", symbol="SPY")
+        set_close(self.spy, 50)
+        set_close(make_instrument("kr", "360750", is_etf=True, sector=None, sigma=0.2, seed=70), 20_000)
+
+    def index_krw(self, body):
+        rows = self.rows(body)
+        return {"kr": rows["069500"]["diff_krw"], "us": sum(rows[s]["diff_krw"] for s in ("SPY", "360750") if s in rows)}
 
     def post(self, holdings, profile="neutral", **extra):
         return self.client.post("/api/portfolio/proposal", {"holdings": holdings, "risk_profile": profile, **extra},
@@ -449,7 +459,7 @@ class FillModeApiTests(ProposalApiBase):
         b = self.body(self.short_rows(), fill_mode="core")
         rows = self.rows(b)
         assert b["fill_mode"] == "core" and b["cards"] == [] and b["alternatives"] == []
-        assert rows["069500"]["quantity_before"] == 0 and abs(rows["069500"]["diff_krw"] - 550_000) <= 10_000, b
+        assert rows["069500"]["quantity_before"] == 0 and abs(sum(self.index_krw(b).values()) - 550_000) <= 30_000, b
         assert "allocation_off" not in {w["type"] for w in b["remaining"]}, b["remaining"]
 
     def test_core_grows_held_index_row(self):
@@ -494,10 +504,7 @@ class FillModeApiTests(ProposalApiBase):
 
     def test_core_small_us_budget_uses_360750(self):
         # 미국 몫(약 2할)이 SPY 한 주(2천 달러 = 280만 원)보다 작아 국내 상장 360750(2만 원)으로 채운다
-        make_fx()
-        make_index_etfs(("us",))
-        set_close(Instrument.objects.get(market="us", symbol="SPY"), 2_000)
-        set_close(make_instrument("kr", "360750", is_etf=True, sector=None, sigma=0.2, seed=70), 20_000)
+        set_close(self.spy, 2_000)
         self.kr("A")
         us = make_instrument("us", "U1", sigma=0.2, sector="tech", seed=71)
         set_close(us, 100)
@@ -509,10 +516,7 @@ class FillModeApiTests(ProposalApiBase):
     def test_core_spy_remainder_goes_to_360750(self):
         # 미국 몫이 SPY 1.37주어치면 정수 주로 내릴 때 0.37주(약 26만 원)가 원화 현금에 남아 주식 비율이 13%p 모자랐다.
         # SPY는 정수 주만 담고 자투리는 360750으로 채워, 남는 현금이 360750 한 주 값보다 작아야 한다
-        make_fx()
-        make_index_etfs(("us",))
-        set_close(Instrument.objects.get(market="us", symbol="SPY"), 500)
-        set_close(make_instrument("kr", "360750", is_etf=True, sector=None, sigma=0.2, seed=70), 20_000)
+        set_close(self.spy, 500)
         us = make_instrument("us", "U1", sigma=0.2, sector="tech", seed=71)
         set_close(us, 100)
         b = self.body([stock("U1", 1, market="us"), krw(1_860_000)], fill_mode="core")
@@ -524,10 +528,7 @@ class FillModeApiTests(ProposalApiBase):
     def us_remainder_setup(self):
         # 미국 지수 몫 약 96만 원 = SPY(400달러 = 56만 원) 1.7주어치. 자투리가 0.5주를 넘어야 SPY 행이 둘로 나뉠 때
         # 두 번째 행도 반올림으로 1주가 되어 응답에 보인다
-        make_fx()
-        make_index_etfs(("us",))
-        set_close(Instrument.objects.get(market="us", symbol="SPY"), 400)
-        set_close(make_instrument("kr", "360750", is_etf=True, sector=None, sigma=0.2, seed=70), 20_000)
+        set_close(self.spy, 400)
         set_close(make_instrument("us", "AGG", is_etf=True, asset_class="bond", sector=None, sigma=0.05, seed=72), 100)
         set_close(make_instrument("us", "U1", sigma=0.2, sector="tech", seed=71), 100)
         return [stock("U1", 1, market="us"), krw(1_860_000)]
@@ -560,13 +561,69 @@ class FillModeApiTests(ProposalApiBase):
         assert [a.get("symbol") for a in b["assets"]].count("SPY") == 1, b["assets"]
         assert [u for u in b["unplaced"] if u["group"] == "stock"] == [], b["unplaced"]
 
+    def test_index_split_ignores_held_bonds(self):
+        # 국내 채권만 담은 처음 구성에서 채권까지 시장 몫으로 세면 주식 몫이 모두 KODEX 200으로 갔다
+        for mode in ("core", "hybrid"):
+            self.assert_half(self.index_krw(self.body(self.short_rows(), fill_mode=mode)))
+
+    def assert_half(self, got):
+        assert abs(got["kr"] - got["us"]) <= 40_000 and min(got.values()) > 0, got
+
+    def test_index_split_stays_half_after_adding_money(self):
+        # 조정안대로 KODEX 200과 360750을 반씩 가진 뒤 현금을 더 넣어도 국내로 기울지 않는다
+        set_close(self.spy, 1_000)
+        b = self.body([stock("069500", 20), stock("360750", 10), bond(300_000), krw(1_000_000)], fill_mode="core")
+        self.assert_half(self.index_krw(b))
+
+    def test_index_split_follows_held_stocks(self):
+        # 가진 주식이 국내뿐이면 미국 채권이 있어도 지수 몫은 국내로 간다
+        set_close(make_instrument("us", "AGG", is_etf=True, asset_class="bond", sector=None, sigma=0.05, seed=72), 100)
+        self.kr("A")
+        b = self.body([stock("A", 100), stock("AGG", 2, market="us"), krw(600_000)], fill_mode="core")
+        got = self.index_krw(b)
+        assert got["kr"] > 0 and got["us"] == 0, got
+
+    def test_card_limits_checked_with_index_in_book(self):
+        # 카드를 채권·현금뿐인 장부에 먼저 담으면 묶음 한도에 걸려 카드 몫 30%를 못 채우고 지수 ETF로 넘어갔다
+        # 둘째 카드는 한 주(8만 원, σ 0.6)만으로 첫 카드보다 위험이 훨씬 커서, 지수 몫이 없으면 군집 한도 50%를 넘는다
+        self.candidate("C0", "g-2", "gp-2", cap=2e12)
+        self.candidate("C1", "g-3", "gp-3", sigma=0.6, price=80_000)
+        b = self.body(self.short_rows(), fill_mode="hybrid")
+        cards = sum(c["amount_krw"] for c in b["cards"])
+        assert cards >= 0.25 * b["fill"]["stock"], (cards, b["fill"], b["cards"])
+
+    def test_card_limits_count_us_index_below_one_spy_share(self):
+        # 가진 주식이 미국뿐이고 지수 몫이 SPY 한 주(140만 원)보다 작으면, 자투리를 빼고 본 장부는 채권·현금·1주뿐이라 카드가 막혔다
+        set_close(self.spy, 1_000)
+        set_close(make_instrument("us", "U1", sigma=0.2, sector="tech", seed=71), 1)
+        self.candidate("C0", "g-2", "gp-2", cap=2e12)
+        self.candidate("C1", "g-3", "gp-3", sigma=0.6, price=80_000)
+        b = self.body([stock("U1", 1, market="us"), *self.short_rows()], fill_mode="hybrid")
+        cards, rows = sum(c["amount_krw"] for c in b["cards"]), self.rows(b)
+        assert cards >= 0.25 * b["fill"]["stock"], (cards, b["fill"])
+        # 카드를 고르는 동안만 쓴 SPY 칸은 남지 않고 자투리는 360750에 담긴다
+        assert "SPY" not in rows and rows["360750"]["quantity_after"] > 0, b["assets"]
+        assert abs(sum(a["diff_krw"] for a in b["assets"])) <= len(b["assets"])
+
+    def test_new_card_stays_in_limit_when_remainder_goes_to_360750(self):
+        # 실데이터에서 360750의 예측 변동성은 SPY의 절반이다. 자투리를 SPY로 보고 카드를 고르면 새로 권한 카드가 한도를 넘었다
+        set_close(self.spy, 1_000)
+        VolForecast.objects.filter(instrument=self.spy).update(sigma_ann=0.6)
+        VolForecast.objects.filter(instrument__symbol="360750").update(sigma_ann=0.1)
+        set_close(make_instrument("us", "U1", sigma=0.2, sector="tech", seed=71), 1)
+        self.candidate("C0", "g-2", "gp-2", cap=2e12)
+        self.candidate("C1", "g-3", "gp-3", sigma=0.6, price=80_000)
+        b = self.body([stock("U1", 1, market="us"), *self.short_rows()], fill_mode="hybrid")
+        over = [w for w in b["remaining"] if w["type"] in ("asset_over_limit", "cluster_over_limit")]
+        assert not {c["symbol"] for c in b["cards"]} & {w.get("symbol") for w in over} and "C1" not in self.rows(b), (over, b["cards"])
+
     def test_hybrid_splits_70_30(self):
         self.four_candidates()
         b = self.body(self.short_rows(), fill_mode="hybrid")
         cards = sum(c["amount_krw"] for c in b["cards"])
         assert b["fill_mode"] == "hybrid" and len(b["cards"]) >= 2, b
         assert cards <= 0.3 * b["fill"]["stock"] + 1_000, (cards, b["fill"])
-        assert self.rows(b)["069500"]["diff_krw"] >= 0.65 * b["fill"]["stock"], b
+        assert sum(self.index_krw(b).values()) >= 0.65 * b["fill"]["stock"], b
         assert "erc@1" in b["method"].split("+")
 
     def test_auto_picks_hybrid_when_two_cards_fit(self):
