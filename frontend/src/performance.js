@@ -16,6 +16,46 @@ export function drawdownAreas(drawdowns) {
   return (drawdowns ?? []).map((w) => [{ xAxis: w.start }, { xAxis: w.end }])
 }
 
+// 낙폭 차트의 조정 반영 점. 첫 스냅숏은 조정이 아니라 시작 보유라 뺀다(서버 요약도 같게 센다)
+export function rebalanceDates(snapshots) {
+  return (snapshots ?? []).slice(1).filter((s) => s.from_proposal).map((s) => s.date)
+}
+
+// 낙폭 차트 한 장면: 날짜(ms)마다의 두 낙폭, 보이는 구간 [from, to], 세로축 바닥(0%가 맨 위)
+export function drawdownView(series, marks) {
+  const rows = series.map((s) => ({ t: Date.parse(s.date), date: s.date, mine: s.drawdown, bench: s.benchmark_drawdown }))
+  const low = Math.min(...rows.flatMap((r) => [r.mine, r.bench]))
+  const step = low < -0.25 ? 0.1 : 0.05
+  // 현금만 담아 낙폭이 없어도 축이 접히지 않게 한 칸은 둔다. 0.3 ÷ 0.1 같은 나눗셈 오차는 미리 덜어 낸다
+  const steps = Math.max(1, Math.ceil(-low / step - 1e-9))
+  return { rows, marks, from: rows[0].t, to: rows.at(-1).t, min: -Number((steps * step).toFixed(2)) }
+}
+
+const mix = (a, b, k) => a + (b - a) * k
+
+// 기간을 바꿀 때 a에서 b로 가는 중간 장면(k는 0~1). 선을 갈아 끼우지 않고 보이는 구간을 좁히거나 넓혀 확대·축소로 보이게 한다.
+// 낙폭은 고른 기간의 첫날부터 고점을 새로 세어 같은 날짜라도 값이 조금 다르므로, 겹치는 날은 두 값 사이를 잇는다
+export function zoomView(a, b, k) {
+  if (k >= 1) return b
+  const old = new Map(a.rows.map((r) => [r.t, r]))
+  const rows = b.rows.map((r) => {
+    const o = old.get(r.t)
+    old.delete(r.t)
+    return o ? { ...r, mine: mix(o.mine, r.mine, k), bench: mix(o.bench, r.bench, k) } : r
+  })
+  const to = mix(a.to, b.to, k)
+  // 폭은 비율로 줄인다. 같은 양씩 줄이면 5년 → 6개월에서 끝 무렵에만 갑자기 커져 보인다
+  const span = (a.to - a.from) ** (1 - k) * (b.to - b.from) ** k
+  return {
+    rows: [...old.values(), ...rows].sort((x, y) => x.t - y.t),
+    marks: [...new Set([...a.marks, ...b.marks])], from: to - span, to, min: mix(a.min, b.min, k),
+  }
+}
+
+// 변동성 막대: 목표를 막대의 60% 자리에 두고 실현 변동성을 같은 자로 채운다. 목표의 1.67배부터는 가득 찬다
+export const GAUGE_LIMIT = 60
+export const gaugeFill = (volatility, target) => Math.min(100, (volatility / target) * GAUGE_LIMIT)
+
 // 시뮬레이션 목록에서 내 성향 9개만 시드 → 주기 순으로(서버 순서를 그대로 둔다)
 export function profileSims(results, profile) {
   return (results ?? []).filter((s) => s.risk_profile === profile)

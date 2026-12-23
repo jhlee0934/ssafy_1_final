@@ -58,8 +58,13 @@ def benchmark_line(v: Valuation, bench_krw: pd.Series) -> pd.Series:
     return pd.Series(out, index=v.value.index)
 
 
+def drawdown(index: pd.Series) -> pd.Series:
+    """날마다 그때까지의 고점 대비 내려간 비율(0 이하)."""
+    return index / index.cummax() - 1
+
+
 def drawdown_periods(index: pd.Series, threshold: float = DRAWDOWN_THRESHOLD) -> list[dict]:
-    dd = index / index.cummax() - 1
+    dd = drawdown(index)
     periods, start = [], None
     for d, x in dd.items():
         if x < threshold and start is None:
@@ -81,7 +86,7 @@ def stats(index: pd.Series) -> dict:
     log_ret = np.log(index).diff().dropna()
     vol = float(log_ret.std() * math.sqrt(252)) if len(log_ret) >= 2 else None
     return {"return": float(index.iloc[-1] - 1), "volatility": vol,
-            "max_drawdown": float((index / index.cummax() - 1).min())}
+            "max_drawdown": float(drawdown(index).min())}
 
 
 # 명세서 3.8: 비교표의 최대 낙폭은 최근 252거래일, 현재 비중 고정

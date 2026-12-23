@@ -76,9 +76,11 @@ test('모서리 반경은 정의된 토큰(--radius-*)과 50%·0만 쓴다', () 
   assert.deepEqual(bad, [])
 })
 
-test('글자 크기는 다섯 토큰만 쓴다', () => {
+test('글자 크기는 다섯 토큰만 쓴다(성과 보기의 곁 숫자 --fs-metric 예외)', () => {
   const bad = hits(/font-size\s*:/, (f) => !f.rel.endsWith('.js'))
     .filter((h) => !/font-size\s*:\s*(var\(--fs-(sm|md|h2|h1|lg)\)|inherit)/.test(h))
+    // 주인공 숫자 옆 두 값에만 쓰는 중간 크기(사용자 결정 2026-12-23). 다른 화면으로 번지면 위계가 흐려진다
+    .filter((h) => !/^components\/performance\/PerformancePanel\.vue:.*font-size\s*:\s*var\(--fs-metric\)/.test(h))
   assert.deepEqual(bad, [])
 })
 

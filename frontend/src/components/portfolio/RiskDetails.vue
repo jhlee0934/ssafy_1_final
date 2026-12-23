@@ -52,7 +52,7 @@ dt { font-size: var(--fs-sm); color: var(--text-muted); }
 dd { margin: 0; }
 .value { font-weight: 600; text-align: right; white-space: nowrap; }
 .wide { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 0.375rem; margin-top: 0.375rem; }
-/* 성과 보기의 PriceRange와 같은 모양(레일 위 띠, 파란 점) */
+/* 레일 위 띠, 파란 점 */
 .range { position: relative; display: block; height: 1.5rem; }
 .range::before { content: ''; position: absolute; left: 0; right: 0; top: 0.5rem; height: 0.5rem; background: var(--track); border-radius: var(--radius-pill); }
 .band { position: absolute; top: 0.5rem; height: 0.5rem; background: var(--accent); opacity: 0.35; border-radius: var(--radius-pill); }

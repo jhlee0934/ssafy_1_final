@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { appliedDates, dcaFromQuery, dcaQuery, drawdownAreas, monthOptions, periodFrom, pickSim, profileSims, simChoices } from './performance.js'
+import { appliedDates, dcaFromQuery, dcaQuery, drawdownAreas, drawdownView, gaugeFill, monthOptions, periodFrom, pickSim, profileSims, rebalanceDates, simChoices, zoomView } from './performance.js'
 
 test('periodFrom: 개월 수만큼 앞, 달 끝은 그 달 마지막 날로 묶는다', () => {
   assert.equal(periodFrom('2026-12-04', 6), '2026-06-04')
@@ -56,4 +56,40 @@ test('dcaFromQuery: 옛 적립식 주소에서 종목을 읽는다', () => {
   assert.equal(dcaFromQuery({ tab: 'dca', market: 'kr' }), null)
   assert.equal(dcaFromQuery({ tab: 'dca', market: ['kr', 'us'], symbol: '005930' }), null)
   assert.equal(dcaFromQuery({}), null)
+})
+
+test('rebalanceDates: 첫 스냅숏과 직접 저장은 조정 점이 아니다', () => {
+  const s = (date, from_proposal) => ({ date, from_proposal })
+  assert.deepEqual(rebalanceDates([s('a', true), s('b', false), s('c', true)]), ['c'])
+  assert.deepEqual(rebalanceDates(null), [])
+})
+
+const dd = (rows) => rows.map(([date, drawdown, benchmark_drawdown]) => ({ date, drawdown, benchmark_drawdown }))
+test('drawdownView: 세로축은 가장 깊은 값까지 내리고, 낙폭이 없어도 접히지 않는다', () => {
+  const min = (a, b) => drawdownView(dd([['2026-01-01', 0, 0], ['2026-01-02', a, b]]), []).min
+  assert.deepEqual([min(-0.1993, -0.5053), min(-0.02, -0.15), min(-0.3, 0), min(0, 0)], [-0.6, -0.15, -0.3, -0.05])
+})
+
+test('zoomView: 구간이 끊기지 않고 좁아지며, 겹치는 날은 두 값 사이를 잇는다', () => {
+  const all = drawdownView(dd([['2026-01-01', 0, 0], ['2026-01-05', -0.1, -0.4], ['2026-01-09', -0.2, -0.5]]), ['2026-01-05'])
+  const near = drawdownView(dd([['2026-01-05', 0, 0], ['2026-01-09', -0.1, -0.2]]), [])
+  const start = zoomView(all, near, 0)
+  assert.deepEqual([start.from, start.to, start.min, start.rows], [all.from, all.to, all.min, all.rows])
+  const half = zoomView(all, near, 0.5)
+  // 고른 기간 밖의 날도 확대가 끝날 때까지 남아 있어야 선이 이어진다
+  assert.equal(half.rows.length, 3)
+  assert.ok(half.from > all.from && half.from < near.from && half.to === all.to)
+  assert.equal(half.rows[1].mine, -0.05)
+  assert.deepEqual(half.marks, ['2026-01-05'])
+  assert.equal(zoomView(all, near, 1), near)
+  // 축소: 넓은 기간의 앞쪽 날이 처음부터 들어 있다
+  const out = zoomView(near, all, 0.01)
+  assert.equal(out.rows.length, 3)
+  assert.ok(Math.abs(out.from - near.from) < 86400000)
+})
+
+test('gaugeFill: 목표와 같으면 기준선 자리, 크게 넘으면 가득', () => {
+  assert.equal(gaugeFill(0.2, 0.2), 60)
+  assert.equal(gaugeFill(0.1, 0.2), 30)
+  assert.equal(gaugeFill(0.9, 0.2), 100)
 })

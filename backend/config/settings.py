@@ -159,7 +159,9 @@ REST_FRAMEWORK = {
                                # 뉴스 요약: 캐시된 종목은 공짜지만 새 종목마다 Claude를 부른다(사용자마다 센다)
                                "news_summary": "60/hour",
                                # 종목 해설·포트폴리오 진단도 새로 만들 때만 Claude를 부른다(사용자마다 센다)
-                               "commentary": "60/hour", "diagnosis": "30/hour"},
+                               "commentary": "60/hour", "diagnosis": "30/hour",
+                               # 성과 요약은 기간 네 가지 × 벤치마크 둘마다 따로 만든다
+                               "performance_summary": "60/hour"},
     # 0이면 X-Forwarded-For를 무시하고 접속 주소(REMOTE_ADDR)로 센다. 꾸민 헤더로 횟수를 피하지 못하게 한다.
     # 운영(prod 덧씌우기)은 nginx가 실제 접속 IP 하나만 넘겨 1을 넣는다. 그래야 사용자마다 따로 센다
     "NUM_PROXIES": int(env("DJANGO_NUM_PROXIES", "0")),

@@ -589,19 +589,20 @@ export function previewText({ applied, target_sigma, sentiment }) {
 }
 
 // 성과 화면(명세서 5.2). 벤치마크 둘은 서버 값(kodex200·spy)과 같다
-// only: 시뮬레이션 비교 선 이름
+// only: 시뮬레이션 비교 선 이름, short: 성과 보기의 고르기 단추·범례 이름
 export const BENCHMARKS = [
-  { value: 'kodex200', label: 'KODEX 200', only: 'KODEX 200만 보유' },
-  { value: 'spy', label: 'S&P 500 (SPY)', only: 'S&P 500 (SPY)만 보유' },
+  { value: 'kodex200', label: 'KODEX 200', short: 'KODEX 200', only: 'KODEX 200만 보유' },
+  { value: 'spy', label: 'S&P 500 (SPY)', short: 'S&P 500', only: 'S&P 500 (SPY)만 보유' },
 ]
 export const benchmarkOf = (value) => BENCHMARKS.find((b) => b.value === value) ?? BENCHMARKS[0]
 export const PERIODS = [
   { months: null, label: '전체' },
+  { months: 36, label: '3년' },
   { months: 12, label: '1년' },
   { months: 6, label: '6개월' },
 ]
 export const NO_SNAPSHOT = '저장한 보유 이력이 아직 없습니다. 포트폴리오를 저장하면 다음 종가부터 평가액이 쌓입니다.'
-export const SHORT_HISTORY = '평가액이 하루치뿐이라 추이 차트와 기간 지표는 이틀째 종가부터 보여 드립니다.'
+export const SHORT_HISTORY = '평가액이 하루치뿐이라 낙폭 차트와 기간 지표는 이틀째 종가부터 보여 드립니다.'
 export const NOT_AVAILABLE = '산출하지 않음'
 // 명세서 3.8·model/rebalance_sim/RESULT.md의 한계. 결과 옆에 늘 함께 둔다
 export const SIM_LIMIT_NOTE = '현재 상장 종목만으로 다시 계산한 결과라 그사이 상장폐지된 종목이 빠져 있고, 배당은 넣지 않았습니다. 앞으로의 수익을 뜻하지 않습니다.'
@@ -652,10 +653,33 @@ export function tradeText(t) {
   return `${t.name?.trim() || t.symbol} ${formatQuantity(t.quantity_before)}주 → ${formatQuantity(t.quantity_after)}주`
 }
 
-export const PERF_INTRO = '저장한 보유 이력으로 매일의 평가액을 다시 계산합니다. 입출금은 빼고 수익률을 셉니다.'
-export const PERF_CHART_NOTE = '회색 음영은 고점보다 5% 넘게 내려간 구간입니다.'
+// 성과 보기(명세서 5.2). 낙폭이 주인공이고 수익률은 곁 숫자다
+export const perfChartNote = (marked) => `고점 대비 내려간 폭(%)입니다. 선이 0%에 가까울수록 고점에 가깝${marked ? '고, 파란 점은 조정안을 반영한 날입니다' : '습니다'}. 입출금은 빼고 계산합니다.`
+export const PERF_SUMMARY_TITLE = 'AI 성과 요약'
+export const PERF_SUMMARY_LOADING = '요약 만드는 중…'
+const PERF_SUMMARY_EMPTY = {
+  empty: '저장한 보유 이력이 없어 요약을 만들지 않았습니다.',
+  short_history: '평가액이 하루치뿐이라 이틀째 종가부터 요약합니다.',
+}
+export const perfSummaryEmptyText = (reason) => PERF_SUMMARY_EMPTY[reason] ?? '지금은 요약을 만들 수 없습니다. 화면의 수치를 확인하세요.'
+export const perfSummarySourceText = (s) => `${s.from} ~ ${s.as_of} · ${s.source === 'llm' ? 'AI가 쓴 글이니 수치를 확인하세요' : '정해 둔 문장으로 만든 요약입니다'}`
+// 요약 옆 기간 꼬리표: 전체(whole. 이력이 고른 기간보다 짧을 때도 참)는 해, 나머지는 고른 기간
+export function perfTag({ months, whole, from, as_of: asOf }) {
+  if (months && !whole) return `최근 ${months >= 12 ? `${months / 12}년` : `${months}개월`}`
+  const [a, b] = [from.slice(0, 4), asOf.slice(0, 4)]
+  return a === b ? `${a}` : `${a}~${b}`
+}
+export const VOL_STATE_TITLE = '변동성 관리 상태'
+// 목표는 시장 지수의 지금 변동성으로 정해져 날마다 움직인다(명세서 3.6). 지난 기간의 기준이 아니라는 것을 밝힌다
+export function volState(volatility, target, profileName) {
+  const over = volatility > target
+  return {
+    over,
+    label: over ? '기준 상회' : '안정 범위 안',
+    note: `이 기간의 실현 변동성이 ${profileName} 목표보다 ${over ? '높습니다' : '낮습니다'}. 목표 ${formatPct(target)}는 지금 시장의 변동성으로 정한 값입니다.`,
+  }
+}
 export const SIM_CHART_NOTE = '점선 세로줄은 조정안을 반영한 점검일, 회색 음영은 고점보다 5% 넘게 내려간 구간입니다.'
-export const NO_SAVED_HOLDINGS = '저장한 보유 자산이 없습니다.'
 export const NO_SIMULATION = '이 성향의 시뮬레이션 결과가 아직 없습니다.'
 export const CHECK_STATUS = { error: '오류로 건너뜀', applied: '반영', none: '조정할 것 없음' }
 
@@ -830,7 +854,6 @@ export const SCREEN_TEXT = {
   clustersEmpty: '지금 보여 줄 묶음이 없습니다.',
   clustersNoneHeld: '내 종목이 든 묶음이 없습니다.',
   feedLead: '보유·즐겨찾기 종목과 최근에 열어 본 종목의 소식을 모았습니다.',
-  bandNote: '100번 중 90번은 이 범위 안에 듭니다',
   portfolioLead: '보유 종목을 바꾸면 예상 변동성을 바로 다시 계산합니다. 저장해야 다음에도 남습니다.',
   pricesError: '차트 자료를 불러오지 못했습니다.',
   pricesEmpty: '최근 1년 일봉이 없습니다.',
