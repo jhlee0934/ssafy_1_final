@@ -2,34 +2,35 @@
 import SmoothFold from '../SmoothFold.vue'
 import { computed } from 'vue'
 import {
-  FILL_MODE_TEXT, GROUP_NAME, KEEP_CASH_NOTE, MARKET_NAMES, RATIONALE_NOTE, assetLabel, NOTHING_TO_DO, PROPOSAL_TO_CURATION_NOTE, formatKrw, formatPct, formatQuantity,
+  FILL_MODE_TEXT, GROUP_NAME, KEEP_CASH_NOTE, MARKET_NAMES, RATIONALE_NOTE, assetLabel, NOTHING_TO_DO, PROPOSAL_COMPARE, PROPOSAL_TO_CURATION_NOTE, formatKrw, formatPct, formatQuantity,
   HERO_LOSS_LABEL, lossChangeText, proposalNote, proposalStepText, remainingText, riskyText,
 } from '../../copy.js'
 import { assetKey, receipt } from '../../portfolio.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
-import Icon from '../Icon.vue'
 import Term from '../Term.vue'
 import ProposalCard from './ProposalCard.vue'
 
-// 명세서 5.3의 7번과 설계 4.4·4.8: 결과는 덜기 → 채우기 영수증 한 장. 여는 버튼은 트리맵 왼쪽 위 '조정안 보기' 하나뿐이라
-// 이 칸은 조정안을 부른 뒤에만 보인다.
+// 명세서 5.3의 7번과 설계 4.4·4.8: 결과는 덜기 → 채우기 영수증 한 장. 여는 버튼은 트리맵 왼쪽 위 '조정안 보기' 하나뿐이고 조정안 트리맵에서 끌어 바꾼 수량이 여기에도 실린다(store.proposalNow).
+// 이 칸은 조정안을 부른 뒤에만 보인다. 저장·다시 계산·끄기 단추는 트리맵 위(ProposalCompare)에 있다.
 // 카드 묶음은 채우기 칸 안에만 둔다(설계 2026-12-10 주 화면, 같은 종목이 두 곳에 다른 수량으로 보이지 않게)
 const props = defineProps({ result: { type: Object, required: true }, profileName: { type: String, required: true } })
 const store = usePortfolioStore()
 
-const p = computed(() => store.proposal)
+const p = computed(() => store.proposalNow)
+const moved = computed(() => store.proposalMoved)
 // 뺀 위험 종목은 지금 표로 계산한 evaluate 결과에서 이름·수량·평가액을 읽는다(조정안 응답에는 그 행이 없다)
 const excludedLines = computed(() => store.excluded
   .map((k) => props.result.assets.find((a) => assetKey(a) === k))
   .filter(Boolean)
   .map((a) => ({ key: assetKey(a), label: assetLabel(a), before: a.quantity, krw: a.value_krw })))
-const r = computed(() => (p.value && (p.value.steps.length || excludedLines.value.length) ? receipt(p.value, excludedLines.value) : null))
+const r = computed(() => (moved.value ? receipt(p.value, excludedLines.value) : null))
 const cardRows = computed(() => {
   if (!p.value) return []
   const after = new Map(p.value.assets.map((a) => [assetKey(a), a]))
-  return p.value.cards.filter((c) => after.has(assetKey(c)))
+  return p.value.cards.filter((c) => after.get(assetKey(c))?.quantity_after > 0)
 })
-const note = computed(() => (p.value ? proposalNote(p.value) : null))
+// 직접 바꾼 조정안은 단계(steps)가 없어도 바뀐 수량이 있다
+const note = computed(() => (p.value?.after ? proposalNote(store.proposalEdited ? { ...p.value, steps: ['edited'] } : p.value) : null))
 const remaining = computed(() => (p.value ? p.value.remaining.map((w) => remainingText(w, p.value, props.result, props.profileName)) : []))
 // 바꿔 볼 카드가 있을 때만 안내한다
 const clusterLeft = computed(() => cardRows.value.length > 0 && p.value?.remaining.some((w) => w.type === 'cluster_over_limit'))
@@ -45,7 +46,7 @@ const allocRows = computed(() => {
     .map(([label, x]) => ({ label, x, parts: GROUPS.map(([g, color]) => ({ g, color, v: x[g] })) }))
 })
 const compare = computed(() => {
-  if (!p.value) return []
+  if (!p.value?.after) return []
   const { before: b, after: a } = p.value
   return [
     { k: 'portfolio_sigma', label: '예상 변동성', before: formatPct(b.sigma_p), after: formatPct(a.sigma_p) },
@@ -64,33 +65,16 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
 </script>
 
 <template>
-  <section v-if="p || store.proposing || store.proposalError" class="card proposal" aria-labelledby="proposal-title">
-    <!-- '다시 계산'은 고른 카드를 버리고 서버가 다시 고르게 한다. 카드를 모두 뺀 뒤 되살리는 길이다 -->
-    <div class="card-head">
-      <h2 id="proposal-title">조정안</h2>
-      <div class="head-actions">
-        <!-- 실제로 거래한 뒤 누른다: 표에 조정안 수량을 넣고 바로 저장한다(사용자 피드백 2026-12-21) -->
-        <button v-if="p && (p.steps.length || store.excluded.length)" type="button" class="button small"
-          :disabled="store.proposing || store.saving" title="조정안 수량으로 저장하고 다음 점검일을 오늘부터 다시 셉니다" @click="store.applyProposalAndSave()">
-          {{ store.saving ? '저장 중' : '조정안대로 저장' }}
-        </button>
-        <button type="button" class="button secondary small icon" :disabled="store.proposing || store.evaluating"
-          :aria-label="store.proposing ? '계산 중' : '다시 계산'" :title="store.proposing ? '계산 중' : '다시 계산'" @click="store.propose({ cards: null })">
-          <Icon name="refresh" :size="16" />
-        </button>
-        <button type="button" class="button secondary small icon" :disabled="store.proposing" aria-label="닫기" title="닫기" @click="store.clearProposal()">
-          <Icon name="close" :size="16" />
-        </button>
-      </div>
-    </div>
+  <section v-if="p || store.proposalError" class="card proposal" aria-labelledby="proposal-title">
+    <h2 id="proposal-title">조정안</h2>
     <p v-if="store.proposalError" class="form-error" role="alert">{{ store.proposalError }}</p>
 
     <template v-if="p">
       <!-- 뺀 위험 종목은 서버가 보지 못해 nothing_to_do가 올 수 있다. 그때도 뺀 종목의 덜기·되돌리기·반영은 남긴다 -->
       <p v-if="p.nothing_to_do && !store.excluded.length" class="nothing">{{ NOTHING_TO_DO }}</p>
       <template v-else>
-        <p v-if="p.steps.length" class="loss-change"><Term k="monthly_loss">{{ HERO_LOSS_LABEL }}</Term> {{ lossChangeText(p.before.monthly_avg_loss_krw, p.after.monthly_avg_loss_krw) }}</p>
-        <!-- 조정 뒤 모습은 위 트리맵이 보이고, 덜기·채우기·위험 종목 같은 상세는 접어 둔다(사용자 피드백 2026-12-21) -->
+        <p v-if="p.steps.length || store.proposalEdited" class="loss-change" role="status"><Term k="monthly_loss">{{ HERO_LOSS_LABEL }}</Term> {{ p.after ? lossChangeText(p.before.monthly_avg_loss_krw, p.after.monthly_avg_loss_krw) : store.proposalError ? '계산하지 못함' : PROPOSAL_COMPARE.evaluating }}</p>
+        <!-- 조정 뒤 모습은 위 비교 트리맵이 보이고, 덜기·채우기·위험 종목 같은 상세는 접어 둔다(사용자 피드백 2026-12-21) -->
         <SmoothFold class="detail">
           <template #summary>조정안 상세</template>
           <div class="detail-body">
@@ -174,7 +158,7 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
           </div>
         </SmoothFold>
 
-        <p v-if="p.steps.length || store.excluded.length" class="muted">실제로 거래한 뒤 '조정안대로 저장'을 누르면 표에 조정안 수량을 넣어 저장하고 다음 점검일을 오늘부터 다시 셉니다. 거래한 수량이 다르면 저장한 뒤 표에서 고쳐 주세요.</p>
+        <p v-if="moved" class="muted">실제로 거래한 뒤 '이대로 저장'을 누르면 표에 조정안 수량을 넣어 저장하고 다음 점검일을 오늘부터 다시 셉니다. 거래한 수량이 다르면 저장한 뒤 표에서 고쳐 주세요.</p>
 
         <!-- 근거는 접어 둔다(설계 2026-12-20): 결과(손실 변화·덜기·채우기)를 먼저 보이고 왜 그런지는 궁금할 때만 -->
         <SmoothFold class="why">
@@ -202,7 +186,7 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
             <ul v-if="p.steps.length" class="steps">
               <li v-for="s in p.steps" :key="s">{{ proposalStepText(s) }}</li>
             </ul>
-            <dl v-if="p.steps.length" class="compare">
+            <dl v-if="compare.length && moved" class="compare">
               <div v-for="c in compare" :key="c.label">
                 <dt><Term :k="c.k">{{ c.label }}</Term></dt>
                 <dd>{{ c.before }} → {{ c.after }}</dd>
@@ -219,13 +203,11 @@ const changeOf = computed(() => new Map([...(r.value?.take ?? []).map((x) => [x.
 </template>
 
 <style scoped>
-.head-actions { display: flex; gap: var(--space-2); }
 .detail-body { display: flex; flex-direction: column; gap: var(--space-3); padding-bottom: var(--space-3); }
 .fill-mode { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .proposal { display: flex; flex-direction: column; gap: var(--space-3); }
 .data-table th .chip { margin-left: var(--space-1); }
-.proposal .card-head { margin-bottom: 0; }
-p { margin: 0; }
+:is(p, h2) { margin: 0; }
 h3 { margin: 0 0 0.375rem; }
 .muted { font-size: var(--fs-sm); color: var(--text-muted); }
 .nothing { font-weight: 600; }

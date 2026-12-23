@@ -1,7 +1,8 @@
 import test, { mock } from 'node:test'
 import assert from 'node:assert/strict'
+import { lightEntry } from './glass.js'
 import {
-  SLOT_KEY, assetGroup, assetSlice, cellHasMark, changeRows, markCount, proposalView, withoutZeroRows, editedKeys, nestedSquarify, squarify,
+  SLOT_KEY, assetGroup, assetSlice, cellHasMark, changeRows, markCount, proposalView, editProposal, proposalMax, withoutZeroRows, editedKeys, nestedSquarify, squarify,
   CSV_TEMPLATE, portfolioCsv, cashDrag, cashStep, dragQuantity, resizePreview, resizeQuantity, applyProposalRows, assetKey, clusterBars, debounce, evaluatePayload, latest, mapHeight, parseAmount, popPlace, blendProposalRows, rowMoves,
   receipt, rowChanges, sameHoldings, savePayload, toHolding, toRow, withoutExcluded, zoneOf,
 } from './portfolio.js'
@@ -350,6 +351,39 @@ test('proposalView: 넓이는 weight_after × 지금 총액이고 0주 행은 �
   assert.equal(v.assets[2].cluster_id, 'g-2')
 })
 
+test('editProposal: 바꾼 수량의 차액은 원화 현금이 받아 총액이 그대로고, 새로 붙은 종목을 빼면 산 금액이 0이 된다', () => {
+  const result = { total_krw: 1000, clusters: [], assets: [
+    { market: 'kr', symbol: 'A', value_krw: 600, quantity: 6 }, { cash_currency: 'KRW', value_krw: 400, quantity: 400 },
+  ] }
+  const proposal = { steps: [], allocation: { applied: {}, after: { stock: 0.6, bond: 0, cash: 0.4 } }, cards: [{ market: 'us', symbol: 'C', quantity: 2, amount_krw: 200 }], assets: [
+    { market: 'kr', symbol: 'A', asset_class: 'equity', weight_after: 0.4, quantity_before: 6, quantity_after: 4, diff_krw: -200 },
+    { market: 'us', symbol: 'C', asset_class: 'equity', weight_after: 0.2, quantity_before: 0, quantity_after: 2, diff_krw: 200 },
+    { cash_currency: 'KRW', weight_after: 0.4, quantity_before: 400, quantity_after: 400, diff_krw: 0 },
+  ] }
+  const p = editProposal(proposal, { 'kr:A': 5, 'us:C': 0 }, result)
+  assert.deepEqual(p.assets.map((a) => [a.quantity_after, a.diff_krw]), [[5, -100], [0, 0], [500, 100]])
+  assert.equal(p.cards[0].quantity, 0)
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ${b}`)
+  near(p.assets.reduce((t, a) => t + a.weight_after, 0), 1)
+  near(p.allocation.after.stock, 0.5)
+  near(p.allocation.after.cash, 0.5)
+  // 서버의 조정안은 그대로 둔다(되돌리기의 기준)
+  assert.equal(proposal.assets[0].quantity_after, 4)
+  assert.equal(proposal.allocation.after.cash, 0.4)
+  // 남은 현금 400원으로 100원짜리를 4주 더 늘릴 수 있다
+  assert.deepEqual(proposalMax(proposalView(proposal, result).assets), { 'kr:A': 8, 'us:C': 6 })
+  // 원화 현금 행이 없던 조정안은 줄인 만큼 새로 생긴다
+  const none = editProposal({ ...proposal, assets: proposal.assets.slice(0, 2) }, { 'kr:A': 3 }, result)
+  assert.deepEqual([none.assets[2].cash_currency, none.assets[2].quantity_after], ['KRW', 100])
+})
+
+test('lightEntry: 빛은 마우스에서 가장 가까운 변의 바깥에서 출발한다', () => {
+  assert.deepEqual(lightEntry({ x: 30, y: 200 }, 800, 400), { x: -40, y: 200 })
+  assert.deepEqual(lightEntry({ x: 790, y: 200 }, 800, 400), { x: 840, y: 200 })
+  assert.deepEqual(lightEntry({ x: 400, y: 50 }, 800, 400), { x: 400, y: -40 })
+  assert.deepEqual(lightEntry({ x: 400, y: 380 }, 800, 400), { x: 400, y: 440 })
+})
+
 test('markCount: 느낌표 개수는 항목 수가 아니라 그린 느낌표 수다', () => {
   const big = { key: 'a', w: 100, h: 60 }
   const tiny = { key: 'b', w: 20, h: 60 }
@@ -372,6 +406,41 @@ test('assetSlice: byCluster면 주식 하위 칸 안을 군집 칸(level 3)으�
   const sub = frames.find((f) => f.key === 'stock-stock')
   for (const c of cells.filter((x) => !x.key.endsWith('069500'))) assert.ok(c.x >= sub.x - 1e-9 && c.x + c.w <= sub.x + sub.w + 1e-9, c.key)
   assert.ok(!assetSlice(items, BASE, 1000, 400).frames.some((f) => f.level === 3))
+})
+
+test('assetSlice: 아주 좁은 군집 칸에도 이름 띠 자리를 둔다', () => {
+  const items = [
+    { key: 'a', value: 1000, group: 'stock', etf: false, cluster: 'g-1' },
+    { key: 'b', value: 12, group: 'stock', etf: false, cluster: 'g-2' },
+  ]
+  const { frames, cells } = assetSlice(items, BASE, 1000, 400, { byCluster: true, subPad: 1 })
+  const f = frames.find((x) => x.key === 'g-2')
+  assert.ok(f.w < 64, `${f.w}`)
+  assert.equal(f.head, true)
+  assert.ok(Math.abs(cells.find((c) => c.key === 'b').y - f.y - 20) < 1e-9)
+  // 띠를 위에 둘 수 없게 낮은 칸은 왼쪽에 둔다
+  const low = assetSlice(items, BASE, 400, 1000, { dir: 'col', byCluster: true, subPad: 1 })
+  const g = low.frames.find((x) => x.key === 'g-2')
+  assert.ok(g.h < 34, `${g.h}`)
+  assert.equal(g.side, true)
+  assert.ok(Math.abs(low.cells.find((c) => c.key === 'b').x - g.x - 20) < 1e-9)
+})
+
+test('assetSlice: 폭과 높이가 모두 모자란 군집 칸에도 얇은 띠를 둔다', () => {
+  const items = [400, 300, 200, 100, 60, 30, 9, 8, 7, 6].map((value, i) => ({ key: `s${i}`, value, group: 'stock', etf: false, cluster: `g-${i}` }))
+  items.push({ key: 'e', value: 800, group: 'stock', etf: true }, { key: 'b', value: 600, group: 'bond' }, { key: 'c', value: 300, group: 'cash' })
+  let tiny = 0
+  for (const w of [500, 700, 900]) {
+    const { frames, cells } = assetSlice(items, BASE, w, 450, { byCluster: true, subPad: 1 })
+    for (const f of frames.filter((x) => x.level === 3 && x.w >= 13 && x.h >= 13)) {
+      assert.ok(f.head || f.side || f.slim, `${f.w}x${f.h}`)
+      if (!f.slim) continue
+      tiny += 1
+      const c = cells.find((x) => x.key === f.key.replace('g-', 's'))
+      assert.ok(c.y >= f.y + 6 - 1e-9 && c.y + c.h <= f.y + f.h + 1e-9)
+    }
+  }
+  assert.ok(tiny > 0)
 })
 
 test('assetSlice: 좁은 화면(col)은 위아래로 나눈다', () => {

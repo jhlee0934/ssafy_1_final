@@ -2,14 +2,14 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  ASSET_GROUP_NAMES, BUILDER_TEXT, GRADE_NAMES, TREEMAP_HIDDEN, TREEMAP_TEXT, stockSlotText,
+  ASSET_GROUP_NAMES, BUILDER_TEXT, GRADE_NAMES, NOTHING_TO_DO, TREEMAP_HIDDEN, TREEMAP_TEXT, stockSlotText,
   allocBasisText, assetLabel, nextCheckLine, cashResizeText, checkLabel, checkPlaces, formatKrwKo, formatPct, formatQuantity, gradeOf, groupLabel, statusCountText, resizeText, shortMoney, TOSS_TEXT,
 } from '../../copy.js'
-import { ASSET_GROUPS, KRW_CASH, SLOT_KEY, assetGroup, assetKey, assetSlice, cashDrag, cashStep, cellHasMark, mapHeight, markCount, dragQuantity, popPlace, proposalView, resizePreview, toNumber } from '../../portfolio.js'
+import { ASSET_GROUPS, KRW_CASH, SLOT_KEY, assetGroup, assetKey, assetSlice, cashDrag, cashStep, cellHasMark, mapHeight, markCount, dragQuantity, popPlace, resizePreview, toNumber } from '../../portfolio.js'
 import { useAuthStore } from '../../stores/auth.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
 import { homeSky, skyLens } from '../../sky.js'
-import { drawGlass, hasGlass } from '../../glass.js'
+import { drawGlass, hasGlass, lightEntry } from '../../glass.js'
 import SkyBackdrop from '../SkyBackdrop.vue'
 import { flagBox, flagUrl, logoBox, logoUrl } from '../../logo.js'
 import Icon from '../Icon.vue'
@@ -25,36 +25,36 @@ import ChangeTable from './ChangeTable.vue'
 // fill: 두 칸으로 놓는 넓은 화면(64rem 이상)에서 판이 남은 창 높이를 채운다(사용자 결정 2026-12-22)
 // embedded: 처음 구성·진단 비교(명세서 5.3)처럼 편집 표가 아닌 구성(result)만 그린다. 단추·수량 입력·점검 느낌표를 두지 않는다
 // budget: 처음 구성의 { ratios(정수 %), amounts(원), unallocatedStockKrw, minStock, maxQty(끌 수 있는 종목 키 → 최대 주 수), from(크기를 바꾼 종목 키 → 바꾸기 전 주 수) }. 바깥 칸을 이 비율로 나누고 경계를 끌 수 있다
+// draft: 끌어 바꿀 수 있는 조정안(명세서 5.3의 4번)의 { maxQty, from }. 뜻은 budget의 것과 같고, 차액은 원화 현금 칸이 받는다. embedded인데 budget도 draft도 없으면 보기만 한다
 // reserve: fill일 때 판 아래에 남겨 둘 높이(px). highlight: 비교하는 다른 트리맵에서 올린 칸의 키
 const props = defineProps({
   result: { type: Object, default: null }, profileName: { type: String, required: true }, fill: { type: Boolean, default: false },
   embedded: { type: Boolean, default: false }, budget: { type: Object, default: null }, title: { type: String, default: '보유 종목' },
   // 채울 높이: 판 위쪽부터 창 아래까지에서 범례 한 줄 자리(64px)를 뺀다
   reserve: { type: Number, default: 64 }, highlight: { type: String, default: null },
+  draft: { type: Object, default: null },
 })
-// explore: 주식 빈 칸 누르기(그 칸의 DOMRect). ratio: 경계 끌기({ edge, pct }). resize: 처음 구성의 칸 끌기({ key, quantity, ratios: 끌기 전 비율 }). discard: 처음 구성의 칸 버리기(키). hover: 마우스를 올린 칸의 키(내리면 null)
+// explore: 주식 빈 칸 누르기(그 칸의 DOMRect). ratio: 경계 끌기({ edge, pct }). resize: 처음 구성·조정안의 칸 끌기({ key, quantity, base }). discard: 처음 구성·조정안의 칸 버리기(키). hover: 마우스를 올린 칸의 키(내리면 null)
 const emit = defineEmits(['explore', 'ratio', 'hover', 'resize', 'discard'])
 // 비교 화면에는 트리맵이 둘이라 제목 id가 겹치지 않게 한다
 const titleId = props.embedded ? useId() : 'holdings-map-title'
 const router = useRouter()
 const store = usePortfolioStore()
 const auth = useAuthStore()
-// 트리맵은 세 가지를 그린다(사용자 피드백 2026-12-21). 보기만 바꾸고 편집 표는 그대로다.
+// 주 화면의 트리맵은 두 가지를 그린다(사용자 피드백 2026-12-21). 보기만 바꾸고 편집 표는 그대로다. 조정안은 ProposalCompare가 나란히 보인다.
 // - 지금(바꾼) 표: 기본
 // - 변경 전: 저장하지 않은 변경이 있을 때 왼쪽 위 변경 전·후 단추로 고른 동안 저장본(savedResult와 저장본 수량)
-// - 조정안: 왼쪽 위 '조정안 보기'로 조정안을 부른 동안(store.proposal) 조정 뒤 비중(weight_after)
-// 변경 전·조정안 보기에서는 수량 입력·+를 막는다(고칠 대상은 지금 표라서)
+// 변경 전 보기에서는 수량 입력·+를 막는다(고칠 대상은 지금 표라서)
 const nextCheck = computed(() => (auth.user?.next_check_date ? nextCheckLine(auth.user.next_check_date, auth.user.check_months) : null))
 const canCompare = computed(() => !props.embedded && store.dirty && !!store.savedResult)
 const savedView = ref(false)
-const propView = computed(() => !props.embedded && !!store.proposal && !!props.result)
-const readOnly = computed(() => props.embedded || savedView.value || propView.value)
+const readOnly = computed(() => props.embedded || savedView.value)
+// 편집 표가 아닌 구성에서 끌 수 있는 칸의 한도
+const sizes = computed(() => props.budget ?? props.draft)
 // 수량 입력 창을 연 칸의 키(아래 '수량 입력 창'). 칸 목록이 이 값을 읽어 앞에 둔다
 const edit = ref(null)
 watch(canCompare, (ok) => { if (!ok) savedView.value = false })
-watch(propView, (on) => { if (on) { savedView.value = false; edit.value = null; adding.value = null } })
-const proposalResult = computed(() => (store.proposal && props.result ? proposalView(store.proposal, props.result) : null))
-const res = computed(() => (propView.value ? proposalResult.value : savedView.value ? store.savedResult : props.result))
+const res = computed(() => (savedView.value ? store.savedResult : props.result))
 // 수량 입력 창에서 값을 지우는 중이면(빈칸) 그 행은 재계산에 실리지 않아 결과에서 빠진다. 그대로 두면 칸과 입력 창이
 // 함께 사라지므로, 고치는 행이 결과에 없으면 마지막으로 본 그 자산 행을 대신 써서 칸을 지킨다
 const lastSeen = new Map()
@@ -97,6 +97,8 @@ let widthFrame = 0
 // 위의 알림 띠를 펴면 판은 크기가 그대로고 자리만 밀린다. 판을 보는 observer로는 알 수 없어 문서 높이를 본다
 const pageObserver = new ResizeObserver(measureLater)
 onMounted(() => {
+  // 관찰 콜백은 다음 장면에야 와서, 기다리면 기본 폭(640)으로 한 번 그렸다가 튄다
+  width.value = Math.max(240, Math.round(box.value.clientWidth))
   measure()
   pageObserver.observe(document.body)
   window.addEventListener('resize', measure)
@@ -124,6 +126,8 @@ onBeforeUnmount(() => {
   clearTimeout(pressTimer)
   clearTimeout(goalTimer)
   store.setInlineKey(null)
+  // 비교 화면의 트리맵이 내려갈 때 지우면 '다시 계산'이 조정할 것 없음으로 끝났을 때 팝업이 뜨기 전에 사라진다
+  if (!props.embedded) store.proposalNone = false
   cancelAnimationFrame(goalFrame)
   cancelAnimationFrame(lightFrame)
 })
@@ -169,7 +173,7 @@ function toggleSaved() {
   savedView.value = !savedView.value
 }
 const liveValue = (a) => {
-  if (props.embedded || propView.value) return a.value_krw
+  if (props.embedded) return a.value_krw
   const key = assetKey(a)
   if (!rowQty.value.has(key)) return 0
   const q = rowQty.value.get(key)
@@ -197,8 +201,7 @@ const layout = computed(() => {
   const next = resizePreview(s.items, s.budget, s, s.visual)
   return layoutOf(next.items, next.budget)
 })
-// 조정안 보기에는 점검 항목을 달지 않는다(조정 뒤 남는 항목은 조정안 상세에 있다)
-const checks = computed(() => (res.value && !props.embedded && !propView.value ? checkPlaces(res.value, props.profileName) : null))
+const checks = computed(() => (res.value && !props.embedded ? checkPlaces(res.value, props.profileName) : null))
 const cellChecks = (c) => checks.value?.assets.get(c.key) ?? []
 // 바깥 자산군 칸에는 자산군 비율, 군집 칸에는 군집 한도 항목이 붙는다. 주식·ETF 하위 칸에는 붙지 않는다
 const frameChecks = (f) => {
@@ -224,6 +227,7 @@ function togglePin(kind, key) {
 }
 function onKey(e) {
   if (e.key !== 'Escape') return
+  store.proposalNone = false
   if (sizing.value) {
     applySize(sizing.value.from)
     endSize()
@@ -329,7 +333,7 @@ const frames = computed(() => {
     const both = f.head ? clipTo(name, f.w - right - 9) : null
     // 유리가 한 장도 없는 자산군. 좁게 접혀도(thin) 뒤의 불빛과 별이 뚫려 보이지 않게 통째로 막는다
     const bare = f.level === 1 && !cells.value.some((c) => assetGroup(c.a) === f.key)
-    return { ...f, name, share, shareText, marks, icons, bare, showShare: !!both, text: f.head ? both ?? clipTo(name, f.w - 16 - icons) : null }
+    return { ...f, name, share, shareText, marks, icons, bare, showShare: !!both, mini: f.level === 3 && (f.side ? f.h >= 13 : f.head && f.w >= 13 && !marks.length) ? [...name][0] : null, text: f.head ? both ?? clipTo(name, f.w - 16 - icons) : null }
   })
 })
 // 좁은 빈 자산군 칸(thin)은 띠 대신 이름·%·+·느낌표를 직접 놓는다: 좌우로 나누면 가운데 맞춰 위아래로, 위아래로 나누면 한 줄로
@@ -366,7 +370,8 @@ const markAt = (kind, r) => {
   }
   // 느낌표는 + 단추 왼쪽이다(+가 없는 군집 칸·읽기 전용 보기는 띠 오른쪽 끝)
   const right = r.level === 1 && !readOnly.value ? 44 : 24
-  return { x: r.x + r.w - right, y: r.h >= 24 ? r.y + 2 : r.y + r.h / 2 - MARK / 2 }
+  // 띠보다 좁은 군집 칸에서 옆 칸으로 넘어가지 않게 한다
+  return { x: Math.max(r.x, r.x + r.w - right), y: r.h >= 24 ? r.y + 2 : r.y + r.h / 2 - MARK / 2 }
 }
 // '주식' 하위 칸의 묶음 단추: 띠가 있고 군집 정보가 있을 때만
 const groupable = (f) => f.key === 'stock-stock' && f.level === 2 && f.head && items.value.some((i) => i.cluster !== 'etc')
@@ -487,7 +492,7 @@ const gripRect = (c, side) => {
 // 현금은 맨 끝 자산군이라 앞쪽 변만 움직인다. 나머지 변은 판 끝에 붙어 있어 끌어도 그대로다
 const gripsOf = (c) => (c.a.cash_currency ? GRIPS.filter((g) => g.side === (narrow.value ? 'top' : 'left')) : GRIPS)
 const quantityOf = (c) => (props.embedded ? c.a.quantity : rowQty.value.get(c.key))
-const resizable = (c) => (props.embedded ? props.budget?.maxQty?.[c.key] != null
+const resizable = (c) => (props.embedded ? sizes.value?.maxQty?.[c.key] != null
   : !readOnly.value && c.a.value_krw > 0 && c.a.quantity > 0 && quantityOf(c) > 0
     // 현금뿐이면 금액이 얼마든 판을 다 덮어 끌 것이 없다
     && !(c.a.cash_currency && liveTotal.value <= cashTotal.value))
@@ -497,7 +502,7 @@ const sizeBase = (c) => {
   const price = c.a.value_krw / c.a.quantity
   const from = quantityOf(c)
   const cash = toNumber(store.rows.find((r) => r.key === KRW_CASH)?.quantity) ?? 0
-  const max = props.embedded ? props.budget.maxQty[c.key] : Math.floor(from + cash / price)
+  const max = props.embedded ? sizes.value.maxQty[c.key] : Math.floor(from + cash / price)
   return { key: c.key, price, from, cash, max, ratios: props.budget?.ratios, quantity: from, blocked: false }
 }
 const cashTotal = computed(() => items.value.filter((i) => i.group === 'cash').reduce((t, i) => t + i.value, 0))
@@ -540,8 +545,8 @@ function spring() {
 // 손이 판을 벗어나면 절반만 따라와 당겨지는 느낌을 주다가, TOSS_OUT만큼 벗어나는 순간 손끝으로 튀어나가고 '삭제하기'가 보인다.
 // 칸은 겹침 순서와 판 밖 잘림 때문에 화면 전체를 덮는 svg(.fly)에 따로 그리고 제자리 칸은 감춘다
 const TOSS_OUT = 44
-// 처음 구성의 현금 몫은 경계로 정하므로 버리지 않는다
-const removable = (c) => (props.embedded ? !!props.budget && !c.a.cash_currency : !readOnly.value)
+// 처음 구성의 현금 몫은 경계로 정하고, 조정안은 총액이 그대로라 현금을 버리지 않는다
+const removable = (c) => (props.embedded ? !!sizes.value && !c.a.cash_currency : !readOnly.value)
 const toss = ref(null)
 let grab = null
 let tossTimer = 0
@@ -709,13 +714,13 @@ const nameOf = (c) => (c.a.cash_currency ? (c.a.cash_currency === 'KRW' ? '₩' 
 const clip = (c, mark = 0) => clipTo(nameOf(c), (c.w - 18 - mark) / (big(c) ? BIG_SCALE : 1))
 const liveWeight = (a) => (props.budget && a.weight != null ? a.weight : liveTotal.value > 0 ? liveValue(a) / liveTotal.value : 0)
 // 칸의 주 수(현금은 만·억 단위로 줄인 금액). 이름 아래 줄에 쓰고, 낮은 칸은 이름 옆에 자리가 남을 때만 쓴다
-const heldQty = (c) => (props.embedded || propView.value ? c.a.quantity : rowQty.value.get(c.key))
+const heldQty = (c) => (props.embedded ? c.a.quantity : rowQty.value.get(c.key))
 const amountText = (c, q) => (c.a.cash_currency ? shortMoney(q) : `${formatQuantity(q)}주`)
 const heldText = (c) => (heldQty(c) > 0 ? amountText(c, heldQty(c)) : null)
 const savedQty = computed(() => new Map(store.saved.map((r) => [r.key, toNumber(r.quantity)])))
-// 저장하기 전까지 보일 바꾸기 전 수량. 저장된 포트폴리오는 저장본, 처음 구성은 칸을 처음 조절하기 전 값이다. 안 바뀌었으면 null
+// 저장하기 전까지 보일 바꾸기 전 수량. 저장된 포트폴리오는 저장본, 처음 구성·조정안은 칸을 처음 조절하기 전 값이다. 안 바뀌었으면 null
 const movedFrom = (c) => {
-  const from = props.embedded ? props.budget?.from?.[c.key] : readOnly.value ? null : savedQty.value.get(c.key)
+  const from = props.embedded ? sizes.value?.from?.[c.key] : readOnly.value ? null : savedQty.value.get(c.key)
   return from > 0 && from !== heldQty(c) ? from : null
 }
 const textW = (text) => [...text].reduce((t, ch) => t + charW(ch), 0)
@@ -767,7 +772,7 @@ const infoCell = computed(() => {
     ['위험 등급', a.cash_currency ? TREEMAP_TEXT.cash : c.g ? `${GRADE_NAMES[c.g - 1]} (${Math.round(a.score)}점)` : TREEMAP_TEXT.noScore],
     ['평가액', formatKrwKo(Math.round(liveValue(a)))],
   ]
-  // 조정안 보기는 수량 변화를 보인다. 위험 기여는 조정 뒤 값이 응답에 없어 두지 않는다
+  // 조정안은 수량 변화를 보인다. 위험 기여는 조정 뒤 값이 응답에 없어 두지 않는다
   if (a.proposal) rows.unshift(['조정', `${formatQuantity(a.proposal.quantity_before)} → ${formatQuantity(a.proposal.quantity_after)}${unit}`])
   // 현금은 변동성이 없어 위험 기여·예상 변동성을 두지 않는다(사용자 피드백 2026-12-21)
   if (!a.cash_currency && !a.proposal && heldText(c)) rows.unshift(['수량', movedFrom(c) === null ? heldText(c) : `${formatQuantity(movedFrom(c))}주 → ${heldText(c)}`])
@@ -821,6 +826,8 @@ async function removeEdit() {
   document.getElementById('holdings-map-title')?.focus()
 }
 function onOutside(e) {
+  // '조정할 게 없어요' 팝업은 어디를 누르든 닫는다
+  store.proposalNone = false
   // 휴대폰에서 짧게 눌러 연 정보 창은 칸 밖을 누르면 닫는다(칸 누르기는 onClick·onUp이 다시 연다)
   if (info.value && !box.value?.contains(e.target)) info.value = null
   if (edit.value && !popRoot.value?.contains(e.target)) edit.value = null
@@ -888,14 +895,13 @@ function goStock(link) {
 
 // 빛은 판 뒤에 하나뿐이고 마우스를 따라다닌다(사용자 요청 2026-12-23). 누르고 있는 동안은 자리를 지켜, 유리가 비켜난 자리와 틈에서 맨빛이 보인다.
 // 판 가장자리에 가까워지면 짧은 구간에서 급히 어두워져 완전히 꺼지고, 마우스가 판을 떠나도 꺼진다(사용자 요청 2026-12-23).
-// 아직 올린 적이 없으면(휴대폰도) 판 가운데 조금 위에서 쉰다.
+// 아직 올린 적이 없으면(휴대폰도) 꺼져 있고, 처음 올리면 가까운 변의 바깥에서 마우스 자리로 빠르게 들어온다(사용자 요청 2026-12-23).
 // 매 장면 Vue로 다시 그리면 무거워 유리 캔버스만 다시 그리고, 다 멎으면 멈춘다
-const REST = { x: 0.5, y: 0.42 }
 const SPREAD = 0.6
 // 이 거리(px) 안쪽에서 꺼진다. 낮은 판에서는 짧은 변의 22%까지만 차지한다
 const DIM = 100
 const calm = window.matchMedia('(prefers-reduced-motion: reduce)')
-const light = { x: null, y: null, on: 1 }
+const light = { x: null, y: null, on: 0 }
 let pressed = false
 let away = false
 // 칸 키 → 화면에 지금 보이는 자리와 눌린 배율
@@ -992,17 +998,23 @@ function moveLights(dt) {
   if (groups.length !== list.length) return busy
   const alive = new Set(list.map((c) => c.key))
   for (const key of spots.keys()) if (!alive.has(key)) spots.delete(key)
-  const to = { x: clamp(aim.value?.x ?? width.value * REST.x, 0, width.value), y: clamp(aim.value?.y ?? height.value * REST.y, 0, height.value) }
-  // 손을 바로 뒤따르되 끊겨 보이지 않을 만큼만 늦춘다
-  const near = calm.matches || light.x === null ? 1 : 1 - Math.exp(-dt * 14)
-  light.x += (to.x - light.x) * near
-  light.y += (to.y - light.y) * near
-  // 누른 채 판을 벗어난 것(칸 버리기)은 놓을 때까지 떠난 것으로 보지 않는다
-  const on = away && !pressed ? 0 : 1
-  light.on += (on - light.on) * near
-  if (Math.hypot(to.x - light.x, to.y - light.y) > 0.3 || Math.abs(on - light.on) > 0.005) busy = true
-  else light.on = on
-  const side = Math.min(light.x, light.y, width.value - light.x, height.value - light.y)
+  if (aim.value) {
+    const to = { x: clamp(aim.value.x, 0, width.value), y: clamp(aim.value.y, 0, height.value) }
+    // 바깥에서는 어차피 꺼져 보이므로(아래 inside) 처음부터 켜 두면 판에 들어서며 저절로 밝아진다
+    if (light.x === null) Object.assign(light, lightEntry(to, width.value, height.value), { on: 1 })
+    // 손을 바로 뒤따르되 끊겨 보이지 않을 만큼만 늦춘다
+    const near = calm.matches ? 1 : 1 - Math.exp(-dt * 14)
+    light.x += (to.x - light.x) * near
+    light.y += (to.y - light.y) * near
+    // 누른 채 판을 벗어난 것(칸 버리기)은 놓을 때까지 떠난 것으로 보지 않는다
+    const on = away && !pressed ? 0 : 1
+    light.on += (on - light.on) * near
+    if (Math.hypot(to.x - light.x, to.y - light.y) > 0.3 || Math.abs(on - light.on) > 0.005) busy = true
+    else light.on = on
+  }
+  // 아직 올린 적이 없으면 자리가 없다. 꺼져 있어(on 0) 어디로 두든 보이지 않는다
+  const [lx, ly] = [light.x ?? 0, light.y ?? 0]
+  const side = Math.min(lx, ly, width.value - lx, height.value - ly)
   const inside = clamp((side - 6) / Math.min(DIM, Math.min(width.value, height.value) * 0.22), 0, 1)
   const power = light.on * inside * inside * (3 - 2 * inside)
   const turn = aim.value && !calm.matches ? (aim.value.x / width.value - 0.5) * 2 * TILT : 0
@@ -1030,12 +1042,12 @@ function moveLights(dt) {
   })
   // 맨빛도 유리에 비친 빛과 같은 세기로 켜 둔다. 집을 때 켜면 불이 들어오는 것처럼 보인다(사용자 피드백 2026-12-23)
   const lamp = box.value?.querySelector('.lamp')
-  lamp?.setAttribute('transform', `translate(${light.x.toFixed(1)} ${light.y.toFixed(1)}) scale(0.66)`)
+  lamp?.setAttribute('transform', `translate(${lx.toFixed(1)} ${ly.toFixed(1)}) scale(0.66)`)
   lamp?.setAttribute('opacity', power.toFixed(3))
   const held = toss.value && spots.get(toss.value.c.key)
   const key = ((-128 + tilt) * Math.PI) / 180
   // 판 어디에 있어도 먼 칸까지 등급 색이 읽히게 판 크기에 맞춰 퍼진다
-  const glare = { x: light.x, y: light.y, r: Math.hypot(width.value, height.value) * SPREAD, power }
+  const glare = { x: lx, y: ly, r: Math.hypot(width.value, height.value) * SPREAD, power }
   drawGlass(pane.value, width.value, height.value, list.filter((c) => c.key !== toss.value?.c.key).map((c) => paneOf(c, spots.get(c.key))), glare, key)
   if (held && flyPane.value) {
     // 집어 든 유리는 판 밖으로도 나가므로 제 크기의 캔버스에 따로 그려 화면 좌표로 옮긴다
@@ -1077,15 +1089,16 @@ onBeforeUnmount(() => clearTimeout(bakeTimer))
     <div v-if="result && !embedded" class="map-head">
       <!-- 왼쪽 위에 조정안·다음 점검일과, 저장하지 않은 변경이 있으면 변경 전·후 전환과 되돌리기 아이콘을 모은다(사용자 피드백 2026-12-21) -->
       <div class="map-bar">
-        <!-- 조정안 보기는 켜고 끄는 단추다: 켜면 조정안을 불러 트리맵이 조정 뒤 모습이 되고, 끄면 지운다(사용자 피드백 2026-12-21) -->
-        <!-- 글자가 바뀌는 단추라 aria-pressed는 두지 않는다(낭독기가 상태를 두 번 읽는다) -->
-        <button type="button" class="button small" :class="{ secondary: !propView }"
-          :disabled="store.proposing || store.evaluating" @click="propView ? store.clearProposal() : store.propose()">
-          {{ store.proposing ? '계산 중' : propView ? '조정안 끄기' : '조정안 보기' }}
-        </button>
+        <!-- 조정안을 받으면 이 트리맵 대신 좌우 비교(ProposalCompare)가 뜬다. 끄는 단추는 거기 있다 -->
+        <span class="ask">
+          <button type="button" class="button small secondary" :disabled="store.proposing || store.evaluating" @click="store.propose()">
+            {{ store.proposing ? '계산 중' : '조정안 보기' }}
+          </button>
+          <span role="status"><span v-if="store.proposalNone" class="none-pop">{{ NOTHING_TO_DO }}</span></span>
+        </span>
         <!-- 다음 점검일은 조정안 단추 옆에 둔다(사용자 피드백 2026-12-21) -->
         <span v-if="nextCheck" class="next-check">{{ nextCheck }}</span>
-        <template v-if="canCompare && !propView">
+        <template v-if="canCompare">
           <!-- 변경 전·후는 단추 하나로 오가고, 글자는 지금 보이는 쪽이다(사용자 피드백 2026-12-21) -->
           <button type="button" class="button secondary small"
             :title="savedView ? '변경 후 보기' : '변경 전 보기'" @click="toggleSaved">{{ savedView ? '변경 전' : '변경 후' }}</button>
@@ -1099,7 +1112,7 @@ onBeforeUnmount(() => clearTimeout(bakeTimer))
       </div>
     </div>
     <!-- 빛은 svg가 아니라 여기서 듣는다. 판 위에 뜬 경계 손잡이·입력 창으로 마우스가 가도 판을 떠난 것이 아니다 -->
-    <div ref="box" class="box" @pointerdown.capture="holdLight" @pointermove="aimLight" @pointerleave="leaveLight">
+    <div ref="box" class="box" @pointerdown.capture="holdLight" @pointerenter="aimLight" @pointermove="aimLight" @pointerleave="leaveLight">
       <!-- 종목 탭과 같은 하늘(사용자 요청 2026-12-23). 유리에는 비치지 않고, 유리가 비켜난 자리와 틈에서 보인다.
            빛이 움직일 때마다 성운까지 다시 칠하지 않게 칸과 다른 svg로 둔다 -->
       <svg class="sky" :width="width" :height="height" aria-hidden="true"><SkyBackdrop :lens="lens" :w="width" :h="height" /></svg>
@@ -1124,6 +1137,11 @@ onBeforeUnmount(() => clearTimeout(bakeTimer))
           <!-- 종목이 없으면 칸이 놓일 자리(머리글 20px, 여백 pad + 틈 1px)를 옅은 면으로 보인다 -->
           <rect v-if="f.level === 1 && f.head && !(f.share > 0)" class="empty-box" :x="pad + 1" y="21" :width="Math.max(f.w - 2 * pad - 2, 0)" :height="Math.max(f.h - pad - 22, 0)" />
           <text v-if="f.text" x="9" y="15" class="frame-name">{{ f.text }}</text>
+          <!-- 이름이 들어가지 않는 좁거나 낮은 군집: 띠를 면으로 칠해 묶음임을 보이고 첫 글자만 쓴다. 전체 이름은 title에 있다 -->
+          <template v-else-if="f.level === 3 && (f.head || f.side || f.slim)">
+            <rect class="mini-head" x="1" y="2" :width="f.side ? 17 : Math.max(f.w - 2, 0)" :height="f.side ? Math.max(f.h - 4, 0) : f.slim ? 4 : 17" />
+            <text v-if="f.mini" :x="f.side ? 9.5 : f.w / 2" :y="f.side ? f.h / 2 + 4.5 : 15" text-anchor="middle" class="frame-name">{{ f.mini }}</text>
+          </template>
           <text v-if="f.showShare" :x="f.w - 9 - f.icons" y="15" class="frame-share" text-anchor="end">{{ f.shareText }}</text>
           <template v-if="stacked(f)">
             <text :x="thinAt(f).name[0]" :y="thinAt(f).name[1]" :text-anchor="thinAt(f).anchor" class="frame-name">{{ f.name }}</text>
@@ -1232,7 +1250,7 @@ onBeforeUnmount(() => clearTimeout(bakeTimer))
           <g v-if="toss.out" :transform="`translate(${toss.w / 2} ${toss.h - 32})`">
             <rect class="fly-label" x="-76" y="-20" width="152" height="42" />
             <text y="-3" text-anchor="middle" class="fly-remove">{{ TOSS_TEXT.remove }}</text>
-            <text y="14" text-anchor="middle" class="fly-note">{{ embedded ? TOSS_TEXT.toBudget : toss.c.a.cash_currency ? TOSS_TEXT.cashOut : TOSS_TEXT.toCash }}</text>
+            <text y="14" text-anchor="middle" class="fly-note">{{ budget ? TOSS_TEXT.toBudget : toss.c.a.cash_currency ? TOSS_TEXT.cashOut : TOSS_TEXT.toCash }}</text>
           </g>
         </g>
       </svg>
@@ -1299,6 +1317,9 @@ onBeforeUnmount(() => clearTimeout(bakeTimer))
 .map-bar:empty { display: none; }
 .map-bar .check-count { margin-left: auto; }
 .pop-notes { margin: var(--space-1) 0 0; padding-left: 1rem; font-size: var(--fs-sm); color: var(--danger); }
+.ask { position: relative; display: inline-flex; }
+.none-pop { position: absolute; z-index: 12; top: calc(100% + 0.35rem); left: 0; width: max-content; max-width: 90vw; padding: 0.65rem 0.85rem; pointer-events: none;
+  background: var(--background); border: 1px solid var(--border-control); border-radius: var(--radius-md); box-shadow: var(--shadow-pop); font-size: var(--fs-sm); font-weight: 600; transform-origin: top; animation: var(--a-pop); }
 .next-check { font-size: var(--fs-sm); color: var(--text-muted); }
 .chip-btn { cursor: pointer; }
 .hit { fill: transparent; stroke: none; }
@@ -1361,6 +1382,7 @@ onBeforeUnmount(() => clearTimeout(bakeTimer))
 .group-bond .frame-line { fill: var(--group-bond); }
 .group-cash .frame-line { fill: var(--group-cash); }
 .empty-box { fill: var(--glass); }
+.mini-head { fill: var(--track); rx: var(--radius-xs); }
 .frame-name { font-size: var(--fs-sm); font-weight: 600; fill: var(--text); }
 .frame-share { font-size: var(--fs-sm); font-weight: 600; fill: var(--text); }
 .frame.sub .frame-name, .frame.sub .frame-share { font-weight: 400; fill: var(--text-muted); }

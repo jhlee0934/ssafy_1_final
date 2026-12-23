@@ -17,6 +17,7 @@ import SentimentStrip from '../components/SentimentStrip.vue'
 import PortfolioAlerts from '../components/portfolio/PortfolioAlerts.vue'
 import PortfolioSwitcher from '../components/portfolio/PortfolioSwitcher.vue'
 import { confirmBuilderLeave, confirmLeave, guardUnload } from '../leave.js'
+import ProposalCompare from '../components/portfolio/ProposalCompare.vue'
 import ProposalPanel from '../components/portfolio/ProposalPanel.vue'
 import RiskDetails from '../components/portfolio/RiskDetails.vue'
 import SummaryBand from '../components/portfolio/SummaryBand.vue'
@@ -48,6 +49,10 @@ const changeCount = computed(() => {
   return added.size + Object.keys(fields).length + removed.length
 })
 const hasMap = computed(() => !!store.result && store.rows.length > 0)
+// 조정안을 부른 동안은 내 포트폴리오와 조정안을 나란히 보인다(명세서 5.3의 4번)
+const comparing = computed(() => hasMap.value && !isPerf.value && !!store.proposal)
+const proposalSplit = ref(false)
+watch(() => !!store.proposal, () => { proposalSplit.value = false })
 // 처음 구성(명세서 5.3): 저장본도 편집 표도 빈 포트폴리오에서만 보인다. 직접 입력·CSV로 표에 행이 생기면 평소 화면이 되고,
 // 그 행을 지우면 하던 구성으로 돌아온다. 받기에 실패해 표가 비어 보이는 때에는 띄우지 않는다
 const isEmpty = computed(() => !store.rows.length && !store.saved.length && !store.dirty && !store.error)
@@ -89,7 +94,7 @@ onMounted(async () => {
 })
 
 onBeforeRouteLeave(async (to) => (await confirmLeave(store)) && (!building.value || confirmBuilderLeave(builder, to)))
-guardUnload(() => store.dirty || building.value)
+guardUnload(() => store.dirty || store.proposalHasEdits || building.value)
 // 눌러 온 알림은 그 방문에만 띠 위에 남긴다. 다른 화면에 다녀오면 내린다
 onBeforeUnmount(() => { store.pickedAlertId = null })
 
@@ -204,7 +209,7 @@ function download(text, name) {
     </div>
     <!-- 좁은 화면은 요약 → 트리맵 → AI 진단 요약 순서다(명세서 5.3): AI 글이 길어 앞에 두면 트리맵이 첫 화면 밖으로 밀린다.
          넓은 화면에서는 격자로 오른쪽에 놓는다 -->
-    <div v-else class="board" :class="{ perf: isPerf, solo: isEmpty && !isPerf }">
+    <div v-else class="board" :class="{ perf: isPerf, solo: isEmpty && !isPerf, comparing }">
       <aside v-if="!isEmpty || isPerf" class="side" :aria-label="isPerf ? 'AI 성과 요약과 변동성 관리 상태' : '요약과 AI 진단 요약'">
         <SummaryBand v-if="!isPerf && hasMap" :result="store.result" :saved="store.savedResult" :profile-name="profileName" />
         <!-- 성과를 보고 돌아와도 진단을 다시 받지 않게 살려 둔다. 성과 주소로 바로 오면 만들지 않아 부르지도 않는다 -->
@@ -225,9 +230,12 @@ function download(text, name) {
           <!-- 종목이 없어도 성향 기준 비율의 빈 자산군 칸을 보여 준다(사용자 피드백 2026-12-21).
                마지막 종목을 지운 뒤 디바운스 재계산 전까지 옛 결과가 빈 트리맵과 함께 그려지지 않게 행 유무도 본다(MR !107 리뷰) -->
           <!-- 점검 항목은 따로 칸을 두지 않고 트리맵 칸·예상 변동성 옆 느낌표로 붙인다(사용자 피드백 2026-12-21) -->
-          <div v-if="!building && (hasMap || !store.rows.length)" class="map"><HoldingsTreemap :result="hasMap ? store.result : null" :profile-name="profileName" fill /></div>
+          <div v-if="!building && (hasMap || !store.rows.length)" class="map">
+            <ProposalCompare v-if="comparing" v-model:split="proposalSplit" :result="store.result" :profile-name="profileName" />
+            <HoldingsTreemap v-else :result="hasMap ? store.result : null" :profile-name="profileName" fill />
+          </div>
           <template v-if="hasMap">
-            <!-- 조정안은 트리맵이 조정 뒤 모습으로 보이고, 덜기·채우기 같은 상세는 그 아래에 접어 둔다(사용자 피드백 2026-12-21) -->
+            <!-- 조정안은 위의 비교 트리맵이 보이고, 덜기·채우기 같은 상세는 그 아래에 접어 둔다(사용자 피드백 2026-12-21) -->
             <ProposalPanel :result="store.result" :profile-name="profileName" />
             <!-- 보조 지표와 근거는 기본 접힘(설계 2026-12-20). 열림 상태는 저장하지 않는다 -->
             <SmoothFold class="more">
@@ -282,6 +290,12 @@ function download(text, name) {
   .board.solo { grid-template-columns: minmax(0, 1fr); }
   .side { grid-column: 2; grid-row: 1; }
   .left { grid-column: 1; grid-row: 1; }
+  /* 트리맵 둘이 옆 칸까지 폭을 다 쓰고 요약·AI 글은 그 위에 가로로 둔다(사용자 요청 2026-12-23). 옆 칸을 두면 판 하나가 480px보다 좁아진다 */
+  .board.comparing { grid-template-columns: minmax(0, 1fr); row-gap: 1.25rem; }
+  .board.comparing .left { grid-row: 2; }
+  /* 옆에 AI 글이 놓여 반쪽만 그어진 선이 된다 */
+  .board.comparing .summary { padding-bottom: 0; border-bottom: 0; }
+  .board.comparing .side { grid-column: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2.5rem; align-items: start; }
 }
 .csv-errors { margin: 0; padding: var(--space-2) 0.875rem var(--space-2) 2rem; background: var(--danger-bg); border: 1px solid rgb(255 138 128 / 0.28); border-radius: var(--radius-sm); color: var(--danger); font-size: var(--fs-sm); }
 

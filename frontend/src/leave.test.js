@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { SAVE_BLOCKED } from './copy.js'
+import { LEAVE_PROPOSAL_BODY, SAVE_BLOCKED } from './copy.js'
 import { answerLeave, askLeave, confirmBuilderLeave, confirmLeave, leavePrompt } from './leave.js'
 
 // 창이 뜨면 고른 답을 바로 넣는다(LeaveDialog 대신)
@@ -45,6 +45,40 @@ test('confirmLeave: 저장할 수 없는 칸이면 저장하지 않고 이유를
 test('confirmLeave: 저장 중이면 묻지 않고 남는다(PUT 두 번 방지)', async () => {
   assert.equal(await confirmLeave({ dirty: true, saving: true }), false)
   assert.equal(leavePrompt.value, null)
+})
+
+test('confirmLeave: 조정안에서 바꾼 수량만 있어도 묻고, 저장은 바꾼 쪽을 표에 넣어 저장한다', async () => {
+  const store = (ok) => ({
+    dirty: false, proposalHasEdits: true, proposalOriginal: true, canSave: true, error: null, seen: null,
+    async save() { throw new Error('바꾼 수량이 실리지 않는 저장') },
+    async applyProposalAndSave() { this.seen = this.proposalOriginal; this.proposalHasEdits = false; this.dirty = !ok },
+  })
+  const asked = confirmLeave(store(true))
+  assert.equal(leavePrompt.value.body, LEAVE_PROPOSAL_BODY)
+  answerLeave('cancel')
+  assert.equal(await asked, false)
+  answering('discard')
+  assert.equal(await confirmLeave(store(true)), true)
+  const s = store(true)
+  answering('save')
+  assert.equal(await confirmLeave(s), true)
+  assert.equal(s.seen, false)
+  // 저장에 실패하면 표에 넣은 채 남는다
+  answering('save')
+  assert.equal(await confirmLeave(store(false)), false)
+  // 바꾼 결과가 저장본과 같아 dirty가 아니어도 저장에 실패했으면 남는다
+  answering('save')
+  assert.equal(await confirmLeave({ ...store(true), fromProposal: true }), false)
+})
+
+test('confirmLeave: 묻는 동안 조정안을 새로 받았으면 보지 못한 조정안을 저장하지 않고 남는다', async () => {
+  let saved = false
+  const store = { dirty: false, proposalHasEdits: true, async applyProposalAndSave() { saved = true } }
+  const asked = confirmLeave(store)
+  store.proposalHasEdits = false
+  answerLeave('save')
+  assert.equal(await asked, false)
+  assert.equal(saved, false)
 })
 
 test('confirmBuilderLeave: 처음 구성 안에서는 묻지 않고, 밖으로 나가면 묻는다', async () => {

@@ -10,6 +10,14 @@ export const SHADE_TINT = 0.24
 // 불빛 알맹이가 비친 자리의 흰빛 비율과 섞는 정도
 export const HOT = 0.55
 
+// 마우스를 처음 올렸을 때 빛이 출발하는 자리(사용자 요청 2026-12-23): 마우스에서 가장 가까운 변의 바로 바깥
+export function lightEntry({ x, y }, w, h, out = 40) {
+  const near = Math.min(x, w - x, y, h - y)
+  if (near === x) return { x: -out, y }
+  if (near === w - x) return { x: w + out, y }
+  return near === y ? { x, y: -out } : { x, y: h + out }
+}
+
 const VERT = `
 attribute vec2 at; uniform vec2 uRes; uniform vec4 uBox; varying vec2 p;
 void main() { p = uBox.xy + at * uBox.zw; vec2 c = p / uRes * 2. - 1.; gl_Position = vec4(c.x, -c.y, 0., 1.); }`
