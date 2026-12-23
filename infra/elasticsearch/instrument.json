@@ -1,0 +1,68 @@
+{
+  "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 0,
+    "analysis": {
+      "tokenizer": {
+        "nori_mixed": {"type": "nori_tokenizer", "decompound_mode": "mixed"}
+      },
+      "char_filter": {
+        "strip_corp": {"type": "pattern_replace", "pattern": "\\(주\\)|㈜|주식회사", "replacement": " "},
+        "strip_space": {"type": "pattern_replace", "pattern": "\\s+", "replacement": ""},
+        "group_hangul": {"type": "mapping", "mappings": ["sk => 에스케이", "SK => 에스케이", "Sk => 에스케이", "lg => 엘지", "LG => 엘지", "Lg => 엘지", "kt => 케이티", "KT => 케이티", "Kt => 케이티", "cj => 씨제이", "CJ => 씨제이", "Cj => 씨제이", "gs => 지에스", "GS => 지에스", "Gs => 지에스", "ls => 엘에스", "LS => 엘에스", "Ls => 엘에스", "kb => 케이비", "KB => 케이비", "Kb => 케이비", "hdc => 에이치디씨", "HDC => 에이치디씨", "Hdc => 에이치디씨", "hd => 에이치디", "HD => 에이치디", "Hd => 에이치디", "hl => 에이치엘", "HL => 에이치엘", "Hl => 에이치엘", "dl => 디엘", "DL => 디엘", "Dl => 디엘", "dn => 디엔", "DN => 디엔", "Dn => 디엔", "nh => 엔에이치", "NH => 엔에이치", "Nh => 엔에이치", "kcc => 케이씨씨", "KCC => 케이씨씨", "Kcc => 케이씨씨", "kg => 케이지", "KG => 케이지", "Kg => 케이지", "sd => 에스디", "SD => 에스디", "Sd => 에스디", "sm => 에스엠", "SM => 에스엠", "Sm => 에스엠", "yg => 와이지", "YG => 와이지", "Yg => 와이지", "jyp => 제이와이피", "JYP => 제이와이피", "Jyp => 제이와이피"]}
+      },
+      "filter": {
+        "prefix_ngram": {"type": "edge_ngram", "min_gram": 1, "max_gram": 20}
+      },
+      "normalizer": {
+        "lower": {"type": "custom", "filter": ["lowercase"]}
+      },
+      "analyzer": {
+        "ko": {"char_filter": ["strip_corp"], "tokenizer": "nori_mixed", "filter": ["lowercase"]},
+        "prefix_index": {"char_filter": ["strip_corp", "strip_space"], "tokenizer": "keyword", "filter": ["lowercase", "prefix_ngram"]},
+        "prefix_search": {"char_filter": ["strip_corp", "strip_space"], "tokenizer": "keyword", "filter": ["lowercase"]},
+        "alias_index": {"char_filter": ["strip_corp", "group_hangul", "strip_space"], "tokenizer": "keyword", "filter": ["lowercase", "prefix_ngram"]},
+        "alias_search": {"char_filter": ["strip_corp", "group_hangul", "strip_space"], "tokenizer": "keyword", "filter": ["lowercase"]}
+      }
+    }
+  },
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "market": {"type": "keyword"},
+      "symbol": {
+        "type": "keyword",
+        "normalizer": "lower",
+        "fields": {
+          "prefix": {"type": "text", "analyzer": "prefix_index", "search_analyzer": "prefix_search", "norms": false, "index_options": "docs"}
+        }
+      },
+      "name": {
+        "type": "text",
+        "analyzer": "ko",
+        "norms": false,
+        "index_options": "docs",
+        "fields": {
+          "prefix": {"type": "text", "analyzer": "prefix_index", "search_analyzer": "prefix_search", "norms": false, "index_options": "docs"},
+          "alias": {"type": "text", "analyzer": "alias_index", "search_analyzer": "alias_search", "norms": false, "index_options": "docs"}
+        }
+      },
+      "legal_name": {
+        "type": "text",
+        "analyzer": "ko",
+        "norms": false,
+        "index_options": "docs",
+        "fields": {
+          "prefix": {"type": "text", "analyzer": "prefix_index", "search_analyzer": "prefix_search", "norms": false, "index_options": "docs"},
+          "alias": {"type": "text", "analyzer": "alias_index", "search_analyzer": "alias_search", "norms": false, "index_options": "docs"}
+        }
+      },
+      "name_chosung": {"type": "text", "analyzer": "prefix_index", "search_analyzer": "prefix_search", "norms": false, "index_options": "docs"},
+      "currency": {"type": "keyword"},
+      "exchange": {"type": "keyword"},
+      "is_etf": {"type": "boolean"},
+      "asset_class": {"type": "keyword"},
+      "value_rank": {"type": "integer"}
+    }
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 0
+  },
+  "mappings": {
+    "properties": {
+      "alert_id": {
+        "type": "keyword"
+      },
+      "type": {
+        "type": "keyword"
+      },
+      "market": {
+        "type": "keyword"
+      },
+      "currency": {
+        "type": "keyword"
+      },
+      "symbol": {
+        "type": "keyword"
+      },
+      "user_key": {
+        "type": "keyword"
+      },
+      "replay": {
+        "type": "boolean"
+      },
+      "ts": {
+        "type": "date"
+      },
+      "indexed_at": {
+        "type": "date"
+      },
+      "price": {
+        "type": "double"
+      },
+      "day_return": {
+        "type": "double"
+      },
+      "sigma_daily": {
+        "type": "double"
+      },
+      "multiple": {
+        "type": "double"
+      },
+      "rv_intraday": {
+        "type": "double"
+      },
+      "stop_price": {
+        "type": "double"
+      }
+    }
+  }
+}

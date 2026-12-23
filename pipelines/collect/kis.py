@@ -59,6 +59,21 @@ def _token_from_file_or_issue() -> str:
     return j["access_token"]
 
 
+def approval_key() -> str:
+    """실시간(WebSocket) 접속키. pipelines/stream/kis_ws.py가 시세 구독에만 쓴다."""
+    r = S.post(f"{BASE}/oauth2/Approval", json={"grant_type": "client_credentials",
+                                                "appkey": ENV["KIS_APP_KEY"], "secretkey": ENV["KIS_APP_SECRET"]},
+               timeout=30)
+    try:
+        j = r.json()
+    except ValueError:
+        j = {}
+    if "approval_key" not in j:
+        raise RuntimeError(f"KIS 접속키 발급 실패: HTTP {r.status_code} {j.get('error_code', '')} "
+                           f"{j.get('error_description', j.get('msg1', ''))}")
+    return j["approval_key"]
+
+
 def get(path: str, tr_id: str, params: dict) -> dict:
     last = ""
     for attempt in range(8):
@@ -93,3 +108,38 @@ def us_daily(symbol: str, excd: str, end: str = "", adj: bool = True) -> list[di
     j = get("/uapi/overseas-price/v1/quotations/dailyprice", "HHDFS76240000", {
         "AUTH": "", "EXCD": excd, "SYMB": symbol, "GUBN": "0", "BYMD": end, "MODP": "1" if adj else "0"})
     return [x for x in j.get("output2", []) if x.get("xymd")]
+
+
+def kr_quote(code: str) -> dict:
+    """국내주식 현재가 시세. 상장주수(lstn_stcn)·시가총액(hts_avls, 억원)·PER·PBR·EPS·BPS 현재값."""
+    return get("/uapi/domestic-stock/v1/quotations/inquire-price", "FHKST01010100", {
+        "FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code})["output"]
+
+
+def kr_etf_components(code: str) -> tuple[dict, list[dict]]:
+    """국내 ETF 구성종목시세. (ETF 요약, 구성종목 목록)을 돌려준다.
+    구성종목은 비중 상위 30개까지만 오고 연속조회도 없다. 전체 수는 요약의 etf_cnfg_issu_cnt."""
+    j = get("/uapi/etfetn/v1/quotations/inquire-component-stock-price", "FHKST121600C0", {
+        "FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code, "FID_COND_SCR_DIV_CODE": "11216"})
+    return j.get("output1") or {}, j.get("output2") or []
+
+
+def us_quote(symbol: str, excd: str) -> dict:
+    """해외주식 현재가상세. 상장주수(shar)·시가총액(tomv)·PER·PBR·EPS·BPS 현재값. 클래스주는 클래스별 주수다."""
+    return get("/uapi/overseas-price/v1/quotations/price-detail", "HHDFS76200200", {
+        "AUTH": "", "EXCD": excd, "SYMB": symbol})["output"]
+
+
+def kr_short_sale(code: str, start: str, end: str) -> list[dict]:
+    """국내주식 공매도 일별추이. 기간(YYYYMMDD)을 받는다. 일별 행(output2)만 돌려준다."""
+    j = get("/uapi/domestic-stock/v1/quotations/daily-short-sale", "FHPST04830000", {
+        "FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code, "FID_INPUT_DATE_1": start, "FID_INPUT_DATE_2": end})
+    return [x for x in j.get("output2", []) if x.get("stck_bsop_date")]
+
+
+def kr_investor_daily(code: str, day: str) -> list[dict]:
+    """종목별 투자자매매동향(일별). day(YYYYMMDD) 기준 과거로 일별 행(output2)을 준다."""
+    j = get("/uapi/domestic-stock/v1/quotations/investor-trade-by-stock-daily", "FHPTJ04160001", {
+        "FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code, "FID_INPUT_DATE_1": day,
+        "FID_ORG_ADJ_PRC": "", "FID_ETC_CLS_CODE": ""})
+    return [x for x in j.get("output2", []) if x.get("stck_bsop_date")]

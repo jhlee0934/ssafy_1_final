@@ -1,0 +1,23 @@
+{
+  "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 0,
+    "analysis": {
+      "tokenizer": {"nori_mixed": {"type": "nori_tokenizer", "decompound_mode": "mixed"}},
+      "analyzer": {"ko": {"type": "custom", "tokenizer": "nori_mixed", "filter": ["lowercase"]}}
+    }
+  },
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "market": {"type": "keyword"},
+      "symbol": {"type": "keyword"},
+      "title": {"type": "text", "analyzer": "ko"},
+      "form": {"type": "keyword"},
+      "event_type": {"type": "keyword"},
+      "source_id": {"type": "keyword"},
+      "url": {"type": "keyword", "index": false},
+      "filed_at": {"type": "date"}
+    }
+  }
+}

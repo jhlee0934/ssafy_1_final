@@ -10,7 +10,7 @@ from datetime import date
 
 import pandas as pd
 
-from common import load_env, log, raw_dir, session, write_meta
+from common import get_with_key, load_env, log, raw_dir, session, write_meta
 
 SERIES = {
     # name: (통계표코드, 주기, 항목코드)
@@ -30,7 +30,7 @@ def fetch(key: str, stat: str, cycle: str, item: str, start: str, end: str) -> p
     while True:
         url = (f"https://ecos.bok.or.kr/api/StatisticSearch/{key}/json/kr/"
                f"{i}/{i + step - 1}/{stat}/{cycle}/{start}/{end}/{item}")
-        j = s.get(url, timeout=30).json()
+        j = get_with_key(s, url, None, key, timeout=30).json()
         if "StatisticSearch" not in j:
             raise RuntimeError(j.get("RESULT", j))
         block = j["StatisticSearch"]

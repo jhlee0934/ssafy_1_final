@@ -1,0 +1,704 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>공통 틀 시안 · 파고</title>
+  <style>
+/* 파고 프런트 개편 시안의 공통 스타일.
+   변수 이름과 공통 클래스는 frontend/src/styles.css를 그대로 본떴고(시안을 본 코드로 옮길 때 이름이 같게), 값만 다크 단일 테마로 바꿨다.
+   화면 규칙(명세서 5.5)도 그대로다: 모서리는 둥글리지 않고(원형 점 50%만), 글자 크기는 세 단계, 그림자는 떠 있는 요소에만. 벗어난 곳은 index.html에 적었다 */
+:root {
+  /* 등급·자산군 같은 데이터 색은 지금 값 그대로다 */
+  --grade-1: #32856c;
+  --grade-2: #78bfa1;
+  --grade-3: #e9ddc4;
+  --grade-3-ring: #c9b994;
+  --grade-4: #e89960;
+  --grade-5: #c04732;
+  --asset-stock: #2f5fb3;
+  --asset-bond: #4f82d2;
+  --asset-cash: #93b3e6;
+  --on-fill-dark: #1f2328;
+  --on-fill-light: #ffffff;
+
+  /* 다크 단일 테마는 B안으로 확정(사용자 결정 2026-12-22): 글자·면·선·강조를 지도 색(--map-*)에 맞춘다 */
+  --surface: #03050a;
+  --background: #0b0f18;
+  --border: #222935;
+  --text: #e8ecf2;
+  --text-muted: #9aa6b6;
+  --ink: #e8ecf2;
+  --ink-hover: #c9d0da;
+  --on-ink: #03050a;
+  --header-bg: #03050a;
+  --header-line: #222935;
+  --header-text: #ffffff;
+  --header-muted: #9aa6b6;
+  --accent: #9cc0ff;
+  --accent-strong: #c4daff;
+  --accent-soft: #16233c;
+  --on-accent: #03050a;
+  --track: #1a202b;
+  --star: #f2c14e;
+  --compare: #7d8794;
+
+  /* 지도 전용 값. B안에서는 --surface·--text·--text-muted·--accent와 같은 값이라 본 코드에서는 합칠 수 있다 */
+  --map-bg: #03050a;
+  --map-panel: rgb(9 12 20 / 0.78);
+  --map-line: rgb(255 255 255 / 0.14);
+  --map-ink: #e8ecf2;
+  --map-muted: #9aa6b6;
+  --map-glow: #9cc0ff;
+  --map-star: #dfe8ff;
+  --map-neb-1: #2f5fb3;
+  --map-neb-2: #32856c;
+  --map-none: #eef1f4;
+  --map-white: #ffffff;
+
+  --rise: #ff7a70;
+  --fall: #6ea8ff;
+  --danger: #ff8a80;
+  --danger-bg: #3b1d1b;
+  --goal: #4ade80;
+  --warn-bg: #33280f;
+  --profile-stable: #6fcf9f;
+  --profile-neutral: #f5a85b;
+  --profile-aggressive: #ff8a80;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 1rem;
+  --space-4: 1.5rem;
+  --fs-sm: 0.8125rem;
+  --fs-md: 0.9375rem;
+  --fs-lg: 3rem;
+  --shadow-pop: 0 6px 20px rgb(0 0 0 / 0.5);
+
+  color-scheme: dark;
+  /* Pretendard는 본 코드에서 불러오지 않는다(index.html의 '글꼴 확인'). 시안도 같은 글꼴 목록을 써서 지금 서비스와 같은 글꼴로 보인다 */
+  font-family: 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--surface);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 아래 .tokens-a·.tokens-c는 고르지 않은 안이다. 공통 틀 시안(shell.html)의 견본 칸에서 견주어 본 기록으로만 쓴다.
+   A: 지금 다크 토큰 그대로(styles.css의 :root[data-theme='dark']). 지도만 따로 더 어둡다 */
+.tokens-a {
+  --surface: #0f131a;
+  --background: #161b23;
+  --border: #2b323c;
+  --text: #e6e9ee;
+  --text-muted: #9aa4b1;
+  --ink: #e6e9ee;
+  --ink-hover: #c4cad3;
+  --on-ink: #0a0d14;
+  --header-bg: #05070b;
+  --header-line: #232a34;
+  --header-muted: #a3acb9;
+  --accent: #7aa7f0;
+  --accent-strong: #a8c4f5;
+  --accent-soft: #1f2f4a;
+  --on-accent: #0a0d14;
+  --track: #232a34;
+}
+
+/* C: 글자·선·강조는 지도 값, 평평한 화면의 면만 지도 판보다 한 단계 띄운다 */
+.tokens-c {
+  --surface: #080b12;
+  --background: #10151e;
+  --border: #252c38;
+  --header-line: #252c38;
+  --track: #1c222d;
+}
+/* 견본 칸(shell.html)이 자기 안을 그리게 하는 묶음. B의 값은 위 :root와 같다 */
+.tokens-b, .tokens-c {
+  --text: #e8ecf2; --text-muted: #9aa6b6; --ink: #e8ecf2; --ink-hover: #c9d0da; --on-ink: #03050a;
+  --header-bg: #03050a; --header-muted: #9aa6b6;
+  --accent: #9cc0ff; --accent-strong: #c4daff; --accent-soft: #16233c; --on-accent: #03050a;
+}
+.tokens-b { --surface: #03050a; --background: #0b0f18; --border: #222935; --header-line: #222935; --track: #1a202b; }
+
+* { box-sizing: border-box; }
+body { margin: 0; word-break: keep-all; overflow-wrap: break-word; }
+a { color: inherit; text-decoration: none; }
+h1, h2 { font-size: var(--fs-md); font-weight: 600; margin: 0 0 var(--space-2); text-wrap: balance; }
+h3 { font-size: var(--fs-sm); font-weight: 600; margin: 0 0 var(--space-1); }
+p { margin: 0; }
+.link { color: var(--accent); }
+.link:hover { color: var(--accent-strong); }
+button { font: inherit; }
+
+select, .input {
+  min-height: 2rem; padding: 0.3rem 0.6rem; border: 1px solid var(--border);
+  font: inherit; font-size: var(--fs-sm); color: var(--text); background: var(--surface);
+}
+:is(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.button {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 2.5rem; padding: 0 1rem;
+  border: 1px solid var(--ink); background: var(--ink); color: var(--on-ink);
+  font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background-color 150ms;
+}
+.button:hover:not(:disabled) { background: var(--ink-hover); }
+.button:disabled { opacity: 0.6; cursor: default; }
+.button.secondary { background: var(--surface); color: var(--text); border-color: var(--text); }
+.button.secondary:hover:not(:disabled) { background: var(--background); }
+.button.small { min-height: 2rem; padding: 0 0.75rem; font-size: var(--fs-sm); }
+.button.icon { width: 2.5rem; padding: 0; }
+.button.icon.wide { width: auto; padding: 0 0.625rem; gap: 0.375rem; }
+.muted { color: var(--text-muted); font-size: var(--fs-sm); }
+.caption { margin: 0; color: var(--text-muted); font-size: var(--fs-sm); }
+
+.page { display: flex; flex-direction: column; gap: var(--space-4); }
+.page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--space-3); flex-wrap: wrap; }
+.page-head h1 { margin: 0; }
+.split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-4) 2.5rem; align-items: start; }
+.stack { display: flex; flex-direction: column; gap: 2rem; min-width: 0; }
+@media (max-width: 48rem) { .split { grid-template-columns: minmax(0, 1fr); } }
+.section { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.section.ruled { border-top: 1px solid var(--border); padding-top: var(--space-3); }
+.section-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-1) var(--space-3); flex-wrap: wrap; }
+.section-head h2 { margin: 0; }
+
+.hero-label { margin: 0; color: var(--text-muted); font-weight: 400; }
+.hero { margin: 0.1rem 0 0; font-size: var(--fs-lg); font-weight: 600; line-height: 1.1; white-space: nowrap; letter-spacing: -0.03em; }
+.hero .unit { font-size: var(--fs-md); letter-spacing: 0; }
+.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.unit { font-size: var(--fs-sm); font-weight: 400; color: var(--text-muted); margin-left: 0.1em; }
+.card { background: var(--surface); border: 1px solid var(--border); padding: 1.25rem var(--space-4); }
+.notice { margin: 0; padding: 0.75rem var(--space-3); background: var(--warn-bg); font-size: var(--fs-sm); }
+.empty { margin: 0; color: var(--text-muted); }
+.bar-track { position: relative; height: 0.5rem; background: var(--track); overflow: hidden; }
+.bar { display: block; height: 100%; }
+.swatch { display: inline-block; width: 0.625rem; height: 0.625rem; margin-right: 0.3rem; vertical-align: -1px; }
+.swatch.dot { border-radius: 50%; }
+
+.data-table { width: 100%; border-collapse: collapse; }
+.data-table th, .data-table td { padding: 0.55rem 0.6rem; text-align: left; border-top: 1px solid var(--border); }
+.data-table th:first-child, .data-table td:first-child { padding-left: 0; }
+.data-table th:last-child, .data-table td:last-child { padding-right: 0; }
+.data-table thead th { border-top: 0; font-weight: 400; color: var(--text-muted); font-size: var(--fs-sm); }
+.data-table .num { text-align: right; }
+.table-scroll { position: relative; overflow-x: auto; }
+@media (max-width: 48rem) { .data-table { white-space: nowrap; } }
+
+.chip { display: inline-block; padding: 0.05rem 0.4rem; font-size: var(--fs-sm); white-space: nowrap; background: var(--background); color: var(--text-muted); }
+.chip.danger { background: var(--danger-bg); color: var(--danger); }
+
+.seg { display: inline-flex; border: 1px solid var(--text); overflow: hidden; }
+.seg button { min-height: 2rem; border: 0; background: var(--surface); padding: 0 0.75rem; font: inherit; font-size: var(--fs-sm); cursor: pointer; color: var(--text); white-space: nowrap; transition: background-color 150ms; }
+.seg button + button { border-left: 1px solid var(--text); }
+.seg button[aria-pressed='true'] { background: var(--ink); color: var(--on-ink); font-weight: 600; }
+
+.tabs { display: flex; gap: var(--space-4); border-bottom: 1px solid var(--border); }
+.tabs button { display: inline-flex; align-items: center; min-height: 2.5rem; padding: 0; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; font: inherit; color: var(--text-muted); cursor: pointer; }
+.tabs [aria-selected='true'] { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+[hidden] { display: none !important; }
+
+/* 시안 조작 띠: 실제 화면에는 없다. 시안의 상태를 바꾸는 용도 */
+.mockbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem var(--space-3); padding: 0.375rem var(--space-4);
+  background: #000; border-bottom: 1px dashed rgb(255 255 255 / 0.35); font-size: var(--fs-sm); color: #9aa6b6;
+}
+.mockbar a { color: #e8ecf2; text-decoration: underline; text-underline-offset: 3px; }
+.mockbar a[aria-current='true'] { color: #9cc0ff; font-weight: 600; text-decoration: none; }
+.mockbar .mock-name { font-weight: 600; color: #e8ecf2; }
+.mockbar .mock-states { display: flex; flex-wrap: wrap; gap: 0.125rem 0.875rem; }
+
+/* 공통 틀: 3탭 머리 띠, 종 아이콘, 알림 서랍 */
+.header {
+  position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 0.75rem var(--space-4);
+  padding: 0.625rem var(--space-4); background: var(--header-bg); color: var(--header-text); border-bottom: 1px solid var(--header-line);
+}
+.brand { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
+.brand .ko { font-weight: 700; letter-spacing: -0.02em; }
+.brand .en { font-size: var(--fs-sm); font-weight: 600; letter-spacing: 0.2em; color: var(--header-muted); }
+.menu { display: flex; align-items: center; gap: 1.5rem; }
+.menu a { display: inline-flex; align-items: center; color: var(--header-muted); white-space: nowrap; padding: 0.4rem 0; border-bottom: 2px solid transparent; transition: color 150ms; }
+.menu a:hover { color: var(--header-text); }
+.menu a[aria-current='page'] { color: var(--header-text); font-weight: 600; border-bottom-color: var(--accent); }
+.header-right { margin-left: auto; display: flex; align-items: center; gap: var(--space-3); }
+.bell {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem; padding: 0;
+  border: 1px solid rgb(255 255 255 / 0.28); background: none; color: var(--header-text); cursor: pointer; transition: border-color 150ms;
+}
+.bell:hover, .bell[aria-expanded='true'] { border-color: var(--header-text); }
+.bell .badge {
+  position: absolute; top: -0.45rem; right: -0.55rem; min-width: 1.25rem; padding: 0 0.3rem; background: var(--accent); color: var(--on-accent);
+  font-size: var(--fs-sm); font-weight: 600; line-height: 1.25rem; text-align: center;
+}
+.account { color: var(--header-text); white-space: nowrap; }
+.account:hover { color: var(--header-muted); }
+.main { width: 100%; max-width: 72rem; margin: 0 auto; padding: var(--space-4); }
+
+.scrim { position: fixed; inset: 0; z-index: 40; background: rgb(0 0 0 / 0.55); }
+/* 떠 있는 면은 바탕보다 한 단계 밝은 --background로 둔다: 어두운 바탕에서는 그림자만으로 떠 보이지 않는다 */
+.drawer {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 41; width: min(26rem, 100vw); display: flex; flex-direction: column;
+  background: var(--background); border-left: 1px solid var(--border); box-shadow: var(--shadow-pop);
+}
+.drawer-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-2); }
+.drawer-head h2 { margin: 0; }
+.drawer-head .n { font-weight: 400; color: var(--text-muted); }
+.drawer-tools { display: flex; gap: 0.375rem; }
+.drawer .seg { margin: 0 var(--space-3) var(--space-2); align-self: flex-start; }
+.drawer .seg button { background: var(--background); }
+.drawer .seg button[aria-pressed='true'] { background: var(--ink); }
+.drawer .button.secondary { background: var(--background); }
+.alert-list { flex: 1; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
+.alert-list li { border-bottom: 1px solid var(--border); }
+.alert-row {
+  display: grid; grid-template-columns: 0.5rem minmax(0, 1fr); column-gap: var(--space-2); row-gap: var(--space-1); align-items: baseline;
+  width: 100%; padding: 0.75rem var(--space-3); border: 0; background: transparent; font: inherit; text-align: left; color: var(--text); cursor: pointer;
+  transition: background-color 150ms;
+}
+.alert-row:hover { background: rgb(255 255 255 / 0.05); }
+.alert-row:focus-visible { outline-offset: -2px; }
+.alert-row .dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; align-self: center; }
+.alert-row .dot.on { background: var(--accent); }
+.alert-row .head { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); min-width: 0; }
+.alert-row .head .chip { background: rgb(255 255 255 / 0.08); }
+.alert-row .head time { margin-left: auto; color: var(--text-muted); white-space: nowrap; }
+.alert-row .text { grid-column: 2; font-size: var(--fs-sm); text-wrap: pretty; }
+.alert-row.read .head strong, .alert-row.read .text { color: var(--text-muted); font-weight: 400; }
+.drawer-foot { padding: var(--space-2) var(--space-3); border-top: 1px solid var(--border); }
+
+/* 어두운 우주 판 위의 유리 패널(ClusterView.vue의 .glass를 본뜸). 안의 공통 클래스가 지도 색을 쓰게 변수를 바꾼다 */
+.glass {
+  background: var(--map-panel); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--map-line); color: var(--map-ink);
+  --text: var(--map-ink); --text-muted: var(--map-muted); --border: var(--map-line); --surface: var(--map-bg);
+  --background: rgb(255 255 255 / 0.06); --accent: var(--map-glow); --accent-strong: var(--map-white); --track: rgb(255 255 255 / 0.12);
+  --ink: var(--map-ink); --on-ink: var(--map-bg); --ink-hover: #c9d0da;
+}
+.glass a:hover { color: var(--map-glow); }
+.glass :is(button, select, a, input, summary):focus-visible { outline: 2px solid var(--map-glow); outline-offset: 1px; }
+.dbtn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem; min-height: 2rem; padding: 0 0.75rem;
+  border: 1px solid rgb(255 255 255 / 0.28); background: rgb(255 255 255 / 0.04); color: var(--map-ink);
+  font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; white-space: nowrap; transition: background-color 150ms;
+}
+.dbtn:hover { background: rgb(255 255 255 / 0.12); }
+.dbtn.sq { width: 2rem; padding: 0; }
+
+/* AI 해설 칸: 포트폴리오·종목·뉴스에서 같은 모양. 왼쪽 강조선 하나로만 가른다(장식 기호 없음) */
+.ai { display: flex; flex-direction: column; gap: var(--space-1); padding-left: 0.875rem; border-left: 2px solid var(--accent); }
+.ai h2, .ai h3 { margin: 0; font-size: var(--fs-sm); font-weight: 600; color: var(--accent); }
+.ai ul { margin: 0; padding-left: 1.1rem; line-height: 1.6; }
+.ai li { text-wrap: pretty; }
+.ai li + li { margin-top: 0.25rem; }
+.ai .src { font-size: var(--fs-sm); color: var(--text-muted); }
+
+/* 차트(시안용 SVG). 글자는 설명 크기 하나만 쓴다 */
+.chart { display: block; width: 100%; }
+.chart text { font-size: var(--fs-sm); fill: var(--text-muted); }
+
+.disclaimer { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); }
+
+@media (max-width: 48rem) {
+  .button, .seg button, .tabs button, select, .dbtn { min-height: 2.75rem; }
+  .button.icon, .dbtn.sq { width: 2.75rem; }
+  .mockbar { padding: 0.375rem var(--space-3); }
+  .header { padding: 0.375rem var(--space-3); gap: 0.5rem var(--space-3); }
+  .menu { gap: 1rem; }
+  .menu a { min-height: 2.75rem; }
+  .bell { width: 2.75rem; height: 2.75rem; }
+  .bell .badge { top: -0.2rem; right: -0.35rem; }
+  .account { display: inline-flex; align-items: center; min-height: 2.75rem; }
+  .main { padding: var(--space-3); }
+}
+/* 휴대폰(360~390px): 세 탭·종·내 정보가 한 줄에 들어가게 로고 글자를 빼고 마크만 둔다 */
+@media (max-width: 30rem) {
+  .brand .ko, .brand .en { display: none; }
+  .header { padding: 0.375rem 0.75rem; gap: 0.5rem; }
+  .menu { gap: 0.75rem; }
+  .header-right { gap: 0.5rem; }
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+  <style>
+    .lead { max-width: 44rem; }
+    .changes { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--border); max-width: 52rem; }
+    .changes li { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: var(--space-3); padding: 0.55rem 0; border-bottom: 1px solid var(--border); }
+    .changes .was { color: var(--text-muted); }
+    .opts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); align-items: start; }
+    .opt { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+    .opt h3 { font-size: var(--fs-md); margin: 0; }
+    .opt .pick { color: var(--accent); font-weight: 400; }
+    /* 색 견본: 정사각 칸 + 변수 이름 + 값 */
+    .sw-list { list-style: none; margin: 0; padding: 0; font-size: var(--fs-sm); border-top: 1px solid var(--border); }
+    .sw-list li { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; padding: 0.3rem 0; border-bottom: 1px solid var(--border); }
+    .sw { width: 1.5rem; height: 1.5rem; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22); }
+    .sw-list .hex { color: var(--text-muted); }
+    .sw-list .same { color: var(--accent); }
+    /* 견본 화면: 왼쪽은 평평한 화면(표·단추), 오른쪽은 지도 판과 유리 패널. 둘이 만나는 이음매가 안마다 다르다 */
+    .specimen { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); border: 1px solid rgb(255 255 255 / 0.22); min-height: 17rem; }
+    .flat { display: flex; flex-direction: column; background: var(--surface); color: var(--text); min-width: 0; }
+    .flat .bar { display: flex; gap: 0.75rem; height: auto; padding: 0.4rem 0.75rem; background: var(--header-bg); border-bottom: 1px solid var(--header-line); font-size: var(--fs-sm); color: var(--header-muted); }
+    .flat .bar b { color: #fff; box-shadow: 0 2px 0 var(--accent); }
+    .flat .body { display: flex; flex-direction: column; gap: var(--space-2); padding: 0.75rem; font-size: var(--fs-sm); }
+    .flat .body strong { font-size: var(--fs-md); }
+    .flat .row { display: flex; flex-wrap: wrap; gap: 0.375rem; align-items: center; }
+    .flat .button { min-height: 1.75rem; padding: 0 0.6rem; font-size: var(--fs-sm); }
+    .flat table { font-size: var(--fs-sm); }
+    .flat .data-table th, .flat .data-table td { padding: 0.3rem 0.4rem; }
+    .flat .step { padding: 0.3rem 0.5rem; background: var(--background); color: var(--text-muted); }
+    .space-side { position: relative; background: #03050a; overflow: hidden; min-width: 0; }
+    .space-side svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .space-side .glass { position: absolute; left: 0.5rem; right: 0.5rem; bottom: 0.5rem; padding: 0.5rem 0.625rem; font-size: var(--fs-sm); }
+    .verdict { font-size: var(--fs-sm); }
+    .verdict dt { color: var(--text-muted); margin-top: var(--space-1); }
+    .verdict dd { margin: 0; }
+    .merge { max-width: 52rem; }
+    .merge td:first-child, .merge th:first-child { white-space: nowrap; }
+    @media (max-width: 64rem) { .opts { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 48rem) {
+      .changes li { grid-template-columns: minmax(0, 1fr); gap: 0; }
+      .merge { white-space: normal; }
+    }
+    @keyframes tw { 0%, 100% { opacity: 0.15; } 50% { opacity: 0.95; } }
+    .tw { animation: tw 5s ease-in-out infinite; }
+  </style>
+</head>
+<body>
+  <main class="main page">
+    <header class="page-head">
+      <div>
+        <h1>공통 틀</h1>
+        <p class="caption lead">머리 띠는 이 화면 맨 위에 실제로 붙어 있습니다. 종 아이콘을 누르면 알림 서랍이 열리고, 닫기·바깥 누르기·Esc로 닫힙니다.</p>
+      </div>
+    </header>
+
+    <section class="section" aria-labelledby="t-changes">
+      <h2 id="t-changes">머리 띠에서 바뀌는 것</h2>
+      <ul class="changes">
+        <li><span>메뉴</span><span>포트폴리오 · 종목 · 뉴스 세 탭. <span class="was">지금은 관리(포트폴리오·성과·알림)와 둘러보기(종목·종목 묶음·뉴스·공시) 여섯 개.</span> 성과는 포트폴리오 탭의 토글로, 종목 묶음은 종목 탭의 배경 지도로 들어갑니다.</span></li>
+        <li><span>알림</span><span>메뉴에서 빼고 오른쪽 종 아이콘과 읽지 않은 개수로 둡니다. 누르면 오른쪽 서랍에 최근 알림이 열립니다. <span class="was">알림 내역 화면(/alerts)은 없앱니다.</span></span></li>
+        <li><span>검색</span><span>머리 띠 검색창을 없애고 종목 탭 사이드바의 검색으로 합칩니다.</span></li>
+        <li><span>테마</span><span>밝게·어둡게 단추를 없애고 다크 한 가지로 둡니다.</span></li>
+        <li><span>로그인</span><span>로그인해야 쓰는 서비스라 머리 띠에는 '내 정보'만 남습니다. 로그인 전에는 로그인 화면만 보입니다.</span></li>
+        <li><span>휴대폰</span><span>30rem(480px) 아래에서는 로고 글자를 빼고 마크만 두어 세 탭·종·내 정보가 한 줄에 들어갑니다. <span class="was">지금은 메뉴 줄과 검색창 줄이 따로 있어 머리 띠가 세 줄입니다.</span></span></li>
+      </ul>
+    </section>
+
+    <section class="section ruled" aria-labelledby="t-tokens">
+      <h2 id="t-tokens">다크 단일 테마 토큰안: B로 확정</h2>
+      <p class="caption lead">지금은 어두운 색이 두 벌입니다. 평평한 화면이 쓰는 다크 토큰(<code>:root[data-theme='dark']</code>)과 지도만 쓰는 <code>--map-*</code>. 세 안은 이 둘을 어떻게 합치는지가 다릅니다. 등급·자산군 같은 데이터 색은 세 안 모두 지금 값 그대로입니다. <strong>2026-12-22에 B안으로 정했고</strong> 모든 시안은 B로 그려져 있습니다. A·C는 견주어 본 기록으로 남깁니다.</p>
+      <div class="opts" id="opts"></div>
+    </section>
+
+    <section class="section ruled" aria-labelledby="t-merge">
+      <h2 id="t-merge">B안이라 합쳐지는 변수</h2>
+      <div class="table-scroll">
+        <table class="data-table merge">
+          <thead><tr><th scope="col">지도 변수</th><th scope="col">합칠 곳</th><th scope="col">값</th><th scope="col">남기는 까닭·비고</th></tr></thead>
+          <tbody>
+            <tr><td><code>--map-bg</code></td><td><code>--surface</code></td><td>#03050a</td><td>같은 값이 되어 하나로 줄일 수 있습니다</td></tr>
+            <tr><td><code>--map-ink</code></td><td><code>--text</code></td><td>#e8ecf2</td><td>지금 다크 글자 #e6e9ee와 거의 같습니다</td></tr>
+            <tr><td><code>--map-muted</code></td><td><code>--text-muted</code></td><td>#9aa6b6</td><td>바탕 #03050a 위 대비 8:1 이상</td></tr>
+            <tr><td><code>--map-glow</code></td><td><code>--accent</code></td><td>#9cc0ff</td><td>지금 다크 강조 #7aa7f0보다 밝습니다. 링크·주인공 선이 함께 밝아집니다</td></tr>
+            <tr><td><code>--map-panel</code>, <code>--map-line</code></td><td>그대로 둠</td><td>반투명</td><td>유리 패널은 지도 위에서만 쓰므로 지도 전용으로 남깁니다</td></tr>
+            <tr><td><code>--map-star</code>, <code>--map-neb-*</code>, <code>--map-none</code></td><td>그대로 둠</td><td></td><td>별·성운·점수 없는 묶음 색은 지도와 로그인 화면에서만 씁니다</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="caption lead">밝은 테마 묶음(<code>:root</code>의 밝은 값)과 <code>theme.js</code>, <code>index.html</code>의 첫 그림 스크립트, 머리 띠 단추도 함께 지웁니다. 차트 색을 읽는 <code>chartColors()</code>는 모드 분기가 없어집니다.</p>
+    </section>
+
+    <section class="section ruled" aria-labelledby="t-float">
+      <h2 id="t-float">함께 정할 작은 규칙</h2>
+      <ul class="changes">
+        <li><span>떠 있는 면</span><span>서랍·드롭다운·토스트는 바탕(<code>--surface</code>)이 아니라 한 단계 밝은 <code>--background</code> 면에 1px 선으로 둡니다. 어두운 바탕에서는 그림자만으로 떠 보이지 않습니다.</span></li>
+        <li><span>성운·유리 패널</span><span>성운 배경과 블러 유리 패널은 종목 탭과 로그인 화면에만 씁니다. 포트폴리오·뉴스의 표·트리맵·차트는 평평한 면 위에 둡니다.</span></li>
+        <li><span>알림 서랍의 면</span><span>종목 탭에서 열어도 유리 패널이 아니라 평평한 면입니다(모든 탭에서 같은 모양). 지도 위에서만 유리로 바꿀지는 정해야 합니다.</span></li>
+      </ul>
+    </section>
+  </main>
+
+  <script>
+// 파고 프런트 개편 시안의 공통 스크립트: 시안 조작 띠, 3탭 머리 띠, 알림 서랍, 별·성운 배경, 간단한 선 차트.
+// 시안용이라 본 코드(frontend/src)의 스토어·API는 쓰지 않고 예시 값만 그린다
+(function () {
+  // 선 아이콘. frontend/src/components/Icon.vue와 같은 24px 선 모양(Lucide)이고, 종(bell)·넓히기·좁히기·뒤로는 시안에서 새로 더했다
+  const ICONS = {
+    bell: ['M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9', 'M10.3 21a1.94 1.94 0 0 0 3.4 0'],
+    close: ['M18 6 6 18', 'M6 6l12 12'],
+    back: ['M15 18l-6-6 6-6'],
+    widen: ['M15 3h6v6', 'M9 21H3v-6', 'M21 3l-7 7', 'M3 21l7-7'],
+    narrow: ['M4 14h6v6', 'M20 10h-6V4', 'M14 10l7-7', 'M3 21l7-7'],
+    upload: ['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'M17 8 12 3 7 8', 'M12 3v12'],
+    download: ['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'M7 10l5 5 5-5', 'M12 15V3'],
+    edit: ['M12 20h9', 'M16.4 3.6a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z'],
+    save: ['M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z', 'M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7', 'M7 3v4a1 1 0 0 0 1 1h7'],
+    plus: ['M5 12h14', 'M12 5v14'],
+    undo: ['M9 14 4 9l5-5', 'M4 9h10.5a5.5 5.5 0 0 1 0 11H11'],
+    alert: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M12 8v4', 'M12 16h.01'],
+    star: ['M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z'],
+  }
+  function icon(name, size = 18, fill = 'none') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${fill}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ICONS[name].map((d) => `<path d="${d}"/>`).join('')}</svg>`
+  }
+  // frontend/src/assets/pago-mark.svg 그대로(물결 아래 세로선이 파도의 높이를 잰다)
+  const mark = (size = 28) => `<svg width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#1f4a96"/><path d="M25 31V44" fill="none" stroke="#93b3e6" stroke-width="3.5" stroke-linecap="round"/><path d="M9 44C15 44 18 21 25 21C32 21 34 44 40 44C45 44 47 33 55 33" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+
+  // 예시 알림. 문장 틀은 frontend/src/copy.js의 alertText와 같다
+  const ALERTS = [
+    { type: 'urgent', title: '확인이 필요한 변화', pf: '기본 포트폴리오', time: '12분 전', unread: true, text: '주식 비율 68.0%가 이번 기준 57.6%에서 10%p 넘게 벗어났습니다' },
+    { type: 'surge', title: '가격 급변', time: '34분 전', unread: true, text: 'SK하이닉스 171,200원(−6.2%) · 평소 하루 변동의 2.8배' },
+    { type: 'disclosure', title: '새 공시', time: '오늘', unread: true, text: 'NAVER · 주요사항보고서(자기주식취득결정)' },
+    { type: 'sentiment', title: '시장 심리 전환', pf: '기본 포트폴리오', time: '어제', text: '시장 심리가 공포 구간(31)에 들어섰습니다. 이번 기준 주식 비율이 61.0% → 57.6%가 되어, 1,653,000원을 현금으로 둘 몫이 생겼습니다.' },
+    { type: 'checkup', title: '점검일', pf: '기본 포트폴리오', time: '12월 19일', text: '오늘 점검에서 조정할 것이 있습니다: 자산 비율이 허용 폭을 벗어남, 묶음 집중 한도 초과' },
+    { type: 'stoploss', title: '손절선', time: '12월 18일', text: '현대차 208,500원 · 손절선 210,000원 아래로 내려왔습니다' },
+    { type: 'disclosure', title: '새 공시', time: '12월 17일', text: '삼성전자 · 현금ㆍ현물배당결정' },
+    { type: 'surge', title: '가격 급변', time: '12월 16일', text: 'NVIDIA $148.20(+5.4%) · 평소 하루 변동의 2.1배' },
+  ]
+  const ALERT_TABS = [
+    { key: 'all', label: '전체', types: null },
+    { key: 'pf', label: '점검·변화', types: ['checkup', 'urgent', 'sentiment'] },
+    { key: 'price', label: '가격', types: ['surge', 'stoploss'] },
+    { key: 'disclosure', label: '공시', types: ['disclosure'] },
+  ]
+
+  const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch])
+
+  function alertRows(tab) {
+    const types = ALERT_TABS.find((t) => t.key === tab).types
+    return ALERTS.filter((a) => !types || types.includes(a.type)).map((a) => `
+      <li><button type="button" class="alert-row${a.unread ? '' : ' read'}">
+        <span class="dot${a.unread ? ' on' : ''}" aria-hidden="true"></span>
+        <span class="head">${a.unread ? '<span class="sr-only">읽지 않음</span>' : ''}<strong>${a.title}</strong>${a.pf ? `<span class="chip">${a.pf}</span>` : ''}<time>${a.time}</time></span>
+        <span class="text">${esc(a.text)}</span>
+      </button></li>`).join('')
+  }
+
+  let drawerEl = null
+  let scrimEl = null
+  let bellEl = null
+  let alertTab = 'all'
+  const unread = () => ALERTS.filter((a) => a.unread).length
+
+  function paintDrawer() {
+    const n = unread()
+    drawerEl.innerHTML = `
+      <div class="drawer-head">
+        <h2 id="drawer-title">알림 <span class="n">읽지 않음 ${n}</span></h2>
+        <span class="drawer-tools">
+          <button type="button" class="button secondary small" data-act="read-all" ${n ? '' : 'disabled'}>모두 읽음</button>
+          <button type="button" class="button secondary small" data-act="close">닫기</button>
+        </span>
+      </div>
+      <div class="seg" role="group" aria-label="알림 종류">
+        ${ALERT_TABS.map((t) => `<button type="button" data-tab="${t.key}" aria-pressed="${t.key === alertTab}">${t.label}</button>`).join('')}
+      </div>
+      <ul class="alert-list">${alertRows(alertTab)}</ul>
+      <p class="drawer-foot caption">최근 50건까지 보입니다. 누르면 읽음이 되고 해당 화면으로 갑니다(점검·변화 → 포트폴리오, 가격 → 종목, 공시 → 원문).</p>`
+    const badge = bellEl.querySelector('.badge')
+    badge.hidden = !n
+    badge.firstChild.textContent = n
+  }
+
+  function setDrawer(open) {
+    drawerEl.hidden = scrimEl.hidden = !open
+    bellEl.setAttribute('aria-expanded', String(open))
+    if (open) paintDrawer()
+  }
+
+  // 시안 상태는 주소의 #으로 둔다(예: stocks.html#detail). '+'로 여러 값을 함께 쓴다(예: #perf+clean)
+  const stateParts = () => decodeURIComponent(location.hash.slice(1)).split('+').filter(Boolean)
+
+  function shell({ tab = null, name, states = [], onState = null, header = true }) {
+    const bar = document.createElement('div')
+    bar.className = 'mockbar'
+    bar.innerHTML = `
+      ${name.startsWith("파고 프런트") ? "" : `<a href="index.html">시안 목록</a>`}
+      <span class="mock-name">${name}</span>
+      <nav class="mock-states" aria-label="시안 상태">${states.map((s) => `<a href="#${s.hash}">${s.label}</a>`).join('')}</nav>`
+
+    const frag = document.createDocumentFragment()
+    frag.append(bar)
+    if (header) {
+      const head = document.createElement('header')
+      head.className = 'header'
+      const link = (key, href, label) => `<a href="${href}"${tab === key ? ' aria-current="page"' : ''}>${label}</a>`
+      head.innerHTML = `
+        <a href="portfolio.html" class="brand" aria-label="파고 PAGO 첫 화면">${mark()}<span class="ko">파고</span><span class="en" aria-hidden="true">PAGO</span></a>
+        <nav class="menu" aria-label="주 메뉴">${link('portfolio', 'portfolio.html', '포트폴리오')}${link('stocks', 'stocks.html', '종목')}${link('news', 'news.html', '뉴스')}</nav>
+        <div class="header-right">
+          <button type="button" class="bell" aria-label="알림" title="알림" aria-haspopup="dialog" aria-expanded="false">${icon('bell')}<span class="badge">0<span class="sr-only">개 읽지 않음</span></span></button>
+          <a href="#" class="account">내 정보</a>
+        </div>`
+      scrimEl = Object.assign(document.createElement('div'), { className: 'scrim', hidden: true })
+      drawerEl = Object.assign(document.createElement('aside'), { className: 'drawer', hidden: true })
+      drawerEl.setAttribute('role', 'dialog')
+      drawerEl.setAttribute('aria-labelledby', 'drawer-title')
+      bellEl = head.querySelector('.bell')
+      bellEl.addEventListener('click', () => setDrawer(drawerEl.hidden))
+      scrimEl.addEventListener('click', () => setDrawer(false))
+      drawerEl.addEventListener('click', (e) => {
+        const t = e.target.closest('button')
+        if (!t) return
+        if (t.dataset.act === 'close') return setDrawer(false)
+        if (t.dataset.act === 'read-all') ALERTS.forEach((a) => { a.unread = false })
+        if (t.dataset.tab) alertTab = t.dataset.tab
+        if (t.classList.contains('alert-row')) {
+          const shown = ALERTS.filter((a) => { const ty = ALERT_TABS.find((x) => x.key === alertTab).types; return !ty || ty.includes(a.type) })
+          const i = [...drawerEl.querySelectorAll('.alert-row')].indexOf(t)
+          if (shown[i]) shown[i].unread = false
+        }
+        paintDrawer()
+      })
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !drawerEl.hidden) setDrawer(false) })
+      frag.append(head, scrimEl, drawerEl)
+    }
+    document.body.prepend(frag)
+    if (header) paintDrawer()
+
+    const apply = () => {
+      const parts = stateParts()
+      const now = parts.join('+') || (states[0] && states[0].hash) || ''
+      bar.querySelectorAll('.mock-states a').forEach((a) => a.setAttribute('aria-current', String(decodeURIComponent(a.getAttribute('href')) === `#${now}`)))
+      if (header) setDrawer(parts.includes('drawer'))
+      if (onState) onState(parts.length ? parts : (states[0] ? states[0].hash.split('+') : []))
+    }
+    window.addEventListener('hashchange', apply)
+    apply()
+  }
+
+  // 씨앗 고정 난수(ClusterZoomMap.vue의 seeded와 같다): 새로고침해도 별·점이 같은 자리에 있다
+  function seeded(seed) {
+    return () => {
+      seed = (seed + 0x6d2b79f5) | 0
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+    }
+  }
+
+  // 별과 성운(ClusterZoomMap.vue): 별 수는 판 크기에 비례, 다섯에 하나만 반짝인다. 성운은 파랑·초록 방사형 면 둘
+  function sky(w, h, id = 'sky') {
+    const rnd = seeded(7)
+    const n = Math.round(Math.min(260, (w * h) / 3600))
+    let stars = ''
+    for (let i = 0; i < n; i++) {
+      const r = [0.5, 0.6, 0.7, 0.9, 1.1, 1.4][Math.floor(rnd() * 6)]
+      const x = rnd() * w
+      const y = rnd() * h
+      const o = 0.25 + rnd() * 0.65
+      const tw = i % 5 === 0 ? ` class="tw" style="animation-delay:-${(rnd() * 6).toFixed(1)}s;animation-duration:${(3 + rnd() * 4).toFixed(1)}s"` : ''
+      stars += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="#dfe8ff" opacity="${o.toFixed(2)}"${tw}/>`
+    }
+    return `<defs>
+        <radialGradient id="${id}-neb-0" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#2f5fb3" stop-opacity="0.22"/><stop offset="1" stop-color="#2f5fb3" stop-opacity="0"/></radialGradient>
+        <radialGradient id="${id}-neb-1" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#32856c" stop-opacity="0.12"/><stop offset="1" stop-color="#32856c" stop-opacity="0"/></radialGradient>
+      </defs>
+      <ellipse cx="${w * 0.42}" cy="${h * 0.45}" rx="${w * 0.38}" ry="${h * 0.42}" fill="url(#${id}-neb-0)"/>
+      <ellipse cx="${w * 0.7}" cy="${h * 0.75}" rx="${w * 0.3}" ry="${h * 0.3}" fill="url(#${id}-neb-1)"/>
+      <g>${stars}</g>`
+  }
+
+  // 예시 시계열(난수 걸음). 씨앗이 같으면 늘 같은 선이다
+  function walk(seed, n, start, drift, vol) {
+    const rnd = seeded(seed)
+    const out = [start]
+    for (let i = 1; i < n; i++) out.push(out[i - 1] * (1 + drift + (rnd() - 0.5) * 2 * vol))
+    return out
+  }
+
+  // 간단한 선 차트. 칸의 실제 폭(px)으로 그려 글자가 눌리지 않는다. fan: 마지막 값에서 한 달 뒤 범위로 벌어지는 부채꼴
+  function lineChart(el, { series, xLabels = [], height = 220, yFormat = String, fan = null, label = '' }) {
+    const w = Math.max(el.clientWidth, 220)
+    const h = height
+    const pad = { l: 2, r: 62, t: 8, b: 22 }
+    const all = series.flatMap((s) => s.values).concat(fan ? [fan.lo, fan.hi] : [])
+    let lo = Math.min(...all)
+    let hi = Math.max(...all)
+    const m = (hi - lo) * 0.08
+    lo -= m
+    hi += m
+    const n = series[0].values.length
+    const plotW = (w - pad.l - pad.r) * (fan ? 0.9 : 1)
+    const X = (i) => pad.l + (plotW * i) / (n - 1)
+    const Y = (v) => pad.t + (h - pad.t - pad.b) * (1 - (v - lo) / (hi - lo))
+    let s = ''
+    for (let i = 0; i < 4; i++) {
+      const v = lo + ((hi - lo) * (i + 0.5)) / 4
+      s += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--border)" stroke-width="1"/>`
+      s += `<text x="${w - pad.r + 6}" y="${(Y(v) + 4).toFixed(1)}">${yFormat(v)}</text>`
+    }
+    xLabels.forEach((t, i) => {
+      const x = pad.l + (plotW * i) / Math.max(xLabels.length - 1, 1)
+      s += `<text x="${x.toFixed(1)}" y="${h - 5}" text-anchor="${i === 0 ? 'start' : i === xLabels.length - 1 ? 'end' : 'middle'}">${t}</text>`
+    })
+    if (fan) {
+      const lastX = X(n - 1)
+      const lastY = Y(series[0].values[n - 1])
+      const endX = w - pad.r
+      s += `<polygon points="${lastX},${lastY} ${endX},${Y(fan.hi)} ${endX},${Y(fan.lo)}" fill="var(--accent)" opacity="0.18"/>`
+    }
+    for (const sr of series) {
+      const d = sr.values.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(v).toFixed(1)}`).join('')
+      s += `<path d="${d}" fill="none" stroke="${sr.color}" stroke-width="${sr.dash ? 1.5 : 2}"${sr.dash ? ' stroke-dasharray="4 4"' : ''} stroke-linejoin="round"/>`
+    }
+    el.innerHTML = `<svg class="chart" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(label)}">${s}</svg>`
+  }
+
+  window.Mock = { shell, icon, mark, seeded, sky, walk, lineChart, esc, stateParts }
+})()
+</script>
+  <script>
+    const OPTS = [
+      { key: 'a', title: 'A. 지금 다크 토큰 그대로', note: '밝은 테마만 지우고 값은 손대지 않습니다. 지도는 따로 더 어둡습니다.',
+        sw: [['--surface', '#0f131a', '바탕'], ['--background', '#161b23', '단차'], ['--border', '#2b323c', '선'], ['--text', '#e6e9ee', '글자'], ['--text-muted', '#9aa4b1', '흐린 글자'], ['--accent', '#7aa7f0', '강조'], ['--header-bg', '#05070b', '머리 띠'], ['--map-bg', '#03050a', '지도 판(따로)']],
+        good: '바꿀 것이 가장 적고, 표·차트가 지금 다크 모드에서 검증된 대비 그대로입니다.',
+        bad: '탭을 오갈 때 바탕이 #0f131a ↔ #03050a로, 강조 파랑이 #7aa7f0 ↔ #9cc0ff로 달라집니다. 변수는 두 벌 그대로 남습니다.' },
+      { key: 'b', title: 'B. 지도 색으로 통일', pick: '확정', note: '글자·면·선·강조를 모두 지도 값에 맞춥니다.',
+        sw: [['--surface', '#03050a', '바탕 = 지도 판', true], ['--background', '#0b0f18', '단차'], ['--border', '#222935', '선'], ['--text', '#e8ecf2', '글자 = 지도 글자', true], ['--text-muted', '#9aa6b6', '흐린 글자 = 지도', true], ['--accent', '#9cc0ff', '강조 = 지도 빛', true], ['--header-bg', '#03050a', '머리 띠'], ['--map-bg', '#03050a', '지도 판(같음)', true]],
+        good: '세 탭의 바탕·글자·강조가 한 벌이 되고 변수 넷이 줄어듭니다. 지도에서 평평한 화면으로 넘어가도 이음매가 없습니다.',
+        bad: '거의 검은 바탕이라 표·트리맵의 구획이 1px 선에 더 기댑니다. 머리 띠와 본문 바탕이 같아져 머리 띠는 아래 선으로만 구분됩니다.' },
+      { key: 'c', title: 'C. 글자·강조만 통일, 면은 한 단계 띄움', note: '지도 판을 가장 깊은 층으로 두고, 평평한 화면은 그 위 한 단계 면에 둡니다.',
+        sw: [['--surface', '#080b12', '바탕'], ['--background', '#10151e', '단차'], ['--border', '#252c38', '선'], ['--text', '#e8ecf2', '글자 = 지도 글자', true], ['--text-muted', '#9aa6b6', '흐린 글자 = 지도', true], ['--accent', '#9cc0ff', '강조 = 지도 빛', true], ['--header-bg', '#03050a', '머리 띠 = 지도 판', true], ['--map-bg', '#03050a', '지도 판(한 단계 아래)']],
+        good: '글자·강조는 한 벌이고, 머리 띠(#03050a)와 본문(#080b12)이 면으로도 구분됩니다. 긴 표를 읽을 때 대비가 B보다 조금 부드럽습니다.',
+        bad: '지도와 평평한 화면 사이에 옅은 단차가 남습니다. <code>--map-bg</code>는 합치지 못하고 따로 둡니다.' },
+    ]
+    const stars = Mock.sky(260, 280, 'sp')
+    document.getElementById('opts').innerHTML = OPTS.map((o) => `
+      <article class="opt tokens-${o.key}">
+        <h3>${o.title}${o.pick ? ` <span class="pick">· ${o.pick}</span>` : ''}</h3>
+        <p class="caption">${o.note}</p>
+        <div class="specimen" aria-label="${o.title} 견본 화면">
+          <div class="flat">
+            <div class="bar"><b>포트폴리오</b><span>종목</span><span>뉴스</span></div>
+            <div class="body">
+              <strong>평평한 화면</strong>
+              <span style="color: var(--text-muted)">흐린 글자 · 기준일 2026-12-21</span>
+              <div class="row"><span class="button">저장</span><span class="button secondary">조정안 보기</span><span class="link">링크</span></div>
+              <div class="row">${[1, 2, 3, 4, 5].map((g) => `<span><span class="swatch dot" style="background: var(--grade-${g})"></span>${['매우 낮음', '낮음', '보통', '높음', '매우 높음'][g - 1]}</span>`).join('')}</div>
+              <table class="data-table"><tbody>
+                <tr><td>삼성전자</td><td class="num">18.0%</td></tr>
+                <tr><td>SK하이닉스</td><td class="num">12.0%</td></tr>
+              </tbody></table>
+              <span class="step">배경 단차(--background)</span>
+            </div>
+          </div>
+          <div class="space-side">
+            <svg viewBox="0 0 260 280" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${stars.replaceAll('sp-neb', `sp${o.key}-neb`)}</svg>
+            <div class="glass">지도 판과 유리 패널</div>
+          </div>
+        </div>
+        <ul class="sw-list">${o.sw.map(([name, hex, role, same]) => `<li><span class="sw" style="background: ${hex}"></span><span><code>${name}</code> <span class="hex">${role}</span></span><span class="${same ? 'same' : 'hex'}">${hex}</span></li>`).join('')}</ul>
+        <dl class="verdict"><dt>얻는 것</dt><dd>${o.good}</dd><dt>내주는 것</dt><dd>${o.bad}</dd></dl>
+      </article>`).join('')
+
+    Mock.shell({
+      tab: 'portfolio', name: '공통 틀',
+      states: [{ hash: 'drawer', label: '알림 서랍 연 상태' }, { hash: 'tokens', label: '토큰안 비교(B 확정, 서랍 닫음)' }],
+    })
+  </script>
+</body>
+</html>

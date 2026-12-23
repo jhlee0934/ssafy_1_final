@@ -1,0 +1,62 @@
+market,symbol,name,asset_class,risk_bucket,leveraged,broad
+us,SPY,SPDR S&P 500 ETF Trust,equity,risky,false,true
+us,QQQ,Invesco QQQ Trust,equity,risky,false,true
+us,IWM,iShares Russell 2000 ETF,equity,risky,false,true
+us,SOXX,iShares Semiconductor ETF,equity,risky,false,false
+us,SMH,VanEck Semiconductor ETF,equity,risky,false,false
+us,XLK,Technology Select Sector SPDR Fund,equity,risky,false,false
+us,XLF,Financial Select Sector SPDR Fund,equity,risky,false,false
+us,XLE,Energy Select Sector SPDR Fund,equity,risky,false,false
+us,XLV,Health Care Select Sector SPDR Fund,equity,risky,false,false
+us,EWY,iShares MSCI South Korea ETF,equity,risky,false,true
+us,TLT,iShares 20+ Year Treasury Bond ETF,bond,risky,false,false
+us,GLD,SPDR Gold Shares,commodity,risky,false,false
+us,SHY,iShares 1-3 Year Treasury Bond ETF,bond,safe,false,false
+us,IEF,iShares 7-10 Year Treasury Bond ETF,bond,safe,false,false
+us,AGG,iShares Core U.S. Aggregate Bond ETF,bond,safe,false,false
+us,BIL,SPDR Bloomberg 1-3 Month T-Bill ETF,cash,safe,false,false
+us,VOO,Vanguard S&P 500 ETF,equity,risky,false,true
+us,VTI,Vanguard Total Stock Market ETF,equity,risky,false,true
+us,EFA,iShares MSCI EAFE ETF,equity,risky,false,true
+us,EEM,iShares MSCI Emerging Markets ETF,equity,risky,false,true
+us,TQQQ,ProShares UltraPro QQQ,equity,risky,true,true
+us,SQQQ,ProShares UltraPro Short QQQ,equity,risky,true,true
+us,XLY,Consumer Discretionary Select Sector SPDR Fund,equity,risky,false,false
+us,XLI,Industrial Select Sector SPDR Fund,equity,risky,false,false
+us,XLP,Consumer Staples Select Sector SPDR Fund,equity,risky,false,false
+us,XLU,Utilities Select Sector SPDR Fund,equity,risky,false,false
+us,XLB,Materials Select Sector SPDR Fund,equity,risky,false,false
+us,XLRE,Real Estate Select Sector SPDR Fund,equity,risky,false,false
+us,XLC,Communication Services Select Sector SPDR Fund,equity,risky,false,false
+us,SOXL,Direxion Daily Semiconductor Bull 3X Shares,equity,risky,true,false
+us,HYG,iShares iBoxx $ High Yield Corporate Bond ETF,bond,risky,false,false
+us,TIP,iShares TIPS Bond ETF,bond,safe,false,false
+us,SGOV,iShares 0-3 Month Treasury Bond ETF,cash,safe,false,false
+us,SLV,iShares Silver Trust,commodity,risky,false,false
+us,USO,United States Oil Fund,commodity,risky,false,false
+kr,069500,KODEX 200,equity,risky,false,true
+kr,114260,KODEX 국고채3년,bond,safe,false,false
+kr,153130,KODEX 단기채권,bond,safe,false,false
+kr,148070,KIWOOM 국고채10년,bond,risky,false,false
+kr,357870,TIGER CD금리투자KIS(합성),cash,safe,false,false
+kr,229200,KODEX 코스닥150,equity,risky,false,true
+kr,122630,KODEX 레버리지,equity,risky,true,true
+kr,114800,KODEX 인버스,equity,risky,true,true
+kr,252670,KODEX 200선물인버스2X,equity,risky,true,true
+kr,360750,TIGER 미국S&P500,equity,risky,false,true
+kr,133690,TIGER 미국나스닥100,equity,risky,false,true
+kr,091160,KODEX 반도체,equity,risky,false,false
+kr,091230,TIGER 반도체,equity,risky,false,false
+kr,305720,KODEX 2차전지산업,equity,risky,false,false
+kr,091170,KODEX 은행,equity,risky,false,false
+kr,102970,KODEX 증권,equity,risky,false,false
+kr,091180,KODEX 자동차,equity,risky,false,false
+kr,117700,KODEX 건설,equity,risky,false,false
+kr,266420,KODEX 헬스케어,equity,risky,false,false
+kr,117680,KODEX 철강,equity,risky,false,false
+kr,139260,TIGER 200 IT,equity,risky,false,false
+kr,273130,KODEX 종합채권(AA-이상)액티브,bond,safe,false,false
+kr,305080,TIGER 미국채10년선물,bond,risky,false,false
+kr,304660,KODEX 미국30년국채울트라선물(H),bond,risky,false,false
+kr,132030,KODEX 골드선물(H),commodity,risky,false,false
+kr,423160,KODEX KOFR금리액티브(합성),cash,safe,false,false

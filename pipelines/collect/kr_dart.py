@@ -21,7 +21,7 @@ from xml.etree import ElementTree as ET
 
 import pandas as pd
 
-from common import RateLimiter, load_env, log, raw_dir, session, write_meta
+from common import RateLimiter, get_with_key, load_env, log, raw_dir, session, write_meta
 
 API = "https://opendart.fss.or.kr/api"
 OUT = raw_dir("kr", "dart")
@@ -44,7 +44,7 @@ class DartError(RuntimeError):
 
 def call(path: str, **params) -> dict:
     RL.wait()
-    r = S.get(f"{API}/{path}", params={"crtfc_key": KEY, **params}, timeout=60)
+    r = get_with_key(S, f"{API}/{path}", {"crtfc_key": KEY, **params}, KEY, timeout=60)
     j = r.json()
     status = j.get("status")
     if status == "020":  # 요청 제한 초과
@@ -57,7 +57,7 @@ def call(path: str, **params) -> dict:
 # ---------------------------------------------------------------- corps
 def corps() -> pd.DataFrame:
     RL.wait()
-    r = S.get(f"{API}/corpCode.xml", params={"crtfc_key": KEY}, timeout=120)
+    r = get_with_key(S, f"{API}/corpCode.xml", {"crtfc_key": KEY}, KEY, timeout=120)
     with zipfile.ZipFile(io.BytesIO(r.content)) as z:
         xml = z.read(z.namelist()[0])
     rows = [{c.tag: (c.text or "").strip() for c in el} for el in ET.fromstring(xml).iter("list")]
@@ -130,6 +130,17 @@ def disclosures(start: str = "2015-01-01") -> None:
 CORRECTION = r"^\[(?:기재정정|첨부정정|첨부추가|발행조건확정|정정명령부과|연장결정)\]"
 
 
+def dilution_etype(report_nm: str) -> str | None:
+    """공시 제목의 희석성 이벤트 갈래(EVENT_PATTERNS의 키). 배치(events)와 실시간 폴링(pipelines/stream/dart_poll.py)이 함께 쓴다."""
+    if not isinstance(report_nm, str) or re.search("자회사|종속회사", report_nm):
+        return None
+    return next((etype for etype, pat in EVENT_PATTERNS.items() if re.search(pat, report_nm)), None)
+
+
+def is_correction(report_nm: str) -> bool:
+    return isinstance(report_nm, str) and re.search(CORRECTION, report_nm) is not None
+
+
 def events() -> None:
     """disclosures_AB.csv.gz 에서 희석성 이벤트를 뽑는다 (API 호출 없음).
 
@@ -137,12 +148,9 @@ def events() -> None:
     위험 점수 이벤트 갈래는 listed & ~is_correction 행만 센다.
     """
     allx = pd.read_csv(OUT / "disclosures_AB.csv.gz", dtype=str)
-    ev = []
-    for etype, pat in EVENT_PATTERNS.items():
-        m = allx[allx["report_nm"].str.contains(pat, na=False) & ~allx["report_nm"].str.contains("자회사|종속회사", na=False)]
-        ev.append(m.assign(etype=etype))
-    events = pd.concat(ev)[["rcept_dt", "corp_code", "corp_name", "stock_code", "corp_cls", "etype", "report_nm", "rcept_no"]]
-    events["is_correction"] = events["report_nm"].str.contains(CORRECTION, na=False)
+    events = allx.assign(etype=allx["report_nm"].map(dilution_etype)).dropna(subset=["etype"])
+    events = events[["rcept_dt", "corp_code", "corp_name", "stock_code", "corp_cls", "etype", "report_nm", "rcept_no"]]
+    events["is_correction"] = events["report_nm"].map(is_correction)
     events["listed"] = events["corp_cls"].isin(["Y", "K"])
     events = events.sort_values("rcept_dt")
     events.to_csv(OUT / "events_dilution.csv", index=False)

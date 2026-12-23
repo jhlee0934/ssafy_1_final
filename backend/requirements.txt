@@ -1,0 +1,21 @@
+Django>=5.2,<5.3
+psycopg[binary]>=3.2,<3.3
+djangorestframework>=3.16,<3.17
+daphne>=4.2,<4.3
+# Django 내장 RedisCache가 이 클라이언트를 쓴다
+redis>=6.2,<6.3
+# risk 앱의 포트폴리오 위험 계산(명세서 3.4). LedoitWolf는 scikit-learn 것을 쓴다
+numpy>=2.1,<2.3
+pandas>=2.2,<2.3
+scikit-learn>=1.6,<1.7
+# 조정안 카드 묶음의 ERC 비중(risk/curation.erc_weights). scikit-learn이 끌고 오지만 직접 쓰므로 적는다
+scipy>=1.15,<1.16
+# 종목 검색(market/search.py). 서버가 8.17이라 그보다 높은 부 버전 클라이언트를 쓰지 않는다
+elasticsearch>=8.17,<8.18
+# 알림 WebSocket(명세서 4.5). 채널 레이어는 Redis
+channels>=4.2,<4.3
+channels-redis>=4.2,<4.3
+# rule.stoploss 발행과 consume_alerts. 프로듀서(루트 requirements.txt)와 같은 범위
+confluent-kafka>=2.6,<3
+# 뉴스 요약·시장 브리핑의 Claude 호출(feed/summary.py)
+anthropic>=2.24,<3

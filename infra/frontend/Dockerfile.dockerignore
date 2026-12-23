@@ -1,0 +1,7 @@
+# 컨텍스트가 저장소 루트라 data/(수 GB)까지 보내지 않게 필요한 폴더만 넣는다. BuildKit은 Dockerfile 옆의 이 파일을 쓴다
+*
+!frontend
+!infra/frontend
+frontend/node_modules
+frontend/dist
+frontend/.vite

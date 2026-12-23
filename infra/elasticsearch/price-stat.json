@@ -1,0 +1,31 @@
+{
+  "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 0
+  },
+  "mappings": {
+    "properties": {
+      "market": {
+        "type": "keyword"
+      },
+      "symbol": {
+        "type": "keyword"
+      },
+      "ts": {
+        "type": "date"
+      },
+      "indexed_at": {
+        "type": "date"
+      },
+      "price": {
+        "type": "double"
+      },
+      "day_return": {
+        "type": "double"
+      },
+      "rv_intraday": {
+        "type": "double"
+      }
+    }
+  }
+}

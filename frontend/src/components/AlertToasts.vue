@@ -1,0 +1,47 @@
+<script setup>
+import { useAlertsStore } from '../stores/alerts.js'
+
+const alerts = useAlertsStore()
+// 누르면 머리 띠가 알림 서랍을 연다
+const emit = defineEmits(['open'])
+
+function open(id) {
+  alerts.dismiss(id)
+  emit('open')
+}
+</script>
+
+<template>
+  <!-- 새 알림만 읽어 주도록 영역 전체를 polite로 둔다. 토스트는 6초 뒤 사라지고 내역은 알림 서랍에 남는다 -->
+  <div class="toasts" role="status" aria-live="polite">
+    <div v-for="t in alerts.toasts" :key="t.id" class="toast">
+      <button type="button" class="body" @click="open(t.id)">
+        <strong>{{ t.title }}</strong>
+        <span>{{ t.text }}</span>
+      </button>
+      <button type="button" class="close" @click="alerts.dismiss(t.id)">
+        닫기<span class="sr-only"> 알림</span>
+      </button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.toasts {
+  position: fixed; right: var(--space-3); bottom: var(--space-3); z-index: 50;
+  display: flex; flex-direction: column; gap: var(--space-2); width: min(22rem, calc(100vw - 2rem));
+}
+.toast {
+  display: flex; align-items: flex-start; background: var(--background); border: 1px solid var(--border-control);
+  border-left: 3px solid var(--accent); border-radius: var(--radius-md); overflow: hidden; box-shadow: var(--shadow-pop);
+  animation: var(--a-pop);
+}
+.body {
+  flex: 1; display: flex; flex-direction: column; gap: var(--space-1); padding: 0.75rem var(--space-3);
+  border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; color: var(--text);
+}
+.body strong { font-size: var(--fs-sm); }
+.body span { font-size: var(--fs-sm); color: var(--text-muted); line-height: 1.5; text-wrap: pretty; }
+.close { border: 0; background: transparent; padding: 0.75rem; font: inherit; font-size: var(--fs-sm); color: var(--text-muted); cursor: pointer; transition: color 150ms; }
+.close:hover { color: var(--text); }
+</style>

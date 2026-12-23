@@ -13,6 +13,8 @@ venv/
 # Node / Vue
 node_modules/
 dist/
+# Vite 의존성 사전 번들 캐시(컨테이너 안에서 frontend/.vite에 생긴다)
+.vite/
 
 # 데이터·로그·토큰 (수집 데이터와 KIS 토큰 캐시는 커밋하지 않는다)
 data/
@@ -24,3 +26,6 @@ data/
 Thumbs.db
 .idea/
 .vscode/
+
+# model/ 실험의 중간 산출물(표본 CSV 등). 결과 요약만 커밋한다
+model/*/out/
