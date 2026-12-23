@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { SKY_REACH, clampLook, cloudAlpha, fitReach, gridLines, makeLens, mapReach, nebulaSpots, skyRadius, skyStars, toSphere, zoomAround } from './sky.js'
+import { SKY_REACH, clampLook, cloudAlpha, fitReach, gridLines, makeLens, mapReach, nebulaSpots, skyRadius, skyStars, toSphere, zoomAround, homeSky, skyLens } from './sky.js'
 
 const R = 100
 const C = { x: 400, y: 300 }
@@ -161,4 +161,15 @@ test('nebulaSpots: 늘 같은 자리이고 대부분 지도(극) 가까이에 �
   }
   const nearPole = spots.filter((s) => s.d[2] >= Math.cos((70 * Math.PI) / 180)).length
   assert.ok(nearPole >= 16, nearPole)
+})
+
+test('homeSky는 지도를 판에 맞췄을 때와 같은 배율이고, 납작한 판도 끝까지 별이 담긴다', () => {
+  const R = 100 / SKY_REACH
+  const k = 700 / (2 * fitReach(100, R))
+  assert.ok(Math.abs(homeSky(1200, 700).F - k * R) < 1e-6)
+  // 판의 모서리가 시선에서 별을 그리는 한계(dir이 null이 되는 약 101°)보다 안쪽이다
+  const wide = homeSky(1600, 240)
+  assert.ok(2 * Math.atan(Math.hypot(800, 120) / (2 * wide.F)) < (101 * Math.PI) / 180)
+  const p = skyLens(wide).dir([0, 0, 1])
+  assert.deepEqual([p.x, p.y], [800, 120])
 })

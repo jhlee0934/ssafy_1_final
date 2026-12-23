@@ -63,7 +63,8 @@ async function onAlert(type) {
 }
 
 // 빈 칸 자리를 넘기면 App.vue의 SpaceWarpOverlay가 그 칸을 화면 전체로 펴고 종목 지도로 옮긴다
-const onExplore = ({ left, top, width, height }) => { builder.warp = { left, top, width, height } }
+// sky: 그 칸에 비치던 하늘의 시선, to: 지도 하늘의 시선(종목 탭이 채운다), open: 덮개가 걷히기 시작했다
+const onExplore = ({ left, top, width, height, sky = null }) => { builder.warp = { left, top, width, height, sky, to: null, open: false } }
 // 지도 트리를 미리 받아 두어 덮개가 걷힐 때 지도가 이미 그려져 있게 한다
 watch(building, (on) => { if (on) builder.prefetchTree() }, { immediate: true })
 

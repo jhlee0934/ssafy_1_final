@@ -5,10 +5,12 @@ import {
   ASSET_GROUP_NAMES, BUILDER_TEXT, GRADE_NAMES, TREEMAP_HIDDEN, TREEMAP_TEXT, stockSlotText,
   allocBasisText, assetLabel, nextCheckLine, checkLabel, checkPlaces, formatKrwKo, formatPct, formatQuantity, gradeOf, groupLabel, statusCountText, resizeText, shortMoney, TOSS_TEXT,
 } from '../../copy.js'
-import { ASSET_GROUPS, KRW_CASH, SLOT_KEY, assetGroup, assetKey, assetSlice, cellColors, cellHasMark, mapHeight, markCount, dragQuantity, popPlace, proposalView, resizePreview, toNumber } from '../../portfolio.js'
+import { ASSET_GROUPS, KRW_CASH, SLOT_KEY, assetGroup, assetKey, assetSlice, cellHasMark, mapHeight, markCount, dragQuantity, popPlace, proposalView, resizePreview, toNumber } from '../../portfolio.js'
 import { useAuthStore } from '../../stores/auth.js'
 import { usePortfolioStore } from '../../stores/portfolio.js'
-import { cssVar } from '../../theme.js'
+import { homeSky, skyLens } from '../../sky.js'
+import { MAX_LIGHTS, drawGlass, glow, hasGlass } from '../../glass.js'
+import SkyBackdrop from '../SkyBackdrop.vue'
 import { logoBox, logoUrl } from '../../logo.js'
 import Icon from '../Icon.vue'
 import AddAssetPop from './AddAssetPop.vue'
@@ -123,11 +125,14 @@ onBeforeUnmount(() => {
   clearTimeout(goalTimer)
   store.setInlineKey(null)
   cancelAnimationFrame(goalFrame)
+  cancelAnimationFrame(lightFrame)
 })
 // 자산군 보기는 넓으면 좌우로, 좁으면(휴대폰) 위아래로 나눈다(사용자 피드백 2026-12-21).
 // 위아래로 나누면 칸마다 높이가 모자라 판을 높인다
 const narrow = computed(() => width.value < 480)
 const height = computed(() => mapHeight(width.value, room.value))
+const sky = computed(() => homeSky(width.value, height.value))
+const lens = computed(() => skyLens(sky.value))
 // 몫이 0인 자산군 칸은 이름·'0.0%'·느낌표가 겨우 들어가는 만큼만 둔다(사용자 피드백 2026-12-21).
 // 좌우로 나누면 셋을 위아래로 쌓아 '0.0%'(약 30px)에 좌우 여백 8px, 위아래로 나누면 한 줄 높이
 const thin = computed(() => (narrow.value ? 24 : 46))
@@ -182,7 +187,9 @@ const items = computed(() => assets.value.map((a) => {
 // '주식' 하위 칸 안을 군집으로 묶을지(사용자 피드백 2026-12-21). 단추는 그 하위 칸 띠 오른쪽 끝에 있다
 const byCluster = ref(false)
 watch(byCluster, settle)
-const layoutOf = (list, budget) => assetSlice(list, base.value, width.value, height.value, { dir: narrow.value ? 'col' : 'row', thin: thin.value, least: least.value, byCluster: byCluster.value, budget, plan: plan.value })
+// pad: 자산군 박스 색이 칸 둘레로 보이는 두께. 휴대폰은 낮은 칸에 글자가 들어갈 높이를 남기려고 얇게 둔다. subPad: 하위 칸(주식·ETF·군집)은 상자가 없어 틈만 둔다
+const pad = computed(() => (narrow.value ? 3 : 5))
+const layoutOf = (list, budget) => assetSlice(list, base.value, width.value, height.value, { dir: narrow.value ? 'col' : 'row', thin: thin.value, least: least.value, pad: pad.value, subPad: 1, byCluster: byCluster.value, budget, plan: plan.value })
 // 칸을 끄는 동안은 정수 주 사이의 늘어짐(sizing.visual)까지 담은 배치를 그린다. 이웃 칸도 함께 밀려 겹치거나 벌어지지 않는다
 const layout = computed(() => {
   const s = sizing.value
@@ -253,16 +260,64 @@ watch(goalGroup, (g) => {
 
 const inFrame = (f) => (i) => (f.level === 3 ? i.group === 'stock' && !i.etf && i.cluster === f.key
   : f.level === 2 ? i.group === 'stock' && i.etf === (f.key === 'stock-etf') : i.group === f.key)
-// 칸 위 흰 윤기의 가장 짙은 불투명도. 윤기 그라데이션(#tm-sheen) 첫 색과 같은 값
-const SHEEN_LIFT = 0.12
-// 등급 칸의 배경·글자색: 윤기가 가장 밝은 위쪽(이름 글자 자리)에서도 글자 대비 4.5:1을 넘게 배경을 고른다(cellColors).
-// 그래서 1·5등급 칸은 범례 견본보다 살짝 어둡다. 등급 색은 두 모드에서 같아(명세서 5.5) 한 번만 고른다.
-// 현금·점수 없음 칸은 모드마다 다른 빈 칸 색이라 보통 글자색
-const GRADE_CELL = [1, 2, 3, 4, 5].map((g) => cellColors(cssVar(`--grade-${g}`), SHEEN_LIFT))
+// 불빛은 모두 같은 백색이고 색은 유리가 가진다(사용자 요청 2026-12-23): 어느 칸의 빛이든 지나온 유리의 등급 색으로 보인다.
+// 유리가 비켜나 맨눈에 보이는 빛은 번진 동그라미로 그리면 그림 같아(사용자 피드백 2026-12-23) 실제 눈부심을 계산해 이미지로 만든다.
+// 밝기는 거리의 제곱에 반비례하고, 넘치는 밝기는 필름처럼 눌러(1-e^-x) 가운데가 저절로 하얗게 탄다
+const SUN = 300
+const sun = ref('')
+function bakeSun() {
+  const n = 512
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = n
+  const ctx = canvas.getContext('2d')
+  const img = ctx.createImageData(n, n)
+  // 눈동자에서 갈라지는 아주 가는 결. 선으로 보이지 않게 여러 굵기를 섞어 밝기만 조금 흔든다
+  const threads = [47, 113, 263].map((size) => Float32Array.from({ length: size }, () => Math.random() - 0.5))
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const [dx, dy] = [((x + 0.5) / n - 0.5) * 2 * SUN, ((y + 0.5) / n - 0.5) * 2 * SUN]
+      const d = Math.hypot(dx, dy)
+      if (d >= SUN) continue
+      const turn = Math.atan2(dy, dx) / (Math.PI * 2) + 0.5
+      let thread = 0
+      for (const t of threads) {
+        const at = turn * t.length
+        const i = Math.floor(at) % t.length
+        const f = at - Math.floor(at)
+        thread += t[i] + (t[(i + 1) % t.length] - t[i]) * f * f * (3 - 2 * f)
+      }
+      const edge = (1 - (d / SUN) ** 2) ** 2
+      const light = (30 * Math.exp(-((d / 13) ** 2)) + (2600 / (d * d + 64)) * (1 + thread * 0.2 * Math.min(1, d / 40))) * edge
+      const p = (y * n + x) * 4
+      img.data[p] = img.data[p + 1] = img.data[p + 2] = 255
+      // 어두운 끝자락에 띠가 생기지 않게 반 단계 안에서 흩뜨린다
+      img.data[p + 3] = (1 - Math.exp(-light)) * 255 + Math.random() - 0.5
+    }
+  }
+  ctx.putImageData(img, 0, 0)
+  sun.value = canvas.toDataURL()
+}
+// 이웃 빛의 간섭: 칸마다 가장 센 이웃 빛 셋이 가장자리로 스며든다. 칸의 등급 색이 헷갈리지 않게 가장 센 곳도 38%까지,
+// 짧은 변의 45%까지만 들어온다
+const MIX = { most: 0.38, deep: 0.45 }
+const radiusOf = (c) => clamp(Math.min(c.w, c.h) * 0.12, 3, 12)
+// 말린 가장자리에 글자가 걸치지 않게 큰 칸에서는 안쪽으로 들인다
+const padOf = (c) => clamp(Math.min(c.w, c.h) * 0.06 - 2, 0, 6)
+// 유리를 못 그리는 브라우저(WebGL 없음)에서는 등급 색 단색 칸으로 보인다
+const flat = !hasGlass()
+const rootStyle = getComputedStyle(document.documentElement)
+const rgbOf = (name) => { const hex = rootStyle.getPropertyValue(name).trim(); return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) }
+const GLASS_RGB = Object.fromEntries(['glass', ...[1, 2, 3, 4, 5, 'cash'].map((t) => `tile-${t}`)].map((n) => [n, rgbOf(`--${n}`)]))
+// 빛은 칸 모양과 상관없이 둥글고, 쉬는 자리는 종목마다 조금씩 다르되 다시 그려도 그대로다(키로 정한다)
+const lightOf = (c, tile) => {
+  const seed = [...c.key].reduce((t, ch) => (t * 31 + ch.charCodeAt(0)) % 997, 7)
+  return { tile, x: c.w * (0.42 + (seed % 10) * 0.04), y: c.h * (0.66 + (seed % 7) * 0.025), r: Math.max(c.w, c.h) * 0.76 }
+}
 const cells = computed(() => layout.value.cells.filter((c) => byKey.value.has(c.key)).map((c) => {
   const a = byKey.value.get(c.key)
   const g = a.cash_currency ? null : gradeOf(a.score)
-  const look = g ? GRADE_CELL[g - 1] : { bg: 'var(--track)', fg: 'var(--text)' }
+  const light = lightOf(c, g ?? 'cash')
+  const look = { light, bg: flat ? `color-mix(in srgb, var(--tile-${light.tile}) 36%, var(--glass))` : 'transparent', fg: g ? 'var(--on-fill-light)' : 'var(--text)' }
   return { ...c, a, g, look, label: assetLabel(a), link: a.market ? `/stocks/${a.market}/${a.symbol}` : null, tight: layout.value.frames.some((f) => f.tight && f.key === assetGroup(a)) }
 }))
 const frames = computed(() => {
@@ -280,7 +335,9 @@ const frames = computed(() => {
     // 이름과 숫자가 함께 들어가지 않으면 이름만 쓴다(숫자만 있으면 어느 칸인지 모른다)
     const right = icons + 18 + [...shareText].length * 7.5
     const both = f.head ? clipTo(name, f.w - right - 9) : null
-    return { ...f, name, share, shareText, marks, icons, showShare: !!both, text: f.head ? both ?? clipTo(name, f.w - 16 - icons) : null }
+    // 유리가 한 장도 없는 자산군. 좁게 접혀도(thin) 뒤의 불빛과 별이 뚫려 보이지 않게 통째로 막는다
+    const bare = f.level === 1 && !cells.value.some((c) => assetGroup(c.a) === f.key)
+    return { ...f, name, share, shareText, marks, icons, bare, showShare: !!both, text: f.head ? both ?? clipTo(name, f.w - 16 - icons) : null }
   })
 })
 // 좁은 빈 자산군 칸(thin)은 띠 대신 이름·%·+·느낌표를 직접 놓는다: 좌우로 나누면 가운데 맞춰 위아래로, 위아래로 나누면 한 줄로
@@ -369,7 +426,7 @@ const noLogo = ref(new Set())
 const logoOf = (c) => {
   if (!c.a.market) return null
   const url = logoUrl(c.a.market, c.a.symbol)
-  const box = noLogo.value.has(url) ? null : logoBox(c.w, c.h, fits(c) ? 48 : 0)
+  const box = noLogo.value.has(url) ? null : logoBox(c.w, c.h, (big(c) ? 58 : fits(c) ? 48 : (heldAt(c)?.y ?? -6) + 6) + padOf(c))
   return box && { url, ...box }
 }
 const cellMark = (c) => cellHasMark(c, cellChecks(c).length)
@@ -384,7 +441,12 @@ const slot = computed(() => {
   return { ...c, text, lines }
 })
 const slotEl = ref(null)
-const explore = () => emit('explore', slotEl.value.getBoundingClientRect())
+// 빈 칸은 평소에 막아 두고 누르면 덮개가 그 안에 하늘을 띄운다. 판 뒤의 하늘과 같은 자리에서 이어지게 시선을 창 좌표로 함께 보낸다
+function explore() {
+  const { left, top, width: w, height: h } = slotEl.value.getBoundingClientRect()
+  const at = box.value.getBoundingClientRect()
+  emit('explore', { left, top, width: w, height: h, sky: { ...sky.value, x: at.left + sky.value.x, y: at.top + sky.value.y } })
+}
 
 // 처음 구성의 두 경계. 좌우로 나눈 판은 x, 위아래로 나눈 판(휴대폰)은 y로 잰다
 const EDGE_NAMES = { stock: '주식과 채권 경계', cash: '채권과 현금 경계' }
@@ -595,6 +657,10 @@ const sizeTip = computed(() => {
 const gradeText = (c) => (c.a.cash_currency ? TREEMAP_TEXT.cash : c.g ? GRADE_NAMES[c.g - 1] : TREEMAP_TEXT.noScore)
 // 이름은 칸이 넉넉할 때만 칸 폭에 맞게 자른다(13px 굵은 글자: 한글 약 13px, 그 밖 약 7.5px)
 const fits = (c) => c.w > 50 && c.h > 30
+// 넉넉한 칸은 이름을 본문 크기(15px)로 키운다. 폭 어림값(charW)은 13px 기준이라 BIG_SCALE로 맞춘다
+const big = (c) => c.w >= 130 && c.h >= 110
+const BIG_SCALE = 15 / 13
+const nameY = (c) => (big(c) ? 26 : 22)
 const charW = (ch) => (/[ㄱ-힣→]/.test(ch) ? 13 : 7.5)
 const clipTo = (text, w) => {
   let [used, out] = [0, '']
@@ -607,7 +673,7 @@ const clipTo = (text, w) => {
 }
 // 현금 칸은 통화 기호가 종목명, 금액이 주 수 자리에 온다(사용자 요청 2026-12-23)
 const nameOf = (c) => (c.a.cash_currency ? (c.a.cash_currency === 'KRW' ? '₩' : '$') : c.label)
-const clip = (c, mark = 0) => clipTo(nameOf(c), c.w - 18 - mark)
+const clip = (c, mark = 0) => clipTo(nameOf(c), (c.w - 18 - mark) / (big(c) ? BIG_SCALE : 1))
 const liveWeight = (a) => (props.budget && a.weight != null ? a.weight : liveTotal.value > 0 ? liveValue(a) / liveTotal.value : 0)
 // 칸의 주 수(현금은 만·억 단위로 줄인 금액). 이름 아래 줄에 쓰고, 낮은 칸은 이름 옆에 자리가 남을 때만 쓴다
 const heldQty = (c) => (props.embedded || propView.value ? c.a.quantity : rowQty.value.get(c.key))
@@ -635,7 +701,7 @@ const heldAt = (c) => {
   const text = (moved ? [`${before} → ${now}`, now] : [now]).find((t) => textW(t) <= room)
   // 자를 때 쓰는 어림값(charW)은 넉넉해 알약에 쓰면 오른쪽이 남는다. 빈칸·쉼표를 좁게 세고 글자를 가운데에 맞춘다
   const w = text && [...text].reduce((t, ch) => t + (/[ ,.]/.test(ch) ? 3.6 : charW(ch)), 0)
-  return text ? { text, x, y: low ? 22 : 41, moved, w } : null
+  return text ? { text, x, y: low ? 22 : big(c) ? 47 : 41, moved, w } : null
 }
 const bondNote = (c) => (c.a.isDefault && c.h > 68 ? clipTo(BUILDER_TEXT.bondBadge, c.w - 18) : null)
 const enter = (e, c) => { if (e.pointerType === 'mouse') { info.value = c.key; emit('hover', c.key) } }
@@ -734,9 +800,10 @@ const PRESS_MS = 500
 let pressTimer = 0
 let press = null
 function onDown(e, c) {
+  // 변 손잡이가 먼저 받은 누르기가 여기까지 올라온다
+  if (!sizing.value && e.button === 0) dentIn(c.key)
   if (e.pointerType !== 'touch') {
     press = null
-    // 변 손잡이가 먼저 받은 누르기가 여기까지 올라온다
     if (sizing.value) return
     sized = false
     if (e.button !== 0 || !removable(c)) return
@@ -785,6 +852,190 @@ function goStock(link) {
   edit.value = null
   router.push(link)
 }
+
+// 유리와 빛은 따로 움직인다(사용자 요청 2026-12-23). 빛은 판 뒤에 있어 칸이 옮겨 가도 제자리에 남았다가 용수철처럼 새 자리로 따라오고,
+// 칸을 잡고 있는 동안은 제자리를 지키다가 놓는 순간 출발하고, 유리가 비켜난 자리에서는 맨빛이 보인다.
+// 마우스가 판 위에 있으면(잡고 있을 때도) 모든 빛이 그쪽으로 조금씩 쏠리고, 먼 빛일수록 덜 쏠린다. 매 장면 Vue로 다시 그리면 무거워 유리 캔버스만 다시 그리고, 다 멎으면 멈춘다
+const SWING = { k: 55, c: 7.5 }
+const LEAN = { most: 46, near: 0.35, fade: 260 }
+const calm = window.matchMedia('(prefers-reduced-motion: reduce)')
+const lights = new Map()
+// 하이라이트가 돈 각(도). 기기를 기울이면 빛이 도는 iOS처럼 마우스를 따라 조금 돈다
+let tilt = 0
+const TILT = 32
+const aim = ref(null)
+const pane = ref(null)
+const flyPane = ref(null)
+// 누르면 유리가 살짝 눌렸다가 되튄다(사용자 요청 2026-12-23: 출렁이지 않게). 감쇠비가 약 0.6이라 한 번만 조금 넘친다
+const DENT = { k: 520, c: 27, hold: 90 }
+const dents = new Map()
+function dentIn(key) {
+  if (calm.matches) return
+  dents.set(key, { at: 0, v: 0, ...dents.get(key), down: true, since: performance.now() })
+  wakeLights()
+}
+// 칸 밖에서 놓거나 스크롤로 취소돼도 풀리게 창에서 듣는다
+function dentOut() {
+  for (const d of dents.values()) d.down = false
+  wakeLights()
+}
+onMounted(() => { for (const t of ['pointerup', 'pointercancel']) window.addEventListener(t, dentOut) })
+onBeforeUnmount(() => { for (const t of ['pointerup', 'pointercancel']) window.removeEventListener(t, dentOut) })
+// 눌린 칸의 배율. 큰 칸도 가장자리가 최대 6px만 들어간다
+function dentScale(key, w, h, dt) {
+  const d = dents.get(key)
+  if (!d) return 1
+  // 짧게 눌러도 눌린 것이 보이게 잠깐은 눌린 채로 둔다
+  const to = d.down || performance.now() - d.since < DENT.hold ? 1 : 0
+  const steps = Math.ceil(dt * 120)
+  for (let n = 0; n < steps; n++) {
+    d.v += (((to - d.at) * DENT.k - d.v * DENT.c) * dt) / steps
+    d.at += (d.v * dt) / steps
+  }
+  if (!to && Math.abs(d.at) < 0.01 && Math.abs(d.v) < 0.1) { dents.delete(key); return 1 }
+  return 1 - (d.at * 2 * clamp(Math.min(w, h) * 0.03, 1.5, 6)) / Math.max(w, h, 1)
+}
+let lightFrame = 0
+let lightAt = 0
+function aimLight(e) {
+  if (e.pointerType !== 'mouse') return
+  const b = e.currentTarget.getBoundingClientRect()
+  aim.value = { x: ((e.clientX - b.left) / b.width) * width.value, y: ((e.clientY - b.top) / b.height) * height.value }
+}
+// 화면에 지금 보이는 칸의 자리. CSS 전환으로 미끄러지는 중이면 layout의 값(도착할 자리)과 다르다
+const shownAt = (el) => {
+  const m = new DOMMatrixReadOnly(getComputedStyle(el).transform)
+  const box = getComputedStyle(el.firstElementChild)
+  return [m.e, m.f, parseFloat(box.width), parseFloat(box.height)]
+}
+// 점에서 네모(왼쪽 위가 0,0)까지의 거리
+const reachTo = (x, y, w, h) => Math.hypot(Math.max(0, -x, x - w), Math.max(0, -y, y - h))
+// 칸 c의 유리 한 장. 이웃 빛은 가장자리로 스미고, 유리가 줄거나 빛이 흔들려 이웃 빛의 한가운데가 이 유리 뒤로 넘어오면(over) 제 유리에서와 같은 밝기로 비춘다.
+// 집어 든 유리(held)에는 다른 칸의 빛을 따로 비추지 않는다. 뒤 화면이 이미 비쳐 보여 두 번 더해지면 광원 근처에서 갑자기 밝아진다(사용자 피드백 2026-12-23).
+// 집는 순간 모습이 달라지지 않게, 놓여 있을 때 스며 있던 이웃 빛은 제자리에서 멀어지는 만큼 거둔다
+const farOf = (c, l) => clamp(Math.hypot(l.ox - c.x, l.oy - c.y) / Math.max(60, Math.min(l.w, l.h) * 0.8), 0, 1)
+function paneOf(c, l, list, held) {
+  const stay = held ? 1 - farOf(c, l) : 1
+  // 현금은 위험 등급이 없어 유리가 빛을 절반만 통과시킨다
+  const pass = c.look.light.tile === 'cash' ? 0.5 : 1
+  const near = list.filter((o) => o.key !== c.key).map((o) => {
+    const b = lights.get(o.key)
+    const from = reachTo(b.atX - l.ox, b.atY - l.oy, l.w, l.h)
+    const over = held ? 0 : Math.min(1, b.out / 8) * Math.max(0, 1 - from / 8)
+    return { x: b.atX, y: b.atY, r: b.r, from, over, soft: glow(from / b.r) * pass * stay }
+  }).sort((a, b) => Math.max(b.soft, b.over * 2) - Math.max(a.soft, a.over * 2))
+  // 그리지 않는 다음 빛만큼 빼 두면 순서가 바뀌는 순간에도 튀지 않는다
+  const rest = near[MAX_LIGHTS - 1]?.soft ?? 0
+  const size = { w: l.w * l.dent, h: l.h * l.dent }
+  return {
+    x: l.ox + 1 + (l.w - size.w) / 2, y: l.oy + 1 + (l.h - size.h) / 2, ...size, r: radiusOf(size), tile: GLASS_RGB[`tile-${c.look.light.tile}`], glass: GLASS_RGB.glass, pass,
+    // 큰 칸은 길게 풀어 글자 뒤가 띠로 보이지 않게 한다
+    // 이름이 안 들어가는 좁은 칸도 주 수나 통화 기호는 쓴다
+    shade: fits(size) || heldAt(c) || (c.a.cash_currency && c.h > 48) ? (l.h > 320 ? 300 : 136) : 0, deep: Math.max(1, Math.min(l.w, l.h) * MIX.deep),
+    lights: [{ x: l.atX, y: l.atY, r: Math.max(l.r, 1) }, ...near.slice(0, MAX_LIGHTS - 1).map((o) => ({ ...o, soft: MIX.most * Math.max(0, o.soft - rest) }))],
+  }
+}
+function moveLights(dt) {
+  const all = (name) => box.value?.querySelectorAll(name) ?? []
+  const [groups, lamps] = ['.cell', '.lamp'].map(all)
+  let busy = animate.value || springy.value || !!sizing.value || !!toss.value
+  const list = cells.value
+  if ([groups, lamps].some((x) => x.length !== list.length)) return busy
+  const alive = new Set(list.map((c) => c.key))
+  for (const key of lights.keys()) if (!alive.has(key)) lights.delete(key)
+  const turn = aim.value && !calm.matches ? (aim.value.x / width.value - 0.5) * 2 * TILT : 0
+  tilt += (turn - tilt) * (1 - Math.exp(-dt * 6))
+  if (Math.abs(turn - tilt) > 0.2) busy = true
+  const holding = !!sizing.value || !!(toss.value && !toss.value.back)
+  list.forEach((c, i) => {
+    const home = c.look.light
+    const fly = toss.value?.c.key === c.key ? box.value.querySelector('.fly-cell') : null
+    let [ox, oy, w, h] = shownAt(fly ?? groups[i])
+    if (fly) {
+      // 집어 든 칸은 화면 좌표로 그려져 판 좌표로 바꾼다
+      const b = box.value.getBoundingClientRect()
+      ox -= b.left
+      oy -= b.top
+    }
+    // CSS 전환은 animate를 끈 뒤에도 끝까지 간다(화면이 밀려 늦게 시작하면 더 늦게). 칸이 배치한 자리에 닿기 전에 멈추면 유리가 옛 자리에 남는다
+    else if (Math.max(Math.abs(ox - c.x), Math.abs(oy - c.y), Math.abs(w - dims(c).width), Math.abs(h - dims(c).height)) > 0.5) busy = true
+    let l = lights.get(c.key)
+    if (!l) lights.set(c.key, l = { x: home.x, y: home.y, r: home.r, vx: 0, vy: 0, vr: 0, lx: 0, ly: 0, ox, oy })
+    // x·y는 유리 안의 자리라, 유리가 움직인 만큼 반대로 밀면 빛은 판에서 제자리에 남는다
+    l.x -= ox - l.ox
+    l.y -= oy - l.oy
+    // 집어 들면 눌림이 풀린다
+    if (fly) dents.delete(c.key)
+    const dent = dentScale(c.key, w, h, dt)
+    // 글자·로고도 유리와 함께 눌린다. 자리(transform)는 Vue가 쓰므로 배율은 따로 있는 scale 속성에 준다
+    if (dent !== 1) Object.assign(groups[i].style, { scale: dent.toFixed(4), transformOrigin: `${ox + 1 + w / 2}px ${oy + 1 + h / 2}px` })
+    else if (groups[i].style.scale) Object.assign(groups[i].style, { scale: '', transformOrigin: '' })
+    if (dents.has(c.key)) busy = true
+    Object.assign(l, { ox, oy, w, h, dent })
+    const to = home
+    if (holding) Object.assign(l, { vx: 0, vy: 0, vr: 0 })
+    else if (calm.matches) Object.assign(l, { x: to.x, y: to.y, r: to.r, vx: 0, vy: 0, vr: 0 })
+    else {
+      const { k, c: drag } = SWING
+      for (const [p, v] of [['x', 'vx'], ['y', 'vy'], ['r', 'vr']]) {
+        // 화면이 드문드문 그려져도 실제 시간만큼 움직이게 잘게 나눠 계산한다(한 번에 크게 가면 용수철이 튄다)
+        const steps = Math.ceil(dt * 60)
+        for (let n = 0; n < steps; n++) {
+          l[v] += (((to[p] - l[p]) * k - l[v] * drag) * dt) / steps
+          l[p] += (l[v] * dt) / steps
+        }
+        if (Math.abs(to[p] - l[p]) > 0.3 || Math.abs(l[v]) > 2) busy = true
+      }
+    }
+    // 쏠림은 제자리(l.x·l.y)와 따로 더해, 잡고 있거나 흔들리는 중에도 똑같이 듣는다
+    const [mx, my] = aim.value && !calm.matches ? [aim.value.x - ox - l.x, aim.value.y - oy - l.y] : [0, 0]
+    const away = Math.hypot(mx, my)
+    const lean = away ? Math.min(LEAN.near, (Math.min(LEAN.most, Math.min(c.w, c.h) * 0.2) * Math.exp(-away / LEAN.fade)) / away) : 0
+    const ease = 1 - Math.exp(-dt * 7)
+    l.lx += (mx * lean - l.lx) * ease
+    l.ly += (my * lean - l.ly) * ease
+    if (Math.hypot(mx * lean - l.lx, my * lean - l.ly) > 0.1) busy = true
+    const [x, y] = [l.x + l.lx, l.y + l.ly]
+    // 맨빛은 유리 뒤에서 늘 켜져 있다. 집을 때 켜면 불이 들어오는 것처럼 보인다(사용자 피드백 2026-12-23)
+    lamps[i].setAttribute('transform', `translate(${(ox + x).toFixed(1)} ${(oy + y).toFixed(1)}) scale(${clamp(home.r / 400, 0.42, 0.66).toFixed(2)})`)
+    Object.assign(l, { atX: ox + x, atY: oy + y, out: reachTo(x, y, c.w, c.h) })
+  })
+  // 이웃 빛은 모든 빛의 자리가 정해진 뒤에 잰다
+  const held = toss.value && lights.get(toss.value.c.key)
+  const key = ((-128 + tilt) * Math.PI) / 180
+  drawGlass(pane.value, width.value, height.value, list.filter((c) => c.key !== toss.value?.c.key).map((c) => paneOf(c, lights.get(c.key), list, false)), key)
+  if (held && flyPane.value) {
+    // 집어 든 유리는 판 밖으로도 나가므로 제 크기의 캔버스에 따로 그려 화면 좌표로 옮긴다
+    const b = box.value.getBoundingClientRect()
+    const own = paneOf(toss.value.c, held, list, true)
+    const [dx, dy] = [held.ox + 1, held.oy + 1]
+    // 집는 순간에는 놓여 있을 때와 똑같이 보이고(사용자 피드백 2026-12-23: 갑자기 투명해진다), 제자리에서 멀어지는 만큼만 뒤 화면이 옅게 비친다
+    drawGlass(flyPane.value, held.w, held.h, [{ ...own, x: 0, y: 0, lights: own.lights.map((o) => ({ ...o, x: o.x - dx, y: o.y - dy })) }], key, { canvas: pane.value, x: dx, y: dy, w: width.value, h: height.value, thru: farOf(toss.value.c, held) })
+    Object.assign(flyPane.value.style, { width: `${held.w}px`, height: `${held.h}px`, borderRadius: `${own.r}px`, transform: `translate(${b.left + dx}px, ${b.top + dy}px)` })
+  }
+  return busy
+}
+function tickLights(now) {
+  const dt = clamp((now - lightAt) / 1000, 0, 1)
+  lightAt = now
+  lightFrame = moveLights(dt) ? requestAnimationFrame(tickLights) : 0
+}
+function wakeLights() {
+  if (lightFrame) return
+  lightAt = performance.now()
+  lightFrame = requestAnimationFrame(tickLights)
+}
+// 판 크기가 바뀐 것(첫 측정·창 크기)은 유리를 옮긴 게 아니라, 빛이 옛 배치에서 날아오지 않고 새 자리에서 시작하게 한다.
+// 날아오는 중에 칸을 집으면 빛이 남의 칸에 멈춰 등급 색이 뒤바뀐다
+// 높이는 칸을 끄는 중에도 달라져(위 단추가 생긴다) 폭만 보고, 잡고 있는 동안은 건드리지 않는다
+watch(width, () => { if (!sizing.value && !toss.value) lights.clear() }, { flush: 'sync' })
+// 새로 생긴 칸은 첫 장면부터 빛이 있어야 해 그린 직후 한 번 바로 놓는다
+watch(cells, () => { moveLights(0); wakeLights() }, { flush: 'post' })
+watch([aim, toss, animate, springy], wakeLights, { flush: 'post' })
+onMounted(() => { moveLights(0) })
+// 맨빛 이미지는 한 장에 수십 ms가 걸려 화면이 뜬 뒤 만든다. 처음 집어 드는 순간 멈칫하지 않는다
+const bakeTimer = setTimeout(bakeSun, 200)
+onBeforeUnmount(() => clearTimeout(bakeTimer))
 </script>
 
 <template>
@@ -819,18 +1070,29 @@ function goStock(link) {
       </div>
     </div>
     <div ref="box" class="box" @pointerleave="$event.pointerType === 'mouse' && closeInfo()">
-      <svg :viewBox="`0 0 ${width} ${height}`" :width="width" :height="height" role="group" :aria-label="`${title} 트리맵`" :class="{ animate, notch: sizing || springy }">
-        <defs>
-          <!-- 칸 위에 얹는 옅은 윤기. 위는 밝게, 아래는 살짝 어둡게(사용자 요청, 명세서 5.5의 예외) -->
-          <linearGradient id="tm-sheen" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="white" stop-opacity="0.12" />
-            <stop offset="0.4" stop-color="white" stop-opacity="0.03" />
-            <stop offset="1" stop-color="black" stop-opacity="0.08" />
-          </linearGradient>
-        </defs>
+      <!-- 종목 탭과 같은 하늘(사용자 요청 2026-12-23). 유리에는 비치지 않고, 유리가 비켜난 자리와 틈에서 보인다.
+           빛이 움직일 때마다 성운까지 다시 칠하지 않게 칸과 다른 svg로 둔다 -->
+      <svg class="sky" :width="width" :height="height" aria-hidden="true"><SkyBackdrop :lens="lens" :w="width" :h="height" /></svg>
+      <!-- 유리 뒤의 전구. 늘 켜져 있고, 유리와 제목 틀이 가리지 않는 자리와 틈으로만 보인다 -->
+      <svg class="sky" :width="width" :height="height" aria-hidden="true">
+        <g v-for="c in cells" :key="`lamp-${c.key}`" class="lamp">
+          <image v-if="sun" :x="-SUN" :y="-SUN" :width="SUN * 2" :height="SUN * 2" :href="sun" />
+        </g>
+      </svg>
+      <canvas ref="pane" class="pane" aria-hidden="true"></canvas>
+      <svg :viewBox="`0 0 ${width} ${height}`" :width="width" :height="height" role="group" :aria-label="`${title} 트리맵`" :class="{ animate, notch: sizing || springy }" @pointermove="aimLight" @pointerleave="aim = null">
         <!-- 묶음 칸(자산군·하위 주식/ETF·군집)과 이름 띠 -->
-        <g v-for="f in frames" :key="`f-${f.key}`" class="frame" :class="{ sub: f.level === 2, lv3: f.level === 3, now: goalPhase !== 'off' && f.level === 1 && f.key === goalKey }" :style="{ transform: `translate(${f.x}px, ${f.y}px)` }">
-          <rect class="frame-box" x="1" y="1" rx="8" v-bind="dims(f)" :style="size(f)" />
+        <g v-for="f in frames" :key="`f-${f.key}`" class="frame" :class="{ [`group-${f.key}`]: f.level === 1, sub: f.level > 1, now: goalPhase !== 'off' && f.level === 1 && f.key === goalKey }" :style="{ transform: `translate(${f.x}px, ${f.y}px)` }">
+          <rect v-if="f.bare" class="plate" x="0" y="0" :width="f.w" :height="f.h" />
+          <!-- 자산군 둘레의 여백(pad + 칸 틈 1px)은 유리 사이보다 넓어 빛살이 그대로 보이므로 창틀처럼 막는다(사용자 요청 2026-12-23) -->
+          <rect v-if="f.level === 1" class="sash" :x="(pad + 1) / 2" :y="(pad + 1) / 2" v-bind="dims(f, (pad + 1) / 2)" :style="size(f, (pad + 1) / 2)" :stroke-width="pad + 1" />
+          <!-- 제목 줄은 불투명한 틀이라 뒤의 빛이 글자를 덮지 않는다 -->
+          <rect v-if="f.text || f.showShare || stacked(f)" class="plate" x="0" y="0" :width="f.w" :height="Math.min(f.h, stacked(f) ? 54 : 20)" />
+          <!-- 느낌표를 올렸을 때의 빨간 테두리라 창틀과 제목 틀 위에 그린다 -->
+          <rect class="frame-box" x="2" y="2" v-bind="dims(f, 2)" :style="size(f, 2)" />
+          <rect v-if="f.level === 1" class="frame-line" x="2" y="0" height="2" :width="dims(f, 2).width" :style="{ width: size(f, 2).width }" />
+          <!-- 종목이 없으면 칸이 놓일 자리(머리글 20px, 여백 pad + 틈 1px)를 옅은 면으로 보인다 -->
+          <rect v-if="f.level === 1 && f.head && !(f.share > 0)" class="empty-box" :x="pad + 1" y="21" :width="Math.max(f.w - 2 * pad - 2, 0)" :height="Math.max(f.h - pad - 22, 0)" />
           <text v-if="f.text" x="9" y="15" class="frame-name">{{ f.text }}</text>
           <text v-if="f.showShare" :x="f.w - 9 - f.icons" y="15" class="frame-share" text-anchor="end">{{ f.shareText }}</text>
           <template v-if="stacked(f)">
@@ -851,23 +1113,22 @@ function goStock(link) {
           <rect v-for="f in frames.filter((x) => x.marks.length)" :key="`hm-${f.key}`" class="hit" :x="markAt('frame', f).x - 13.5" :y="markAt('frame', f).y - 13.5" width="44" height="44"
             @click.stop="togglePin('frame', f.key)" />
         </g>
-        <g v-for="c in cells" :key="c.key" class="cell" :class="{ editing: edit === c.key || highlight === c.key, tossed: toss?.c.key === c.key, tight: c.tight }" :style="{ transform: `translate(${c.x}px, ${c.y}px)` }"
+        <g v-for="c in cells" :key="c.key" :data-key="c.key" class="cell" :class="{ editing: edit === c.key || highlight === c.key, tossed: toss?.c.key === c.key, tight: c.tight }" :style="{ transform: `translate(${c.x}px, ${c.y}px)`, '--in': `${padOf(c)}px`, '--r': `${radiusOf(c)}px` }"
           role="button" tabindex="0" :aria-label="embedded ? aria(c) : `${aria(c)}, 수량 고치기`" :aria-keyshortcuts="resizable(c) ? 'ArrowUp ArrowDown ArrowLeft ArrowRight' : undefined" :aria-expanded="embedded ? undefined : edit === c.key"
           @pointerenter="enter($event, c)" @pointerleave="leave($event, c)"
           @pointerdown="onDown($event, c)" @pointermove="onMove($event, c)" @pointerup="onUp($event, c)" @pointercancel="onCancel"
           @click="onClick(c)" @keydown.enter.prevent="openEdit(c)" @keydown.space.prevent="openEdit(c)" @keydown="onCellKey($event, c)" @blur="keyed = null" @contextmenu.prevent>
-          <rect class="body" x="1" y="1" rx="5" v-bind="dims(c)" :style="{ ...size(c), fill: c.look.bg, stroke: c.g === 3 ? 'var(--grade-3-ring)' : 'none' }" />
-          <rect class="sheen" x="1" y="1" rx="5" v-bind="dims(c)" :style="size(c)" />
+          <rect class="body" x="1" y="1" v-bind="dims(c)" :style="{ ...size(c), fill: c.look.bg }" />
           <image v-for="l in [logoOf(c)].filter(Boolean)" :key="l.url" class="logo" :href="l.url" :width="l.size" :height="l.size" :style="{ transform: `translate(${l.x}px, ${l.y}px)` }"
             @error="noLogo.add(l.url)" />
-          <text v-if="fits(c)" x="10" y="22" class="name" :style="{ fill: c.look.fg }">{{ clip(c, cellChecks(c).length ? 20 : 0) }}</text>
+          <text v-if="fits(c)" x="10" :y="nameY(c)" class="name" :class="{ big: big(c) }" :style="{ fill: c.look.fg }">{{ clip(c, (cellChecks(c).length ? 20 : 0) + padOf(c)) }}</text>
           <text v-else-if="c.a.cash_currency && c.h > 48" :x="c.w / 2" y="22" text-anchor="middle" class="name" :style="{ fill: c.look.fg }">{{ nameOf(c) }}</text>
           <template v-for="h in [heldAt(c)].filter(Boolean)" :key="h.moved">
             <!-- 바뀐 수량은 등급 색 위에서도 읽히게 어두운 알약 위에 쓴다 -->
-            <rect v-if="h.moved" class="pill" :class="h.moved" :x="h.x - 7" :y="h.y - 14" :width="h.w + 14" height="19" rx="9.5" />
+            <rect v-if="h.moved" class="pill" :class="h.moved" :x="h.x - 7" :y="h.y - 14" :width="h.w + 14" height="19" />
             <text :x="h.moved ? h.x + h.w / 2 : h.x" :y="h.y" :text-anchor="h.moved ? 'middle' : 'start'" class="held" :class="h.moved" :style="h.moved ? null : { fill: c.look.fg }">{{ h.text }}</text>
           </template>
-          <text v-if="fits(c) && bondNote(c)" x="10" y="58" class="badge" :style="{ fill: c.look.fg }">{{ bondNote(c) }}</text>
+          <text v-if="fits(c) && bondNote(c)" x="10" :y="big(c) ? 66 : 58" class="badge" :style="{ fill: c.look.fg }">{{ bondNote(c) }}</text>
           <template v-if="resizable(c)">
             <rect v-for="g in GRIPS" :key="g.side" class="grip" :class="[g.axis, { on: sizing?.key === c.key && sizing.side === g.side }]" v-bind="gripRect(c, g.side)"
               @pointerdown="onGripDown($event, c, g)" @pointermove="onGripMove" @pointerup="endSize" @pointercancel="endSize" @lostpointercapture="endSize" @click="onGripClick" />
@@ -882,15 +1143,15 @@ function goStock(link) {
         </g>
         <g v-if="slot" class="slot" :style="{ transform: `translate(${slot.x}px, ${slot.y}px)` }" role="button" tabindex="0" :aria-label="`${slot.text}, 탐색하기`"
           @click="explore" @keydown.enter.prevent="explore" @keydown.space.prevent="explore">
-          <rect ref="slotEl" x="3" y="3" rx="5" v-bind="dims(slot, 3)" :style="size(slot, 3)" />
+          <rect ref="slotEl" x="3" y="3" v-bind="dims(slot, 3)" :style="size(slot, 3)" />
           <text v-for="(line, i) in slot.lines" :key="i" :x="slot.w / 2" :y="slot.h / 2 + 5 + (i - (slot.lines.length - 1) / 2) * 22" text-anchor="middle" :class="{ go: i === 1 }">{{ line }}</text>
         </g>
         <!-- 기준 비율 가상 상자(초록 테두리). 실제 칸은 움직이지 않는다. 눌리지 않게 두어 느낌표 올리기가 끊기지 않는다 -->
         <g v-if="goalBoxes.length" class="goal" :class="goalPhase" aria-hidden="true">
           <title v-if="res">{{ allocBasisText(res.allocation) }}</title>
           <g v-for="g in goalBoxes" :key="`g-${g.key}`" class="goal-box" :style="{ transform: `translate(${g.x}px, ${g.y}px)` }">
-            <rect class="goal-under" x="2" y="2" rx="8" v-bind="dims(g, 2)" :style="size(g, 2)" />
-            <rect class="goal-line" x="2" y="2" rx="8" v-bind="dims(g, 2)" :style="size(g, 2)" />
+            <rect class="goal-under" x="2" y="2" v-bind="dims(g, 2)" :style="size(g, 2)" />
+            <rect class="goal-line" x="2" y="2" v-bind="dims(g, 2)" :style="size(g, 2)" />
             <text v-if="g.label" x="10" :y="g.h - 10" class="goal-text">{{ g.label }}</text>
           </g>
         </g>
@@ -899,7 +1160,7 @@ function goStock(link) {
           role="button" tabindex="0" :aria-pressed="byCluster" aria-label="주식을 군집으로 묶기"
           @pointerdown.stop @click.stop="byCluster = !byCluster" @keydown.enter.stop.prevent="byCluster = !byCluster" @keydown.space.stop.prevent="byCluster = !byCluster">
           <title>주식을 군집으로 묶기</title>
-          <rect class="chip" width="40" height="17" rx="8.5" /><text x="20" y="13" text-anchor="middle">묶음</text>
+          <rect class="chip" width="40" height="17" /><text x="20" y="13" text-anchor="middle">묶음</text>
         </g>
         <!-- 자산군 칸의 + 단추. 누르면 그 칸 아래에 추가 창(AddAssetPop). 창 밖 누르기 처리(onOutside)가 단추 누르기를 닫기로 먹지 않게 막는다 -->
         <g v-for="f in frames.filter((x) => x.level === 1 && !readOnly)" :key="`p-${f.key}`" class="plus" :transform="`translate(${plusAt(f).x} ${plusAt(f).y})`"
@@ -924,14 +1185,16 @@ function goStock(link) {
         @lostpointercapture="dragging = null" @keydown="onEdgeKey($event, e)" @focus="focusedEdge = e.key" @blur="focusedEdge = null">
         <span class="edge-tip" v-if="dragging === e.key || focusedEdge === e.key">{{ budget.blocked ? BUILDER_TEXT.edgeBlocked : e.text }}</span>
       </div>
+      <canvas v-if="toss" ref="flyPane" class="fly-pane" aria-hidden="true"></canvas>
       <svg v-if="toss" class="fly" :class="{ out: toss.out, pop: toss.pop }" aria-hidden="true">
-        <g class="fly-cell" :style="{ transform: `translate(${toss.x}px, ${toss.y}px)` }">
-          <rect class="fly-body" x="1" y="1" rx="5" :style="{ ...size(toss), fill: toss.c.look.bg }" />
-          <rect class="fly-sheen" x="1" y="1" rx="5" :style="size(toss)" />
-          <text v-if="toss.out || fits(toss.c)" x="10" y="22" class="name" :style="{ fill: toss.c.look.fg }">{{ clipTo(toss.c.label, toss.w - 18) }}</text>
-          <text v-if="toss.h > 48 && toss.w > 50" x="10" y="40" class="held" :style="{ fill: toss.c.look.fg }">{{ heldText(toss.c) }}</text>
+        <g class="fly-cell" :style="{ transform: `translate(${toss.x}px, ${toss.y}px)`, '--in': `${padOf(toss)}px`, '--r': `${radiusOf(toss)}px` }">
+          <rect class="fly-body" x="1" y="1" :style="{ ...size(toss), fill: toss.c.look.bg }" />
+          <text v-if="toss.out || fits(toss.c)" x="10" :y="nameY(toss)" class="name" :class="{ big: big(toss) }" :style="{ fill: toss.c.look.fg }">{{ clipTo(toss.c.label, (toss.w - 18) / (big(toss) ? BIG_SCALE : 1)) }}</text>
+          <text v-for="h in [toss.out ? { x: 10, y: big(toss) ? 47 : 40, text: heldText(toss.c) } : heldAt(toss.c)].filter(Boolean)" :key="h.text" :x="h.x" :y="h.y" class="held" :style="{ fill: toss.c.look.fg }">{{ h.text }}</text>
+          <!-- 로고가 사라지면 칸이 비치는 것처럼 보인다. 판 밖에서는 그 자리에 '삭제하기'가 온다 -->
+          <image v-for="l in (toss.out ? [] : [logoOf(toss.c)]).filter(Boolean)" :key="l.url" class="logo" :href="l.url" :width="l.size" :height="l.size" :style="{ transform: `translate(${l.x}px, ${l.y}px)` }" />
           <g v-if="toss.out" :transform="`translate(${toss.w / 2} ${toss.h - 32})`">
-            <rect class="fly-label" x="-76" y="-20" width="152" height="42" rx="8" />
+            <rect class="fly-label" x="-76" y="-20" width="152" height="42" />
             <text y="-3" text-anchor="middle" class="fly-remove">{{ TOSS_TEXT.remove }}</text>
             <text y="14" text-anchor="middle" class="fly-note">{{ embedded ? TOSS_TEXT.toBudget : TOSS_TEXT.toCash }}</text>
           </g>
@@ -976,8 +1239,8 @@ function goStock(link) {
     </div>
     <ul class="legend caption" aria-label="위험 등급 색">
       <li class="legend-title" aria-hidden="true">위험 등급</li>
-      <li v-for="(n, i) in GRADE_NAMES" :key="n"><span class="swatch" :class="`grade-${i + 1}`" :style="{ background: `var(--grade-${i + 1})` }"></span>{{ n }}</li>
-      <li><span class="swatch" style="background: var(--track)"></span>현금</li>
+      <li v-for="(n, i) in GRADE_NAMES" :key="n"><span class="swatch" :style="{ background: `var(--tile-${i + 1})` }"></span>{{ n }}</li>
+      <li><span class="swatch" style="background: var(--tile-cash)"></span>현금</li>
     </ul>
     <!-- 넓이·색·누르기 설명 문구는 두지 않는다(사용자 피드백 2026-12-21). 빠진 자산 개수만 둔다 -->
     <p v-if="hidden" class="caption">{{ TREEMAP_HIDDEN(hidden) }}</p>
@@ -988,12 +1251,12 @@ function goStock(link) {
 <style scoped>
 .count { color: var(--text-muted); font-weight: 400; }
 .plus { cursor: pointer; }
-.plus circle { fill: var(--surface); stroke: var(--text); stroke-width: 1.25; }
+.plus circle { fill: transparent; }
 .plus path { stroke: var(--text); stroke-width: 1.75; stroke-linecap: round; }
-.plus:hover circle, .plus[aria-expanded='true'] circle { fill: var(--ink); stroke: var(--ink); }
+.plus:hover circle, .plus[aria-expanded='true'] circle { fill: var(--ink); }
 .plus:hover path, .plus[aria-expanded='true'] path { stroke: var(--on-ink); }
 .plus:focus-visible { outline: none; }
-.plus:focus-visible circle { stroke-width: 2.5; }
+.plus:focus-visible circle { stroke: var(--ink); stroke-width: 2; }
 .cell-pop.add { min-width: 16rem; max-width: min(18rem, 92vw); }
 .legend-title { font-weight: 600; color: var(--text); }
 .map-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
@@ -1001,15 +1264,15 @@ function goStock(link) {
 .map-bar .check-count { margin-left: auto; }
 .pop-notes { margin: var(--space-1) 0 0; padding-left: 1rem; font-size: var(--fs-sm); color: var(--danger); }
 .next-check { font-size: var(--fs-sm); color: var(--text-muted); }
-.frame.lv3 .frame-box { fill: var(--surface); }
 .chip-btn { cursor: pointer; }
 .hit { fill: transparent; stroke: none; }
-.chip-btn .chip { fill: var(--surface); stroke: var(--text); stroke-width: 1; }
-.chip-btn text { font-size: var(--fs-sm); font-weight: 600; fill: var(--text); }
-.chip-btn.on .chip { fill: var(--ink); stroke: var(--ink); }
-.chip-btn.on text { fill: var(--on-ink); }
+.chip-btn .chip { fill: var(--track); }
+.chip-btn text { font-size: var(--fs-sm); fill: var(--text-muted); }
+.chip-btn:hover text { fill: var(--text); }
+.chip-btn.on .chip { fill: var(--ink); }
+.chip-btn.on text, .chip-btn.on:hover text { fill: var(--on-ink); }
 .chip-btn:focus-visible { outline: none; }
-.chip-btn:focus-visible .chip { stroke-width: 2.5; }
+.chip-btn:focus-visible .chip { stroke: var(--accent); stroke-width: 2; }
 .box { position: relative; width: 100%; min-width: 0; }
 .map-head { display: flex; flex-direction: column; gap: var(--space-1); margin-bottom: var(--space-2); }
 .map-head:empty { display: none; }
@@ -1020,7 +1283,6 @@ function goStock(link) {
 .mark text { fill: var(--surface); font-size: var(--fs-sm); font-weight: 700; }
 .mark:focus-visible { outline: none; }
 .mark:focus-visible circle { stroke: var(--ink); stroke-width: 2.5; }
-.frame.sub .frame-box { fill: var(--surface); stroke-dasharray: 4 3; }
 /* 기준 비율 가상 상자: 흰 선 아래에 진한 선을 깔아 밝은 화면에서도 보이게 한다.
    from은 지금 칸 자리에 전환 없이 놓이고, to·back에서 크기·자리가 450ms(GOAL_MS)로 바뀐다. 이름표는 기준 크기일 때만 */
 .goal { pointer-events: none; }
@@ -1044,7 +1306,7 @@ function goStock(link) {
 .slot:focus-visible rect { stroke: var(--accent); stroke-width: 3; }
 .edge { position: absolute; z-index: 5; top: 0; bottom: 0; width: 12px; margin-left: -6px; cursor: col-resize; touch-action: none; }
 .edge.col { top: auto; bottom: auto; left: 0; right: 0; width: auto; height: 24px; margin: -12px 0 0; cursor: row-resize; }
-.edge::before { content: ''; position: absolute; left: 5px; top: 0; bottom: 0; width: 2px; background: var(--text-muted); }
+.edge::before { content: ''; position: absolute; left: 5px; top: 0; bottom: 0; width: 2px; background: var(--border); }
 .edge::after { content: ''; position: absolute; left: 3px; top: calc(50% - 16px); width: 6px; height: 32px; border-radius: var(--radius-pill); background: var(--text); }
 .edge.col::before { left: 0; right: 0; top: 11px; bottom: auto; width: auto; height: 2px; }
 .edge.col::after { left: calc(50% - 16px); top: 9px; width: 32px; height: 6px; }
@@ -1052,10 +1314,20 @@ function goStock(link) {
 .edge-tip { position: absolute; top: 28px; left: 50%; z-index: 11; width: max-content; max-width: 16rem; padding: 0.375rem 0.625rem; transform: translateX(-50%); pointer-events: none;
   background: var(--background); border: 1px solid var(--border-control); border-radius: var(--radius-sm); box-shadow: var(--shadow-pop); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 /* 아이콘(Icon.vue)도 svg라 트리맵 판에만 건다 */
-.box > svg { display: block; width: 100%; height: auto; user-select: none; }
-.frame-box { fill: var(--background); stroke: var(--border); stroke-width: 1; }
+.box > .sky { position: absolute; inset: 0; z-index: 0; will-change: transform; pointer-events: none; }
+.box > svg { position: relative; display: block; width: 100%; height: auto; user-select: none; }
+/* 자산군은 윗선 색으로 가르고(사용자 요청 2026-12-23), 하위 칸에는 색을 넣지 않는다 */
+.frame-box { fill: transparent; }
+.plate { fill: var(--surface); }
+.sash { fill: none; stroke: var(--surface); }
+.frame-line { fill: none; }
+.group-stock .frame-line { fill: var(--group-stock); }
+.group-bond .frame-line { fill: var(--group-bond); }
+.group-cash .frame-line { fill: var(--group-cash); }
+.empty-box { fill: var(--glass); }
 .frame-name { font-size: var(--fs-sm); font-weight: 600; fill: var(--text); }
-.frame-share { font-size: var(--fs-sm); fill: var(--text-muted); }
+.frame-share { font-size: var(--fs-sm); font-weight: 600; fill: var(--text); }
+.frame.sub .frame-name, .frame.sub .frame-share { font-weight: 400; fill: var(--text-muted); }
 .cell { cursor: pointer; -webkit-touch-callout: none; }
 .cell.editing .body { stroke: var(--ink) !important; stroke-width: 2; }
 /* 칸 아래 정보 창·수량 입력 창(떠 있는 요소라 그림자, 명세서 5.5) */
@@ -1089,16 +1361,15 @@ svg.notch .cell.tight, svg.animate .cell.tight { transition: none; }
 .box > .fly { position: fixed; inset: 0; z-index: 30; width: 100vw; height: 100vh; pointer-events: none; }
 .fly-cell { transition: transform 60ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 .fly.pop .fly-cell { transition: transform 240ms cubic-bezier(0.25, 1.35, 0.45, 1); }
-.fly-body, .fly-sheen { transition: width 240ms cubic-bezier(0.25, 1.35, 0.45, 1), height 240ms cubic-bezier(0.25, 1.35, 0.45, 1); }
-.fly-body { stroke: var(--ink); stroke-width: 2; }
+.fly-body { transition: width 240ms cubic-bezier(0.25, 1.35, 0.45, 1), height 240ms cubic-bezier(0.25, 1.35, 0.45, 1); }
+.fly-body { stroke: none; }
 .fly.out .fly-body { stroke: var(--danger); stroke-width: 3; }
-.fly-sheen { fill: url(#tm-sheen); }
 .fly-label { fill: var(--surface); stroke: var(--danger); stroke-width: 1; }
 .fly-remove { font-size: var(--fs-sm); font-weight: 700; fill: var(--danger); }
 .fly-note { font-size: var(--fs-sm); fill: var(--text-muted); }
 @media (prefers-reduced-motion: reduce) {
   svg.notch .cell, svg.notch .slot, svg.notch .cell rect, svg.notch .slot rect { transition: none; }
-  .fly .fly-cell, .fly.pop .fly-cell, .fly .fly-body, .fly .fly-sheen { transition: none; }
+  .fly .fly-cell, .fly.pop .fly-cell, .fly .fly-body { transition: none; }
 }
 .grip { fill: transparent; }
 .grip.w { cursor: ew-resize; }
@@ -1113,15 +1384,22 @@ svg.notch .cell.tight, svg.animate .cell.tight { transition: none; }
 .pill.up { stroke: var(--rise); }
 .pill.down { stroke: var(--fall); }
 .size-tip { min-width: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
-.body { transition: opacity 150ms; }
-.sheen { fill: url(#tm-sheen); stroke: rgb(255 255 255 / 0.35); stroke-width: 1; pointer-events: none; }
-.logo { clip-path: inset(0 round 4px); pointer-events: none; }
+.logo { clip-path: inset(0 round 22%); pointer-events: none; }
 svg.animate .logo { transition: transform 450ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 @media (prefers-reduced-motion: reduce) { svg.animate .logo { transition: none; } }
-.cell:hover .body { opacity: 0.88; }
-.cell:focus-visible { outline: none; }
+.lamp { pointer-events: none; }
+/* 고른 칸·초점 테두리가 유리의 둥글기와 맞아야 한다 */
+.body, .fly-body { rx: var(--r); }
+.box > .pane { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+/* 든 유리 뒤의 화면(다른 칸의 글자·로고, 맨빛, 판 밖 글)이 불투명 유리 너머로 뿌옇게 비친다(사용자 요청 2026-12-23) */
+.fly-pane { position: fixed; left: 0; top: 0; z-index: 30; pointer-events: none; -webkit-backdrop-filter: blur(9px) saturate(1.25); backdrop-filter: blur(9px) saturate(1.25); }
+:is(.cell, .fly-cell) > :is(.name, .held, .badge, .pill) { transform: translate(var(--in), var(--in)); }
+
+/* SVG 요소는 마우스로 눌러도(:focus-visible이 아니어도) 브라우저가 각진 초점 테두리를 그린다. 키보드 초점은 아래 둥근 테두리로 보인다 */
+:is(.cell, .slot, .mark, .plus, .chip-btn):focus { outline: none; }
 .cell:focus-visible .body { stroke: var(--ink) !important; stroke-width: 3; }
 .name { font-size: var(--fs-sm); font-weight: 600; }
+.name.big { font-size: var(--fs-md); font-weight: 700; }
 text { pointer-events: none; font-variant-numeric: tabular-nums; }
 .legend { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; padding: 0; list-style: none; }
 </style>

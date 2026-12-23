@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   SLOT_KEY, assetGroup, assetSlice, cellHasMark, changeRows, markCount, proposalView, withoutZeroRows, editedKeys, nestedSquarify, squarify,
   CSV_TEMPLATE, portfolioCsv, dragQuantity, resizePreview, resizeQuantity, applyProposalRows, assetKey, clusterBars, debounce, evaluatePayload, latest, mapHeight, parseAmount, popPlace, blendProposalRows, rowMoves,
-  cellColors, contrast, mix, receipt, rowChanges, sameHoldings, savePayload, toHolding, toRow, withoutExcluded, zoneOf,
+  receipt, rowChanges, sameHoldings, savePayload, toHolding, toRow, withoutExcluded, zoneOf,
 } from './portfolio.js'
 
 const SAMSUNG = { market: 'kr', symbol: '005930', name: '삼성전자', currency: 'KRW', is_etf: false, asset_class: 'equity' }
@@ -91,14 +91,6 @@ test('debounce: 마지막 호출만 ms 뒤에 한 번', () => {
 
 test('CSV 템플릿은 backend가 읽는 열로 시작한다', () => {
   assert.ok(CSV_TEMPLATE.startsWith('market,symbol,quantity,avg_price\n'))
-})
-
-test('cellColors: 등급 색·회색 어느 배경에서도 글자 대비 4.5:1 이상(WCAG AA)', () => {
-  assert.ok(Math.abs(contrast('#ffffff', '#000000') - 21) < 0.01)
-  for (const c of ['#32856c', '#78bfa1', '#e9ddc4', '#e89960', '#c04732', '#eef1f4', '#8c959f', '#4f82d2']) {
-    const { bg, fg } = cellColors(c)
-    assert.ok(contrast(fg, bg) >= 4.5, `${fg} on ${bg} = ${contrast(fg, bg).toFixed(2)}`)
-  }
 })
 
 test('clusterBars: 위험 기여 내림차순, 이름 없는 대체 묶음은 groupName', () => {
@@ -268,14 +260,6 @@ test('nestedSquarify: 여백을 둘 수 없는 아주 작은 묶음의 종목도
   const groups = [{ id: 'big', items: [{ key: 'a', value: 1000 }] }, { id: 'tiny', items: [{ key: 'b', value: 0.5 }] }]
   const { cells } = nestedSquarify(groups, 300, 200, { pad: 3, head: 20 })
   assert.deepEqual(cells.map((c) => c.key).sort(), ['a', 'b'])
-})
-
-test('cellColors: 흰 윤기(lift)를 얹어도 흰 글자 대비 4.5:1 이상', () => {
-  for (const c of ['#32856c', '#c04732']) {
-    const { bg, fg } = cellColors(c, 0.12)
-    assert.equal(fg, '#ffffff')
-    assert.ok(contrast(fg, mix(bg, '#ffffff', 0.12)) >= 4.5, c)
-  }
 })
 
 test('rowChanges: 바뀐 칸은 저장값, 새 행·뺀 행은 따로', () => {
