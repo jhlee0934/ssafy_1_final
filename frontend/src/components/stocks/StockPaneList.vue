@@ -1,4 +1,5 @@
 <script setup>
+import SmoothFold from '../SmoothFold.vue'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../../api.js'
@@ -159,7 +160,7 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
       <!-- 목록 API에 이름 검색이 없어 목록을 거르지 않고, 고르면 바로 그 종목 상세를 연다 -->
       <SearchBox label="종목 검색" @select="emit('open', $event)" />
       <div v-if="!found" class="tools">
-        <div class="seg" role="group" aria-label="보기 범위">
+        <div v-slide class="seg" role="group" aria-label="보기 범위">
           <button v-for="s in scopes" :key="s.value" type="button" :aria-pressed="scope === s.value" @click="setScope(s.value)">{{ s.label }}</button>
         </div>
         <label v-if="!wide && scope !== 'mine'"><span class="sr-only">정렬</span>
@@ -185,8 +186,8 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
 
       <template v-if="found">
         <ClusterDetail :found="found" :as-of="treeAsOf" :held="held.get(found.child.id)" :busy="portfolio.loading" :cart="cart" @toggle="emit('toggle', $event)" @add="emit('add', $event)" @open="emit('open', $event)" />
-        <details v-if="candidates.length" class="fold">
-          <summary>{{ CLUSTER_CURATION_TITLE }}</summary>
+        <SmoothFold v-if="candidates.length" class="fold">
+          <template #summary>{{ CLUSTER_CURATION_TITLE }}</template>
           <ul class="cands">
             <li v-for="c in candidates" :key="`${c.market}:${c.symbol}`">
               <span class="who"><button type="button" class="name-btn" @click="emit('open', c)">{{ label(c) }}</button><span class="cap">{{ c.cluster_name }}</span></span>
@@ -194,7 +195,7 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
             </li>
           </ul>
           <p class="cap">{{ CLUSTER_CURATION_NOTE }}</p>
-        </details>
+        </SmoothFold>
         <p class="cap note">{{ PICKED_CLUSTER_NOTE }} <button type="button" class="link-btn" @click="emit('pick', '')">묶음 풀기</button></p>
       </template>
 
@@ -247,8 +248,8 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
         <p v-if="scope !== 'mine' && asOfText" class="cap note">기준일 {{ asOfText }}</p>
 
         <!-- 지도 아래에 있던 업종 묶음 표와 지도 설명(사용자 결정 2026-12-22: 표로 넓게 아래에 접어 둔다) -->
-        <details v-if="wide && tree" class="fold">
-          <summary>업종 묶음</summary>
+        <SmoothFold v-if="wide && tree" class="fold">
+          <template #summary>업종 묶음</template>
           <p class="cap">{{ FALLBACK_BRANCH_NOTE }}</p>
           <div v-if="tree.fallback.length" class="table-scroll">
             <table class="data-table">
@@ -271,7 +272,7 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
           <p class="cap">{{ CLUSTER_INTRO }}</p>
           <p class="cap">{{ CLUSTER_MAP_NOTE }}</p>
           <p class="cap">{{ CLUSTER_SCOPE_NOTE }}</p>
-        </details>
+        </SmoothFold>
       </template>
     </div>
   </section>
@@ -280,10 +281,11 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
 <style scoped>
 .view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .pane-head { display: flex; flex-direction: column; gap: var(--space-2); padding: 1rem 1.25rem 0.75rem; border-bottom: 1px solid var(--border); }
-.pane-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 1.25rem 1rem; }
+/* 목록이 아래로 이어진다는 표시로 끝 1.75rem을 흐린다. 안쪽 여백이 같은 높이라 맨 끝까지 내리면 마지막 줄은 흐려지지 않는다 */
+.pane-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 1.25rem 1.75rem; -webkit-mask-image: linear-gradient(black calc(100% - 1.75rem), transparent); mask-image: linear-gradient(black calc(100% - 1.75rem), transparent); }
 .head-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
-.head-row h1 { margin: 0; font-size: var(--fs-md); font-weight: 700; }
-.head-row .n { color: var(--accent); font-weight: 400; }
+.head-row h1 { margin: 0; font-weight: 700; }
+.head-row .n { font-size: var(--fs-md); color: var(--accent); font-weight: 400; }
 .n { font-variant-numeric: tabular-nums; }
 .cap { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); }
 .note { padding: 0.75rem 0 0; }
@@ -298,7 +300,7 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
 .slist[aria-busy='true'] { opacity: 0.6; }
 .slist li { position: relative; border-bottom: 1px solid var(--border); overflow: hidden; }
 /* 처음 시작하는 사용자의 위험 등급이 낮은 참고 종목: 흐르는 빛 하이라이팅(명세서 5.5 예외) */
-.slist li.starter-hl { border-left: 2px solid var(--accent); padding-left: 0.5rem; background: rgb(156 192 255 / 0.05); }
+.slist li.starter-hl { border-left: 2px solid var(--accent); border-radius: var(--radius-sm); padding-left: 0.5rem; background: rgb(156 192 255 / 0.06); }
 .slist li.starter-hl::after {
   content: ''; position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(108deg, transparent 22%, rgb(156 192 255 / 0.16) 48%, rgb(255 255 255 / 0.1) 52%, transparent 78%);
@@ -312,8 +314,8 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
   85%, 100% { transform: translateX(120%); opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .slist li.starter-hl::after { animation: none; } }
-.srow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; width: 100%; min-height: 3.25rem; padding: 0.5rem 0;
-  border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background-color 150ms; }
+.srow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; width: 100%; min-height: 3.25rem; padding: 0.5rem 0.5rem;
+  border: 0; border-radius: var(--radius-sm); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background-color 150ms; }
 .srow:hover, .srow:focus-visible { background: var(--background); }
 .who { display: flex; flex-direction: column; min-width: 0; }
 .nm { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -325,8 +327,7 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
 .row-skel { height: 2.75rem; margin-top: 2px; }
 .pager { display: flex; align-items: center; gap: var(--space-3); padding-top: 0.75rem; font-size: var(--fs-sm); }
 
-.fold { margin-top: var(--space-3); border-top: 1px solid var(--border); }
-.fold > summary { padding: 0.625rem 0; cursor: pointer; font-weight: 600; }
+.fold { margin-top: var(--space-3); }
 .fold .cap { margin-bottom: var(--space-2); }
 .cands { list-style: none; margin: 0 0 var(--space-1); padding: 0; font-size: var(--fs-sm); }
 .cands li { display: flex; justify-content: space-between; gap: var(--space-2); padding: 0.4rem 0; border-top: 1px solid var(--border); }
@@ -340,9 +341,9 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
 
 @media (max-width: 48rem) {
   .pane-head { padding: 0.75rem var(--space-3) 0.625rem; }
-  .pane-body { padding: 0 var(--space-3) var(--space-3); }
+  .pane-body { padding: 0 var(--space-3) 1.75rem; }
   .srow { min-height: 3.5rem; }
-  .fold > summary, .name-btn, .link-btn { min-height: 2.75rem; }
+  .name-btn, .link-btn { min-height: 2.75rem; }
   .cands .name-btn, .tops .name-btn { display: inline-flex; align-items: center; }
 }
 </style>

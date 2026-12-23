@@ -83,17 +83,25 @@ let observer = null
 // 판의 위쪽 자리는 판 높이에 기대지 않아 되돌이가 없다
 const wideScreen = window.matchMedia('(min-width: 64rem)')
 const room = ref(null)
+// 화면이 들어오는 움직임(transform) 중에 재도 같도록 getBoundingClientRect가 아니라 배치 자리(offsetTop)를 더한다
+const pageTop = (el) => (el ? el.offsetTop + pageTop(el.offsetParent) : 0)
 function measure() {
-  room.value = props.fill && wideScreen.matches && box.value
-    ? window.innerHeight - (box.value.getBoundingClientRect().top + window.scrollY) - props.reserve : null
+  room.value = props.fill && wideScreen.matches && box.value ? window.innerHeight - pageTop(box.value) - props.reserve : null
 }
+// 관찰 콜백 안에서 바로 높이를 바꾸면 같은 프레임에 크기가 또 바뀌어 브라우저가 'ResizeObserver loop' 경고를 낸다. 다음 프레임으로 미룬다
+let measureFrame = 0
+const measureLater = () => { cancelAnimationFrame(measureFrame); measureFrame = requestAnimationFrame(measure) }
+let widthFrame = 0
 // 위의 알림 띠를 펴면 판은 크기가 그대로고 자리만 밀린다. 판을 보는 observer로는 알 수 없어 문서 높이를 본다
-const pageObserver = new ResizeObserver(measure)
+const pageObserver = new ResizeObserver(measureLater)
 onMounted(() => {
   measure()
   pageObserver.observe(document.body)
   window.addEventListener('resize', measure)
-  observer = new ResizeObserver(([e]) => { width.value = Math.max(240, Math.round(e.contentRect.width)) })
+  observer = new ResizeObserver(([e]) => {
+    cancelAnimationFrame(widthFrame)
+    widthFrame = requestAnimationFrame(() => { width.value = Math.max(240, Math.round(e.contentRect.width)) })
+  })
   observer.observe(box.value)
   window.addEventListener('keydown', onKey)
   window.addEventListener('scroll', closeInfo, { passive: true })
@@ -102,6 +110,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   observer?.disconnect()
   pageObserver.disconnect()
+  cancelAnimationFrame(measureFrame)
+  cancelAnimationFrame(widthFrame)
   window.removeEventListener('resize', measure)
   window.removeEventListener('keydown', onKey)
   window.removeEventListener('scroll', closeInfo)
@@ -1035,12 +1045,12 @@ function goStock(link) {
 .edge { position: absolute; z-index: 5; top: 0; bottom: 0; width: 12px; margin-left: -6px; cursor: col-resize; touch-action: none; }
 .edge.col { top: auto; bottom: auto; left: 0; right: 0; width: auto; height: 24px; margin: -12px 0 0; cursor: row-resize; }
 .edge::before { content: ''; position: absolute; left: 5px; top: 0; bottom: 0; width: 2px; background: var(--text-muted); }
-.edge::after { content: ''; position: absolute; left: 3px; top: calc(50% - 16px); width: 6px; height: 32px; background: var(--text); }
+.edge::after { content: ''; position: absolute; left: 3px; top: calc(50% - 16px); width: 6px; height: 32px; border-radius: var(--radius-pill); background: var(--text); }
 .edge.col::before { left: 0; right: 0; top: 11px; bottom: auto; width: auto; height: 2px; }
 .edge.col::after { left: calc(50% - 16px); top: 9px; width: 32px; height: 6px; }
 .edge:hover::before, .edge.on::before, .edge:focus-visible::before, .edge:hover::after, .edge.on::after, .edge:focus-visible::after { background: var(--accent); }
 .edge-tip { position: absolute; top: 28px; left: 50%; z-index: 11; width: max-content; max-width: 16rem; padding: 0.375rem 0.625rem; transform: translateX(-50%); pointer-events: none;
-  background: var(--background); border: 1px solid var(--border); box-shadow: var(--shadow-pop); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+  background: var(--background); border: 1px solid var(--border-control); border-radius: var(--radius-sm); box-shadow: var(--shadow-pop); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 /* 아이콘(Icon.vue)도 svg라 트리맵 판에만 건다 */
 .box > svg { display: block; width: 100%; height: auto; user-select: none; }
 .frame-box { fill: var(--background); stroke: var(--border); stroke-width: 1; }
@@ -1049,9 +1059,10 @@ function goStock(link) {
 .cell { cursor: pointer; -webkit-touch-callout: none; }
 .cell.editing .body { stroke: var(--ink) !important; stroke-width: 2; }
 /* 칸 아래 정보 창·수량 입력 창(떠 있는 요소라 그림자, 명세서 5.5) */
-.cell-pop { position: absolute; z-index: 10; width: max-content; min-width: 12rem; max-width: min(16rem, 90vw); margin-top: 0.25rem; padding: 0.5rem 0.75rem;
-  background: var(--background); border: 1px solid var(--border); box-shadow: var(--shadow-pop); font-size: var(--fs-sm); line-height: 1.45; }
-.cell-pop[style*='bottom'] { margin-bottom: 0.25rem; }
+.cell-pop { position: absolute; z-index: 10; width: max-content; min-width: 12rem; max-width: min(16rem, 90vw); margin-top: 0.35rem; padding: 0.65rem 0.85rem;
+  background: var(--background); border: 1px solid var(--border-control); border-radius: var(--radius-md); box-shadow: var(--shadow-pop); font-size: var(--fs-sm); line-height: 1.45; }
+.cell-pop { transform-origin: top; animation: var(--a-pop); }
+.cell-pop[style*='bottom'] { transform-origin: bottom; margin-bottom: 0.35rem; }
 .cell-pop:not(.edit-pop) { pointer-events: none; }
 .pop-name { margin: 0 0 0.25rem; font-weight: 700; }
 .pop-ticker { margin-left: 0.25rem; font-weight: 400; color: var(--text-muted); }
@@ -1060,7 +1071,8 @@ function goStock(link) {
 .cell-pop dt { color: var(--text-muted); }
 .cell-pop dd { margin: 0; font-variant-numeric: tabular-nums; }
 .qty { display: flex; align-items: center; gap: var(--space-2); }
-.qty input { width: 8rem; font-variant-numeric: tabular-nums; }
+.qty input { width: 8rem; min-height: 2rem; padding: 0.25rem 0.5rem; border: 1px solid var(--border-control); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; font-variant-numeric: tabular-nums; }
+.qty input:focus-visible { border-color: var(--accent); box-shadow: var(--shadow-focus); outline: none; }
 .pop-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2); }
 /* 배치가 바뀌면(기준 바꾸기·자산군 느낌표로 기준 크기 보기) 칸이 새 자리·크기로 미끄러진다(사용자 요청, 명세서 5.5의 예외) */
 svg.animate .cell, svg.animate .frame, svg.animate .slot { transition: transform 450ms cubic-bezier(0.2, 0.8, 0.2, 1); }

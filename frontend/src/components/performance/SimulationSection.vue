@@ -1,4 +1,5 @@
 <script setup>
+import SmoothFold from '../SmoothFold.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { api } from '../../api.js'
 import { CHECK_STATUS, NO_SIMULATION, SIM_CHART_NOTE, SIM_LIMIT_NOTE, SIM_TRADES_NOTE, benchmarkOf, periodText, ratioText, sentimentZoneText, simIntro, simLine, tradeText } from '../../copy.js'
@@ -115,8 +116,8 @@ const seedText = (n) => `${Math.round(n / 10000).toLocaleString('ko-KR')}만 원
         <h3>자산군 비율 변화</h3>
         <AllocationChart :series="detail.series" />
 
-        <details class="checks">
-          <summary>점검 기록 {{ detail.checks.length }}회 (최근 순)</summary>
+        <SmoothFold class="checks">
+          <template #summary>점검 기록 {{ detail.checks.length }}회 (최근 순)</template>
           <p class="caption">{{ SIM_TRADES_NOTE }}</p>
           <ol>
             <li v-for="c in checks" :key="c.date">
@@ -137,7 +138,7 @@ const seedText = (n) => `${Math.round(n / 10000).toLocaleString('ko-KR')}만 원
               </ul>
             </li>
           </ol>
-        </details>
+        </SmoothFold>
       </div>
     </template>
   </section>
@@ -151,7 +152,6 @@ const seedText = (n) => `${Math.round(n / 10000).toLocaleString('ko-KR')}만 원
 h3 { margin: var(--space-3) 0 0; font-size: var(--fs-md); }
 .detail { display: flex; flex-direction: column; gap: var(--space-2); }
 .detail[aria-busy='true'] { opacity: 0.6; }
-.checks summary { cursor: pointer; font-weight: 600; }
 .checks ol { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 .checks li p { margin: 0; }
 .check-head { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }

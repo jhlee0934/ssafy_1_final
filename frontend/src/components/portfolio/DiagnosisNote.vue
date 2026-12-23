@@ -4,6 +4,8 @@ import { api } from '../../api.js'
 import { DIAGNOSIS_LOADING, DIAGNOSIS_TITLE, diagnosisEmptyText, diagnosisSourceText } from '../../copy.js'
 import { latest } from '../../portfolio.js'
 import { scoped, usePortfolioStore } from '../../stores/portfolio.js'
+import AiLines from '../AiLines.vue'
+import AiNote from '../AiNote.vue'
 
 // AI 진단 요약(명세서 4.6, 5.3). 서버가 저장본을 진단하므로 편집할 때마다가 아니라 포트폴리오를 바꾸거나 저장했을 때만 받는다.
 // 문장이 없어도 칸을 숨기지 않고 까닭을 쓴다(종목 AI 해설과 같은 방식)
@@ -26,22 +28,8 @@ watch(() => [store.currentId, store.updatedAt], async ([id]) => {
 </script>
 
 <template>
-  <section class="ai" aria-labelledby="diagnosis-title">
-    <h2 id="diagnosis-title">{{ DIAGNOSIS_TITLE }}</h2>
-    <p v-if="state === 'loading'" class="note" role="status">{{ DIAGNOSIS_LOADING }}</p>
-    <template v-else-if="state?.lines?.length">
-      <ul class="text">
-        <li v-for="(line, n) in state.lines" :key="n">{{ line }}</li>
-      </ul>
-      <p class="note">{{ diagnosisSourceText(state, store.dirty) }}</p>
-    </template>
-    <p v-else class="note">{{ diagnosisEmptyText(state?.reason) }}</p>
-  </section>
+  <AiNote :title="DIAGNOSIS_TITLE">
+    <AiLines v-if="state === 'loading'" :loading="DIAGNOSIS_LOADING" />
+    <AiLines v-else :lines="state.lines" :source="diagnosisSourceText(state, store.dirty)" :empty="diagnosisEmptyText(state.reason)" />
+  </AiNote>
 </template>
-
-<style scoped>
-.ai { padding-left: var(--space-3); border-left: 2px solid var(--accent); }
-.ai h2 { margin: 0 0 var(--space-1); }
-.text { margin: 0; padding-left: 1.1rem; line-height: 1.6; }
-.note { margin: var(--space-1) 0 0; font-size: var(--fs-sm); color: var(--text-muted); }
-</style>

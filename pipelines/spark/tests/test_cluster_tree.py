@@ -560,21 +560,23 @@ def test_build_tree_parent_name_has_no_stock_name(monkeypatch):
     assert m.parent_name.notna().all() and not m.parent_name.str.contains("종목").any()
 
 
-def test_style_names_distinct_by_lift():
-    u = _traits(["us"] * 6, ["반도체·전자", "IT·소프트웨어", "금융", "에너지", "헬스케어", "필수소비재"], [1.0] * 6, [0.3] * 6)
-    groups = {1: np.array([0, 1]), 2: np.array([2, 3]), 3: np.array([4, 5])}
-    assert cluster_tree.style_names(groups, u, None) == {1: "성장·기술", 2: "경기 민감", 3: "경기 방어"}
-    assert cluster_tree.style_names(groups, u, (0.1, 0.2))[1] == "고변동 성장·기술"
+def test_style_names_from_overweight_sectors():
+    # 금융은 어디에나 있어(전체 40%) 비율이 커도 이름이 되지 않고, 유난히 몰린 업종이 이름이 된다
+    u = _traits(["us", "kr"] * 4, ["반도체·전자", "금융", "에너지", "금융", "헬스케어", "필수소비재", "금융", "운송"],
+                [6.0, 4.0, 6.0, 4.0, 4.0, 1.9, 4.0, 0.1], [0.3] * 8)
+    groups = {1: np.array([0, 1]), 2: np.array([2, 3]), 3: np.array([4, 5, 6, 7])}
+    # 운송은 묶음 안 비율이 1%라 뺀다
+    assert cluster_tree.style_names(groups, u, None) == {1: "반도체·전자", 2: "에너지", 3: "헬스케어/필수소비재"}
+    assert cluster_tree.style_names(groups, u, (0.1, 0.2))[1] == "고변동 반도체·전자"
 
 
-def test_style_names_two_words_and_collision():
-    # 2026-12-04 실데이터 모양: 방어·금리형, 경기 민감, 성장·기술, 반도체+에너지(성장과 경기가 반반)
-    u = _traits(["us"] * 14, ["필수소비재", "유틸리티", "금융", "금융", "금융", "반도체·전자", "반도체·전자", "에너지", "에너지",
-                              "금융", "금융", "반도체·전자", "반도체·전자", "반도체·전자"],
-                [1.0, 1.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 2.0, 1.0])
-    groups = {1: np.array([0, 1, 2]), 2: np.array([3, 4]), 3: np.array([11, 12, 13]), 4: np.array([5, 6, 7, 8])}
-    assert cluster_tree.style_names(groups, u, None) == {
-        1: "경기 방어·금리 민감", 2: "경기 민감", 3: "성장·기술", 4: "성장·기술 + 경기 민감"}
+def test_style_names_market_fallback_and_collision():
+    # 두 묶음의 구성이 같으면 두드러진 업종이 없어 비율 1위를 쓰고, 겹친 이름은 번호로 나눈다
+    u = _traits(["kr", "kr", "us", "us", "us"], ["금융", "운송", "금융", "운송", None], [2.0, 1.0, 2.0, 1.0, 1.0])
+    assert cluster_tree.style_names({1: np.array([0, 1]), 2: np.array([2, 3])}, u, None) == {1: "국내 금융", 2: "미국 금융"}
+    same = _traits(["kr", "us", "kr", "us"], ["금융"] * 4, [1.0] * 4)
+    assert cluster_tree.style_names({1: np.array([0, 1]), 2: np.array([2, 3])}, same, None) == {1: "금융 1", 2: "금융 2"}
+    assert cluster_tree.style_names({1: np.array([4])}, u, None) == {1: "미국 여러 업종"}
 
 
 def test_build_tree_style_nodes(monkeypatch):

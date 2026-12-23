@@ -155,17 +155,16 @@ const onBackdrop = (e) => { if (e.target === dialog.value) dialog.value.close() 
 /* 오른쪽 끝에 붙은 높이 전체의 판. 바깥은 옅게만 덮어 뒤 화면의 숫자가 바뀌는 것을 보며 고친다 */
 .drawer {
   margin: 0 0 0 auto; padding: 0; width: min(30rem, 100vw); max-width: 100vw; height: 100dvh; max-height: 100dvh;
-  border: 0; border-left: 1px solid var(--ink); background: var(--background); color: var(--text);
+  border: 0; border-left: 1px solid var(--border-control); background: var(--background); color: var(--text);
 }
-/* 어두운 바탕 위라 뒤 화면 막을 짙게 둔다. 옅으면 서랍과 뒤 화면이 나뉘어 보이지 않는다 */
-.drawer::backdrop { background: rgb(0 0 0 / 0.55); }
 .panel { display: flex; flex-direction: column; height: 100%; }
-.top { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); padding: 1.125rem 1.375rem; border-bottom: 1px solid var(--ink); }
+.top { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); padding: 1.125rem 1.375rem; border-bottom: 1px solid var(--border); }
 .top h2 { margin: 0; }
 .label { margin: 0; font-size: var(--fs-sm); font-weight: 600; letter-spacing: 0.04em; color: var(--text-muted); }
-.body { flex: 1; overflow-y: auto; padding: 0 1.375rem var(--space-4); }
+/* 마지막 구역(현금)이 아래 저장 띠에 바로 붙어 겹쳐 보이지 않게 한 줄 높이를 비운다. 탭으로 옮긴 칸도 띠 밑에 깔리지 않게 scroll-padding을 둔다 */
+.body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 1.375rem 3rem; scroll-padding-bottom: 3rem; }
 .zone { display: grid; grid-template-columns: 4px minmax(0, 1fr); gap: 0 0.875rem; margin-top: 1.25rem; }
-.band { align-self: stretch; }
+.band { align-self: stretch; border-radius: var(--radius-pill); }
 .zone-main { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .zone-head h3 { margin: 0; font-size: var(--fs-md); }
 .count { color: var(--text-muted); font-weight: 400; }
@@ -180,10 +179,12 @@ const onBackdrop = (e) => { if (e.target === dialog.value) dialog.value.close() 
 .fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
 .fields label { display: flex; flex-direction: column; gap: 0.125rem; font-size: var(--fs-sm); color: var(--text-muted); min-width: 0; }
 .fields input {
-  width: 100%; min-height: 2rem; padding: 0.3rem 0.5rem; border: 1px solid var(--border); font: inherit; font-size: var(--fs-md);
-  color: var(--text); font-variant-numeric: tabular-nums; text-align: right;
+  width: 100%; min-height: 2.125rem; padding: 0.3rem 0.55rem; border: 1px solid var(--border-control); border-radius: var(--radius-sm); background: var(--surface);
+  font: inherit; font-size: var(--fs-md); color: var(--text); font-variant-numeric: tabular-nums; text-align: right;
+  transition: border-color 150ms, box-shadow 150ms;
 }
-.fields input:focus { border-color: var(--ink); }
+.fields input:hover { border-color: var(--border-strong); }
+.fields input:focus { border-color: var(--accent); box-shadow: var(--shadow-focus); outline: none; }
 .fields input[aria-invalid='true'] { border-color: var(--danger); }
 .note, .was { font-size: var(--fs-sm); color: var(--text-muted); }
 .was { display: flex; flex-wrap: wrap; gap: 0 var(--space-1); align-items: baseline; }
@@ -197,7 +198,7 @@ const onBackdrop = (e) => { if (e.target === dialog.value) dialog.value.close() 
 .remove:hover { color: var(--danger); }
 /* 되살리기는 빼기와 반대 뜻이라 빨강으로 바꾸지 않는다 */
 .restore:hover { color: var(--text); }
-.foot { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: 0.875rem 1.375rem; border-top: 1px solid var(--ink); }
+.foot { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); flex: none; padding: 0.875rem 1.375rem; border-top: 1px solid var(--border); background: var(--background); }
 @media (max-width: 48rem) {
   .fields input { min-height: 2.75rem; }
   .remove { min-height: 2.75rem; }

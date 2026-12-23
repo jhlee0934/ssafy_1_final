@@ -336,14 +336,6 @@ export function keepInside(p, o, lim) {
   return { x: o.x + dx * f, y: o.y + dy * f }
 }
 
-// 가만히 있을 때 종목 점이 떠다니는 자리(t초, 폭 amp). CSS 애니메이션이 아니라 계산으로 내는 까닭: 선 끝은 CSS로 옮길 수 없어
-// 점만 떠다니면 선이 제자리에 남아 묶음이 정지 그림처럼 보였다(사용자 피드백 2026-12-21). 두 축 각각 amp/√2라 거리는 amp를 넘지 않는다
-export function driftAt(w, t, amp) {
-  if (!amp) return { x: 0, y: 0 }
-  const a = amp * Math.SQRT1_2
-  return { x: a * Math.sin((2 * Math.PI * t) / w.px + w.ax), y: a * Math.sin((2 * Math.PI * t) / w.py + w.ay) }
-}
-
 // 종목 점 자리는 묶음을 확대해 그릴 때만 계산하고 기억한다. 묶음 49개를 처음에 다 하면 0.2초쯤 걸려 화면이 멈춘다
 const spotCache = new WeakMap()
 
@@ -369,8 +361,7 @@ export function ballDepth(m, dx, dy, r) {
 function spotExtras(k) {
   // 빛 번짐(--hw)은 점 반짝임(--tw)과 박자를 달리해 점과 둘레가 같이 깜빡이지 않게 한다
   const idle = { '--tw': secs(4 + 5 * seedUnit(k, 1)), '--twd': secs(-9 * seedUnit(k, 2)), '--hw': secs(2.5 + 3 * seedUnit(k, 7)), '--hwd': secs(-5.5 * seedUnit(k, 8)) }
-  const wob = { px: 6 + 6 * seedUnit(k, 3), py: 6 + 6 * seedUnit(k, 5), ax: 2 * Math.PI * seedUnit(k, 4), ay: 2 * Math.PI * seedUnit(k, 6) }
-  return { idle, wob }
+  return { idle }
 }
 
 // 대표 종목(트리 members, 시가총액 상위 20) 밖 소속 종목의 점. 트리에 좌표 재료가 없어 종목 상세의 role·fit·cap으로 놓는다(명세서 4.3).
@@ -448,16 +439,16 @@ export function strongLinks(links, n) {
   })
 }
 
-// 종목 점 깊이감(z: −1 멀다 ~ +1 가깝다). 배경 별처럼 먼 점은 작고 흐리고 번지며 덜 떠다닌다: 밝기 ±8%·크기 차이만으로는
+// 종목 점 깊이감(z: −1 멀다 ~ +1 가깝다). 배경 별처럼 먼 점은 작고 흐리고 번진다: 밝기 ±8%·크기 차이만으로는
 // 모든 점이 한 평면에 붙어 보였고, 반지름 ±10%·밝기 50%·먼 3분의 1만 번짐도 약했다(사용자 피드백 2026-12-21).
 // 크기는 반지름 ±13%까지만(점 넓이가 시가총액을 뜻한다). 내 종목은 흐려지거나 번지지 않는다.
-// spark는 선이 닿는 종목 자리의 광점 반지름(화면 px), flare는 십자 빛을 그릴지다(가까운 점과 내 종목만, 사용자 피드백 2026-12-21)
+// spark는 선이 닿는 종목 자리의 광점 반지름(화면 px)이다
 // 번짐(soft)은 z < −0.25부터: 공 표면 깊이(ballDepth)에서 테두리 점은 z가 0 근처라, 부호만으로 가르면 나란한 두 점이 다른 모양이 된다
 export function dotLook(z, held = false) {
   const near = (z + 1) / 2
   return {
-    scale: 1 + 0.13 * z, fade: held ? 1 : 0.38 + 0.62 * near, sway: 0.3 + 0.7 * near, soft: !held && z < -0.25,
-    spark: 1.1 + 0.9 * near, flare: held || z > 0.25,
+    scale: 1 + 0.13 * z, fade: held ? 1 : 0.38 + 0.62 * near, soft: !held && z < -0.25,
+    spark: 1.1 + 0.9 * near,
   }
 }
 
@@ -535,4 +526,18 @@ export function starField(w, h) {
       tw: i % 5 === 0 ? { animationDelay: `-${(rnd() * 6).toFixed(1)}s`, animationDuration: `${(3 + rnd() * 4).toFixed(1)}s` } : null,
     }
   })
+}
+
+// 지도의 영역 이름을 띄어쓰기와 업종 사이 '/'에서 세 줄까지 나눈다. 업종을 '/'로 이은 이름은 띄어쓰기만으로는 휴대폰의 작은 원에서 뒤 업종이 잘렸다.
+// clip은 한 줄에 들어갈 만큼만 남기는 함수다(넘치면 말줄임표). 마지막 줄만 남은 글자를 모두 넣어 자른다
+export function wrapName(text, clip, max = 3) {
+  const parts = text.split(/(?<=[ /])/)
+  const lines = []
+  while (parts.length && lines.length < max - 1) {
+    let line = parts.shift()
+    while (parts.length && clip((line + parts[0]).trim()) === (line + parts[0]).trim()) line += parts.shift()
+    lines.push(clip(line.trim()))
+  }
+  if (parts.length) lines.push(clip(parts.join('')))
+  return lines.filter(Boolean)
 }

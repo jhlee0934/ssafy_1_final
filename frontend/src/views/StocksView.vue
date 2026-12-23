@@ -6,8 +6,8 @@ import ClusterZoomMap from '../components/clusters/ClusterZoomMap.vue'
 import BuilderCartBar from '../components/stocks/BuilderCartBar.vue'
 import StockPaneDetail from '../components/stocks/StockPaneDetail.vue'
 import StockPaneList from '../components/stocks/StockPaneList.vue'
-import { clusterMap, findCluster, heldByCluster, heldClusters, heldStatus, memberIndex, shouldLoadHoldings } from '../clusters.js'
-import { CLUSTER_COLOR_LEGEND, CLUSTER_MINE_LEGEND, CLUSTER_UNAVAILABLE, LOADING, SCREEN_TEXT, STAR_LEGEND, VOL_NONE, VOL_STEP_NAMES, timeText } from '../copy.js'
+import { clusterMap, findCluster, starField, heldByCluster, heldClusters, heldStatus, memberIndex, shouldLoadHoldings } from '../clusters.js'
+import { CLUSTER_COLOR_LEGEND, CLUSTER_MINE_LEGEND, CLUSTER_UNAVAILABLE, LOADING, SCREEN_TEXT, STAR_LEGEND, VOL_NONE, VOL_STEP_NAMES, mineStarLegend, timeText } from '../copy.js'
 import { confirmBuilderLeave, guardUnload } from '../leave.js'
 import { evaluatePayload } from '../portfolio.js'
 import { clearedQuery, paneMode, shortName, stockTo } from '../stocks.js'
@@ -85,6 +85,9 @@ function onLoaded(d) {
 const hoverId = ref(null)
 const onHover = (s) => { hoverId.value = s ? index.value.get(`${s.market}:${s.symbol}`) ?? null : null }
 
+// 트리를 기다리는 동안의 별빛. 지도와 같은 별 배치 함수를 쓰고 판 크기에 맞춰 늘린다
+const WAIT_STARS = starField(1600, 900)
+
 const zoomMap = ref(null)
 // 조건을 그대로 싣고 간다: '목록'이나 뒤로 가기로 돌아오면 보던 묶음·필터·쪽이 남는다
 const openStock = (s) => router.push(stockTo(s, route.query))
@@ -129,9 +132,9 @@ let paneObserver = null
 // 처음 구성의 장바구니 바가 가리는 높이. 재지 않고 정해 둔다: 담거나 펼 때마다 바뀌면 지도가 그때마다 다시 맞춰져 움직인다
 const BAR = { phone: 148, desktop: 236 }
 const barH = computed(() => (building.value ? BAR[phone.value ? 'phone' : 'desktop'] : 0))
-// 처음 구성에서는 범례가 왼쪽 위로 올라가 다가간 묶음의 제목과 겹친다. 묶음에 다가간 동안은 범례 아래(20 + 약 100px)로 비켜 맞춘다.
+// 처음 구성에서는 범례가 왼쪽 위로 올라가 다가간 묶음의 제목과 겹친다. 묶음에 다가간 동안은 범례 아래(20 + 약 122px)로 비켜 맞춘다.
 // 종목에 다가가면 묶음 제목이 별 위 어디에나 올 수 있어 비켜서는 피하지 못하므로 범례를 숨긴다
-const LEGEND = 128
+const LEGEND = 150
 const legendH = computed(() => (building.value && !phone.value && found.value && !star.value ? LEGEND : 0))
 const liveInset = computed(() => (phone.value ? { l: 0, r: 0, t: 0, b: paneH.value + barH.value } : { l: 0, r: 424, t: legendH.value, b: barH.value }))
 // 표로 넓게 편 동안은 지도가 거의 다 가려진다. 가림 폭을 좁은 패널 기준으로 붙들어, 좁히면 보던 자리 그대로다
@@ -182,6 +185,15 @@ const candidates = computed(() => (found.value && held.value.has(found.value.chi
 <template>
   <div ref="stage" class="stage" :data-view="mode" :class="{ building }" :style="{ height: `${stageH}px`, '--bar': `${barH}px` }">
     <p v-if="!tree && !treeError" class="sr-only" role="status">{{ LOADING }}</p>
+    <Transition name="wait">
+      <svg v-if="!tree && !treeError" class="wait" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+          <radialGradient id="wait-neb"><stop offset="0" class="neb" stop-opacity="0.3" /><stop offset="1" class="neb" stop-opacity="0" /></radialGradient>
+        </defs>
+        <ellipse class="cloud" cx="620" cy="450" rx="560" ry="380" fill="url(#wait-neb)" />
+        <circle v-for="(s, i) in WAIT_STARS" :key="i" class="wait-star" :class="{ tw: s.tw }" :style="s.tw" :cx="s.x" :cy="s.y" :r="s.r" :fill-opacity="s.o" />
+      </svg>
+    </Transition>
     <ClusterZoomMap v-if="map" ref="zoomMap" :map="map" :held="held" :selected="found ? selected : null" :star="star"
       :hover="mode === 'detail' ? null : hoverId" :inset="inset" :controls="mode !== 'wide'" :entry="building" @select="pick" @open="openStock" @clear="clear" />
     <!-- 트리를 못 받아도 목록과 종목 상세는 그대로 쓴다 -->
@@ -192,6 +204,7 @@ const candidates = computed(() => (found.value && held.value.has(found.value.chi
       <li class="legend-title">{{ CLUSTER_COLOR_LEGEND }} · {{ timeText(tree.as_of, { dateOnly: true }) }} 기준</li>
       <li v-for="(n, i) in VOL_STEP_NAMES" :key="n"><span class="swatch dot" :style="{ background: `var(--grade-${i + 1})` }"></span>{{ n }}</li>
       <li><span class="swatch dot" style="background: var(--map-none)"></span>{{ VOL_NONE }}</li>
+      <li><span class="mine-star"></span>{{ mineStarLegend(building) }}</li>
       <li><span class="ring mine-ring"></span>{{ CLUSTER_MINE_LEGEND }}</li>
       <li><span class="ring picked-ring"></span>{{ STAR_LEGEND }}</li>
     </ul>
@@ -212,27 +225,49 @@ const candidates = computed(() => (found.value && held.value.has(found.value.chi
   --float: var(--background); }
 /* 유리 패널: 어두운 판 위 반투명 배경에 블러(명세서 5.5의 예외). 안의 공통 컴포넌트가 유리 위에서 선과 단차를 그리게 그 변수만 바꾼다 */
 .glass {
-  position: absolute; z-index: 4; margin: 0; background: var(--map-panel); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-  border: 1px solid var(--map-line); color: var(--text);
+  position: absolute; z-index: 4; margin: 0; background: var(--map-panel); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--map-line); border-radius: var(--radius-lg); color: var(--text);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
   --border: var(--map-line); --background: rgb(255 255 255 / 0.06); --track: rgb(255 255 255 / 0.12);
 }
 .glass :deep(a) { color: var(--text); }
 .glass :deep(a:hover) { color: var(--accent); }
-.glass :deep(select), .glass :deep(.input), .glass :deep(input[type='search']) { background: var(--surface); color: var(--text); border-color: rgb(255 255 255 / 0.28); }
+.glass :deep(select), .glass :deep(.input), .glass :deep(input[type='search']) { background: rgb(3 5 10 / 0.72); color: var(--text); border-color: var(--border-control); }
 .glass :deep(:is(button, select, a, input, summary, [tabindex]):focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* 떠 있는 면은 한 단계 밝은 불투명한 면이어야 아래 목록이 비치지 않는다(명세서 5.5) */
 .glass :deep(:is([role='listbox'], [role='tooltip'])) { background: var(--float); }
 
 /* 오른쪽 사이드바. 예전 '고른 묶음' 패널 자리를 400px로 넓혀 쓴다 */
-.pane { right: 24px; top: 20px; bottom: 24px; width: 400px; display: flex; flex-direction: column; min-height: 0; }
-.stage[data-view='wide'] .pane { width: min(1180px, calc(100% - 48px)); }
+.pane { right: 24px; top: 20px; bottom: 24px; width: 400px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; transition: width var(--t-move) var(--ease-out); }
+/* 폭은 24px 여백까지 다 쓴다. 한쪽에 틈이 남으면 가려진 지도가 조각으로 비친다 */
+.stage[data-view='wide'] .pane { width: calc(100% - 48px); }
+/* 목록 ↔ 상세: 들어오는 쪽만 짧게 미끄러진다(상세는 오른쪽, 목록은 왼쪽에서) */
+@keyframes pane-in { from { opacity: 0; transform: translateX(var(--from, -10px)); } }
+.pane > * { animation: pane-in var(--t-move) var(--ease-out); }
+.stage[data-view='detail'] .pane > * { --from: 10px; }
 
-.legend { left: 24px; bottom: 16px; display: flex; flex-wrap: wrap; gap: 0.25rem var(--space-3); max-width: 22rem; padding: 0.5rem 0.75rem; list-style: none;
-  font-size: var(--fs-sm); color: var(--text-muted); z-index: 3; }
+/* 지도를 기다리는 별빛. 지도가 뜨면 그 위로 걷힌다 */
+.wait { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; pointer-events: none; }
+.neb { stop-color: var(--map-neb-1); }
+.wait-star { fill: var(--map-star); }
+@keyframes wait-tw { 50% { fill-opacity: 0.1; } }
+@keyframes wait-cloud { 50% { fill-opacity: 0.55; } }
+.wait-star.tw { animation: wait-tw 4s ease-in-out infinite; }
+.cloud { animation: wait-cloud 3.6s ease-in-out infinite; }
+.wait-leave-active { transition: opacity var(--t-move) ease; }
+.wait-leave-to { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .wait-star.tw, .cloud, .pane > * { animation: none; } }
+
+.legend { left: 24px; bottom: 16px; display: flex; flex-wrap: wrap; gap: 0.25rem var(--space-3); max-width: 22rem; padding: 0.625rem 0.875rem; list-style: none;
+  border-radius: var(--radius-md); font-size: var(--fs-sm); color: var(--text-muted); z-index: 3; }
 .legend li { display: inline-flex; align-items: center; gap: 0.375rem; white-space: nowrap; }
 .legend-title { width: 100%; }
 .ring { display: inline-block; width: 12px; height: 12px; border-radius: 50%; }
 .mine-ring { border: 1.5px solid var(--accent); }
+/* 지도의 흰 별을 작게 옮긴 표시 */
+.mine-star { position: relative; width: 14px; height: 14px; }
+.mine-star::before, .mine-star::after { content: ''; position: absolute; inset: 6.5px 0; background: var(--text); }
+.mine-star::after { inset: 0 6.5px; }
 .picked-ring { border: 1px dashed var(--text); }
 /* 표로 넓게 편 동안은 범례가 패널에 반쯤 가려진다 */
 .stage[data-view='wide'] .legend { display: none; }
@@ -245,11 +280,11 @@ const candidates = computed(() => (found.value && held.value.has(found.value.chi
 
 /* 휴대폰: 지도는 위, 사이드바는 아래 시트 */
 @media (max-width: 48rem) {
-  .pane { left: 0; right: 0; top: auto; bottom: 0; width: auto; height: 58%; border-width: 1px 0 0; }
+  .pane { left: 0; right: 0; top: auto; bottom: 0; width: auto; transition: none; height: 58%; border-width: 1px 0 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
   .stage[data-view='detail'] .pane { height: 64%; }
-  .cart-bar { left: 0; right: 0; bottom: 0; border-width: 1px 0 0; }
+  .cart-bar { left: 0; right: 0; bottom: 0; border-width: 1px 0 0; border-radius: 0; }
   .stage.building .pane { bottom: var(--bar); height: 48%; }
-  .stage[data-view='wide'] .pane { width: auto; height: 100%; }
+  .stage[data-view='wide'] .pane { width: auto; height: 100%; border-radius: 0; }
   .legend { display: none; }
   .empty-map { left: 50%; top: 21%; }
   /* 누르는 것은 44px 이상(명세서 5.5). 공통 작은 단추·고르기 단추는 32px이라 패널 안에서 키운다 */

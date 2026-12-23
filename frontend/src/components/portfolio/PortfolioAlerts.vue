@@ -48,7 +48,7 @@ function pick(alert) {
 </template>
 
 <style scoped>
-.pf-alerts { border-left: 2px solid var(--accent); background: var(--background); font-size: var(--fs-sm); }
+.pf-alerts { border: 1px solid var(--border-control); border-left: 3px solid var(--accent); border-radius: var(--radius-md); overflow: hidden; background: var(--background); font-size: var(--fs-sm); }
 ul { list-style: none; margin: 0; padding: 0; }
 .row { display: grid; grid-template-columns: 0.5rem minmax(0, 1fr) auto; gap: var(--space-1) var(--space-2); align-items: baseline; padding: 0.625rem var(--space-3); border-bottom: 1px solid var(--border); }
 .dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; align-self: center; }

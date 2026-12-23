@@ -288,11 +288,11 @@ function tryInPortfolio() {
 .target { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 .head-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-1); }
 .name-row { display: flex; align-items: center; gap: var(--space-2); }
-.name-row h1 { margin: 0; font-size: var(--fs-md); font-weight: 700; }
+.name-row h1 { margin: 0; font-weight: 700; }
 .cap { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); }
 .suspended { margin: 0; font-size: var(--fs-sm); font-weight: 600; }
 .stack { display: flex; flex-direction: column; gap: 1.25rem; }
-.offmap { margin: 0; padding: 0.625rem 0.75rem; border: 1px dashed var(--text-muted); font-size: var(--fs-sm); }
+.offmap { margin: 0; padding: 0.75rem 0.875rem; background: rgb(255 255 255 / 0.03); border: 1px dashed var(--border-strong); border-radius: var(--radius-md); font-size: var(--fs-sm); }
 .offmap strong { display: block; font-size: var(--fs-md); }
 .hero .unit { margin-left: var(--space-2); }
 .hero-none { margin: var(--space-1) 0 0; font-weight: 600; }
@@ -304,7 +304,7 @@ function tryInPortfolio() {
 /* 화살표 옆에 이름과 한 줄 요약을 양 끝으로 둔다 */
 .sum-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); width: 100%; }
 .fold-name { font-weight: 600; white-space: nowrap; }
-.gist { min-width: 0; font-size: var(--fs-sm); color: var(--text-muted); text-align: right; }
+.gist { min-width: 0; font-weight: 400; font-size: var(--fs-sm); color: var(--text-muted); text-align: right; }
 .fold-body { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 0 0.875rem; }
 .fold-body p { margin: 0; }
 .price { color: var(--text); font-weight: 600; }
@@ -322,6 +322,6 @@ function tryInPortfolio() {
   .pane-head { padding: 0.75rem var(--space-3) 0.625rem; }
   .pane-body { padding: var(--space-3); }
   .pane-foot { padding: 0.625rem var(--space-3); }
-  .fold > summary, .link-btn { min-height: 2.75rem; }
+  .link-btn { min-height: 2.75rem; }
 }
 </style>

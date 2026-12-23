@@ -45,7 +45,7 @@ const option = computed(() => {
       data: [
         ...props.marks.map((d) => ({ xAxis: d, lineStyle: { color: c.compare, type: 'dotted' }, label: { show: false } })),
         ...(props.priceRange && last ? [[
-          { coord: [last, props.priceRange[0]], lineStyle: { color: c.accent, width: 3 }, label: { formatter: '가격 범위', position: 'end', color: c.accent } },
+          { coord: [last, props.priceRange[0]], lineStyle: { color: c.accent, width: 3 }, label: { formatter: '한 달 뒤\n평가액 범위', position: 'end', color: c.accent } },
           { coord: [last, props.priceRange[1]] },
         ]] : []),
       ],
@@ -68,7 +68,7 @@ const option = computed(() => {
     axisLabel: { color: MUTED, formatter: (v) => `${Math.round(v / 10000).toLocaleString('ko-KR')}만` }, splitLine: { lineStyle: { color: c.track } } }
   const base = {
     legend: { top: 0, left: 0, textStyle: { color: MUTED } },
-    tooltip: { trigger: 'axis' },
+    tooltip: { trigger: 'axis', backgroundColor: c.background, borderColor: c.border, borderWidth: 1, textStyle: { color: c.text } },
   }
   if (!withSentiment) {
     return { ...base, grid: { left: 8, right: 48, top: 32, bottom: 8, containLabel: true }, xAxis: axis, yAxis: money, series: [value, bench] }

@@ -63,15 +63,16 @@ dl { display: flex; flex-wrap: wrap; gap: 0.125rem 1.25rem; margin: 0; }
 dl div { display: flex; gap: 0.375rem; white-space: nowrap; }
 dt { color: var(--text-muted); }
 dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
-.gauge { height: 4px; background: var(--track); }
-.gauge span { display: block; height: 100%; background: var(--accent); }
+.gauge { height: 5px; background: var(--track); border-radius: var(--radius-pill); overflow: hidden; }
+.gauge span { display: block; height: 100%; background: var(--accent); border-radius: var(--radius-pill); transition: width var(--t-move) var(--ease-out), background-color var(--t-fade); }
 .gauge .over { background: var(--danger); }
 .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
 .msg { flex: 1; min-width: 8rem; margin: 0; color: var(--text-muted); }
 .msg.bad { color: var(--danger); }
 /* 담은 종목이 늘어도 바의 높이가 그대로여야 지도가 담을 때마다 다시 맞춰지지 않는다 */
 .items { display: flex; gap: 0.5rem; margin: 0; padding: 0 0 0.25rem; min-height: 6.25rem; overflow-x: auto; list-style: none; }
-.items li { flex: none; width: 13rem; padding: 0.5rem 0.625rem; border: 1px solid var(--border); }
+/* 수량 칸 옆에 억대 금액까지 들어가는 폭 */
+.items li { flex: none; width: 15rem; padding: 0.55rem 0.7rem; background: rgb(255 255 255 / 0.03); border: 1px solid var(--border); border-radius: var(--radius-md); }
 .items .none { width: 100%; display: flex; align-items: center; border-style: dashed; color: var(--text-muted); }
 .who { display: flex; align-items: center; gap: 0.375rem; }
 .who .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -82,9 +83,10 @@ dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
 .drop { flex: none; min-width: 1.5rem; min-height: 1.5rem; text-align: center; }
 .cap { margin: 0.125rem 0 0.375rem; color: var(--text-muted); }
 .qty { display: flex; align-items: center; gap: 0.25rem; }
-.qty button { width: 1.75rem; height: 1.75rem; flex: none; border: 1px solid var(--border); background: none; color: var(--text); font: inherit; cursor: pointer; }
+.qty button { width: 1.75rem; height: 1.75rem; flex: none; border: 1px solid var(--border-control); border-radius: var(--radius-xs); background: rgb(255 255 255 / 0.04); color: var(--text); font: inherit; cursor: pointer; transition: background-color 150ms, border-color 150ms; }
+.qty button:hover:not(:disabled) { background: rgb(255 255 255 / 0.12); border-color: var(--border-strong); }
 .qty button:disabled { opacity: 0.4; cursor: default; }
-.qty input { width: 3.25rem; height: 1.75rem; border: 1px solid var(--border); background: none; color: var(--text); font: inherit; text-align: center; font-variant-numeric: tabular-nums; }
+.qty input { width: 3.25rem; height: 1.75rem; border: 1px solid var(--border-control); border-radius: var(--radius-xs); background: rgb(3 5 10 / 0.55); color: var(--text); font: inherit; text-align: center; font-variant-numeric: tabular-nums; }
 .sum { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .phone { padding: 0.625rem 1rem; }
 .phone .msg:empty { display: none; }

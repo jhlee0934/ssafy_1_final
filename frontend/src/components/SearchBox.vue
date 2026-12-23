@@ -103,18 +103,20 @@ const MARKET = { kr: '국내', us: '미국' }
 <style scoped>
 .search-box { position: relative; }
 input {
-  width: 100%; min-height: 2.25rem; padding: 0.35rem 0.75rem; border: 1px solid var(--border);
-  font: inherit; background: var(--surface);
+  width: 100%; min-height: 2.25rem; padding: 0.4rem 0.75rem; border: 1px solid var(--border-control); border-radius: var(--radius-sm);
+  font: inherit; color: var(--text); background: var(--background);
+  transition: border-color 150ms, background-color 150ms, box-shadow 150ms;
 }
-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+input:hover { border-color: var(--border-strong); }
+input:focus-visible { border-color: var(--accent); box-shadow: var(--shadow-focus); outline: none; }
 .list {
-  position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 0.25rem;
-  list-style: none; color: var(--text); background: var(--background); border: 1px solid var(--border);
-  box-shadow: var(--shadow-pop); max-height: 20rem; overflow-y: auto;
+  position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 6px); margin: 0; padding: 0.3rem;
+  list-style: none; color: var(--text); background: var(--background); border: 1px solid var(--border-control); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-pop); max-height: 20rem; overflow-y: auto; transform-origin: top; animation: var(--a-pop);
 }
-li { display: flex; gap: 0.5rem; align-items: baseline; padding: 0.45rem 0.6rem; cursor: pointer; }
+li { display: flex; gap: 0.5rem; align-items: baseline; padding: 0.45rem 0.65rem; border-radius: var(--radius-sm); cursor: pointer; transition: background-color 120ms; }
 /* 목록 면이 --background라 고른 줄은 그 위에 옅은 흰색을 얹는다 */
-li.active { background: rgb(255 255 255 / 0.05); }
+li.active { background: rgb(255 255 255 / 0.08); }
 .message { color: var(--text-muted); cursor: default; font-size: var(--fs-sm); }
 .market { font-size: var(--fs-sm); color: var(--text-muted); min-width: 2rem; }
 .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

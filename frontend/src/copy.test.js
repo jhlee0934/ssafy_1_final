@@ -516,7 +516,7 @@ test('AI 뉴스 요약이 없을 때는 칸을 남기고 까닭을 적는다', a
 
 test('피드 AI 요약 칸은 늘 두고, 평소보다 기사가 많은 종목이 없으면 그렇다고 쓴다', async () => {
   const { FEED_AI_TITLE, FEED_AI_EMPTY, BANNED_WORDS } = await import('./copy.js')
-  assert.equal(FEED_AI_TITLE, 'AI 뉴스 요약 (기사가 평소보다 많은 내 종목)')
+  assert.equal(FEED_AI_TITLE, 'AI 뉴스 요약')
   assert.equal(FEED_AI_EMPTY, '기사가 평소보다 많은 내 종목이 없어 요약하지 않았습니다.')
   for (const w of BANNED_WORDS) assert.ok(!(FEED_AI_TITLE + FEED_AI_EMPTY).includes(w))
 })
@@ -612,4 +612,16 @@ test('AI 진단 요약·알림 띠·저장본 안내 문구', async () => {
 test('shortMoney: 가장 큰 단위만 남기고 아래는 버린다', () => {
   assert.deepEqual([3000, 10_000, 1_378_998, 99_999_999, 123_000_000, 2_500_000_000_000].map((v) => shortMoney(v)), ['3,000', '1만', '137만', '9,999만', '1억', '2조'])
   assert.equal(shortMoney(0.5), '0')
+})
+
+test('numberParts: 숫자와 단위만 짚고 기간은 두며, 이어 붙이면 원문과 같다', async () => {
+  const { numberParts } = await import('./copy.js')
+  const nums = (t) => numberParts(t).filter((p) => p.num).map((p) => p.text)
+  assert.deepEqual(nums('예상 변동성 23.4%로 목표보다 3.4%p 높고 최대 손실은 1억 2,345만 원입니다.'), ['23.4%', '3.4%p', '1억 2,345만 원'])
+  assert.deepEqual(nums('최근 1개월·3년 동안 위험 점수 71점'), ['71점'])
+  // 범위의 '-'를 부호로 굵게 하면 음수로 읽히고, '5건설사'는 건수가 아니다
+  assert.deepEqual(nums('10-20% 범위에서 -2.5% 내렸고 5건설사가 공시 3건을 냈다'), ['20%', '-2.5%', '3건'])
+  assert.deepEqual(nums('10%-20%, -5%~-3%'), ['10%', '20%', '-5%', '-3%'])
+  for (const t of ['5종목이 -2.5% 내렸다', '숫자 없는 문장', '']) assert.equal(numberParts(t).map((p) => p.text).join(''), t)
+  assert.deepEqual(numberParts(null), [])
 })

@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url'
 
 // 화면 규칙(명세서 5.5)을 파일 내용으로 확인한다
 const SRC = fileURLToPath(new URL('.', import.meta.url))
-// 떠 있는 요소(드롭다운, 토스트, 툴팁, 점검 느낌표 목록 .check-pop, 트리맵 칸 아래 정보·수량 입력 창)만 그림자를 쓴다
-const SHADOW_OK = new Set(['styles.css', 'components/AlertToasts.vue', 'components/SearchBox.vue', 'components/Term.vue', 'components/portfolio/HoldingsTreemap.vue'])
+// 떠 있는 요소(드롭다운, 토스트, 툴팁, 점검 느낌표 목록 .check-pop, 대화상자, 트리맵 칸 아래 정보·수량 입력 창)만 그림자를 쓴다
+const SHADOW_OK = new Set(['styles.css', 'components/AlertToasts.vue', 'components/SearchBox.vue', 'components/Term.vue', 'components/portfolio/HoldingsTreemap.vue', 'components/portfolio/LeaveDialog.vue'])
 // 이모지와 장식 기호(체크, 반짝이, 경고, 세모 화살표, 엑스, 동그라미 i, 괘선). 화살표 →, 가운뎃점 ·, 빼기 −, 곱하기 ×는 글자로 쓴다
 const PICTO = /[\u2300-\u23FF\u2460-\u24FF\u2500-\u257F\u25A0-\u25FF\u2600-\u27BF\u2B00-\u2BFF\uFE0F]|[\u{1F000}-\u{1FAFF}]/u
-const MOTION_PROPS = new Set(['opacity', 'color', 'background-color', 'border-color', 'fill'])
+const MOTION_PROPS = new Set(['opacity', 'color', 'background-color', 'border-color', 'fill', 'box-shadow'])
 
 function walk(dir) {
   return readdirSync(dir).flatMap((name) => {
@@ -35,7 +35,7 @@ function hits(re, pick = () => true) {
 }
 
 // 2차 개편에서 완화한 예외: 종목 탭의 묶음 지도(지도 컴포넌트와 그 위 유리 패널을 둔 화면)는 어두운 우주 판이라 반투명 영역(방사형 그라데이션)·흐린 종목 점·유리 패널(블러)과
-// 별 반짝임·내 묶음 고리·고른 묶음 궤도 애니메이션, 깊이별 이동과 종목 점 반짝임·빛 번짐·광점·십자 빛·겹침 블룸·떠다님(JMC-102)을 쓴다(사용자 요청, 명세서 5.5). 그 두 파일 밖에서는 여전히 금지다
+// 별 반짝임·내 묶음 고리·고른 묶음 궤도 애니메이션, 깊이별 이동과 종목 점 반짝임·빛 번짐·광점·십자 빛·겹침 블룸(JMC-102)을 쓴다(사용자 요청, 명세서 5.5). 그 두 파일 밖에서는 여전히 금지다
 const SPACE_MAP = new Set(['components/clusters/ClusterZoomMap.vue', 'views/StocksView.vue'])
 // 트리맵 칸의 옅은 윤기(선형 그라데이션)도 예외다(사용자 요청 2026-12-11). 블러는 여전히 금지다
 const SHEEN = new Set(['components/portfolio/HoldingsTreemap.vue'])
@@ -45,11 +45,14 @@ const GLASS = new Set(['components/AlertDrawer.vue'])
 // 처음 구성의 빈 칸 → 지도 전환 덮개도 같은 하늘이다(설계 2026-12-22-treemap-builder-flow)
 const SKY = new Set(['components/AuthStage.vue', 'components/SpaceWarpOverlay.vue'])
 // 처음 시작하는 사용자에게 종목 탭 사이드바의 참고 종목을 흐르는 빛(그라데이션 스윕)으로 강조한다(사용자 요청 2026-12-22)
-const SHIMMER = new Set(['components/stocks/StockPaneList.vue', 'components/clusters/ClusterDetail.vue'])
+// styles.css는 자리 표시(.skeleton)의 옅은 빛 한 줄만이다(아래 테스트가 센다)
+const SHIMMER = new Set(['styles.css', 'components/stocks/StockPaneList.vue', 'components/clusters/ClusterDetail.vue'])
 
 test('그라데이션·블러를 쓰지 않는다(종목 묶음 지도·트리맵 윤기·알림 서랍 유리·로그인 하늘·빛 흐름 예외)', () => {
   assert.deepEqual(hits(/gradient|backdrop-filter|blur\(/i, (f) => !SPACE_MAP.has(f.rel) && !SHEEN.has(f.rel) && !GLASS.has(f.rel) && !SKY.has(f.rel) && !SHIMMER.has(f.rel)), [])
   assert.deepEqual(hits(/gradient/i, (f) => GLASS.has(f.rel)), [])
+  const shared = hits(/gradient/i, (f) => f.rel === 'styles.css')
+  assert.ok(shared.length === 1 && shared[0].includes('.skeleton::after'), shared.join())
   assert.deepEqual(hits(/backdrop-filter|blur\(/i, (f) => SHEEN.has(f.rel) || SHIMMER.has(f.rel)), [])
 })
 
@@ -57,19 +60,25 @@ test('이모지·장식 기호를 쓰지 않는다', () => {
   assert.deepEqual(hits(PICTO), [])
 })
 
-test('그림자는 떠 있는 요소에만 --shadow-pop으로 쓴다(안쪽 테두리 inset은 그림자가 아니다)', () => {
+test('그림자는 떠 있는 요소(--shadow-pop)와 포커스 링(--shadow-focus)에만 쓴다(안쪽 테두리 inset은 그림자가 아니다)', () => {
   const bad = hits(/box-shadow\s*:/).filter((h) => !/inset/.test(h))
+    .filter((h) => !/var\(--shadow-focus\)/.test(h))
     .filter((h) => !(SHADOW_OK.has(h.split(':')[0]) && /var\(--shadow-pop\)/.test(h)))
   assert.deepEqual(bad, [])
 })
 
-test('모서리는 둥글리지 않는다(원형 점 50%만)', () => {
-  assert.deepEqual(hits(/border-radius\s*:/).filter((h) => !/border-radius\s*:\s*50%/.test(h)), [])
+test('모서리 반경은 정의된 토큰(--radius-*)과 50%·0만 쓴다', () => {
+  const tokenVal = /^(?:(?:var\(--radius-(?:xs|sm|md|lg|pill)\)|50%|0)(?:\s+|$))+$/
+  const bad = hits(/border-radius\s*:/).filter((h) => {
+    const val = h.match(/border-radius\s*:\s*([^;}"]+)/)?.[1]?.trim() ?? ''
+    return !tokenVal.test(val)
+  })
+  assert.deepEqual(bad, [])
 })
 
-test('글자 크기는 세 토큰만 쓴다', () => {
+test('글자 크기는 다섯 토큰만 쓴다', () => {
   const bad = hits(/font-size\s*:/, (f) => !f.rel.endsWith('.js'))
-    .filter((h) => !/font-size\s*:\s*(var\(--fs-(sm|md|lg)\)|inherit)/.test(h))
+    .filter((h) => !/font-size\s*:\s*(var\(--fs-(sm|md|h2|h1|lg)\)|inherit)/.test(h))
   assert.deepEqual(bad, [])
 })
 
@@ -78,20 +87,35 @@ test('글자 크기는 세 토큰만 쓴다', () => {
 const MOTION_EXCEPTIONS = new Set(['components/portfolio/HoldingsTreemap.vue transition: transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1)'])
 // 처음 구성: 주식 빈 칸이 검게 물든 뒤 화면 전체로 퍼지는 전환(설계 2026-12-22-treemap-builder-flow), 종목 상세 폴드 펼침(SmoothFold)
 const LAYOUT_MOTION = {
+  'styles.css': { props: new Set(['transform']), ms: 150 },
   'components/portfolio/HoldingsTreemap.vue': { props: new Set(['transform', 'width', 'height']), ms: 500 },
   'components/SpaceWarpOverlay.vue': { props: new Set(['clip-path', 'opacity', 'transform']), ms: 680 },
   'components/SmoothFold.vue': { props: new Set(['grid-template-rows', 'opacity', 'transform', 'color']), ms: 260 },
   'components/clusters/ClusterZoomMap.vue': { props: new Set(['opacity', 'stroke-opacity', 'stroke']), ms: 300 },
 }
 
+// 공용 모션 토큰(사용자 요청 2026-12-23). 자리·크기가 바뀌는 전환은 이 토큰으로만 쓴다.
+// 토큰은 움직임 줄이기 설정에서 0ms·none이 되므로, 토큰을 쓴 곳은 파일마다 따로 끄지 않아도 된다
+const TOKEN_PROPS = new Set([...MOTION_PROPS, 'transform', 'width', 'left', 'right', 'flex-grow', 'overlay', 'display'])
+const MOTION_CSS = readFileSync(join(SRC, 'styles.css'), 'utf8')
+
+test('공용 모션 토큰은 300ms 이하이고 움직임 줄이기 설정에서 모두 꺼진다', () => {
+  const names = [...MOTION_CSS.matchAll(/^ {2}(--[ta]-[\w]+):/gm)].map((m) => m[1])
+  assert.ok(names.length >= 6)
+  const off = MOTION_CSS.match(/@media \(prefers-reduced-motion: reduce\) \{\s*:root \{([^}]*)\}/)[1]
+  for (const n of names) assert.match(off, new RegExp(`${n}: (0ms|none);`), n)
+  for (const m of MOTION_CSS.matchAll(/^ {2}--t-\w+: (\d+)ms/gm)) assert.ok(Number(m[1]) <= 300, m[0])
+})
+
 // 즐겨찾기 별·진단 비교 좌우 분할·사이드바 빛 흐름·로그인 파고 물결 VFX 예외(사용자 요청 2026-12-22)
 const KEYFRAME_TRANSFORM_OK = new Set([
+  'styles.css', // 공용 등장 움직임(pop-in, page-in, shimmer)
   'components/StarButton.vue', 'components/portfolio/TreemapCompareStage.vue',
   'components/stocks/StockPaneList.vue', 'components/clusters/ClusterDetail.vue',
 ])
 const VFX_KEYFRAMES_OK = new Set([...SPACE_MAP, 'components/AuthStage.vue'])
 
-test('움직임은 색·투명도만, 200ms 이하로', () => {
+test('움직임은 색·투명도만 200ms 이하로, 자리·크기는 공용 토큰이나 정해 둔 예외로만', () => {
   const bad = []
   for (const f of files) {
     const allowed = KEYFRAME_TRANSFORM_OK.has(f.rel) ? ['opacity', 'transform'] : ['opacity']
@@ -104,6 +128,10 @@ test('움직임은 색·투명도만, 200ms 이하로', () => {
       // cubic-bezier(…) 안의 쉼표로 나뉘지 않게 먼저 지운다
       for (const part of m[1].replace(/cubic-bezier\([^)]*\)/g, 'ease').split(',')) {
         const [prop, dur] = part.trim().split(/\s+/)
+        if (/^var\(--t-(fade|move)\)$/.test(dur)) {
+          if (!TOKEN_PROPS.has(prop)) bad.push(`${f.rel} transition: ${part.trim()}`)
+          continue
+        }
         const ms = dur?.endsWith('ms') ? parseFloat(dur) : parseFloat(dur) * 1000
         const own = LAYOUT_MOTION[f.rel]
         const layout = own?.props.has(prop) && ms <= own.ms
@@ -112,6 +140,17 @@ test('움직임은 색·투명도만, 200ms 이하로', () => {
     }
   }
   assert.deepEqual(bad, [])
+})
+
+test('묶음 지도의 끝없는 애니메이션은 합성 레이어를 만드는 속성을 쓰지 않는다', () => {
+  // opacity·transform을 쓰면 최대 확대에서 거대한 레이어가 수십 장 생겨 끌 때 화면이 깨졌다(2026-12-23)
+  const css = files.find((f) => f.rel === 'components/clusters/ClusterZoomMap.vue').text
+  const endless = [...css.matchAll(/animation:\s*([\w-]+)[^;]*\binfinite\b/g)].map((m) => m[1])
+  assert.ok(endless.length >= 7)
+  for (const name of new Set(endless)) {
+    const frames = css.match(new RegExp(`@keyframes ${name} (.*)`))[1]
+    assert.doesNotMatch(frames, /[{\s](opacity|transform|filter)\s*:/, name)
+  }
 })
 
 // #rrggbb를 색상(도)과 채도로 바꿔 보라·남보라(250~300도)를 잡는다
@@ -148,8 +187,9 @@ function luminance(hex) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 const PAIRS = [
-  ['--text', '--surface'], ['--text', '--background'], ['--text-muted', '--surface'], ['--text-muted', '--background'],
-  ['--accent', '--surface'], ['--accent', '--background'], ['--on-accent', '--accent'], ['--on-ink', '--ink'],
+  ['--text', '--surface'], ['--text', '--background'], ['--text', '--surface-elevated'], ['--text', '--surface-hover'],
+  ['--text-muted', '--surface'], ['--text-muted', '--background'], ['--text-muted', '--surface-elevated'],
+  ['--accent', '--surface'], ['--accent', '--background'], ['--on-accent', '--accent'], ['--accent-strong', '--accent-soft'], ['--on-ink', '--ink'],
   ['--header-muted', '--header-bg'], ['--danger', '--surface'], ['--danger', '--danger-bg'],
   ['--rise', '--surface'], ['--fall', '--surface'],
   ['--profile-stable', '--surface'], ['--profile-neutral', '--surface'], ['--profile-aggressive', '--surface'],
@@ -171,4 +211,8 @@ test('v-html·innerHTML은 API가 이스케이프한 검색 강조에만 쓴다'
   // 명세서 4.3: highlight는 API가 이름을 이스케이프한 뒤 <em>만 넣은 값이다. 다른 값을 HTML로 그리면 종목명·기사 제목이 그대로 실행된다
   const used = hits(/v-html="|innerHTML\s*=/).map((h) => h.replace(/:\d+ /, ' '))
   assert.deepEqual(used, ['components/SearchBox.vue <span v-if="item.highlight" class="name" v-html="item.highlight" />'])
+})
+
+test('접는 칸은 SmoothFold만 쓴다(명세서 5.5)', () => {
+  assert.deepEqual(hits(/<details|<summary/), [])
 })

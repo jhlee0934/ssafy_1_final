@@ -1,4 +1,5 @@
 <script setup>
+import SmoothFold from '../SmoothFold.vue'
 import { ref } from 'vue'
 import { cardRelation, displayScore, formatKrw, formatQuantity, gradeOf } from '../../copy.js'
 import { assetKey } from '../../portfolio.js'
@@ -32,10 +33,10 @@ function swap(alt) {
       <span v-if="card.score != null" class="chip">종목 위험 점수 {{ displayScore(card.score) }} · <GradeLabel :grade="gradeOf(card.score)" /></span>
     </p>
     <!-- 카드 최대 8장의 근거를 다 펼치면 채우기 칸만 길어져 영수증 두 칸을 나란히 읽기 어렵다. 처음엔 접어 둔다 -->
-    <details v-if="card.recommend?.situations?.length" class="why">
-      <summary>근거 보기</summary>
+    <SmoothFold v-if="card.recommend?.situations?.length" plain>
+      <template #summary>근거 보기</template>
       <RecommendReasons :recommend="card.recommend" :seed="`${key}:${card.recommend.as_of}`" :note="false" />
-    </details>
+    </SmoothFold>
     <div class="acts">
       <button type="button" class="button secondary small" :disabled="store.proposing" @click="store.removeCard(key)">빼기</button>
       <button v-if="alternatives.length" type="button" class="button secondary small" :disabled="store.proposing"
@@ -53,7 +54,7 @@ function swap(alt) {
 </template>
 
 <style scoped>
-.pcard { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--border); }
+.pcard { display: flex; flex-direction: column; gap: var(--space-2); padding: 0.75rem var(--space-3); background: var(--surface-elevated); border: 1px solid var(--border-control); border-radius: var(--radius-md); }
 .top { display: flex; justify-content: space-between; gap: var(--space-3); align-items: flex-start; }
 h4 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
 p { margin: 0; }
@@ -61,10 +62,8 @@ p { margin: 0; }
 .amount { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
 .scores { display: flex; gap: var(--space-1); flex-wrap: wrap; }
 .acts { display: flex; gap: var(--space-2); }
-.why summary { cursor: pointer; font-size: var(--fs-sm); color: var(--accent); }
-.why[open] summary { margin-bottom: var(--space-1); }
 .alts { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-1); }
-.alt { width: 100%; display: flex; justify-content: space-between; gap: var(--space-2); padding: var(--space-1) var(--space-2); background: var(--background); border: 1px solid var(--border); cursor: pointer; font: inherit; text-align: left; transition: border-color 150ms; }
-.alt:hover, .alt:focus-visible { border-color: var(--accent); }
+.alt { width: 100%; display: flex; justify-content: space-between; gap: var(--space-2); padding: 0.35rem 0.6rem; background: var(--background); border: 1px solid var(--border-control); border-radius: var(--radius-sm); cursor: pointer; font: inherit; text-align: left; transition: border-color 150ms, background-color 150ms; }
+.alt:hover, .alt:focus-visible { border-color: var(--accent); background: var(--surface-hover); }
 .muted { font-size: var(--fs-sm); color: var(--text-muted); }
 </style>

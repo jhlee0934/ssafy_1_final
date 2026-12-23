@@ -39,8 +39,8 @@ const title = (b) => `${b.label} ${text(b.key, false)}${has(b.key) ? ` ${GRADE_N
 <style scoped>
 .bars { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
 .bars li { display: grid; grid-template-columns: 4.5rem 1fr 6.5rem; align-items: center; gap: 0.625rem; font-size: var(--fs-sm); padding: 0.2rem 0; }
-.track { height: 0.5rem; background: var(--track); overflow: hidden; display: flex; }
-.fill { display: block; height: 100%; }
+.track { height: 0.5rem; background: var(--track); border-radius: var(--radius-pill); overflow: hidden; display: flex; }
+.fill { display: block; height: 100%; border-radius: var(--radius-pill); transition: width var(--t-move) var(--ease-out), background-color var(--t-fade); }
 .fill.ring { box-shadow: inset 0 0 0 1px var(--grade-3-ring); }
 .value { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .grade { color: var(--text-muted); }

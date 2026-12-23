@@ -2,10 +2,12 @@
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '../api.js'
-import { SCREEN_TEXT, FEED_BRIEF_TITLE, FEED_EMPTY, FEED_FALLBACK_NOTE, FEED_LIST_TITLE, FEED_LIST_ORDER, FEED_TOPICS_LABEL, FEED_TYPE_LABEL, FEED_STORIES_TITLE, FEED_AI_TITLE, FEED_AI_EMPTY, LOADING, NEWS_SUMMARY_LOADING, feedQuietText, newsSummaryEmptyText, newsSummarySourceText, summaryItems, feedSummaryLines, storyWhoText, timeText } from '../copy.js'
+import { SCREEN_TEXT, FEED_BRIEF_TITLE, FEED_EMPTY, FEED_FALLBACK_NOTE, FEED_LIST_TITLE, FEED_LIST_ORDER, FEED_TOPICS_LABEL, FEED_TYPE_LABEL, FEED_STORIES_TITLE, FEED_AI_TITLE, FEED_AI_LEAD, FEED_AI_EMPTY, LOADING, NEWS_SUMMARY_LOADING, feedQuietText, newsSummaryEmptyText, newsSummarySourceText, summaryItems, feedSummaryLines, storyWhoText, timeText } from '../copy.js'
 import { groupByTopic, hasTopic } from '../feed.js'
 import { logOpen } from '../events.js'
 import MarketBriefing from '../components/MarketBriefing.vue'
+import AiLines from '../components/AiLines.vue'
+import AiNote from '../components/AiNote.vue'
 import AiSources from '../components/AiSources.vue'
 import { useNow } from '../now.js'
 import { newsError, shortName } from '../stocks.js'
@@ -43,6 +45,13 @@ const stories = computed(() => feed.value?.summary?.stories ?? [])
 const sorted = computed(() => hasTopic(feed.value?.results ?? []))
 const sections = computed(() => (sorted.value ? groups.value.filter((g) => g.items.length) : [{ key: 'all', items: shown.value }]))
 
+// 요약 칸이 읽을 상태로 바꾼다: 만드는 중 · 문장 · 없는 까닭
+const aiState = (t) => {
+  const s = aiSummaries.value[aiKey(t)]
+  if (!s || s === 'loading') return { loading: NEWS_SUMMARY_LOADING }
+  return s.summary ? { lines: summaryItems(s.summary), source: newsSummarySourceText(s) } : { empty: newsSummaryEmptyText(s) }
+}
+
 // 누른 기록이 다음 피드 순서에 쓰인다(4.4). 링크는 새 창으로 바로 열리고 기록은 기다리지 않는다
 const open = (r) => logOpen(true, r.type === 'news'
   ? { event: 'open_news', market: r.market, symbol: r.symbol, doc_id: r.doc_id }
@@ -58,38 +67,17 @@ const open = (r) => logOpen(true, r.type === 'news'
       </div>
     </header>
 
-    <!-- 명세서 5.2 /feed: 시장 하루 브리핑을 내 종목 요약보다 먼저. 피드 응답과 따로 받아 피드가 실패해도 보인다 -->
-    <MarketBriefing class="market-brief" />
-
-    <p v-if="error" class="form-error">{{ error }}</p>
-    <div v-else-if="!feed" aria-busy="true">
-      <p class="sr-only" role="status">{{ LOADING }}</p>
-      <span v-for="n in 6" :key="n" class="skeleton row-skel"></span>
-    </div>
-    <template v-else>
-      <p v-if="feed.fallback" class="notice">{{ FEED_FALLBACK_NOTE }}</p>
-      <!-- 명세서 5.2 /feed: 내 종목 요약(4.4 summary)을 목록보다 먼저 크게. 대체 목록이면 summary가 null이라 칸째 없다 -->
-      <section v-if="feed.summary" class="brief" aria-labelledby="brief-title">
+    <!-- 왼쪽은 읽을거리 요약(스크롤해도 남는다), 오른쪽은 원문 목록. 좁으면 요약이 위로 온다 -->
+    <div class="cols">
+    <aside class="digest" aria-label="요약">
+      <!-- 명세서 5.2 /feed: 시장 하루 브리핑을 내 종목 요약보다 먼저. 피드 응답과 따로 받아 피드가 실패해도 보인다 -->
+      <MarketBriefing />
+      <!-- 명세서 4.4 summary. 대체 목록이면 summary가 null이라 칸째 없다 -->
+      <section v-if="feed?.summary" class="brief" aria-labelledby="brief-title">
         <h2 id="brief-title">{{ FEED_BRIEF_TITLE }}</h2>
         <ul v-if="summaryLines.length" class="summary">
           <li v-for="line in summaryLines" :key="line">{{ line }}</li>
         </ul>
-        <div class="ai-box">
-          <h3>{{ FEED_AI_TITLE }}</h3>
-          <p v-if="!feed.summary.busy.length" class="ai-source">{{ FEED_AI_EMPTY }}</p>
-          <div v-for="t in feed.summary.busy" :key="aiKey(t)" class="ai">
-            <p class="ai-text">
-              <RouterLink :to="`/stocks/${t.market}/${encodeURIComponent(t.symbol)}`">{{ shortName(t.name ?? t.symbol, t.market) }}</RouterLink>
-              <span v-if="!aiSummaries[aiKey(t)]?.summary" class="ai-source">{{ aiSummaries[aiKey(t)] === 'loading' || !aiSummaries[aiKey(t)] ? NEWS_SUMMARY_LOADING : newsSummaryEmptyText(aiSummaries[aiKey(t)]) }}</span>
-            </p>
-            <ul v-if="aiSummaries[aiKey(t)]?.summary" class="ai-items">
-              <li v-for="(item, n) in summaryItems(aiSummaries[aiKey(t)].summary)" :key="n">{{ item }}</li>
-            </ul>
-            <p v-if="aiSummaries[aiKey(t)]?.summary" class="ai-source">{{ newsSummarySourceText(aiSummaries[aiKey(t)]) }}</p>
-            <AiSources v-if="aiSummaries[aiKey(t)]?.summary" :sources="aiSummaries[aiKey(t)].sources"
-              @open="(s) => open({ type: 'news', market: t.market, symbol: t.symbol, doc_id: s.doc_id })" />
-          </div>
-        </div>
         <!-- 명세서 4.4 summary.stories: 내 종목 기사를 비슷한 제목끼리 묶은 이야기. 제목은 원문 그대로 -->
         <div v-if="stories.length" class="stories">
           <h3>{{ FEED_STORIES_TITLE }}</h3>
@@ -102,11 +90,30 @@ const open = (r) => logOpen(true, r.type === 'news'
         </div>
         <p v-if="!summaryLines.length && !stories.length" class="quiet">{{ feedQuietText(feed.summary.event_days) }}</p>
       </section>
+      <AiNote v-if="feed?.summary" :title="FEED_AI_TITLE">
+        <p class="caption">{{ FEED_AI_LEAD }}</p>
+        <AiLines v-if="!feed.summary.busy.length" :empty="FEED_AI_EMPTY" />
+        <div v-for="t in feed.summary.busy" :key="aiKey(t)" class="ai">
+          <h3><RouterLink :to="`/stocks/${t.market}/${encodeURIComponent(t.symbol)}`">{{ shortName(t.name ?? t.symbol, t.market) }}</RouterLink></h3>
+          <AiLines v-bind="aiState(t)">
+            <AiSources :sources="aiSummaries[aiKey(t)].sources" @open="(s) => open({ type: 'news', market: t.market, symbol: t.symbol, doc_id: s.doc_id })" />
+          </AiLines>
+        </div>
+      </AiNote>
+    </aside>
 
+    <div class="stream">
+    <p v-if="error" class="form-error">{{ error }}</p>
+    <div v-else-if="!feed" aria-busy="true">
+      <p class="sr-only" role="status">{{ LOADING }}</p>
+      <span v-for="n in 6" :key="n" class="skeleton row-skel"></span>
+    </div>
+    <template v-else>
+      <p v-if="feed.fallback" class="notice">{{ FEED_FALLBACK_NOTE }}</p>
       <section class="originals" aria-labelledby="list-title">
         <div class="list-head">
           <h2 id="list-title">{{ FEED_LIST_TITLE }} <span class="order">{{ FEED_LIST_ORDER }}</span></h2>
-          <div class="seg" role="group" aria-label="종류">
+          <div v-slide class="seg" role="group" aria-label="종류">
             <button v-for="t in TABS" :key="t.key" type="button" :aria-pressed="tab === t.key" @click="tab = t.key">{{ t.label }}</button>
           </div>
         </div>
@@ -141,12 +148,22 @@ const open = (r) => logOpen(true, r.type === 'news'
         </div>
       </section>
     </template>
+    </div>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.topics { display: grid; grid-template-columns: minmax(10rem, 13rem) minmax(0, 48rem); gap: var(--space-4); align-items: start; }
-.index { position: sticky; top: var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); }
+.cols { display: grid; gap: 2rem 2.5rem; min-width: 0; }
+.digest, .stream { min-width: 0; }
+.digest { display: flex; flex-direction: column; gap: var(--space-4); }
+/* 머리 띠(약 3.5rem) 아래에 붙인다. 요약이 창보다 길면 그 안에서 스크롤해 끝까지 볼 수 있다 */
+@media (min-width: 64rem) {
+  .cols { grid-template-columns: 24rem minmax(0, 1fr); align-items: start; }
+  .digest { position: sticky; top: 4.75rem; max-height: calc(100dvh - 6rem); overflow-y: auto; }
+}
+.topics { display: grid; grid-template-columns: minmax(8rem, 10rem) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+.index { position: sticky; top: 4.75rem; display: flex; flex-direction: column; gap: var(--space-2); }
 .index ol { list-style: none; margin: 0; padding: 0; border-top: 2px solid var(--ink); }
 .index li { border-bottom: 1px solid var(--border); }
 .index a, .index .off { display: flex; justify-content: space-between; padding: 0.55rem 0; color: var(--text); font-weight: 600; }
@@ -154,9 +171,8 @@ const open = (r) => logOpen(true, r.type === 'news'
 .index .off { color: var(--text-muted); font-weight: 400; }
 .n { color: var(--text-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
 .sections { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
-.sections section { scroll-margin-top: var(--space-4); }
+.sections section { scroll-margin-top: 4.75rem; }
 .topic-title { margin: 0 0 var(--space-2); font-size: var(--fs-md); }
-.sections, .list { max-width: 48rem; }
 /* 휴대폰은 주제 목록을 위에 한 줄로 */
 @media (max-width: 48rem) {
   .topics { grid-template-columns: minmax(0, 1fr); }
@@ -174,26 +190,21 @@ const open = (r) => logOpen(true, r.type === 'news'
 .title { font-weight: 600; color: var(--text); text-wrap: pretty; overflow-wrap: anywhere; }
 .title:hover { color: var(--accent); }
 .desc { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.market-brief { max-width: 48rem; margin: 0 0 var(--space-3); }
-.brief { display: grid; gap: var(--space-3); max-width: 48rem; margin: 0 0 var(--space-4); padding: var(--space-3) 0; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--border); }
-.brief h2 { margin: 0; font-size: var(--fs-md); }
+.brief { display: grid; gap: var(--space-3); }
+.brief h2 { margin: 0; }
 .quiet { margin: 0; color: var(--text-muted); }
-.ai-box h3 { margin: 0 0 var(--space-1); font-size: var(--fs-sm); font-weight: 600; color: var(--text-muted); }
-.ai + .ai { margin-top: var(--space-2); }
-.ai-text { margin: 0; line-height: 1.6; text-wrap: pretty; }
-.ai-text a { font-weight: 600; margin-right: 0.25rem; }
-.ai-items { margin: var(--space-1) 0 0; padding-left: 1.1rem; line-height: 1.6; }
-.ai-items li { text-wrap: pretty; }
-.ai-source { margin: var(--space-1) 0 0; font-size: var(--fs-sm); color: var(--text-muted); }
-.stories h3 { margin: 0 0 var(--space-1); font-size: var(--fs-sm); font-weight: 600; color: var(--text-muted); }
+.ai { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-2); border-top: 1px solid var(--border); }
+.ai h3 { margin: 0; font-size: var(--fs-md); }
+.ai h3 a:hover { color: var(--accent); }
+.stories h3 { color: var(--text-muted); }
 .stories ul { margin: 0; padding-left: 1.1rem; font-size: var(--fs-sm); }
 .stories li { padding: 0.125rem 0; }
 .stories a { color: var(--text); overflow-wrap: anywhere; }
 .stories a:hover { color: var(--accent); }
 .who { margin-left: 0.375rem; color: var(--text-muted); white-space: nowrap; }
 .summary { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-2); font-weight: 600; text-wrap: pretty; }
-/* 요약보다 무게를 낮춘 보조 칸. 종류 탭은 이 목록만 거르므로 목록 제목 옆에 둔다 */
-.list-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); max-width: 48rem; margin-bottom: var(--space-2); }
-.list-head h2 { margin: 0; font-size: var(--fs-sm); font-weight: 600; color: var(--text-muted); }
-.order { margin-left: 0.375rem; font-weight: 400; }
+/* 종류 탭은 이 목록만 거르므로 목록 제목 옆에 둔다 */
+.list-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-2); }
+.list-head h2 { margin: 0; }
+.order { margin-left: 0.375rem; font-size: var(--fs-sm); font-weight: 400; color: var(--text-muted); }
 </style>

@@ -118,7 +118,10 @@ async function logout() {
       <p class="caption">{{ auth.user?.email }}</p>
     </header>
 
-    <form class="form block" @submit.prevent="saveInfo">
+    <!-- 투자 설정(자주 고치는 것) | 계정·보안. 좁으면 투자 설정이 위 -->
+    <div class="cols">
+    <div class="col">
+    <form class="form card" @submit.prevent="saveInfo">
       <h2>기본 정보</h2>
       <label>닉네임
         <input v-model="info.data.nickname" type="text" maxlength="30" />
@@ -138,7 +141,7 @@ async function logout() {
       <p v-if="info.ok.value" class="form-ok" role="status">{{ info.ok.value }}</p>
     </form>
 
-    <form class="form block" @submit.prevent="savePlan">
+    <form class="form card" @submit.prevent="savePlan">
       <h2>자산 비율과 점검</h2>
       <p class="muted">투자성향 기준 비율을 바꿀 수 있습니다. 시장 심리 지수에 따라 이번 기준이 이 비율에서 조금 움직입니다.</p>
       <div class="ratios">
@@ -146,6 +149,10 @@ async function logout() {
           <input :value="plan.data[g]" type="number" min="0" max="100" step="1" inputmode="numeric"
             @input="editRatio(g, $event.target.value)" />
         </label>
+      </div>
+      <!-- 입력하는 비율을 바로 그림으로 보인다. 값은 위 입력 칸에 글자로 있어 화면 낭독기에는 감춘다 -->
+      <div class="mix" aria-hidden="true">
+        <span v-for="[g] in GROUPS" :key="g" :style="{ flexGrow: Math.max(0, ratioOf(g)) || 0, background: `var(--asset-${g})` }"></span>
       </div>
       <p class="total" :class="{ off: !ratiosOk }" role="status">
         합계 {{ total }}%<template v-if="!ratiosOk"> · 0~100 정수로, 합이 100%가 되어야 저장할 수 있습니다</template>
@@ -170,7 +177,9 @@ async function logout() {
       <p v-if="plan.ok.value" class="form-ok" role="status">{{ plan.ok.value }}</p>
     </form>
 
-    <form class="form block" @submit.prevent="savePassword">
+    </div>
+    <div class="col">
+    <form class="form card" @submit.prevent="savePassword">
       <h2>비밀번호 바꾸기</h2>
       <label>현재 비밀번호
         <input v-model="pw.data.current_password" type="password" autocomplete="current-password" required />
@@ -189,7 +198,7 @@ async function logout() {
       <p v-if="pw.ok.value" class="form-ok" role="status">{{ pw.ok.value }}</p>
     </form>
 
-    <form class="form block" @submit.prevent="removeAccount">
+    <form class="form card" @submit.prevent="removeAccount">
       <h2>탈퇴</h2>
       <p class="muted">계정과 저장한 포트폴리오·즐겨찾기가 모두 지워지고 되돌릴 수 없습니다. 확인을 위해 현재 비밀번호를 입력해 주세요.</p>
       <label>현재 비밀번호
@@ -201,15 +210,23 @@ async function logout() {
     </form>
 
     <button class="button secondary logout" type="button" @click="logout">로그아웃</button>
+    </div>
+    </div>
   </section>
 </template>
 
 <style scoped>
-/* 폼만 있는 화면이라 읽기 좋은 폭으로 묶되 왼쪽에 둔다. 칸은 카드 대신 위쪽 선으로 나눈다 */
-.me { max-width: 32rem; }
 .me header p, .me h1 { margin: 0; }
-.block { border-top: 1px solid var(--border); padding-top: var(--space-4); }
+.cols { display: grid; gap: var(--space-4); }
+.col { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+@media (min-width: 56rem) { .cols { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; } }
+/* 카드 면이 입력 칸과 같은 색이라 입력 칸을 바탕색으로 가라앉힌다 */
+.card { --background: var(--surface); background: var(--surface-elevated); }
 h2 { margin: 0; }
+/* 폼이 gap으로 간격을 두므로 문단의 기본 여백을 겹치지 않는다 */
+.card p { margin: 0; }
+.mix { display: flex; gap: 2px; height: 0.625rem; border-radius: var(--radius-pill); overflow: hidden; background: var(--track); }
+.mix span { flex: 0 1 0; min-width: 0; transition: flex-grow var(--t-move) var(--ease-out); }
 .ratios { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-2); }
 .total { margin: 0; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .total.off { color: var(--danger); }

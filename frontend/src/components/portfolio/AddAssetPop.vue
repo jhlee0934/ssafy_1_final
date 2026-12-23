@@ -52,13 +52,13 @@ function add() {
   <div ref="root" class="add-pop" role="dialog" :aria-label="TITLES[group]">
     <p class="pop-name">{{ TITLES[group] }}</p>
     <template v-if="group === 'cash'">
-      <div class="seg" role="group" aria-label="통화">
+      <div v-slide class="seg" role="group" aria-label="통화">
         <button type="button" :aria-pressed="currency === 'KRW'" @click="currency = 'KRW'">원화</button>
         <button type="button" :aria-pressed="currency === 'USD'" @click="currency = 'USD'">달러</button>
       </div>
     </template>
     <template v-else-if="!picked">
-      <div v-if="group === 'stock'" class="seg" role="group" aria-label="찾을 종류">
+      <div v-if="group === 'stock'" v-slide class="seg" role="group" aria-label="찾을 종류">
         <button type="button" :aria-pressed="zone === 'stock'" @click="zone = 'stock'">주식</button>
         <button type="button" :aria-pressed="zone === 'etf'" @click="zone = 'etf'">ETF</button>
       </div>
@@ -92,6 +92,7 @@ function add() {
 .code { margin-left: 0.25rem; font-weight: 400; color: var(--text-muted); }
 .qty { display: flex; align-items: center; gap: var(--space-2); }
 .qty label { display: flex; align-items: center; gap: var(--space-2); }
-.qty input { width: 8rem; font-variant-numeric: tabular-nums; }
+.qty input { width: 8rem; min-height: 2rem; padding: 0.25rem 0.5rem; border: 1px solid var(--border-control); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; font-variant-numeric: tabular-nums; }
+.qty input:focus-visible { border-color: var(--accent); box-shadow: var(--shadow-focus); outline: none; }
 .pop-actions { display: flex; justify-content: flex-end; }
 </style>

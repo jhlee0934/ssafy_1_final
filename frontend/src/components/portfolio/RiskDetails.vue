@@ -33,7 +33,7 @@ const asOf = computed(() => Object.entries(props.result.as_of).map(([m, d]) => `
           <span class="band" :style="{ left: range.left, right: `calc(100% - ${range.right})` }"></span>
           <span class="now" :style="{ left: range.now }"></span>
         </span>
-        <span class="caption">네모는 지금 평가액 {{ formatKrw(result.total_krw) }}<template v-if="totalDiff.text"> · 직전 저장보다 {{ totalDiff.sign }}{{ totalDiff.text }}</template></span>
+        <span class="caption">파란 점은 지금 평가액 {{ formatKrw(result.total_krw) }}<template v-if="totalDiff.text"> · 직전 저장보다 {{ totalDiff.sign }}{{ totalDiff.text }}</template></span>
       </dd>
     </div>
     <div class="metric">
@@ -52,9 +52,12 @@ dt { font-size: var(--fs-sm); color: var(--text-muted); }
 dd { margin: 0; }
 .value { font-weight: 600; text-align: right; white-space: nowrap; }
 .wide { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 0.375rem; margin-top: 0.375rem; }
-.range { position: relative; display: block; height: 0.625rem; border-bottom: 1px solid var(--border); }
-.band { position: absolute; top: 0.125rem; height: 0.375rem; background: var(--accent-soft); }
-.now { position: absolute; top: 0.0625rem; width: 0.5rem; height: 0.5rem; margin-left: -0.25rem; background: var(--ink); }
+/* 성과 보기의 PriceRange와 같은 모양(레일 위 띠, 파란 점) */
+.range { position: relative; display: block; height: 1.5rem; }
+.range::before { content: ''; position: absolute; left: 0; right: 0; top: 0.5rem; height: 0.5rem; background: var(--track); border-radius: var(--radius-pill); }
+.band { position: absolute; top: 0.5rem; height: 0.5rem; background: var(--accent); opacity: 0.35; border-radius: var(--radius-pill); }
+.now { position: absolute; top: 0.25rem; width: 0.875rem; height: 0.875rem; margin-left: -0.4375rem; border-radius: 50%; background: var(--accent); border: 2px solid var(--surface); }
+.band, .now { transition: left var(--t-move) var(--ease-out), right var(--t-move) var(--ease-out); }
 .asof { margin-top: var(--space-2); }
 .method { text-decoration: underline dotted; cursor: help; }
 </style>

@@ -6,6 +6,7 @@ import { latest } from '../../portfolio.js'
 import { SCREEN_TEXT, LOADING, NEWS_SUMMARY_LOADING, STORIES_TITLE, digestAsOfText, newsSummaryEmptyText, newsSummarySourceText, summaryItems, kstDate, newsDigestText, storyCountText } from '../../copy.js'
 import { newsError } from '../../stocks.js'
 import { useAuthStore } from '../../stores/auth.js'
+import AiLines from '../AiLines.vue'
 import AiSources from '../AiSources.vue'
 
 // 명세서 5.4 뉴스. 대시보드 본문과 따로 받아 뉴스 검색 서버가 꺼져도 다른 카드를 막지 않는다
@@ -46,15 +47,11 @@ const open = (n) => logOpen(!!auth.user, { event: 'open_news', market: props.mar
 
 <template>
   <div class="section">
-    <p v-if="newsSummary === 'loading'" class="ai-loading" role="status">{{ NEWS_SUMMARY_LOADING }}</p>
-    <div v-else-if="newsSummary?.summary" class="ai">
-      <ul class="ai-text">
-        <li v-for="(item, n) in summaryItems(newsSummary.summary)" :key="n">{{ item }}</li>
-      </ul>
-      <p class="ai-source">{{ newsSummarySourceText(newsSummary) }}</p>
+    <AiLines v-if="newsSummary === 'loading'" :loading="NEWS_SUMMARY_LOADING" />
+    <AiLines v-else-if="newsSummary?.summary" class="ai" :lines="summaryItems(newsSummary.summary)" :source="newsSummarySourceText(newsSummary)">
       <AiSources :sources="newsSummary.sources" @open="open" />
-    </div>
-    <p v-else-if="newsSummary" class="ai-loading">AI 요약: {{ newsSummaryEmptyText(newsSummary) }}</p>
+    </AiLines>
+    <AiLines v-else-if="newsSummary" :empty="`AI 요약: ${newsSummaryEmptyText(newsSummary)}`" />
     <p v-if="summary" class="digest">{{ summary }} <span class="asof">{{ digestAsOfText(digest.as_of) }}</span></p>
     <div v-if="stories.length" class="stories">
       <h3>{{ STORIES_TITLE }}</h3>
@@ -83,9 +80,6 @@ const open = (n) => logOpen(!!auth.user, { event: 'open_news', market: props.mar
 
 <style scoped>
 .ai { margin: 0 0 var(--space-3); }
-.ai-text { margin: 0; padding-left: 1.1rem; line-height: 1.6; }
-.ai-source, .ai-loading { margin: var(--space-1) 0 0; font-size: var(--fs-sm); color: var(--text-muted); }
-.ai-loading { margin: 0 0 var(--space-2); }
 .digest { margin: 0 0 var(--space-2); font-size: var(--fs-sm); }
 .asof { color: var(--text-muted); white-space: nowrap; }
 .stories { margin: 0 0 var(--space-3); font-size: var(--fs-sm); }

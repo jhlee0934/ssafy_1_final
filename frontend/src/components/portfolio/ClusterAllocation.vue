@@ -70,9 +70,9 @@ a.name { text-decoration: underline; text-decoration-color: var(--border); text-
 a.name:hover { text-decoration-color: var(--text); }
 .held { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mini { display: grid; grid-template-columns: minmax(0, 1fr) 3.25rem; gap: var(--space-2); align-items: center; }
-.track { position: relative; height: 0.3125rem; background: var(--track); }
-.fill { position: absolute; inset: 0 auto 0 0; }
-.limit { position: absolute; top: -0.3125rem; bottom: -0.3125rem; border-left: 2px dotted var(--ink); }
+.track { position: relative; height: 0.375rem; background: var(--track); border-radius: var(--radius-pill); }
+.fill { position: absolute; inset: 0 auto 0 0; border-radius: var(--radius-pill); transition: width var(--t-move) var(--ease-out); }
+.limit { position: absolute; top: -0.3125rem; bottom: -0.3125rem; border-left: 2px dotted var(--ink); transition: left var(--t-move) var(--ease-out); }
 .num { text-align: right; }
 .strong { font-weight: 600; font-size: var(--fs-sm); }
 .over { color: var(--danger); }

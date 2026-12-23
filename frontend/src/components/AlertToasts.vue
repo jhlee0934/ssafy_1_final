@@ -32,9 +32,9 @@ function open(id) {
   display: flex; flex-direction: column; gap: var(--space-2); width: min(22rem, calc(100vw - 2rem));
 }
 .toast {
-  display: flex; align-items: flex-start; background: var(--background); border: 1px solid var(--border);
-  border-left: 3px solid var(--accent); box-shadow: var(--shadow-pop);
-  animation: fade 150ms ease-out;
+  display: flex; align-items: flex-start; background: var(--background); border: 1px solid var(--border-control);
+  border-left: 3px solid var(--accent); border-radius: var(--radius-md); overflow: hidden; box-shadow: var(--shadow-pop);
+  animation: var(--a-pop);
 }
 .body {
   flex: 1; display: flex; flex-direction: column; gap: var(--space-1); padding: 0.75rem var(--space-3);
@@ -44,6 +44,4 @@ function open(id) {
 .body span { font-size: var(--fs-sm); color: var(--text-muted); line-height: 1.5; text-wrap: pretty; }
 .close { border: 0; background: transparent; padding: 0.75rem; font: inherit; font-size: var(--fs-sm); color: var(--text-muted); cursor: pointer; transition: color 150ms; }
 .close:hover { color: var(--text); }
-@keyframes fade { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
 </style>

@@ -17,9 +17,9 @@ defineProps({ grade: { type: Number, required: true } })
 <style scoped>
 .scale { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-1); align-items: end; }
 .cell { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
-.chip-color { height: 0.5rem; opacity: 0.45; }
+.chip-color { height: 0.5rem; border-radius: var(--radius-pill); opacity: 0.45; }
 .chip-color.g3 { box-shadow: inset 0 0 0 1px var(--grade-3-ring); }
-.on .chip-color { height: 0.875rem; opacity: 1; outline: 2px solid var(--text); outline-offset: 1px; }
+.on .chip-color { height: 0.75rem; opacity: 1; outline: 2px solid var(--text); outline-offset: 2px; }
 .name { font-size: var(--fs-sm); color: var(--text-muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .on .name { color: var(--text); font-weight: 600; }
 </style>

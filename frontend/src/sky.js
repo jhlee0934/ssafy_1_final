@@ -4,8 +4,8 @@ import { seeded } from './clusters.js'
 // 평면 지도를 구 안쪽 면에 감싸고 구 가운데에서 본다. 지도 화면의 view {tx, ty, k}는 그대로 두고 '빈자리 가운데(center)의 지도 지점 = 시선', 'k = 초점'으로 읽어
 // 묶음 고르기·'전체'·패널 맞춤 계산이 바뀌지 않게 한다. DOM을 쓰지 않는다
 
-// 지도 끝(가장 바깥 영역)이 극에서 떨어진 각. 클수록 많이 휜다. '살짝 오목한' 정도로 고른 값이다
-export const SKY_REACH = (55 * Math.PI) / 180
+// 지도 끝(가장 바깥 영역)이 극에서 떨어진 각. 클수록 많이 휜다. 55°는 끌 때 휘는 느낌이 조금 셌다(사용자 피드백 2026-12-23)
+export const SKY_REACH = (45 * Math.PI) / 180
 
 // 판의 가장 바깥 영역 끝까지의 거리(지도 단위). 스타일이 없는 트리는 상위로 잰다
 export function mapReach(map) {
@@ -103,9 +103,9 @@ export function clampLook(view, center, limit) {
 }
 
 // 별: 구 전체에 고르게(z를 −1~1에서 고르게 뽑으면 넓이가 고르다). 크기·밝기·반짝임 규칙은 starField(로그인 화면)와 같다.
-// 800개면 넓게 볼 때(1280×800) 판에 보이는 수가 예전 별(판 넓이 비례, 많아야 260개)과 비슷하다.
-// 1200개는 390개쯤 보여, 끌 때마다 다시 그리는 별이 늘어 끌기가 develop보다 무거웠다(MR !123 리뷰)
-export function skyStars(n = 800) {
+// 1250개면 넓게 볼 때(1280×800) 판에 보이는 수가 예전 별(판 넓이 비례, 많아야 260개)과 비슷하다. 보이는 수가 390개쯤이면 끌기가 무거웠다(MR !123 리뷰).
+// SKY_REACH를 줄이면 판에 담기는 하늘이 좁아져 같은 수로는 별이 성겨진다(55°일 때는 800개였다)
+export function skyStars(n = 1250) {
   const rnd = seeded(17)
   return Array.from({ length: n }, (_, i) => {
     const z = 2 * rnd() - 1
