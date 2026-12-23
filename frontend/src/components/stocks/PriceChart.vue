@@ -39,7 +39,8 @@ const option = computed(() => {
   const fan = ahead.length ? [[dates.length - 1, last.close], [endIdx, props.range[0]], [endIdx, props.range[1]]] : []
   const fmt = (v) => (v === null || v === undefined ? '-' : formatPrice(v, props.currency))
   return {
-    grid: { left: 8, right: 8, top: 32, bottom: 8, containLabel: true },
+    // 마지막 날짜 이름은 축 끝에 가운데를 맞춰 절반이 밖으로 나간다(containLabel은 이 폭을 다 세지 않는다)
+    grid: { left: 8, right: 36, top: 32, bottom: 8, containLabel: true },
     legend: { top: 0, left: 0, data: ['종가', '200일선', ...(ahead.length ? ['한 달 뒤 90% 범위'] : [])], textStyle: { color: c.muted } },
     tooltip: {
       trigger: 'axis',

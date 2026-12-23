@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { SEED_MIN, formatSeed, parseSeed } from '../../builder.js'
-import { BUILDER_TEXT, NEW_MONEY_TEXT, assetLabel, formatKrwKo, formatQuantity, moveText, newMoneyChange, settleText } from '../../copy.js'
+import { BUILDER_STEPS, BUILDER_TEXT, NEW_MONEY_TEXT, assetLabel, formatKrwKo, formatQuantity, moveText, newMoneyChange, settleText } from '../../copy.js'
 import { confirmBuilderLeave } from '../../leave.js'
 import { assetKey } from '../../portfolio.js'
 import { useAuthStore } from '../../stores/auth.js'
@@ -80,6 +80,8 @@ const ratiosChanged = computed(() => {
 </script>
 
 <template>
+  <!-- 비교로 넘어갈 때 뿌리 요소가 바뀌면 주 화면의 등장 효과(PortfolioView .left > *)가 다시 걸려 판이 잠깐 사라진다. 한 겹 감싸 뿌리를 지킨다 -->
+  <div>
   <div v-if="comparing">
     <TreemapCompareStage :profile-name="profileName" :before="builder.beforeResult" :after="builder.activeResult" :before-name="BUILDER_TEXT.mine" :after-name="builder.choiceName"
       :line-of="lineOf" :split="builder.comparePhase === 'split'" @split="onSplit" />
@@ -90,7 +92,17 @@ const ratiosChanged = computed(() => {
     </DiagnosisDecisionBar>
   </div>
   <div v-else class="stage">
-    <HoldingsTreemap embedded fill :reserve="190" :title="builder.held ? NEW_MONEY_TEXT.open : '처음 구성'" :result="builder.mapResult" :budget="budget" :profile-name="profileName"
+    <div v-if="!builder.held" class="guide">
+      <ol class="steps" aria-label="처음 구성 순서">
+        <li v-for="(label, i) in BUILDER_STEPS" :key="label" :class="{ done: i < 2, active: i === 2 }" :aria-current="i === 2 ? 'step' : undefined">
+          <span class="num" aria-hidden="true">{{ i + 1 }}</span>
+          <span>{{ label }}</span>
+          <span v-if="i < BUILDER_STEPS.length - 1" class="sep" aria-hidden="true">→</span>
+        </li>
+      </ol>
+      <p class="guide-note">{{ builder.cart.length ? BUILDER_TEXT.slotDoneGuide : BUILDER_TEXT.slotGuide }}</p>
+    </div>
+    <HoldingsTreemap embedded fill :reserve="builder.held ? 190 : 235" :title="builder.held ? NEW_MONEY_TEXT.open : '처음 구성'" :result="builder.mapResult" :budget="budget" :profile-name="profileName"
       @ratio="onRatio" @explore="emit('explore', $event)"
       @resize="builder.resize($event.key, $event.quantity, $event.base)" @discard="onDiscard">
       <template #head>
@@ -133,10 +145,23 @@ const ratiosChanged = computed(() => {
       </div>
     </div>
   </div>
+  </div>
 </template>
 
 <style scoped>
 .stage { display: flex; flex-direction: column; gap: var(--space-3); }
+.guide { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-3); background: var(--background); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.steps { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); color: var(--text-muted); }
+.steps li { display: inline-flex; align-items: center; gap: var(--space-2); }
+.steps li.active { color: var(--accent-strong); font-weight: 600; }
+.num {
+  display: inline-flex; align-items: center; justify-content: center; width: 1.25rem; height: 1.25rem;
+  border-radius: 50%; background: var(--surface-elevated); border: 1px solid var(--border-control); color: var(--text-muted); font-size: var(--fs-sm);
+}
+.steps li.done .num { border-color: var(--accent); color: var(--accent); }
+.steps li.active .num { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
+.sep { color: var(--border-strong); }
+.guide-note { margin: 0; font-size: var(--fs-sm); color: var(--text); }
 .seed-edit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .seed-edit .input { width: 11rem; text-align: right; font-variant-numeric: tabular-nums; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) 0.75rem; }

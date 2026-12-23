@@ -47,13 +47,31 @@ def symbol_weights(holding: dict[str, float], watch: set[str], clicks: dict[str,
 
 def dedupe(items: list[dict]) -> list[dict]:
     # 같은 기사를 여러 언론사가 그대로 받아 쓰면 제목이 같다. 점수가 가장 높은 하나만 남긴다.
-    # 종목이 다르면 따로 센다: 공시 제목은 양식 이름(10-Q)이라 겹치고, 한 기사가 두 종목에 걸리면 둘 다 보여야 한다
+    # 종목이 다르면 따로 센다: 공시 제목은 양식 이름(10-Q)이라 겹친다. 한 기사가 두 종목에 걸린 것은 merge_symbols가 합친다
     best: dict[tuple, dict] = {}
     for it in items:
         t = (it["type"], it["market"], it["symbol"], " ".join(it["title"].split()))
         if t not in best or it["score"] > best[t]["score"]:
             best[t] = it
     return sorted(best.values(), key=lambda i: -i["score"])
+
+
+def merge_symbols(items: list[dict]) -> list[dict]:
+    """점수순 항목에서 같은 기사(원문 링크가 같음)를 한 항목으로 합치고 걸린 종목을 symbols에 모은다(점수 높은 종목 먼저)."""
+    # 한 기사가 여러 종목 검색에 걸리면 종목마다 따로 색인된다(index_es.py). 공시는 종목마다 다른 문서라 합치지 않는다
+    seen: dict[str, dict] = {}
+    out = []
+    for it in items:
+        pair = {"market": it["market"], "symbol": it["symbol"]}
+        first = seen.get(it["url"]) if it["type"] == "news" else None
+        if first is None:
+            it = {**it, "symbols": [pair]}
+            out.append(it)
+            if it["type"] == "news":
+                seen[it["url"]] = it
+        elif pair not in first["symbols"]:
+            first["symbols"].append(pair)
+    return out
 
 
 def cap_per_symbol(items: list[dict], n: int) -> list[dict]:

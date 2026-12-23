@@ -62,6 +62,12 @@ export async function confirmBuilderLeave(builder, to) {
   return builder.comparePhase === 'split' ? builder.saveChoice() : builder.settle()
 }
 
+// 다른 포트폴리오로 바꿀 때. 표에 수량 없는 행만 있으면 저장할 수 있는 것은 만들던 구성뿐이라 그것만 묻는다
+export async function confirmSwitch(store, builder) {
+  if (builder.active && store.blank) return confirmBuilderLeave(builder)
+  return (await confirmLeave(store)) && confirmBuilderLeave(builder)
+}
+
 // 새로고침·탭 닫기는 브라우저가 정한 문구의 확인 창만 띄울 수 있다. 화면의 setup에서 부른다
 export function guardUnload(unsaved) {
   const onUnload = (e) => {

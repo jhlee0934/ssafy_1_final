@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { CLUSTER_ZOOM_HINT, bubbleTitle, formatPct, memberTitle, regionCount, regionTitle, signedChange, volStepName } from '../../copy.js'
-import { PARENT_ZOOM, STYLE_ZOOM, hazeSpots, heldKeys, guestSpot, mapLayers, mapLevel, memberSpots, openPath, starFocus, shiftBy, shiftDot, dotLook, warmSpots, keepInside, wrapName, seedUnit } from '../../clusters.js'
+import { PARENT_ZOOM, STYLE_ZOOM, hazeSpots, heldKeys, guestSpot, mapLayers, mapLevel, memberSpots, openPath, starFocus, shiftBy, shiftDot, dotLook, warmSpots, keepInside, leadStyle, wrapName, seedUnit } from '../../clusters.js'
 import { clampLook, fitReach, gridLines, makeLens, mapReach, skyRadius, zoomAround } from '../../sky.js'
 import { mix } from '../../portfolio.js'
 import { shortName } from '../../stocks.js'
@@ -237,12 +237,19 @@ function zoomAt(px, py, factor) {
   Object.assign(view, zoomedAt(px, py, clampK(view.k * factor)))
 }
 function zoomButton(factor) {
+  // 전체 보기의 가운데는 네 스타일 사이의 빈자리라 그대로 확대하면 아무것도 없는 하늘만 커진다. 대표 스타일로 다가간다
+  const lead = factor > 1 && Math.abs(view.k / fitK.value - 1) < 0.02 && Math.hypot(view.tx - eye.value.x, view.ty - eye.value.y) < 8 && leadStyle(props.map, props.held)
+  if (lead) return go(clusterView(lead), true, { arc: true, duration: 620 })
   const k = clampK(view.k * factor)
   const { x: cx, y: cy } = eye.value
   go({ k, tx: cx - ((cx - view.tx) * k) / view.k, ty: cy - ((cy - view.ty) * k) / view.k }, true, { duration: 420 })
 }
 
 const byId = computed(() => new Map(props.map.clusters.map((c) => [c.id, c])))
+// 고른 것이 하위 묶음이 아니라 닫힌 영역(스타일·상위)일 때의 그 영역
+const regionById = computed(() => new Map([...props.map.styles.map((s) => [s.id, { ...s, kind: 'style' }]), ...props.map.parents.map((p) => [p.id, { ...p, kind: 'parent' }])]))
+// 영역이 커서 맞춤 배율이 다음 단계에 못 미치면 다음 단계 배율까지 올린다
+const regionView = (r) => clusterView(r, fitK.value * (r.kind === 'style' ? STYLE_ZOOM : PARENT_ZOOM) * 1.08)
 let ready = false
 const starKey = computed(() => (props.star ? `${props.star.market}:${props.star.symbol}` : null))
 const isStar = (m) => `${m.market}:${m.symbol}` === starKey.value
@@ -257,6 +264,8 @@ function focusSelected(animate) {
   }
   // 지도에 없는 종목을 골랐으면 가짜 별을 만들지 않고 같은 업종 묶음(없으면 전체 보기)을 보인다. 걸러 보던 묶음은 쓰지 않는다
   const c = byId.value.get(props.star ? props.star.near : props.selected)
+  const region = !props.star && regionById.value.get(props.selected)
+  if (region) return go(regionView(region), animate, { arc: true, duration: 640 })
   go(c ? clusterView(c) : fitView(), animate, { arc: !!c, duration: c ? 620 : 540 })
 }
 // clusterId까지 보는 까닭: 대표 종목 밖 소속은 종목 상세 응답이 와야 묶음을 알아 그때 다시 맞춘다
@@ -335,13 +344,8 @@ function onWheel(e) {
     wheelFrame = requestAnimationFrame(runWheel)
   }
 }
+// 닫힌 영역도 묶음처럼 고른다: 고른 영역으로 다가가는 것은 focusSelected가, 목록을 거르는 것은 화면이 한다
 const pickCluster = (c) => { if (!moved) emit('select', c.id) }
-// 닫힌 영역을 누르면 그 영역에 맞춰 부드럽게 확대한다. 영역이 커서 맞춤 배율이 다음 단계에 못 미치면 다음 단계 배율까지 올린다
-const openRegion = (r) => {
-  if (!moved) {
-    go(clusterView(r.src, fitK.value * (r.kind === 'style' ? STYLE_ZOOM : PARENT_ZOOM) * 1.08), true, { arc: true, duration: 640 })
-  }
-}
 const openStock = (m) => { if (!moved) emit('open', { market: m.market, symbol: m.symbol }) }
 // 묶음·영역·종목 점·확대 단추 상자가 아닌 곳을 누르면 알린다. 끌어서 옮긴 뒤 손을 뗀 것은 누르기로 치지 않는다
 function onBlank(e) {
@@ -465,10 +469,9 @@ function lift(c, box = null) {
   const b = lens.value.bend(o)
   return { ...c, x: b.x, y: b.y, r: c.r * b.f, f: b.f, ox: o.x, oy: o.y, move: `translate(${b.x} ${b.y}) scale(${b.f}) translate(${-c.x} ${-c.y})` }
 }
-// src는 휘기 전 원: 영역을 눌러 열 때 맞출 자리는 휘기 전 지도 좌표다(휜 자리로 맞추면 시선에서 먼 영역이 가운데에서 어긋나게 열렸다)
 const bent = (c) => {
   const b = lens.value.bend(c)
-  return { ...c, x: b.x, y: b.y, r: c.r * b.f, src: c }
+  return { ...c, x: b.x, y: b.y, r: c.r * b.f }
 }
 
 // 3단 지도 + 경계 구간 부드러운 VFX 페이드
@@ -702,7 +705,7 @@ const drawn = computed(() => layered.value.map((c) => (c.detail ? { ...c, byDept
         <circle v-for="s in frames" :key="`f-${s.id}`" :cx="s.x" :cy="s.y" :r="s.r" fill="none" :stroke="MUTED" stroke-opacity="0.24"
                 stroke-width="1" vector-effect="non-scaling-stroke" class="ghost" />
         <!-- 상위·스타일 영역: 부드러운 성운 베일 + 외곽 빛무리 VFX -->
-        <g v-for="r in regions" :key="`r-${r.id}`" class="region orb-reveal" :style="{ ...orbDelay('r', r.id), opacity: r.fade }" @click="openRegion(r)">
+        <g v-for="r in regions" :key="`r-${r.id}`" class="region orb-reveal" :style="{ ...orbDelay('r', r.id), opacity: r.fade }" @click="pickCluster(r)">
           <title>{{ regionTitle(r.kind, r) }}</title>
           <circle :cx="r.x" :cy="r.y" :r="r.r" :fill="r.hl || r.held ? 'url(#cm-region-hl)' : 'url(#cm-region-veil)'" class="region-veil" />
           <circle :cx="r.x" :cy="r.y" :r="r.r" fill="none" :stroke="r.hl || r.held ? GLOW : MUTED" :stroke-width="r.hl || r.held ? 5 : 3"

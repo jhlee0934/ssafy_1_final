@@ -11,7 +11,7 @@ import StockLogo from '../StockLogo.vue'
 import StockWideTable from './StockWideTable.vue'
 import {
   BUILDER_TEXT, CLUSTER_CURATION_NOTE, CLUSTER_CURATION_TITLE, CLUSTER_INTRO, CLUSTER_MAP_LEAD, CLUSTER_MAP_NOTE, CLUSTER_SCOPE_NOTE, FALLBACK_BRANCH_NOTE, LOADING, MARKET_NAMES,
-  MINE_EMPTY, PANE_NARROW, PANE_WIDE, PICKED_CLUSTER_NOTE, SCOPES, SCREEN_TEXT, STOCKS_TITLE, clusterOption, displayScore, gradeOf, timeText,
+  MINE_EMPTY, PANE_NARROW, PANE_WIDE, PICKED_CLUSTER_NOTE, PICKED_REGION_NOTE, SCOPES, SCREEN_TEXT, STOCKS_TITLE, clusterOption, displayScore, formatKrwKo, gradeOf, timeText,
 } from '../../copy.js'
 import { latest } from '../../portfolio.js'
 import { DEFAULT_SORT, holdingRows, listError, listParams, orderOf, scopeOf, scopeQuery, shortName, sortOf } from '../../stocks.js'
@@ -24,6 +24,8 @@ const props = defineProps({
   tree: { type: Object, default: null },
   // 고른 묶음(findCluster 결과). 없으면 전체 목록
   found: { type: Object, default: null },
+  // 지도에서 누른 닫힌 영역(findRegion 결과). found와 함께 오지 않는다
+  region: { type: Object, default: null },
   // heldByCluster 결과(묶음 id → { riskShare, assets })
   held: { type: Map, default: () => new Map() },
   chips: { type: Array, default: () => [] },
@@ -62,7 +64,7 @@ const turn = latest()
 let favAtLoad = null
 
 // 목록 API에 보낼 조건. 묶음을 골랐거나 '내 종목'이면 부르지 않는다. 문자열로 지켜봐 c·wide처럼 화면만 쓰는 키가 바뀔 때는 다시 받지 않는다
-const listKey = computed(() => (props.found || scope.value === 'mine' ? null : listParams(route.query).toString()))
+const listKey = computed(() => (props.found || props.region || scope.value === 'mine' ? null : listParams(route.query).toString()))
 async function load(key) {
   if (key === null) return
   const token = turn.next()
@@ -105,7 +107,9 @@ watch(() => props.wide, (on) => {
 }, { immediate: true })
 
 const mine = computed(() => holdingRows(portfolio.result, portfolio.rows))
-const rows = computed(() => (scope.value === 'mine' ? mine.value : data.value?.results ?? []))
+// 트리 members에는 위험 점수가 없어 등급 자리에 1주 가격을 쓴다. 묶음마다 첫 행 위에 그 묶음 이름을 둔다
+const regionRows = computed(() => (props.region?.children ?? []).flatMap((c) => c.members.map((m, i) => ({ ...m, head: i ? null : c }))))
+const rows = computed(() => (props.region ? regionRows.value : scope.value === 'mine' ? mine.value : data.value?.results ?? []))
 const heldSet = computed(() => new Set([...props.held.values()].flatMap((h) => h.assets.map((a) => `${a.market}:${a.symbol}`))))
 const isHeld = (r) => r.held || heldSet.value.has(`${r.market}:${r.symbol}`)
 // 처음 시작하는 사용자(처음 구성 또는 보유 없음): 위험 점수가 낮은 상위 3종목에 흐르는 빛 강조를 둔다(매수 신호 없이 위험 등급 기준)
@@ -116,7 +120,7 @@ const starterKeys = computed(() => {
 })
 const isStarterPick = (r) => starterKeys.value.has(`${r.market}:${r.symbol}`)
 const sectorOf = (r) => (r.is_etf ? 'ETF' : r.sector ?? null)
-const count = computed(() => (props.found ? props.found.child.size : scope.value === 'mine' ? mine.value.length : data.value?.count ?? null))
+const count = computed(() => (props.found ? props.found.child.size : props.region ? props.region.size : scope.value === 'mine' ? mine.value.length : data.value?.count ?? null))
 const page = computed(() => Number(route.query.page) || 1)
 const pages = computed(() => (data.value ? Math.max(1, Math.ceil(data.value.count / PAGE_SIZE)) : 1))
 const asOfText = computed(() => {
@@ -155,11 +159,11 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
       <div class="head-row">
         <h1 id="stocks-title">{{ STOCKS_TITLE }} <span v-if="count != null" class="n">{{ count.toLocaleString('ko-KR') }}</span></h1>
         <!-- 묶음을 고른 동안은 표로 펼 목록이 없다(대표 종목 스무 개뿐) -->
-        <button v-if="!found && !cart" type="button" class="button small secondary" @click="emit('wide', !wide)">{{ wide ? PANE_NARROW : PANE_WIDE }}</button>
+        <button v-if="!found && !region && !cart" type="button" class="button small secondary" @click="emit('wide', !wide)">{{ wide ? PANE_NARROW : PANE_WIDE }}</button>
       </div>
       <!-- 목록 API에 이름 검색이 없어 목록을 거르지 않고, 고르면 바로 그 종목 상세를 연다 -->
       <SearchBox label="종목 검색" @select="emit('open', $event)" />
-      <div v-if="!found" class="tools">
+      <div v-if="!found && !region" class="tools">
         <div v-slide class="seg" role="group" aria-label="보기 범위">
           <button v-for="s in scopes" :key="s.value" type="button" :aria-pressed="scope === s.value" @click="setScope(s.value)">{{ s.label }}</button>
         </div>
@@ -172,8 +176,9 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
       <!-- 키보드·화면 낭독기로 묶음을 고르는 유일한 길이다(지도는 aria-hidden) -->
       <label class="pick">
         <span class="cap">묶음 고르기</span>
-        <select :value="found ? found.child.id : ''" :disabled="!tree" @change="emit('pick', $event.target.value)">
+        <select :value="found?.child.id ?? region?.id ?? ''" :disabled="!tree" @change="emit('pick', $event.target.value)">
           <option value="">고르지 않음</option>
+          <option v-if="region" :value="region.id">{{ region.name }}</option>
           <optgroup v-for="p in tree?.parents ?? []" :key="p.id" :label="groupLabel(p)">
             <option v-for="c in p.children" :key="c.id" :value="c.id">{{ clusterOption(c) }}</option>
           </optgroup>
@@ -200,9 +205,10 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
       </template>
 
       <template v-else>
-        <MyClusterShares v-if="!wide && !cart" :chips="chips" :state="heldState" :error="portfolio.error" :portfolio-label="portfolioLabel" @pick="emit('pick', $event)" />
+        <MyClusterShares v-if="!wide && !cart && !region" :chips="chips" :state="heldState" :error="portfolio.error" :portfolio-label="portfolioLabel" @pick="emit('pick', $event)" />
 
-        <template v-if="scope === 'mine'">
+        <p v-if="region" class="cap note">{{ PICKED_REGION_NOTE }} <button type="button" class="link-btn" @click="emit('pick', '')">묶음 풀기</button></p>
+        <template v-else-if="scope === 'mine'">
           <p v-if="portfolio.loading && !mine.length" class="empty row-pad" role="status">{{ LOADING }}</p>
           <!-- 보유를 받지 못했을 때 '없음'이라고 단정하지 않는다 -->
           <p v-else-if="!mine.length && portfolio.error" class="empty row-pad">{{ portfolio.error }}</p>
@@ -219,10 +225,12 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
         <p v-else-if="!data.results.length" class="empty row-pad">{{ scope === 'fav' ? SCREEN_TEXT.watchEmpty : SCREEN_TEXT.stocksEmpty }}</p>
 
         <!-- 0건이어도 그린다: 필터가 표와 함께 사라지면 조건을 되돌릴 곳이 없다 -->
-        <StockWideTable v-if="wide && scope !== 'mine' && data" :data="data" :loading="loading" :ranking="ranking" @open="emit('open', $event)" />
+        <StockWideTable v-if="wide && scope !== 'mine' && data" :data="data" :is-held="isHeld" :loading="loading" :ranking="ranking" @open="emit('open', $event)" />
         <!-- 목록을 벗어나면 지도의 묶음 강조를 푼다 -->
         <ul v-else-if="rows.length" class="slist" :aria-busy="loading" @pointerleave="emit('hover', null)">
-          <li v-for="(r, idx) in rows" :key="`${r.market}:${r.symbol}`" :class="{ pickable: cart, 'starter-hl': isStarterPick(r) }" :style="isStarterPick(r) ? { '--sd': `${(idx % 3) * 0.7}s` } : null">
+          <template v-for="(r, idx) in rows" :key="`${r.market}:${r.symbol}`">
+          <li v-if="r.head" class="group"><button type="button" class="name-btn" @click="emit('pick', r.head.id)">{{ r.head.name }}</button> <span class="cap">{{ r.head.size }}종목</span></li>
+          <li :class="{ pickable: cart, 'starter-hl': isStarterPick(r) }" :style="isStarterPick(r) ? { '--sd': `${(idx % 3) * 0.7}s` } : null">
             <button type="button" class="srow" @click="emit('open', r)" @pointerenter="emit('hover', r)" @focus="emit('hover', r)" @blur="emit('hover', null)">
               <StockLogo :market="r.market" :symbol="r.symbol" />
               <span class="who">
@@ -231,21 +239,23 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
               </span>
               <!-- 점 색은 종목 위험 등급이다(지도의 묶음 색은 변동성 단계). 색에는 늘 등급 이름을 함께 쓴다(명세서 5.5) -->
               <span class="grade">
-                <template v-if="r.total != null"><GradeLabel :grade="gradeOf(r.total)" /> <b class="n">{{ displayScore(r.total) }}</b></template>
+                <template v-if="region">{{ r.price_krw ? formatKrwKo(r.price_krw) : '' }}</template>
+                <template v-else-if="r.total != null"><GradeLabel :grade="gradeOf(r.total)" /> <b class="n">{{ displayScore(r.total) }}</b></template>
                 <span v-else class="cap">점수 없음</span>
               </span>
             </button>
             <button v-if="cart" type="button" class="button small secondary" :aria-pressed="cart.has(`${r.market}:${r.symbol}`)" :aria-label="`${label(r)} ${BUILDER_TEXT.pick}`"
               @click="emit('toggle', r)">{{ cart.has(`${r.market}:${r.symbol}`) ? '빼기' : BUILDER_TEXT.pick }}</button>
           </li>
+          </template>
         </ul>
 
-        <nav v-if="scope !== 'mine' && data && pages > 1" class="pager" aria-label="쪽 이동">
+        <nav v-if="!region && scope !== 'mine' && data && pages > 1" class="pager" aria-label="쪽 이동">
           <button type="button" class="button secondary small" :disabled="!data.previous" @click="goPage(page - 1)">이전</button>
           <span>{{ page }} / {{ pages }}쪽</span>
           <button type="button" class="button secondary small" :disabled="!data.next" @click="goPage(page + 1)">다음</button>
         </nav>
-        <p v-if="scope !== 'mine' && asOfText" class="cap note">기준일 {{ asOfText }}</p>
+        <p v-if="!region && scope !== 'mine' && asOfText" class="cap note">기준일 {{ asOfText }}</p>
 
         <!-- 지도 아래에 있던 업종 묶음 표와 지도 설명(사용자 결정 2026-12-22: 표로 넓게 아래에 접어 둔다) -->
         <SmoothFold v-if="wide && tree" class="fold">
@@ -282,7 +292,8 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
 .view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .pane-head { display: flex; flex-direction: column; gap: var(--space-2); padding: 1rem 1.25rem 0.75rem; border-bottom: 1px solid var(--border); }
 /* 목록이 아래로 이어진다는 표시로 끝 1.75rem을 흐린다. 안쪽 여백이 같은 높이라 맨 끝까지 내리면 마지막 줄은 흐려지지 않는다 */
-.pane-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 1.25rem 1.75rem; -webkit-mask-image: linear-gradient(black calc(100% - 1.75rem), transparent); mask-image: linear-gradient(black calc(100% - 1.75rem), transparent); }
+/* position: 안의 .sr-only(absolute)가 바깥 패널을 기준으로 놓이면 패널이 그만큼 늘어나, 초점이 옮겨 갈 때 패널째 밀려 머리가 잘린다 */
+.pane-body { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: 0 1.25rem 1.75rem; -webkit-mask-image: linear-gradient(black calc(100% - 1.75rem), transparent); mask-image: linear-gradient(black calc(100% - 1.75rem), transparent); }
 .head-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .head-row h1 { margin: 0; font-weight: 700; }
 .head-row .n { font-size: var(--fs-md); color: var(--accent); font-weight: 400; }
@@ -314,6 +325,7 @@ const treeAsOf = computed(() => (props.tree?.as_of ? timeText(props.tree.as_of, 
   85%, 100% { transform: translateX(120%); opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .slist li.starter-hl::after { animation: none; } }
+.slist .group { padding: var(--space-3) 0 var(--space-1); font-size: var(--fs-sm); }
 .srow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; width: 100%; min-height: 3.25rem; padding: 0.5rem 0.5rem;
   border: 0; border-radius: var(--radius-sm); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background-color 150ms; }
 .srow:hover, .srow:focus-visible { background: var(--background); }

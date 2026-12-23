@@ -28,10 +28,12 @@ const when = (iso) => iso.slice(0, 16).replace('T', ' ')
 </template>
 
 <style scoped>
-ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 0 var(--space-4); border-top: 1px solid var(--border); }
+ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0 var(--space-4); border-top: 1px solid var(--border); }
 li { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr); column-gap: var(--space-1); font-size: var(--fs-sm); padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
 .rank { grid-row: span 2; font-weight: 600; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .name { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .name:hover { color: var(--accent); }
 .detail { font-size: var(--fs-sm); color: var(--text-muted); }
+/* 상위 10개라 5칸 두 줄, 좁으면 2칸 다섯 줄로 떨어진다 */
+@media (max-width: 48rem) { ol { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { LEAVE_PROPOSAL_BODY, SAVE_BLOCKED } from './copy.js'
-import { answerLeave, askLeave, confirmBuilderLeave, confirmLeave, leavePrompt } from './leave.js'
+import { answerLeave, askLeave, confirmBuilderLeave, confirmLeave, confirmSwitch, leavePrompt } from './leave.js'
 
 // 창이 뜨면 고른 답을 바로 넣는다(LeaveDialog 대신)
 const answering = (choice) => {
@@ -106,4 +106,19 @@ test('askLeave: 창이 떠 있는데 또 물으면 앞 질문은 취소로 끝�
   assert.equal(await first, 'cancel')
   answerLeave('discard')
   assert.equal(await second, 'discard')
+})
+
+test('confirmSwitch: 수량 없는 행만 있으면 만들던 구성만 한 번 묻고, 표에 넣은 것이 있으면 둘 다 묻는다', async () => {
+  const builder = () => ({ active: true, reset() { this.active = false }, settle: async () => true })
+  const blank = { blank: true, dirty: true, canSave: false }
+  const asked = confirmSwitch(blank, builder())
+  answerLeave('save')
+  assert.equal(await asked, true)
+  assert.equal(blank.error, undefined)
+  const both = confirmSwitch({ blank: false, dirty: true }, builder())
+  answerLeave('discard')
+  await new Promise((r) => setTimeout(r))
+  assert.ok(leavePrompt.value, '구성도 묻는다')
+  answerLeave('cancel')
+  assert.equal(await both, false)
 })

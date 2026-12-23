@@ -8,7 +8,7 @@ import { homeSky, skyLens } from '../sky.js'
 import BuilderCartBar from '../components/stocks/BuilderCartBar.vue'
 import StockPaneDetail from '../components/stocks/StockPaneDetail.vue'
 import StockPaneList from '../components/stocks/StockPaneList.vue'
-import { clusterMap, findCluster, heldByCluster, heldClusters, heldStatus, memberIndex, sectorCluster, shouldLoadHoldings } from '../clusters.js'
+import { clusterMap, findCluster, findRegion, heldByCluster, heldClusters, heldStatus, memberIndex, sectorCluster, shouldLoadHoldings } from '../clusters.js'
 import { CLUSTER_COLOR_LEGEND, CLUSTER_MINE_LEGEND, CLUSTER_UNAVAILABLE, LOADING, SCREEN_TEXT, STAR_LEGEND, VOL_NONE, VOL_STEP_NAMES, mineStarLegend, timeText } from '../copy.js'
 import { confirmBuilderLeave, guardUnload } from '../leave.js'
 import { evaluatePayload } from '../portfolio.js'
@@ -55,11 +55,13 @@ const index = computed(() => (tree.value ? memberIndex(tree.value) : new Map()))
 const selected = computed(() => route.query.c ?? null)
 // 달마다 다시 나뉘어 옛 주소의 묶음이 없으면 고르지 않은 상태로 둔다
 const found = computed(() => (tree.value && selected.value ? findCluster(tree.value, selected.value) : null))
+// 지도에서 닫힌 영역(스타일·상위)을 눌렀으면 그 영역. 목록은 그 안 묶음들의 대표 종목을 보인다
+const region = computed(() => (tree.value && selected.value && !found.value ? findRegion(tree.value, selected.value) : null))
 // 묶음을 고른 동안은 넓게 펴지 않는다(주소에 wide가 남아 있어도): 펼 표가 없고(대표 종목 스무 개뿐) 방금 확대한 지도를 패널이 가린다.
 // 묶음을 풀면 넓은 표로 돌아간다
 const mode = computed(() => {
   const m = paneMode(route.params, route.query)
-  return m === 'wide' && found.value ? 'list' : m
+  return m === 'wide' && (found.value || region.value) ? 'list' : m
 })
 
 // 고른 종목의 상세 응답(상세 패널이 준다). 지도의 별과 창 제목에 쓴다
@@ -129,12 +131,12 @@ function measure() {
 let paneObserver = null
 // 패널이 가린 가장자리. 데스크톱은 오른쪽 패널 폭(400 + 여백 24), 휴대폰은 아래 시트 높이
 // 처음 구성의 장바구니 바가 가리는 높이. 재지 않고 정해 둔다: 담거나 펼 때마다 바뀌면 지도가 그때마다 다시 맞춰져 움직인다
-const BAR = { phone: 148, desktop: 236 }
+const BAR = { phone: 168, desktop: 246 }
 const barH = computed(() => (building.value ? BAR[phone.value ? 'phone' : 'desktop'] : 0))
 // 처음 구성에서는 범례가 왼쪽 위로 올라가 다가간 묶음의 제목과 겹친다. 묶음에 다가간 동안은 범례 아래(20 + 약 122px)로 비켜 맞춘다.
 // 종목에 다가가면 묶음 제목이 별 위 어디에나 올 수 있어 비켜서는 피하지 못하므로 범례를 숨긴다
 const LEGEND = 150
-const legendH = computed(() => (building.value && !phone.value && found.value && !star.value ? LEGEND : 0))
+const legendH = computed(() => (building.value && !phone.value && (found.value || region.value) && !star.value ? LEGEND : 0))
 const liveInset = computed(() => (phone.value ? { l: 0, r: 0, t: 0, b: paneH.value + barH.value } : { l: 0, r: 424, t: legendH.value, b: barH.value }))
 // 표로 넓게 편 동안은 지도가 거의 다 가려진다. 가림 폭을 좁은 패널 기준으로 붙들어, 좁히면 보던 자리 그대로다
 const inset = ref(liveInset.value)
@@ -198,7 +200,7 @@ const candidates = computed(() => (found.value && held.value.has(found.value.chi
     <Transition name="wait">
       <svg v-if="!tree && !treeError" class="wait" aria-hidden="true"><SkyBackdrop :lens="waitLens" :w="waitW" :h="stageH" /></svg>
     </Transition>
-    <ClusterZoomMap v-if="map" ref="zoomMap" :map="map" :held="held" :selected="found ? selected : null" :star="star"
+    <ClusterZoomMap v-if="map" ref="zoomMap" :map="map" :held="held" :selected="found || region ? selected : null" :star="star"
       :hover="mode === 'detail' ? null : hoverId" :inset="inset" :controls="mode !== 'wide'" :veiled="!!builder.warp && !builder.warp.open" @sky="landSky" @select="pick" @open="openStock" @clear="clear" />
     <!-- 트리를 못 받아도 목록과 종목 상세는 그대로 쓴다 -->
     <p v-else-if="treeError || tree" class="glass empty-map">{{ treeError ?? SCREEN_TEXT.clustersEmpty }}</p>
@@ -215,7 +217,7 @@ const candidates = computed(() => (found.value && held.value.has(found.value.chi
 
     <aside ref="paneEl" class="glass pane" aria-label="종목">
       <!-- v-show: 상세에서 돌아왔을 때 목록의 스크롤 자리와 받은 쪽이 남는다 -->
-      <StockPaneList v-show="mode !== 'detail'" :tree="tree" :found="found" :held="held" :chips="chips" :held-state="status" :candidates="candidates" :wide="mode === 'wide'" :active="mode !== 'detail'"
+      <StockPaneList v-show="mode !== 'detail'" :tree="tree" :found="found" :region="region" :held="held" :chips="chips" :held-state="status" :candidates="candidates" :wide="mode === 'wide'" :active="mode !== 'detail'"
         :cart="cart" @toggle="toggle" @open="openStock" @hover="onHover" @pick="pick" @wide="setWide" @add="addPicked" />
       <StockPaneDetail v-if="mode === 'detail'" :market="route.params.market" :symbol="route.params.symbol" :cart="cart" :near="!!star?.near" @toggle="toggle" @loaded="onLoaded" @back="back" @pick="pick" />
     </aside>
@@ -273,14 +275,15 @@ const candidates = computed(() => (found.value && held.value.has(found.value.chi
 .empty-map { left: calc((100% - 424px) / 2); top: 50%; padding: 1rem; transform: translate(-50%, -50%); }
 
 /* 처음 구성의 장바구니 바: 데스크톱은 지도 아래 왼쪽, 휴대폰은 시트 아래 맨 끝 */
-.cart-bar { left: 24px; right: 448px; bottom: 24px; z-index: 5; }
+/* 높이를 지도가 비켜 둔 높이(--bar)에 맞춰, 담은 종목이 늘어도 지도 이름표와 확대 단추를 덮지 않는다 */
+.cart-bar { left: 24px; right: 448px; bottom: 24px; height: calc(var(--bar) - 24px); z-index: 5; }
 .building .legend { top: 20px; bottom: auto; }
 
 /* 휴대폰: 지도는 위, 사이드바는 아래 시트 */
 @media (max-width: 48rem) {
   .pane { left: 0; right: 0; top: auto; bottom: 0; width: auto; transition: none; height: 58%; border-width: 1px 0 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
   .stage[data-view='detail'] .pane { height: 64%; }
-  .cart-bar { left: 0; right: 0; bottom: 0; border-width: 1px 0 0; border-radius: 0; }
+  .cart-bar { left: 0; right: 0; bottom: 0; height: auto; border-width: 1px 0 0; border-radius: 0; }
   .stage.building .pane { bottom: var(--bar); height: 48%; }
   .stage[data-view='wide'] .pane { width: auto; height: 100%; border-radius: 0; }
   .legend { display: none; }

@@ -6,8 +6,11 @@ import { useAuthStore } from './auth.js'
 import { useBuilderStore } from './builder.js'
 
 const QUANTITY_MISSING = '수량을 넣어 주세요.'
+// 현금 행은 칸 이름이 '금액'이다
+const AMOUNT_MISSING = '금액을 넣어 주세요.'
 // 조정안을 반영하면 0주 행이나 0원 현금 행이 남는다(명세서 4.3). 반영 안내는 조정안과 함께 지워지므로 행 오류로 이유를 알린다
 const QUANTITY_ZERO = '수량이 0인 행은 지워야 저장할 수 있습니다.'
+const AMOUNT_ZERO = '금액이 0인 행은 지워야 저장할 수 있습니다.'
 // 명세서 5.3: 표가 바뀌면 200ms 디바운스로 evaluate. 서버는 보유 20개에 약 80ms(캐시 찬 상태)라 지연은 대부분 이 대기다.
 // 더 줄이면 타자 한 글자마다 요청이 나간다(검색 자동완성도 200ms)
 const EVALUATE_DELAY = 200
@@ -96,6 +99,10 @@ export const usePortfolioStore = defineStore('portfolio', {
   }),
   getters: {
     dirty: (s) => !sameHoldings(s.rows, s.saved),
+    // 저장본이 없고 수량을 넣은 행도 없다. 종목만 더해 둔 행은 저장할 수 없으므로 만들던 구성을 밀어내지 않는다
+    blank: (s) => !s.saved.length && !s.rows.some((r) => parseAmount(r.quantity) !== null),
+    // 현금 칸만 끌어 만든 빈 칸은 표의 금액이 그대로라 dirty가 아니지만 화면은 저장본과 다르다
+    canRevert() { return !!this.savedResult && (this.dirty || this.freedKrw > 0) },
     canSave: (s) => savePayload(s.rows) !== null,
     proposalHasEdits: (s) => Object.keys(s.proposalEdits).length > 0,
     // 지금 보이는 것이 바꾼 조정안인가
@@ -167,6 +174,9 @@ export const usePortfolioStore = defineStore('portfolio', {
     // 여러 개를 담았을 때 목록 맨 위에서 열어야 아래로 차례로 수량을 넣는다
     async load(id = this.currentId ?? rememberedId()) {
       this.loading = true
+      // 다른 포트폴리오에서 하던(또는 시작하는 중인) 구성이 받는 동안 비치지 않게 먼저 버린다. 받은 뒤의 확인은 keepFor가 한다
+      const builder = useBuilderStore()
+      if (id != null && builder.portfolioId != null && builder.portfolioId !== id) builder.reset()
       let added = null
       try {
         let body
@@ -380,7 +390,10 @@ export const usePortfolioStore = defineStore('portfolio', {
       const { holdings, keys } = evaluatePayload(this.rows)
       const errors = {}
       for (const r of this.rows) {
-        if (parseAmount(r.quantity) === null) errors[r.key] = { quantity: [toNumber(r.quantity) === 0 ? QUANTITY_ZERO : QUANTITY_MISSING] }
+        if (parseAmount(r.quantity) === null) {
+          const zero = toNumber(r.quantity) === 0
+          errors[r.key] = { quantity: [r.cash_currency ? (zero ? AMOUNT_ZERO : AMOUNT_MISSING) : zero ? QUANTITY_ZERO : QUANTITY_MISSING] }
+        }
       }
       this.rowErrors = errors
       // 수량 입력 창을 비우고 다시 치는 중이면 앞 결과를 둔다. 그 종목을 빼고 계산하면 총액이 잠깐 줄어 보인다
@@ -425,6 +438,8 @@ export const usePortfolioStore = defineStore('portfolio', {
       }
     },
     async save() {
+      // 저장 단추는 여러 곳(서랍·트리맵·머리글·나가기 창)에 있고, 꺼지는 것은 다음 화면 갱신 때라 그 전에 또 불릴 수 있다
+      if (this.saving) return
       // 다른 포트폴리오를 고른 뒤 표 받기가 실패하면(502 등) 앞 포트폴리오의 표가 화면에 남는다. 그 표를 새 대상에 저장하지 않는다
       if (this.rowsId !== (this.currentId ?? null)) {
         this.error = SAVE_STALE

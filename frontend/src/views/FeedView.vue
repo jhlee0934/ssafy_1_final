@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '../api.js'
-import { SCREEN_TEXT, FEED_BRIEF_TITLE, FEED_EMPTY, FEED_FALLBACK_NOTE, FEED_LIST_TITLE, FEED_LIST_ORDER, FEED_TOPICS_LABEL, FEED_TYPE_LABEL, FEED_STORIES_TITLE, FEED_AI_TITLE, FEED_AI_LEAD, FEED_AI_EMPTY, LOADING, NEWS_SUMMARY_LOADING, feedQuietText, newsSummaryEmptyText, newsSummarySourceText, summaryItems, feedSummaryLines, storyWhoText, timeText } from '../copy.js'
+import { SCREEN_TEXT, FEED_BRIEF_TITLE, FEED_EMPTY, FEED_FALLBACK_NOTE, FEED_LIST_TITLE, FEED_LIST_ORDER, FEED_TOPICS_LABEL, FEED_TYPE_LABEL, FEED_STORIES_TITLE, FEED_AI_TITLE, FEED_AI_LEAD, FEED_AI_EMPTY, LOADING, NEWS_SUMMARY_LOADING, feedQuietText, newsSummaryEmptyText, newsSummarySourceText, summaryItems, feedSummaryLines, secFormText, storyWhoText, timeText } from '../copy.js'
 import { groupByTopic, hasTopic } from '../feed.js'
 import { logOpen } from '../events.js'
 import MarketBriefing from '../components/MarketBriefing.vue'
@@ -51,6 +51,8 @@ const aiState = (t) => {
   if (!s || s === 'loading') return { loading: NEWS_SUMMARY_LOADING }
   return s.summary ? { lines: summaryItems(s.summary), source: newsSummarySourceText(s) } : { empty: newsSummaryEmptyText(s) }
 }
+
+const formOf = (r) => (r.type === 'disclosure' ? secFormText(r.market, r.title) : null)
 
 // 누른 기록이 다음 피드 순서에 쓰인다(4.4). 링크는 새 창으로 바로 열리고 기록은 기다리지 않는다
 const open = (r) => logOpen(true, r.type === 'news'
@@ -134,12 +136,13 @@ const open = (r) => logOpen(true, r.type === 'news'
                 <li v-for="r in g.items" :key="`${r.type}:${r.market}:${r.symbol}:${r.doc_id ?? r.url}`">
                   <div class="meta">
                     <span class="chip">{{ FEED_TYPE_LABEL[r.type] ?? r.type }}</span>
-                    <RouterLink :to="`/stocks/${r.market}/${r.symbol}`" class="stock">{{ shortName(r.name, r.market) ?? r.symbol }}</RouterLink>
+                    <!-- 한 기사가 내 종목 여럿에 걸리면 한 항목에 종목을 모두 붙인다(4.4 symbols) -->
+                    <span class="stocks"><RouterLink v-for="s in r.symbols ?? [r]" :key="`${s.market}:${s.symbol}`" :to="`/stocks/${s.market}/${s.symbol}`" class="stock">{{ shortName(s.name, s.market) ?? s.symbol }}</RouterLink></span>
                     <time :datetime="r.published_at">{{ timeText(r.published_at, { now, dateOnly: r.type === 'disclosure' }) }}</time>
                   </div>
-                  <a v-if="r.url" :href="r.url" target="_blank" rel="noopener noreferrer" class="title" @click="open(r)">{{ r.title }}</a>
+                  <a v-if="r.url" :href="r.url" target="_blank" rel="noopener noreferrer" class="title" @click="open(r)">{{ r.title }}<span v-if="formOf(r)" class="gloss">{{ formOf(r) }}</span></a>
                   <!-- 원문 문서가 없는 미국 공시는 url이 null이다(silver primary_doc). 열리지 않는 링크와 열람 기록 대신 종목 화면으로 보낸다 -->
-                  <RouterLink v-else :to="`/stocks/${r.market}/${r.symbol}`" class="title">{{ r.title }}</RouterLink>
+                  <RouterLink v-else :to="`/stocks/${r.market}/${r.symbol}`" class="title">{{ r.title }}<span v-if="formOf(r)" class="gloss">{{ formOf(r) }}</span></RouterLink>
                   <p v-if="r.type === 'news' && r.description" class="desc">{{ r.description }}</p>
                 </li>
               </ul>
@@ -157,10 +160,11 @@ const open = (r) => logOpen(true, r.type === 'news'
 .cols { display: grid; gap: 2rem 2.5rem; min-width: 0; }
 .digest, .stream { min-width: 0; }
 .digest { display: flex; flex-direction: column; gap: var(--space-4); }
-/* 머리 띠(약 3.5rem) 아래에 붙인다. 요약이 창보다 길면 그 안에서 스크롤해 끝까지 볼 수 있다 */
+/* 요약이 창보다 길어도 안에서 따로 스크롤하지 않는다: 칸 끝을 붙드는 기준을 아래(bottom)로 두어, 페이지를 내리면 요약 끝까지 함께
+   올라간 뒤 그 자리에 머문다. min-height는 요약이 짧을 때도 머리 띠 아래(4.75rem)에서 시작하게 한다 */
 @media (min-width: 64rem) {
   .cols { grid-template-columns: 24rem minmax(0, 1fr); align-items: start; }
-  .digest { position: sticky; top: 4.75rem; max-height: calc(100dvh - 6rem); overflow-y: auto; }
+  .digest { position: sticky; bottom: 1.25rem; align-self: end; min-height: calc(100dvh - 6rem); }
 }
 .topics { display: grid; grid-template-columns: minmax(8rem, 10rem) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
 .index { position: sticky; top: 4.75rem; display: flex; flex-direction: column; gap: var(--space-2); }
@@ -185,7 +189,9 @@ const open = (r) => logOpen(true, r.type === 'news'
 .list li { display: flex; flex-direction: column; gap: var(--space-1); padding: 0.75rem 0; border-bottom: 1px solid var(--border); }
 .meta { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); color: var(--text-muted); }
 .row-skel { height: 4rem; margin-top: 2px; }
+.stocks { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); min-width: 0; }
 .stock { font-weight: 600; color: var(--text); }
+.gloss { margin-left: var(--space-2); font-weight: 400; color: var(--text-muted); }
 .meta time { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .title { font-weight: 600; color: var(--text); text-wrap: pretty; overflow-wrap: anywhere; }
 .title:hover { color: var(--accent); }

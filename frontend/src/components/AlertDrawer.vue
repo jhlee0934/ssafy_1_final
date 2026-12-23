@@ -3,7 +3,7 @@ import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ALERT_TITLES, ALERTS_DRAWER_NOTE, ALERTS_EMPTY, ALERTS_LOAD_FAILED, ALERTS_TAB_EMPTY, LOADING, PORTFOLIO_GONE, alertText, timeText } from '../copy.js'
 import { logOpen } from '../events.js'
-import { confirmBuilderLeave, confirmLeave } from '../leave.js'
+import { confirmBuilderLeave, confirmSwitch } from '../leave.js'
 import { useNow } from '../now.js'
 import { ALERT_TABS, alertTarget, inTab, switchesInPlace } from '../inbox.js'
 import { useAlertsStore } from '../stores/alerts.js'
@@ -74,7 +74,7 @@ async function pick(alert) {
         // 앞서 떠 있던 오류와 가리려고 잠시 비운다(같은 문구로 또 실패해도 닫혀야 한다). 취소면 되돌린다
         const before = portfolio.error
         portfolio.error = null
-        if (!((await confirmLeave(portfolio)) && (await confirmBuilderLeave(builder)))) {
+        if (!(await confirmSwitch(portfolio, builder))) {
           if (portfolio.error) dialog.value.close()
           else portfolio.error = before
           return

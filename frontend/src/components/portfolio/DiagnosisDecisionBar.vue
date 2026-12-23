@@ -1,7 +1,7 @@
 <script setup>
 import SmoothFold from '../SmoothFold.vue'
 import { computed } from 'vue'
-import { BUILDER_TEXT, HERO_LOSS_LABEL, NOTHING_TO_DO, formatKrwKo, formatPct, moveText, pointDiff, proposalStepText, allocLine, settleText } from '../../copy.js'
+import { BUILDER_TEXT, HERO_LOSS_LABEL, NOTHING_TO_DO, formatKrwKo, formatPct, moveText, pointDiff, proposalStepText, riseNote, allocLine, settleText } from '../../copy.js'
 import { useBuilderStore } from '../../stores/builder.js'
 import Term from '../Term.vue'
 
@@ -26,6 +26,8 @@ const proposal = computed(() => (builder.choice === 'compromise' ? builder.compr
 const nothing = computed(() => builder.baseProposal.nothing_to_do)
 const taken = computed(() => builder.moves.filter((m) => m.krw < 0))
 const added = computed(() => builder.moves.filter((m) => m.krw > 0))
+// 위험을 덜려고 누른 진단인데 숫자가 오르면 뜻밖이라 까닭을 바로 아래에 쓴다. 새 안을 계산하는 동안에는 숫자와 옮긴 금액이 어긋난다
+const rise = computed(() => (builder.blending ? null : riseNote(builder.beforeMetrics.sigma_p, builder.activeMetrics.sigma_p, builder.moves)))
 const cashNote = computed(() => (builder.choice === 'reject'
   ? settleText({ unallocated: builder.unallocatedStockKrw, over: builder.overStockKrw, cash: builder.finalCashKrw })
   : settleText({ unallocated: 0, over: 0, cash: builder.activeCashKrw })))
@@ -42,6 +44,7 @@ const cashNote = computed(() => (builder.choice === 'reject'
       </div>
     </dl>
 
+    <p v-if="rise" class="note" role="status">{{ rise }}</p>
     <fieldset class="choices">
       <legend class="sr-only">저장할 구성</legend>
       <div v-for="c in choices" :key="c.value" class="choice" :class="{ on: builder.choice === c.value }">

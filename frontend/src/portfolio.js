@@ -637,8 +637,11 @@ export function mapHeight(width, room) {
 }
 
 // 남은 창 높이를 채우는 트리맵에서 칸 창(정보·수량 입력, 높이 약 220px)의 자리. 판 아래 끝이 곧 창 아래 끝이라
-// 칸 아래에 자리가 없으면 창 밖으로 잘린다. 그때는 칸 위에, 위에도 없으면 칸 안쪽 아래에 붙인다
+// 칸 아래에 자리가 없으면 창 밖으로 잘린다. 그때는 칸 위에, 위에도 없으면 칸 안에 둔다.
+// 판 높이를 다 쓰는 칸(현금)에서 안쪽 아래에 붙이면 칸 이름에서 멀리 떨어져 보여, 이름과 금액 두 줄 바로 아래에 붙인다
+const UNDER_NAME = 56
 export function popPlace(c, height, need = 220) {
   if (height - c.y - c.h >= need) return { top: c.y + c.h }
-  return { bottom: height - (c.y >= need ? c.y : c.y + c.h) }
+  if (c.y >= need) return { bottom: height - c.y }
+  return c.h >= UNDER_NAME + need ? { top: c.y + UNDER_NAME } : { bottom: height - c.y - c.h }
 }

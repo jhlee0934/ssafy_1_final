@@ -58,7 +58,7 @@ const sigmaNow = useTween(() => shown.value.sigma_p)
       <p class="hero"><Num :text="formatKrwKo(Math.round(lossNow))" /></p>
       <dl class="side">
         <div>
-          <dt><Term k="portfolio_sigma">예상 변동성</Term>(연)</dt>
+          <dt><Term k="portfolio_sigma" class="sigma">예상 변동성</Term>(연)</dt>
           <dd><CheckMark :items="sigmaChecks" /><Num :text="formatPct(sigmaNow)" /></dd>
         </div>
         <div>
@@ -90,6 +90,10 @@ const sigmaNow = useTween(() => shown.value.sigma_p)
 /* 주인공 숫자 옆의 작은 두 값 */
 .side { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; font-size: var(--fs-sm); }
 .side > div { display: inline-flex; align-items: center; gap: 0.25rem; }
+/* 풀이를 낱말 바로 아래에 띄우면 '평가액의 n%' 줄을 덮어, 요약 칸의 글 아래(가로 자리는 낱말 그대로)에 띄운다 */
+.summary { position: relative; }
+.sigma { position: static; }
+.sigma :deep(.tip) { left: auto; top: calc(100% - 1.5rem); margin-left: -4rem; }
 dt { color: var(--text-muted); }
 dd { margin: 0; display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 600; white-space: nowrap; }
 </style>

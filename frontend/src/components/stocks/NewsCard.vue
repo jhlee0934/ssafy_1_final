@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { api } from '../../api.js'
 import { logOpen } from '../../events.js'
 import { latest } from '../../portfolio.js'
-import { SCREEN_TEXT, LOADING, NEWS_SUMMARY_LOADING, STORIES_TITLE, digestAsOfText, newsSummaryEmptyText, newsSummarySourceText, summaryItems, kstDate, newsDigestText, storyCountText } from '../../copy.js'
+import { SCREEN_TEXT, LOADING, NEWS_SUMMARY_LOADING, STORIES_TITLE, DIGEST_BASIS, newsSummaryEmptyText, newsSummarySourceText, summaryItems, kstDate, newsDigestText, storyCountText } from '../../copy.js'
 import { newsError } from '../../stocks.js'
 import { useAuthStore } from '../../stores/auth.js'
 import AiLines from '../AiLines.vue'
@@ -52,7 +52,7 @@ const open = (n) => logOpen(!!auth.user, { event: 'open_news', market: props.mar
       <AiSources :sources="newsSummary.sources" @open="open" />
     </AiLines>
     <AiLines v-else-if="newsSummary" :empty="`AI 요약: ${newsSummaryEmptyText(newsSummary)}`" />
-    <p v-if="summary" class="digest">{{ summary }} <span class="asof">{{ digestAsOfText(digest.as_of) }}</span></p>
+    <p v-if="summary" class="digest">{{ summary }} <span class="asof">{{ DIGEST_BASIS }}</span></p>
     <div v-if="stories.length" class="stories">
       <h3>{{ STORIES_TITLE }}</h3>
       <ul>
@@ -81,7 +81,7 @@ const open = (n) => logOpen(!!auth.user, { event: 'open_news', market: props.mar
 <style scoped>
 .ai { margin: 0 0 var(--space-3); }
 .digest { margin: 0 0 var(--space-2); font-size: var(--fs-sm); }
-.asof { color: var(--text-muted); white-space: nowrap; }
+.asof { color: var(--text-muted); }
 .stories { margin: 0 0 var(--space-3); font-size: var(--fs-sm); }
 .stories h3 { margin: 0 0 var(--space-1); font-size: var(--fs-sm); font-weight: 600; color: var(--text-muted); }
 .stories ul { margin: 0; padding-left: 1.1rem; }
