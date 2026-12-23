@@ -1,8 +1,8 @@
 import { defineStore } from 'pinia'
 import { api } from '../api.js'
-import { BOND_CHOICES, amountOf, budgets, evenSplit, fillQuantities, moveEdge, shrinkTo, stretchStock } from '../builder.js'
-import { BUILDER_TEXT } from '../copy.js'
-import { assetGroup, assetKey, blendProposalRows, debounce, latest, metricsOf, rowMoves, toRow } from '../portfolio.js'
+import { BOND_CHOICES, addTo, amountOf, budgets, evenSplit, fillQuantities, moveEdge, shrinkTo, stretchStock } from '../builder.js'
+import { BUILDER_TEXT, NEW_MONEY_TEXT } from '../copy.js'
+import { ASSET_GROUPS, KRW_CASH, assetGroup, assetKey, blendProposalRows, debounce, latest, metricsOf, rowMoves, sameHoldings, toRow } from '../portfolio.js'
 import { useAuthStore } from './auth.js'
 import { scoped, usePortfolioStore } from './portfolio.js'
 
@@ -20,7 +20,7 @@ let blendLater = null
 // 새로고침해도 하던 구성을 잇는다. 탭을 닫으면 사라지게 sessionStorage에 두고, 저장·초기화·로그아웃 때 지운다(reset).
 // 시세로 다시 셀 수 있는 것(평가·진단 결과)은 두지 않는다
 const DRAFT_KEY = 'builder.draft'
-const DRAFT_FIELDS = ['active', 'portfolioId', 'seedKrw', 'ratios', 'cart', 'bondKey', 'bondQuotes', 'saveRatiosToProfile', 'resizedFrom']
+const DRAFT_FIELDS = ['active', 'portfolioId', 'held', 'back', 'seedKrw', 'ratios', 'cart', 'bondKey', 'bondQuotes', 'saveRatiosToProfile', 'resizedFrom']
 const storage = () => (typeof sessionStorage === 'undefined' ? null : sessionStorage)
 
 const ITEM_FIELDS = ['market', 'symbol', 'name', 'currency', 'is_etf', 'asset_class', 'price_krw']
@@ -39,6 +39,12 @@ export const useBuilderStore = defineStore('builder', {
   state: () => ({
     active: false,
     portfolioId: null,
+    // 추가 투자(명세서 5.3)면 이미 가진 자산이고, 처음 구성이면 null이다. 이때 seedKrw·ratios·cart는 모두 새 돈의 것이다.
+    // 종목 탭에서 새로고침하면 편집 표가 비어 있을 수 있어 표를 보지 않고 여기에 따로 둔다
+    held: null,
+    // 평소 트리맵의 빈 칸을 채우러 왔으면(명세서 5.3) 떠날 때의 편집 표 { rows, saved, cashMoved, fromProposal }. 이때 seedKrw는 빈 칸 금액이고
+    // 채권 몫이 없다. 주 화면은 열릴 때 저장본으로 표를 덮으므로 여기 두었다가 돌려준다(stores/portfolio.js takeSlot)
+    back: null,
     seedKrw: 0,
     ratios: { stock: 55, bond: 30, cash: 15 },
     // 저장할 때 이 비율을 내 정보의 기준 비율로도 남길지
@@ -74,7 +80,11 @@ export const useBuilderStore = defineStore('builder', {
     notice: null,
   }),
   getters: {
-    budget: (s) => budgets(s.seedKrw, s.ratios),
+    // 추가 투자는 현금 몫이 없다(사용자 결정 2026-12-23): 채권은 실제로 사는 정수 주 값만 두고 자투리까지 모두 주식 몫이다
+    budget() {
+      if (!this.held) return budgets(this.seedKrw, this.ratios)
+      return { stock: this.seedKrw - this.allocatedBondKrw, bond: this.allocatedBondKrw, cash: 0 }
+    },
     allocatedStockKrw: (s) => amountOf(s.cart),
     unallocatedStockKrw() { return Math.max(0, this.budget.stock - this.allocatedStockKrw) },
     // 주식을 예산보다 많이 담은 금액. 현금 몫에서 나간다
@@ -84,7 +94,7 @@ export const useBuilderStore = defineStore('builder', {
     starterBonds() {
       const q = this.bondQuotes.find((b) => assetKey(b) === this.bondKey)
       if (!q) return []
-      const quantity = Math.floor(Math.min(this.budget.bond, this.seedKrw - this.allocatedStockKrw) / q.price_krw)
+      const quantity = Math.floor(Math.min(budgets(this.seedKrw, this.ratios).bond, this.seedKrw - this.allocatedStockKrw) / q.price_krw)
       return quantity > 0 ? [toItem(q, { quantity, isDefault: true })] : []
     },
     allocatedBondKrw() { return amountOf(this.starterBonds) },
@@ -92,19 +102,36 @@ export const useBuilderStore = defineStore('builder', {
     finalCashKrw() { return this.seedKrw - this.allocatedStockKrw - this.allocatedBondKrw },
     minStockPct() { return this.seedKrw ? Math.ceil((this.allocatedStockKrw / this.seedKrw) * 100) : 0 },
     items() {
-      const cash = this.finalCashKrw > 0 ? [{ key: 'cash:KRW', cash_currency: 'KRW', quantity: this.finalCashKrw }] : []
-      return [...this.cart, ...this.starterBonds, ...cash]
+      const cash = this.finalCashKrw > 0 ? [{ key: KRW_CASH, cash_currency: 'KRW', quantity: this.finalCashKrw }] : []
+      return addTo(this.held ?? [], [...this.cart, ...this.starterBonds, ...cash])
+    },
+    heldKrw: (s) => Object.fromEntries(ASSET_GROUPS.map((g) => [g, amountOf((s.held ?? []).filter((h) => assetGroup(h) === g))])),
+    // 트리맵이 나누는 금액·비율(%). 추가 투자는 가진 자산까지 더한 판이라 새 돈의 비율(ratios)과 다르다
+    mapBudget() {
+      if (!this.held) return { ratios: this.ratios, amounts: this.budget, minStock: this.minStockPct }
+      const amounts = Object.fromEntries(ASSET_GROUPS.map((g) => [g, this.heldKrw[g] + this.budget[g]]))
+      const total = amounts.stock + amounts.bond + amounts.cash
+      const pct = (krw) => (krw / total) * 100
+      const { stock } = this.heldKrw
+      const own = Math.round((this.budget.stock / this.seedKrw) * 100)
+      return {
+        amounts, own: { stock: own, bond: 100 - own }, step: pct(this.seedKrw) / 100, minStock: pct(stock + this.allocatedStockKrw),
+        ratios: Object.fromEntries(ASSET_GROUPS.map((g) => [g, pct(amounts[g])])),
+        // 경계는 새 돈의 주식|채권 하나뿐이다. 채권이 정수 주라 판의 선은 뛰므로, 화살표가 한 칸씩 가게 고른 비율의 자리(at)를 따로 준다
+        at: pct(stock + (this.seedKrw * this.ratios.stock) / 100),
+        limits: this.bondKey ? { stock: [pct(stock + this.allocatedStockKrw), pct(stock + this.seedKrw)] } : {},
+      }
     },
     // 트리맵이 그리는 평가 결과 모양. 현금 칸은 저장될 금액이 아니라 현금 몫이다(빈 주식 칸이 따로 보이므로)
     mapResult() {
       const seen = new Map((this.evaluation?.assets ?? []).map((a) => [assetKey(a), a]))
-      const own = [...this.cart, ...this.starterBonds].map((i) => {
-        const a = seen.get(i.key)
+      const total = this.seedKrw + this.heldKrw.stock + this.heldKrw.bond + this.heldKrw.cash
+      const cash = this.budget.cash > 0 ? [{ key: KRW_CASH, cash_currency: 'KRW', asset_class: 'cash', price_krw: 1, quantity: this.budget.cash }] : []
+      const own = addTo(this.held ?? [], [...this.cart, ...this.starterBonds, ...cash]).map((i) => {
+        const a = seen.get(i.key) ?? i
         const value = i.price_krw * i.quantity
-        return { ...i, value_krw: value, weight: value / this.seedKrw, score: a?.score ?? null, sigma: a?.sigma ?? null, cluster_id: a?.cluster_id ?? null }
+        return { ...i, value_krw: value, weight: value / total, score: a.score ?? null, sigma: a.sigma ?? null, cluster_id: a.cluster_id ?? null }
       })
-      const cash = this.budget.cash
-      if (cash > 0) own.push({ cash_currency: 'KRW', asset_class: 'cash', quantity: cash, value_krw: cash, weight: cash / this.seedKrw })
       const applied = Object.fromEntries(Object.entries(this.ratios).map(([g, v]) => [g, v / 100]))
       return { assets: own, allocation: { applied }, clusters: this.evaluation?.clusters ?? [] }
     },
@@ -135,8 +162,10 @@ export const useBuilderStore = defineStore('builder', {
     isFor(portfolioId) { return this.active && this.portfolioId === (portfolioId ?? null) },
     // 초안은 열어 둔 빈 포트폴리오 하나에만 속한다. 저장본을 받을 때마다(stores/portfolio.js applySaved) 불러, 다른 포트폴리오를 열었거나
     // 그 포트폴리오에 보유를 저장했으면 버린다. 남겨 두면 나중에 '저장'을 고를 때 지금 열린 포트폴리오의 보유를 초안으로 덮는다
-    keepFor(portfolioId, hasHoldings) {
-      if ((this.active || this.starting) && (hasHoldings || this.portfolioId !== (portfolioId ?? null))) this.reset()
+    // 추가 투자는 시작할 때의 보유 위에 더하는 것이라, 저장본이 그때와 달라졌으면 버린다
+    keepFor(portfolioId, saved) {
+      const same = this.back ? sameHoldings(this.back.saved, saved) : this.held ? sameHoldings(this.held.map(toRow), saved) : !saved.length
+      if ((this.active || this.starting) && (!same || this.portfolioId !== (portfolioId ?? null))) this.reset()
     },
     reset() {
       turn.next()
@@ -172,21 +201,35 @@ export const useBuilderStore = defineStore('builder', {
       if (draft.portfolioId != null) usePortfolioStore().currentId = draft.portfolioId
       this.changed()
     },
-    async start({ seedKrw, ratios, portfolioId = null }) {
+    // 평소 트리맵의 빈 칸 채우기. held의 원화 현금에는 빈 칸 금액이 들어 있어 떼어 낸다
+    startSlot({ freedKrw, held, back, portfolioId }) {
+      this.reset()
+      const seedKrw = Math.floor(freedKrw)
+      Object.assign(this, {
+        active: true, portfolioId, back, seedKrw, ratios: { stock: 100, bond: 0, cash: 0 },
+        held: held.map((h) => (h.key === KRW_CASH ? { ...h, quantity: h.quantity - seedKrw } : h)).filter((h) => h.quantity > 0),
+      })
+      this.changed()
+    },
+    async start({ seedKrw, ratios, portfolioId = null, held = null }) {
       this.reset()
       const token = startTurn.next()
-      Object.assign(this, { starting: true, portfolioId: portfolioId ?? null })
+      Object.assign(this, { starting: true, portfolioId: portfolioId ?? null, held })
       let quotes = []
       try {
         quotes = await fetchQuotes(BOND_CHOICES)
       } catch { /* 채권 시세가 없어도 비중 나누기는 그대로 쓴다 */ }
       // 시세를 기다리는 동안 다시 시작했거나 로그아웃했다
       if (!startTurn.isLatest(token)) return
-      Object.assign(this, { starting: false, active: true, seedKrw, ratios: { ...ratios }, bondQuotes: quotes })
-      // 기본은 첫 번째(국내) 채권이다. 그 시세만 빠졌으면 다음 것을 쓴다
-      const first = BOND_CHOICES.map(assetKey).find((k) => quotes.some((q) => assetKey(q) === k))
+      // 추가 투자는 기준 비율에서 현금을 뺀 주식:채권으로 나눈다. 기준이 모두 현금이면 고를 칸이 남게 주식으로 둔다
+      const risky = ratios.stock + ratios.bond
+      const stock = risky ? Math.round((ratios.stock * 100) / risky) : 100
+      Object.assign(this, { starting: false, active: true, seedKrw, ratios: held ? { stock, bond: 100 - stock, cash: 0 } : { ...ratios }, bondQuotes: quotes })
+      // 기본은 첫 번째(국내) 채권이다. 그 시세만 빠졌으면 다음 것을 쓴다. 추가 투자는 이미 가진 채권을 먼저 고른다
+      const keys = BOND_CHOICES.map(assetKey).filter((k) => quotes.some((q) => assetKey(q) === k))
+      const first = keys.find((k) => held?.some((h) => h.key === k)) ?? keys[0]
       this.bondKey = first ?? null
-      if (!first) this.error = BUILDER_TEXT.bondQuoteError
+      if (!first) this.error = held ? NEW_MONEY_TEXT.bondQuoteError : BUILDER_TEXT.bondQuoteError
       this.changed()
     },
     changed() {
@@ -200,7 +243,7 @@ export const useBuilderStore = defineStore('builder', {
     async evaluateNow() {
       schedule?.cancel()
       const token = turn.next()
-      if (!this.cart.length && !this.starterBonds.length) {
+      if (!this.held && !this.cart.length && !this.starterBonds.length) {
         this.evaluation = null
         return
       }
@@ -211,7 +254,16 @@ export const useBuilderStore = defineStore('builder', {
     },
     // 경계 옮기기. 담은 주식 때문에 막혔으면 true
     setEdge(edge, pct) {
-      const next = moveEdge(this.ratios, edge, pct, this.minStockPct)
+      let own = pct
+      let min = this.minStockPct
+      if (this.held) {
+        // 채권 자투리까지 담으면 하한이 고른 비율보다 커진다. 그대로 쓰면 막으면서 비율을 밀어 올려 채권이 준다
+        min = Math.min(min, this.ratios.stock)
+        // 판의 자리(가진 자산 포함 총액의 %)를 새 돈 안의 비율로 바꾼다
+        const { stock, bond, cash } = this.heldKrw
+        own = ((((stock + bond + cash + this.seedKrw) * pct) / 100 - stock) / this.seedKrw) * 100
+      }
+      const next = moveEdge(this.ratios, edge, own, min)
       if (next.ratios.stock !== this.ratios.stock || next.ratios.bond !== this.ratios.bond) {
         this.ratios = next.ratios
         this.changed()
@@ -221,7 +273,13 @@ export const useBuilderStore = defineStore('builder', {
     // 금액만 바꾼다. 종목·비율·채권 선택은 남기고, 금액을 내려 담은 주식이 새 주식 몫보다 크면 비례로 줄인다. 한 주씩도 못 사면 바꾸지 않는다.
     // 올릴 때는 주식 몫을 넘겨 담은 구성이어도 수량을 둔다: 금액을 올렸는데 수량이 줄면 뜻밖이다(MR !126 리뷰)
     setSeed(seedKrw) {
-      const q = seedKrw < this.seedKrw ? shrinkTo(this.cart, budgets(seedKrw, this.ratios).stock) : this.cart.map((i) => i.quantity)
+      let limit = budgets(seedKrw, this.ratios).stock
+      if (this.held) {
+        // 추가 투자의 주식 몫은 비율이 아니라 채권을 정수 주로 사고 남은 돈이다(budget)
+        const bond = this.bondQuotes.find((b) => assetKey(b) === this.bondKey)?.price_krw
+        limit = seedKrw - (bond ? Math.floor(budgets(seedKrw, this.ratios).bond / bond) * bond : 0)
+      }
+      const q = seedKrw < this.seedKrw ? shrinkTo(this.cart, limit) : this.cart.map((i) => i.quantity)
       if (!q) {
         this.error = BUILDER_TEXT.seedShort
         return false
@@ -244,9 +302,12 @@ export const useBuilderStore = defineStore('builder', {
       this.resizedFrom[key] ??= item.quantity
       item.quantity = quantity
       this.error = null
-      const grown = (quantity - base.quantity) * item.price_krw
-      const room = Math.max(0, budgets(this.seedKrw, base.ratios).stock - (this.allocatedStockKrw - grown))
-      this.ratios = stretchStock(base.ratios, base.ratios.stock + Math.ceil((Math.max(0, grown - room) * 100) / this.seedKrw))
+      // 추가 투자는 가져올 현금 몫이 없다. 판이 주는 비율도 채권 자투리를 주식으로 센 표시용이라, 저장하면 채권 수량이 바뀐다
+      if (!this.held) {
+        const grown = (quantity - base.quantity) * item.price_krw
+        const room = Math.max(0, budgets(this.seedKrw, base.ratios).stock - (this.allocatedStockKrw - grown))
+        this.ratios = stretchStock(base.ratios, base.ratios.stock + Math.ceil((Math.max(0, grown - room) * 100) / this.seedKrw))
+      }
       this.changed()
     },
     setBond(key) {
@@ -254,10 +315,11 @@ export const useBuilderStore = defineStore('builder', {
       this.error = null
       this.changed()
     },
-    // 이 종목을 살 수 있는 가장 많은 주 수. 예산을 넘는 몫은 현금에서 나가므로 시드머니 전체가 한도다
+    // 이 종목을 살 수 있는 가장 많은 주 수. 예산을 넘는 몫은 현금에서 나가므로 시드머니 전체가 한도다.
+    // 추가 투자는 현금 몫이 없어 넘기면 채권이 빠지므로 주식 예산이 한도다
     maxQuantity(item) {
       const others = this.allocatedStockKrw - (this.cart.find((i) => i.key === item.key)?.quantity ?? 0) * item.price_krw
-      return Math.max(0, Math.floor((this.seedKrw - others) / item.price_krw))
+      return Math.max(0, Math.floor(((this.held ? this.budget.stock : this.seedKrw) - others) / item.price_krw))
     },
     has(key) { return this.cart.some((i) => i.key === key) },
     // 담았으면 true. 한 주 값이 남은 시드머니보다 비싸면 담지 않고 이유를 남긴다
@@ -341,16 +403,29 @@ export const useBuilderStore = defineStore('builder', {
     // 남은 주식 예산을 조정안이 새로 넣는 종목(분산 카드·지수 ETF)으로 채운다. 직접 담은 종목은 건드리지 않는다
     async autoFill() {
       const token = fillTurn.next()
+      const left = Math.floor(this.unallocatedStockKrw)
+      if (this.held && left < 1) {
+        this.error = BUILDER_TEXT.fillNone
+        return
+      }
       this.filling = true
       this.error = null
       try {
-        const body = await this.propose({ fill_mode: 'auto' })
-        const fresh = body.assets.filter((a) => a.market && assetGroup(a) === 'stock' && !a.quantity_before && a.quantity_after > 0)
+        // 추가 투자는 남은 주식 예산만 새 돈으로 보낸다. 보통 조정안은 가진 종목을 줄이는 안이라, 주식이 이미 많으면 새로 담을 것이 없다
+        const body = await this.propose(this.held ? {
+          fill_mode: 'auto', holdings: addTo(this.held, [...this.cart, ...this.starterBonds]).map(toHolding),
+          new_money_krw: left, base_allocation: { stock: 100, bond: 0, cash: 0 },
+        } : { fill_mode: 'auto' })
+        const isNew = (a) => (this.held ? a.quantity_after > a.quantity_before : !a.quantity_before && a.quantity_after > 0)
+        const fresh = body.assets.filter((a) => a.market && assetGroup(a) === 'stock' && isNew(a))
         const quotes = fresh.length ? await fetchQuotes(fresh) : []
         if (!fillTurn.isLatest(token)) return
         // 기다리는 동안 담은 종목은 빼고, 지금 남은 예산으로 나눈다
         const added = quotes.filter((q) => !this.has(assetKey(q)))
-          .map((q) => ({ ...q, weight: fresh.find((a) => assetKey(a) === assetKey(q)).weight_after }))
+          .map((q) => {
+            const a = fresh.find((x) => assetKey(x) === assetKey(q))
+            return { ...q, weight: this.held ? a.diff_krw : a.weight_after }
+          })
         // 모자란 몫이 비율 허용 폭(5%p) 안이거나 이미 담은 지수 ETF만 늘리는 조정안이면 새 종목이 없다. 앞서 자동으로 담은 종목을 늘린다
         const items = added.length ? added : this.cart.filter((i) => i.source === 'auto').map((i) => ({ ...i, weight: i.price_krw * i.quantity }))
         const n = fillQuantities(items, this.unallocatedStockKrw)
@@ -423,7 +498,7 @@ export const useBuilderStore = defineStore('builder', {
       } catch { /* 종목 화면이 다시 받고 이유를 보인다 */ }
     },
     // 고른 구성을 편집 표에 넣고 저장한다. 저장에 실패하면 표에 저장하지 않은 변경으로 남아 주 화면의 저장 단추로 다시 저장할 수 있다
-    async settle(items = this.items, fromProposal = false) {
+    async settle(items = this.items, fromProposal = this.back?.fromProposal ?? false) {
       const portfolio = usePortfolioStore()
       const ratios = this.saveRatiosToProfile ? { ...this.ratios } : null
       this.saving = true

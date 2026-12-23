@@ -507,21 +507,53 @@ test('한 종목 되돌리기: 끌거나 버리며 현금이 주고받은 돈까
   assert.deepEqual(read(), { ...start, 'cash:KRW': 700 })
 })
 
-test('현금 칸 끌기: 끌다 취소하면 종목이 현금에 더한 돈도 기억해 되돌려도 총액이 부풀지 않는다', () => {
-  const store = fresh(async () => json(200, { assets: [], warnings: [] }))
-  store.applySaved({ id: 1, holdings: [stock('000001', 4), { cash_currency: 'KRW', quantity: 500 }], evaluation: { assets: [] }, updated_at: null })
-  const cash = () => Number(store.rows.find((r) => r.key === 'cash:KRW').quantity)
+const FIXED = [stock('000001', 4), stock('000002', 1), { cash_currency: 'KRW', quantity: 500 }]
+const fixed = (reply = async () => json(200, { assets: [], warnings: [] })) => {
+  const store = fresh(reply)
+  store.applySaved({ id: 1, holdings: FIXED, evaluation: { assets: [] }, updated_at: null })
+  return { store, cash: () => Number(store.rows.find((r) => r.key === 'cash:KRW')?.quantity ?? 0) }
+}
+
+test('빈 칸: 줄인 주식은 빈 칸으로 남고, 늘리면 빈 칸을 먼저 쓰고, 저장하면 현금이 된다', async () => {
+  let sent = null
+  const { store, cash } = fixed(async (url, init) => { if (init?.method === 'PUT') { sent = JSON.parse(init.body); return json(200, { id: 1, holdings: sent.holdings, evaluation: null, updated_at: null }) } return json(200, { assets: [], warnings: [] }) })
   store.resize('kr:000001', 1, { quantity: 4, cash: 500, price: 100 })
-  const base = { quantity: 800, moved: store.cashMoved }
-  store.resizeCash('cash:KRW', 900, base)
-  store.resizeCash('cash:KRW', 800, base)
-  store.restore(store.saved.find((r) => r.key === 'kr:000001'))
-  assert.equal(cash(), 500)
-  // 실제로 바꾼 금액은 직접 고친 것과 같아 지킨다
+  assert.deepEqual([store.freedKrw, cash()], [300, 800], '표에는 저장할 모습인 현금으로 둔다')
+  store.resize('kr:000002', 3, { quantity: 1, cash: 800, price: 100 })
+  assert.deepEqual([store.freedKrw, cash()], [100, 600])
+  store.discard('kr:000002', 300)
+  assert.equal(store.freedKrw, 400)
+  store.currentId = 1
+  await store.save()
+  assert.equal(sent.holdings.find((h) => h.cash_currency).quantity, 900)
+  assert.equal(store.freedKrw, 0)
+})
+
+test('현금 칸 끌기: 빈 칸과만 주고받아 표의 현금도 총액도 그대로다', () => {
+  const { store, cash } = fixed()
+  store.moveCash(200)
+  assert.deepEqual([store.freedKrw, cash()], [300, 500])
   store.resize('kr:000001', 1, { quantity: 4, cash: 500, price: 100 })
-  store.resizeCash('cash:KRW', 900, { quantity: 800, moved: store.cashMoved })
-  store.restore(store.saved.find((r) => r.key === 'kr:000001'))
-  assert.equal(cash(), 900)
+  assert.deepEqual([store.freedKrw, cash()], [600, 800])
+  store.moveCash(800)
+  assert.deepEqual([store.freedKrw, cash()], [0, 800])
+  assert.equal(store.restore(store.saved.find((r) => r.key === 'kr:000001')), 'kr:000001')
+  assert.deepEqual([store.freedKrw, cash()], [0, 500])
+})
+
+test('수량 입력·추가: 차액을 원화 현금이 받아 총액이 그대로다', () => {
+  const { store, cash } = fixed()
+  const base = { quantity: 4, cash: 500, price: 100 }
+  for (const [text, left] of [['1', 800], ['', 800], ['-3', 800], ['7', 200], ['4', 500]]) {
+    store.typeQuantity('kr:000001', text, base)
+    assert.deepEqual([store.rows[0].quantity, cash()], [text, left])
+  }
+  store.typeQuantity('kr:000001', '1.', base)
+  assert.deepEqual([store.rows[0].quantity, cash()], ['1.', 800], '치는 중의 점을 지운 값으로 바꾸지 않는다')
+  store.buy(stock('000003'), 2, 100)
+  assert.deepEqual([store.freedKrw, cash()], [100, 600])
+  store.buy(stock('000002'), 2, 100)
+  assert.deepEqual([store.rows.find((r) => r.key === 'kr:000002').quantity, cash()], [2, 500])
 })
 
 test('한 종목 되돌리기: A를 줄여 B를 늘렸으면 어느 순서로 되돌려도 총액이 그대로다', () => {

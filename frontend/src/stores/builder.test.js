@@ -5,6 +5,7 @@ import { budgets, evenSplit, fillQuantities, moveEdge, parseSeed, shrinkTo } fro
 import { useAuthStore } from './auth.js'
 import { useBuilderStore } from './builder.js'
 import { usePortfolioStore } from './portfolio.js'
+import { heldAssets, toRow } from '../portfolio.js'
 
 const json = (status, body) => ({ ok: status < 400, status, text: async () => JSON.stringify(body) })
 const RATIOS = { stock: 55, bond: 30, cash: 15 }
@@ -342,4 +343,211 @@ test('금액 고치기: 주식 몫을 넘겨 담았어도 금액을 올리면 �
   assert.equal(builder.setSeed(11_000_000), true)
   assert.deepEqual([builder.seedKrw, builder.cart[0].quantity, builder.notice], [11_000_000, 68, null])
   assert.equal(total(builder), 11_000_000)
+})
+
+// 추가 투자(명세서 5.3): 주식 800만·채권 100만·현금 100만을 가진 포트폴리오에 새 돈 100만
+const HELD_ROWS = [
+  { market: 'kr', symbol: 'A', name: 'A', currency: 'KRW', is_etf: false, asset_class: 'equity', quantity: 80, avg_price: 90_000, stop_price: 70_000 },
+  { market: 'kr', symbol: '114260', name: 'B', currency: 'KRW', is_etf: true, asset_class: 'bond', quantity: 20 },
+  { cash_currency: 'KRW', quantity: 1_000_000 },
+].map(toRow)
+const held = () => heldAssets(HELD_ROWS, { assets: [
+  { market: 'kr', symbol: 'A', quantity: 80, value_krw: 8_000_000, score: 60 }, { market: 'kr', symbol: '114260', quantity: 20, value_krw: 1_000_000 },
+  { cash_currency: 'KRW', quantity: 1_000_000, value_krw: 1_000_000 },
+] })
+const adding = async (options, seedKrw = 1_000_000) => {
+  const f = fresh({ quotes: [quote('114260', 50_000, { is_etf: true, asset_class: 'bond' })], ...options })
+  await f.builder.start({ seedKrw, ratios: RATIOS, portfolioId: 1, held: held() })
+  return f
+}
+const qty = (b) => Object.fromEntries(b.items.map((i) => [i.key, i.quantity]))
+
+test('추가 투자: 새 돈만 비율대로 나누고, 가진 수량 위에 더하며, 담지 않은 주식 몫은 빈 칸으로 남는다', async () => {
+  const { builder } = await adding()
+  // 기준 55:30:15에서 현금을 뺀 65:35. 채권 몫 35만 = 7주를 가진 20주에 더하고, 남은 65만은 모두 주식 몫이다
+  assert.deepEqual(builder.ratios, { stock: 65, bond: 35, cash: 0 })
+  assert.equal(builder.unallocatedStockKrw, 650_000)
+  assert.deepEqual(qty(builder), { 'kr:A': 80, 'kr:114260': 27, 'cash:KRW': 1_650_000 })
+  assert.equal(total(builder), 11_000_000)
+  const { amounts, ratios } = builder.mapBudget
+  assert.deepEqual(amounts, { stock: 8_650_000, bond: 1_350_000, cash: 1_000_000 })
+  assert.ok(Math.abs(ratios.stock + ratios.bond + ratios.cash - 100) < 1e-9)
+  // 가진 종목을 더 담으면 한 줄로 합친다. 따로 보내면 서버가 중복으로 막는다
+  builder.addItem(quote('A', 100_000), 2)
+  assert.equal(qty(builder)['kr:A'], 82)
+  assert.equal(builder.unallocatedStockKrw, 450_000)
+  builder.remove('kr:A')
+  assert.equal(qty(builder)['kr:A'], 80)
+})
+
+test('추가 투자: 경계는 새 돈의 비율만 바꾸고 가진 자산 안으로 들어가지 않는다', async () => {
+  const { builder } = await adding()
+  const at = (krw) => (krw / 11_000_000) * 100
+  builder.setEdge('stock', at(8_700_000))
+  assert.deepEqual(builder.ratios, { stock: 70, bond: 30, cash: 0 })
+  assert.deepEqual(Object.keys(builder.mapBudget.limits), ['stock'])
+  builder.setEdge('stock', 5)
+  assert.deepEqual(builder.ratios, { stock: 0, bond: 100, cash: 0 })
+})
+
+test('추가 투자: 새 돈은 현금 몫으로 가지 않는다. 채권 자투리와 채권을 담지 않은 몫은 주식 몫이 된다', async () => {
+  const { builder } = await adding({}, 1_030_000)
+  // 채권 몫 36만 500원 → 7주 35만
+  assert.deepEqual(builder.budget, { stock: 680_000, bond: 350_000, cash: 0 })
+  // 채권이 정수 주라 선이 뛰어도 화살표 한 번은 비율 1%다
+  const { at, step } = builder.mapBudget
+  builder.setEdge('stock', at - step)
+  assert.equal(builder.ratios.stock, 64)
+  builder.setBond(null)
+  assert.deepEqual(builder.budget, { stock: 1_030_000, bond: 0, cash: 0 })
+  assert.deepEqual(builder.mapBudget.limits, {})
+  const small = (await adding({}, 30_000)).builder
+  assert.deepEqual(small.budget, { stock: 30_000, bond: 0, cash: 0 })
+  await small.start({ seedKrw: 30_000, ratios: { stock: 0, bond: 0, cash: 100 }, portfolioId: 1, held: held() })
+  assert.equal(small.ratios.stock, 100)
+})
+
+test('추가 투자: 담은 칸을 끌어도 새 돈의 비율과 채권 수량은 그대로다', async () => {
+  const { builder } = await adding({}, 1_030_000)
+  builder.addItem(quote('N', 50_000), 5)
+  const { own } = builder.mapBudget
+  builder.resize('kr:N', 4, { quantity: 5, ratios: own })
+  assert.deepEqual([builder.ratios.stock, builder.starterBonds[0].quantity], [65, 7])
+  // 채권을 뺀 동안 끌었어도 다시 고르면 처음 비율로 산다
+  builder.setBond(null)
+  builder.resize('kr:N', 6, { quantity: 4, ratios: builder.mapBudget.own })
+  builder.setBond('kr:114260')
+  assert.equal(builder.starterBonds[0].quantity, 7)
+})
+
+test('추가 투자: 금액을 내려도 채권을 산 나머지 안이면 담은 수량을 줄이지 않는다', async () => {
+  const { builder } = await adding()
+  builder.setBond(null)
+  builder.addItem(quote('N', 50_000), 18)
+  assert.equal(builder.setSeed(950_000), true)
+  assert.deepEqual([builder.cart[0].quantity, builder.notice], [18, null])
+  builder.setSeed(800_000)
+  assert.equal(builder.cart[0].quantity, 16)
+})
+
+test('추가 투자: 주식은 주식 예산까지만 담겨 채권이 말없이 빠지지 않는다', async () => {
+  const { builder } = await adding()
+  builder.addItem(quote('N', 50_000), 99)
+  assert.deepEqual([builder.cart[0].quantity, builder.starterBonds[0].quantity], [13, 7])
+  builder.setQuantity('kr:N', 20)
+  assert.deepEqual([builder.cart[0].quantity, builder.starterBonds[0].quantity], [13, 7])
+})
+
+test('추가 투자: 채권 자투리까지 주식으로 채운 뒤 경계를 채권 쪽으로 옮기면 막기만 하고 채권을 줄이지 않는다', async () => {
+  const { builder } = await adding({ quotes: [BOND] })
+  // 채권 몫 35만 → 6주 343,800원. 주식 656,200원은 65.6%라 올림한 하한(66%)이 고른 비율(65%)보다 크다
+  builder.addItem(quote('N', 1_000), 656)
+  const { at, step } = builder.mapBudget
+  assert.equal(builder.setEdge('stock', at - step), true)
+  assert.deepEqual([builder.ratios.stock, builder.starterBonds[0].quantity], [65, 6])
+})
+
+test('추가 투자: 평가 결과에 없는 종목이 있으면 시작하지 않는다(빠진 종목이 저장에서 사라진다)', () => {
+  const a = { market: 'kr', symbol: 'A', quantity: 80, value_krw: 8_000_000 }
+  assert.equal(heldAssets(HELD_ROWS, { assets: [a] }), null)
+  // 막 끌어 수량만 다르면 한 주 값은 결과의 수량으로 센다
+  assert.equal(heldAssets(HELD_ROWS.slice(0, 1), { assets: [{ ...a, quantity: 40 }] })[0].price_krw, 200_000)
+  assert.equal(heldAssets(HELD_ROWS.slice(0, 1), { assets: [a] })[0].price_krw, 100_000)
+})
+
+test('추가 투자: 자동 담기는 남은 주식 예산만 새 돈으로 보내고 그 안에서 담는다', async () => {
+  const { builder, calls } = await adding()
+  const base = globalThis.fetch
+  globalThis.fetch = async (url, init) => {
+    if (url.includes('/portfolio/proposal')) {
+      calls.push({ url, body: JSON.parse(init.body) })
+      return json(200, { assets: [
+        { ...quote('A', 0), quantity_before: 80, quantity_after: 80, diff_krw: 0, weight_after: 0.7 },
+        { ...quote('N', 0), quantity_before: 0, quantity_after: 9, diff_krw: 450_000, weight_after: 0.04 },
+      ] })
+    }
+    if (url.includes('/instruments/quotes')) return json(200, { items: [quote('N', 50_000)] })
+    return base(url, init)
+  }
+  await builder.autoFill()
+  const { body } = calls.find((c) => c.url.includes('/portfolio/proposal'))
+  assert.equal(body.new_money_krw, 650_000)
+  assert.deepEqual(body.base_allocation, { stock: 100, bond: 0, cash: 0 })
+  assert.deepEqual(builder.cart.map((i) => [i.key, i.quantity, i.source]), [['kr:N', 13, 'auto']])
+  // 주식 예산을 다 썼으면 부르지 않는다(새 돈 0원은 서버가 400으로 막는다)
+  calls.length = 0
+  await builder.autoFill()
+  assert.ok(builder.error && !calls.some((c) => c.url.includes('/portfolio/proposal')))
+})
+
+test('추가 투자: 저장하면 단가·손절선을 지키고, 저장본이 그대로면 담던 것을 잇고 달라졌으면 버린다', async () => {
+  let sent = null
+  const { builder } = await adding({ save: (url, body) => { sent = body; return json(200, { id: 1, holdings: body.holdings, evaluation: null, updated_at: 'x' }) } })
+  const store = usePortfolioStore()
+  store.applySaved({ id: 1, holdings: HELD_ROWS.map((r) => ({ ...r })), evaluation: { assets: [] } })
+  assert.ok(builder.isFor(1))
+  store.currentId = 1
+  assert.equal(await builder.settle(), true)
+  const a = sent.holdings.find((h) => h.symbol === 'A')
+  assert.deepEqual([a.quantity, a.avg_price, a.stop_price], [80, 90_000, 70_000])
+  assert.equal(sent.from_proposal, false)
+  assert.equal(builder.active, false)
+
+  await builder.start({ seedKrw: 1_000_000, ratios: RATIOS, portfolioId: 1, held: held() })
+  store.applySaved({ id: 1, holdings: HELD_ROWS.slice(0, 2), evaluation: { assets: [] } })
+  assert.equal(builder.active, false)
+})
+
+// 평소 트리맵의 빈 칸(명세서 5.3): 주식 800만 가운데 200만을 줄여 빈 칸이 생긴 편집 표
+const SAVED = { id: 1, holdings: HELD_ROWS.map((r) => ({ ...r })), evaluation: { assets: [
+  { market: 'kr', symbol: 'A', quantity: 80, value_krw: 8_000_000 }, { market: 'kr', symbol: '114260', quantity: 20, value_krw: 1_000_000 }, { cash_currency: 'KRW', quantity: 1_000_000, value_krw: 1_000_000 },
+] }, updated_at: 'x' }
+const shrunk = async (options) => {
+  const f = fresh(options)
+  const store = usePortfolioStore()
+  store.applySaved(SAVED)
+  store.currentId = 1
+  store.resize('kr:A', 60, { quantity: 80, cash: 1_000_000, price: 100_000 })
+  assert.equal(await store.openSlot(), true)
+  return { ...f, store }
+}
+const rowQty = (s) => Object.fromEntries(s.rows.map((r) => [r.key, Number(r.quantity)]))
+
+test('빈 칸: 빈 칸 금액만 예산이 되고, 돌아오면 고치던 표에 담은 종목이 들어가며 총액이 그대로다', async () => {
+  const { builder, store } = await shrunk()
+  assert.deepEqual([builder.budget.stock, builder.starterBonds.length], [2_000_000, 0])
+  assert.equal(total(builder), 10_000_000)
+  builder.addItem(quote('N', 50_000), 30)
+  builder.addItem(quote('A', 100_000), 2)
+  assert.equal(total(builder), 10_000_000)
+  // 주 화면이 열리며 저장본으로 표를 덮은 뒤 돌려받는다
+  store.applySaved(SAVED)
+  assert.ok(builder.back)
+  await store.takeSlot()
+  assert.deepEqual(rowQty(store), { 'kr:A': 62, 'kr:114260': 20, 'cash:KRW': 1_300_000, 'kr:N': 30 })
+  assert.equal(store.freedKrw, 300_000)
+  assert.equal(store.rows[0].avg_price, 90_000)
+  assert.deepEqual([store.dirty, builder.active], [true, false])
+  store.revert()
+  assert.deepEqual(rowQty(store), { 'kr:A': 80, 'kr:114260': 20, 'cash:KRW': 1_000_000 })
+})
+
+test('빈 칸: 담지 않고 돌아와도 고치던 표가 남고, 그사이 저장본이 바뀌었으면 버린다', async () => {
+  const { builder, store } = await shrunk()
+  store.applySaved(SAVED)
+  await store.takeSlot()
+  assert.deepEqual([rowQty(store)['kr:A'], store.freedKrw], [60, 2_000_000])
+  await store.openSlot()
+  store.applySaved({ ...SAVED, holdings: SAVED.holdings.slice(0, 2) })
+  assert.equal(builder.active, false)
+  await store.takeSlot()
+  assert.deepEqual(rowQty(store), { 'kr:A': 80, 'kr:114260': 20 })
+})
+
+test('빈 칸: 종목 탭에서 나가며 저장하면 고친 비중과 담은 종목이 함께 저장된다', async () => {
+  let sent = null
+  const { builder } = await shrunk({ save: (url, body) => { sent = body; return json(200, { id: 1, holdings: body.holdings, evaluation: null, updated_at: 'x' }) } })
+  builder.addItem(quote('N', 50_000), 30)
+  assert.equal(await builder.settle(), true)
+  assert.deepEqual(sent.holdings.map((h) => [h.symbol ?? h.cash_currency, h.quantity]), [['A', 60], ['114260', 20], ['KRW', 1_500_000], ['N', 30]])
 })

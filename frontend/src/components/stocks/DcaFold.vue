@@ -18,7 +18,7 @@ const props = defineProps({
 })
 
 const start = ref('2020-01')
-const mode = ref('amount')
+const mode = ref('share')
 const amount = ref(300000)
 const result = ref(null)
 const error = ref(null)
@@ -33,10 +33,10 @@ const name = computed(() => shortName(props.stock.name ?? result.value?.name ?? 
 const bench = computed(() => benchmarkOf(result.value?.benchmark))
 const summary = computed(() => {
   const s = result.value?.summary
-  // 지표표의 첫 행은 return 키를 읽는다. 적립식은 낸 돈 대비 비율(gain)을 그 자리에 둔다
+  // 지표표의 첫 행은 return 키를 읽는다. 적립식은 지불액 대비 비율(gain)을 그 자리에 둔다
   return s && { portfolio: { ...s.portfolio, return: s.portfolio.gain }, benchmark: { ...s.benchmark, return: s.benchmark.gain } }
 })
-// 한 주도 못 샀으면 평가액은 낸 돈 그대로이고 변동성·낙폭이 0이라, 종목 결과처럼 보이지 않게 숫자 대신 안내만 둔다
+// 한 주도 못 샀으면 평가액은 지불액 그대로이고 변동성·낙폭이 0이라, 종목 결과처럼 보이지 않게 숫자 대신 안내만 둔다
 const noShare = computed(() => result.value?.summary.portfolio.shares === 0)
 const answer = computed(() => (error.value ? error.value : !result.value ? LOADING : noShare.value ? DCA_NO_SHARE : dcaAnswerText(result.value.summary.portfolio)))
 
@@ -97,8 +97,8 @@ watch([stockKey, start, mode, amount, () => props.benchmark], async () => {
         <p class="caption">{{ dcaCaption({ ...result.summary.portfolio, start: result.start, as_of: result.as_of, buys: result.buys }) }}</p>
         <ValueChart v-if="open" :series="result.series" :drawdowns="result.drawdowns" :benchmark-label="`${bench.label} · 같은 날 같은 금액`"
           :label="`${name} 적립식 평가액과 ${bench.label} 비교 차트, ${result.start}부터 ${result.as_of}까지`" />
-        <MetricsTable :summary="summary" :benchmark-label="bench.label" :mine-label="name" return-label="낸 돈 대비"
-          :caption="`${name} 적립식과 ${bench.label}의 낸 돈 대비 비율·변동성·낙폭`" />
+        <MetricsTable :summary="summary" :benchmark-label="bench.label" :mine-label="name" return-label="지불액 대비"
+          :caption="`${name} 적립식과 ${bench.label}의 지불액 대비 비율·변동성·낙폭`" />
       </div>
       <p class="caption">{{ DCA_LIMIT_NOTE }}</p>
     </div>

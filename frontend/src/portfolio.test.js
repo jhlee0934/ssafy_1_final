@@ -544,7 +544,13 @@ test('resizePreview: 저장된 포트폴리오는 총액이, 처음 구성은 �
   const move = { key: 'a', price: 10, from: 5 }
   const a = { key: 'a', value: 50, group: 'stock' }
   assert.equal(sum(resizePreview([a, { key: 'cash:KRW', value: 30, group: 'cash' }], null, move, 7)), 80)
-  assert.equal(sum(resizePreview([a], null, move, 2)), 50)
+  // 줄인 30은 빈 칸으로, 채권을 줄인 돈은 현금으로 간다. 늘리면 빈 칸을 먼저 쓰고 현금을 쓴다
+  const cash = { key: 'cash:KRW', value: 30, group: 'cash' }
+  const after = (items, m, q) => { const r = resizePreview(items, null, m, q); return [r.items.find((i) => i.key === 'cash:KRW').value, r.empty] }
+  assert.deepEqual(after([a, cash], move, 2), [30, 30])
+  assert.deepEqual(after([a], move, 2), [0, 30])
+  assert.deepEqual(after([{ ...a, group: 'bond' }, cash], move, 2), [60, 0])
+  assert.deepEqual(after([a, cash], { ...move, moved: 20, empty: 20 }, 9), [10, 0])
   const budget = { ratios: { stock: 50, bond: 30, cash: 20 }, amounts: { stock: 100, bond: 60, cash: 40 }, unallocatedStockKrw: 10 }
   const next = resizePreview([a], budget, move, 8).budget
   assert.deepEqual(next.ratios, { stock: 60, bond: 30, cash: 10 })
@@ -578,19 +584,26 @@ test('assetSlice: 아주 작은 자산군도 least보다 짧아지지 않고 판
   assert.ok(near(col.reduce((t, f) => t + f.h, 0), 400))
 })
 
-test('cashDrag: 현금 칸이 손만큼 넓어지게 금액을 풀고, 한 칸 아래와 90% 위로는 가지 않는다', () => {
-  assert.equal(cashStep(19_364_034, 1), 10_000)
-  assert.equal(cashStep(50_000, 1), 10)
-  assert.equal(cashStep(19_364_034, 1400), 10, '달러는 환율로 나눈 총액에서 센다')
-  assert.equal(cashStep(500, 1), 1)
-  const at = { from: 1_000_000, price: 1, rest: 9_000_000, along: 1000, step: 10_000 }
-  // 10%에서 100px(10%p) 넓히면 20%: 900만 ÷ 0.8 × 0.2
-  assert.equal(cashDrag(at, 100), 2_250_000)
-  assert.equal(cashDrag(at, -50), 470_000)
-  assert.equal(cashDrag(at, -900), 10_000)
-  assert.equal(cashDrag(at, 5000), 81_000_000)
-  assert.equal(cashDrag({ ...at, from: 400_000, other: 600_000 }, 100), 1_650_000, '다른 통화까지 합친 현금이 20%가 된다')
-  assert.equal(cashDrag({ ...at, from: 7 }, -5), 7, '한 칸보다 적은 현금은 줄이다 늘지 않는다')
-  assert.equal(cashDrag({ ...at, from: 200_000_000 }, 10), 200_000_000, '이미 90%를 넘었으면 그대로다')
-  assert.ok(cashDrag({ ...at, from: 200_000_000 }, -1) > 190_000_000, '90%를 넘은 현금을 줄여도 튀지 않는다')
+test('cashDrag: 총액은 그대로 두고 빈 칸과만 주고받는다. 빈 칸을 다 받으면 막히고 한 칸은 남긴다', () => {
+  assert.equal(cashStep(19_364_034), 10_000)
+  assert.equal(cashStep(50_000), 10)
+  assert.equal(cashStep(500), 1)
+  const at = { from: 1_000_000, max: 1_605_000, total: 10_000_000, along: 1000, step: 10_000 }
+  assert.deepEqual(cashDrag(at, 50), { quantity: 1_500_000, blocked: false })
+  assert.deepEqual(cashDrag(at, 100), { quantity: 1_605_000, blocked: true })
+  assert.deepEqual(cashDrag(at, -50), { quantity: 500_000, blocked: false })
+  assert.equal(cashDrag(at, -900).quantity, 10_000)
+  assert.equal(cashDrag({ ...at, from: 7 }, -5).quantity, 7, '한 칸보다 적은 현금은 줄이다 늘지 않는다')
+  assert.deepEqual(cashDrag({ ...at, max: 1_000_000 }, 30), { quantity: 1_000_000, blocked: true }, '빈 칸이 없으면 늘지 않는다')
+})
+
+test('assetSlice: 주식을 줄인 빈 칸은 주식 칸 안에 남아 자산군 비율이 그대로다', () => {
+  const at = (stock, empty) => assetSlice([{ key: 'kr:A', value: stock, group: 'stock' }, { key: 'cash:KRW', value: 200, group: 'cash' }], BASE, 1000, 400, { empty })
+  const top = (r) => r.frames.filter((f) => f.level === 1).map((f) => Math.round(f.w))
+  assert.deepEqual(top(at(600, 200)), top(at(800, 0)))
+  const { cells } = at(600, 200)
+  const [slot, own] = [SLOT_KEY, 'kr:A'].map((k) => cells.find((c) => c.key === k))
+  assert.ok(slot.w * slot.h > 0.2 * own.w * own.h && slot.x >= own.x + own.w - 1)
+  // 주식을 모두 빼도 빈 칸이 주식 칸을 채운다
+  assert.deepEqual(at(0, 800).cells.filter((c) => c.w * c.h > 0).map((c) => c.key), [SLOT_KEY, 'cash:KRW'])
 })

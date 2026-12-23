@@ -35,6 +35,8 @@ const props = defineProps({
   symbol: { type: String, required: true },
   // 처음 구성(mode=builder)의 장바구니 키. 있으면 '넣어 보기' 대신 담기 단추를 둔다: 표에 바로 넣으면 하던 구성이 가려진다
   cart: { type: Set, default: null },
+  // 지도에 없는 종목이라 지도가 같은 업종 묶음을 보이는 중인지
+  near: { type: Boolean, default: false },
 })
 // loaded: 상세 응답(없으면 null). 화면이 지도의 별과 창 제목에 쓴다. pick: 이 종목이 든 묶음으로 목록 걸러 보기
 const emit = defineEmits(['loaded', 'back', 'pick', 'toggle'])
@@ -189,7 +191,7 @@ function tryInPortfolio() {
       </div>
       <div v-else class="stack">
         <!-- 지도에 없는 종목은 가짜 별을 만들지 않고 까닭을 밝힌다 -->
-        <p v-if="!detail.cluster" class="offmap"><strong>{{ OFF_MAP_TITLE }}</strong>{{ offMapText(detail.cluster_reason) }}</p>
+        <p v-if="!detail.cluster" class="offmap"><strong>{{ OFF_MAP_TITLE }}</strong>{{ offMapText(detail.cluster_reason, near) }}</p>
 
         <AiCommentary :market="inst.market" :symbol="inst.symbol" />
 

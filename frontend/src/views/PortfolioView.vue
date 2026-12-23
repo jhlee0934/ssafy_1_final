@@ -21,7 +21,7 @@ import ProposalCompare from '../components/portfolio/ProposalCompare.vue'
 import ProposalPanel from '../components/portfolio/ProposalPanel.vue'
 import RiskDetails from '../components/portfolio/RiskDetails.vue'
 import SummaryBand from '../components/portfolio/SummaryBand.vue'
-import { SCREEN_TEXT, HOLDINGS_ERROR_NOTE, LOADING, PORTFOLIO_EMPTY, PROFILES, SAVED_BASIS_SHORT, savedBasisText } from '../copy.js'
+import { SCREEN_TEXT, HOLDINGS_ERROR_NOTE, LOADING, NEW_MONEY_TEXT, PORTFOLIO_EMPTY, PROFILES, SAVED_BASIS_SHORT, savedBasisText } from '../copy.js'
 import { CSV_TEMPLATE, portfolioCsv, rowChanges, toRow } from '../portfolio.js'
 import { useAuthStore } from '../stores/auth.js'
 import { useBuilderStore } from '../stores/builder.js'
@@ -50,19 +50,21 @@ const changeCount = computed(() => {
 })
 const hasMap = computed(() => !!store.result && store.rows.length > 0)
 // 조정안을 부른 동안은 내 포트폴리오와 조정안을 나란히 보인다(명세서 5.3의 4번)
-const comparing = computed(() => hasMap.value && !isPerf.value && !!store.proposal)
+const comparing = computed(() => hasMap.value && !building.value && !isPerf.value && !!store.proposal)
 const proposalSplit = ref(false)
 watch(() => !!store.proposal, () => { proposalSplit.value = false })
 // 처음 구성(명세서 5.3): 저장본도 편집 표도 빈 포트폴리오에서만 보인다. 직접 입력·CSV로 표에 행이 생기면 평소 화면이 되고,
 // 그 행을 지우면 하던 구성으로 돌아온다. 받기에 실패해 표가 비어 보이는 때에는 띄우지 않는다
 const isEmpty = computed(() => !store.rows.length && !store.saved.length && !store.dirty && !store.error)
-const building = computed(() => isEmpty.value && builder.isFor(store.rowsId))
+// 추가 투자(builder.held)도 같은 판에서 한다. 표를 고치기 시작하면 담던 것이 옛 표 위의 것이 되므로 평소 화면으로 돌아간다
+// 빈 칸을 채우러 가는 중(builder.back)에는 평소 트리맵 그대로다
+const building = computed(() => !builder.back && (builder.held ? !store.dirty : isEmpty.value) && builder.isFor(store.rowsId))
 const startBuilder = (seedKrw) => builder.start({ seedKrw, ratios: auth.user?.allocation ?? { stock: 55, bond: 30, cash: 15 }, portfolioId: store.rowsId })
 
 // 알림 띠를 누르면 트리맵으로 간다. 점검일·심리 전환은 조정안도 부른다('조정안 보기' 단추와 같은 일)
 async function onAlert(type) {
   if (isPerf.value) await show('treemap')
-  if (type !== 'urgent' && hasMap.value && !store.proposal && !store.proposing && !store.evaluating) store.propose()
+  if (type !== 'urgent' && hasMap.value && !building.value && !store.proposal && !store.proposing && !store.evaluating) store.propose()
   await nextTick()
   document.getElementById('holdings-map-title')?.focus()
 }
@@ -70,6 +72,13 @@ async function onAlert(type) {
 // 빈 칸 자리를 넘기면 App.vue의 SpaceWarpOverlay가 그 칸을 화면 전체로 펴고 종목 지도로 옮긴다
 // sky: 그 칸에 비치던 하늘의 시선, to: 지도 하늘의 시선(종목 탭이 채운다), open: 덮개가 걷히기 시작했다
 const onExplore = ({ left, top, width, height, sky = null }) => { builder.warp = { left, top, width, height, sky, to: null, open: false } }
+// 평소 트리맵의 빈 칸도 같은 전환으로 간다. 편집 표를 맡기고 떠나므로 저장을 묻지 않는다(아래 onBeforeRouteLeave)
+async function onSlot(at) {
+  if (await store.openSlot()) {
+    builder.prefetchTree()
+    onExplore(at)
+  } else store.error ??= NEW_MONEY_TEXT.stale
+}
 // 지도 트리를 미리 받아 두어 덮개가 걷힐 때 지도가 이미 그려져 있게 한다
 watch(building, (on) => { if (on) builder.prefetchTree() }, { immediate: true })
 
@@ -89,11 +98,12 @@ watch(() => store.rowErrors, (errors, prev) => {
 onMounted(async () => {
   // 종목 화면 '넣어 보기'로 왔으면 그 행의 수량 칸을 연다. 이미 있던 종목은 행 오류가 나지 않아 아래 watch로는 열리지 않는다
   const key = await store.load()
+  await store.takeSlot()
   ready.value = true
   if (key) drawer.value?.open(key)
 })
 
-onBeforeRouteLeave(async (to) => (await confirmLeave(store)) && (!building.value || confirmBuilderLeave(builder, to)))
+onBeforeRouteLeave(async (to) => ((builder.back && to.query.mode === 'builder') || (await confirmLeave(store))) && (!building.value || confirmBuilderLeave(builder, to)))
 guardUnload(() => store.dirty || store.proposalHasEdits || building.value)
 // 눌러 온 알림은 그 방문에만 띠 위에 남긴다. 다른 화면에 다녀오면 내린다
 onBeforeUnmount(() => { store.pickedAlertId = null })
@@ -166,8 +176,9 @@ function download(text, name) {
         <button type="button" class="button secondary icon wide" aria-label="보유 종목 편집" title="보유 종목 편집" aria-haspopup="dialog" @click="drawer.open()">
           <Icon name="edit" /><span class="count" aria-hidden="true">{{ store.rows.length }}</span>
         </button>
-        <button type="button" class="button icon" :aria-label="store.saving ? '저장 중' : '저장'" :title="store.saving ? '저장 중' : '저장'"
-          :disabled="!store.dirty || !store.canSave || store.saving" @click="store.save()"><Icon name="save" /></button>
+        <!-- 저장은 트리맵 위 되돌리기 옆에 있다(사용자 피드백 2026-12-23). 트리맵이 없으면(마지막 종목을 지움, 평가 실패) 그 줄도 없어 여기에 둔다 -->
+        <button v-if="store.dirty && !hasMap && !isPerf" type="button" class="button icon" :aria-label="store.saving ? '저장 중' : '저장'" :title="store.saving ? '저장 중' : '저장'"
+          :disabled="!store.canSave || store.saving" @click="store.save()"><Icon name="save" /></button>
       </div>
     </header>
 
@@ -209,9 +220,9 @@ function download(text, name) {
     </div>
     <!-- 좁은 화면은 요약 → 트리맵 → AI 진단 요약 순서다(명세서 5.3): AI 글이 길어 앞에 두면 트리맵이 첫 화면 밖으로 밀린다.
          넓은 화면에서는 격자로 오른쪽에 놓는다 -->
-    <div v-else class="board" :class="{ perf: isPerf, solo: isEmpty && !isPerf, comparing }">
-      <aside v-if="!isEmpty || isPerf" class="side" :aria-label="isPerf ? 'AI 성과 요약과 변동성 관리 상태' : '요약과 AI 진단 요약'">
-        <SummaryBand v-if="!isPerf && hasMap" :result="store.result" :saved="store.savedResult" :profile-name="profileName" />
+    <div v-else class="board" :class="{ perf: isPerf, solo: (isEmpty || building) && !isPerf, comparing }">
+      <aside v-if="!(isEmpty || building) || isPerf" class="side" :aria-label="isPerf ? 'AI 성과 요약과 변동성 관리 상태' : '요약과 AI 진단 요약'">
+        <SummaryBand v-if="!isPerf && hasMap" :result="store.result" :saved="store.savedResult" :after="store.proposalEdited ? store.proposalEval : store.proposal?.after" :profile-name="profileName" />
         <!-- 성과를 보고 돌아와도 진단을 다시 받지 않게 살려 둔다. 성과 주소로 바로 오면 만들지 않아 부르지도 않는다 -->
         <KeepAlive><DiagnosisNote v-if="!isPerf" /></KeepAlive>
         <template v-if="isPerf">
@@ -232,9 +243,9 @@ function download(text, name) {
           <!-- 점검 항목은 따로 칸을 두지 않고 트리맵 칸·예상 변동성 옆 느낌표로 붙인다(사용자 피드백 2026-12-21) -->
           <div v-if="!building && (hasMap || !store.rows.length)" class="map">
             <ProposalCompare v-if="comparing" v-model:split="proposalSplit" :result="store.result" :profile-name="profileName" />
-            <HoldingsTreemap v-else :result="hasMap ? store.result : null" :profile-name="profileName" fill />
+            <HoldingsTreemap v-else :result="hasMap ? store.result : null" :profile-name="profileName" fill @explore="onSlot" />
           </div>
-          <template v-if="hasMap">
+          <template v-if="hasMap && !building">
             <!-- 조정안은 위의 비교 트리맵이 보이고, 덜기·채우기 같은 상세는 그 아래에 접어 둔다(사용자 피드백 2026-12-21) -->
             <ProposalPanel :result="store.result" :profile-name="profileName" />
             <!-- 보조 지표와 근거는 기본 접힘(설계 2026-12-20). 열림 상태는 저장하지 않는다 -->

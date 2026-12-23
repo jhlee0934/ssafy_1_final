@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ApiError, api } from '../api.js'
-import { KRW_CASH, applyProposalRows, withoutZeroRows, assetKey, debounce, editProposal, evaluatePayload, latest, metricsOf, parseAmount, sameHoldings, savePayload, toNumber, toRow, withoutExcluded } from '../portfolio.js'
+import { KRW_CASH, SLOT_KEY, assetGroup, applyProposalRows, withoutZeroRows, assetKey, debounce, editProposal, evaluatePayload, heldAssets, latest, metricsOf, parseAmount, sameHoldings, savePayload, toNumber, toRow, withoutExcluded } from '../portfolio.js'
 import { SAVE_BLOCKED, SAVE_STALE } from '../copy.js'
 import { useAuthStore } from './auth.js'
 import { useBuilderStore } from './builder.js'
@@ -109,6 +109,14 @@ export const usePortfolioStore = defineStore('portfolio', {
       const e = this.proposalEval
       return { ...editProposal(this.proposal, this.proposalEdits, this.result), nothing_to_do: false, after: e && metricsOf(e), remaining: e?.warnings ?? [], unresolved: !!e?.warnings.length }
     },
+    // 주식과 원화 현금이 주고받은 합(+면 주식을 줄인 돈). 현금 칸을 끌어 빈 칸과 주고받은 돈은 SLOT_KEY에 적는다
+    stockMoved: (s) => {
+      const group = new Map([...s.saved, ...s.rows].map((r) => [r.key, assetGroup(r)]))
+      return Object.entries(s.cashMoved).reduce((t, [k, v]) => t + (k === SLOT_KEY || (group.get(k) ?? 'stock') === 'stock' ? v : 0), 0)
+    },
+    // 주식을 줄여 생긴 빈 칸(원, 사용자 결정 2026-12-23). 표에는 이미 원화 현금으로 들어 있고 트리맵에서만 떼어 보인다:
+    // 그래서 저장하면 그대로 현금이 되고, 평가·조정안도 저장할 모습으로 계산한다
+    freedKrw() { return Math.min(Math.max(0, this.stockMoved), cashOf(this)) },
     current: (s) => s.portfolios.find((p) => p.id === s.currentId) ?? null,
   },
   actions: {
@@ -122,7 +130,7 @@ export const usePortfolioStore = defineStore('portfolio', {
       this.updatedAt = body.updated_at
       this.error = null
       this.fromProposal = false
-      useBuilderStore().keepFor(this.rowsId, this.saved.length > 0)
+      useBuilderStore().keepFor(this.rowsId, this.saved)
       if (keepRows) {
         this.changed()
         return
@@ -265,11 +273,51 @@ export const usePortfolioStore = defineStore('portfolio', {
       putCash(this, left)
       this.changed()
     },
-    // 트리맵 현금 칸 끌기. 금액을 직접 고친 것과 같지만, 끌기 전 금액으로 돌아오면(Esc) 종목이 현금과 주고받은 기록(base.moved)도 되살린다.
-    // 비운 채 두면 그 종목을 되돌릴 때 현금이 따라 돌아가지 않아 총액이 부푼다
-    resizeCash(key, quantity, base) {
-      this.update(key, { quantity })
-      if (quantity === base.quantity) this.cashMoved = { ...base.moved }
+    // 수량 입력 창에서 치는 값. 치는 중의 글자('1.', 빈칸)를 지키면서 차액은 칸 끌기와 같이 센다. 못 읽는 값이면 현금은 마지막으로 읽은 값에 둔다
+    typeQuantity(key, text, base) {
+      const row = this.rows.find((r) => r.key === key)
+      if (!row) return
+      const n = toNumber(text)
+      if (n !== null && n >= 0) this.resize(key, n, base)
+      else this.changed()
+      row.quantity = text
+    },
+    // 트리맵 + 단추. 총액이 그대로이게 원화 현금(빈 칸 포함)으로 담는다. price는 한 주의 원화 값
+    buy(item, quantity, price) {
+      const key = assetKey(item)
+      const from = toNumber(this.rows.find((r) => r.key === key)?.quantity) ?? 0
+      this.add(item)
+      this.resize(key, quantity, { quantity: from, cash: cashOf(this), price })
+    },
+    // 트리맵 빈 칸 누르기: 편집 표를 맡기고 빈 칸 금액을 예산으로 종목 탭의 담기 화면을 연다. 열 수 없으면 false
+    async openSlot() {
+      const held = () => (this.result ? heldAssets(this.rows, this.result) : null)
+      // 막 담은 종목은 아직 계산 전이라 결과에 없다. 한 번 계산하고 다시 본다
+      if (!held()) await this.evaluateNow()
+      const assets = held()
+      if (!assets || this.saving || this.freedKrw < 1) return false
+      const copy = (rows) => rows.map((r) => ({ ...r }))
+      useBuilderStore().startSlot({
+        freedKrw: this.freedKrw, held: assets, portfolioId: this.rowsId,
+        back: { rows: copy(this.rows), saved: copy(this.saved), cashMoved: { ...this.cashMoved }, fromProposal: this.fromProposal },
+      })
+      return true
+    },
+    // 종목 탭에서 돌아왔다: 맡긴 편집 표에 담은 종목을 원화 현금(빈 칸)으로 더한다. 저장은 사용자가 누른다
+    async takeSlot() {
+      const builder = useBuilderStore()
+      if (!builder.back || !builder.isFor(this.rowsId)) return
+      const { back, cart } = builder
+      this.rows = back.rows.map((r) => ({ ...r }))
+      this.cashMoved = { ...back.cashMoved }
+      this.fromProposal = back.fromProposal
+      builder.reset()
+      for (const i of cart) this.buy(i, (toNumber(this.rows.find((r) => r.key === i.key)?.quantity) ?? 0) + i.quantity, i.price_krw)
+      await this.evaluateNow()
+    },
+    // 트리맵 현금 칸 끌기: 현금 칸에 quantity원을 두고 나머지 원화 현금은 주식 빈 칸으로 보인다. 표의 금액은 그대로다
+    moveCash(quantity) {
+      this.cashMoved[SLOT_KEY] = (this.cashMoved[SLOT_KEY] ?? 0) + cashOf(this) - quantity - this.stockMoved
     },
     // 트리맵 칸을 판 밖에 버리기. 칸 끌기와 같은 규칙으로 평가액은 원화 현금이 받아 총액이 그대로다
     discard(key, krw) {
@@ -307,7 +355,10 @@ export const usePortfolioStore = defineStore('portfolio', {
     },
     setInlineKey(key) {
       const closing = this.inlineKey && !key
+      const left = this.inlineKey !== key && this.rowErrors[this.inlineKey]
       this.inlineKey = key
+      // 비운 채 닫거나 다른 칸으로 옮기면 미뤄 둔 계산을 한다
+      if (left) this.changed()
       // 빈칸·0으로 둔 채 닫으면 보낼 행이 없는데도 지켜 둔 옛 결과가 남으므로 지운다. result만 비우면 앞서 나간
       // 요청의 응답이 옛 결과를 다시 넣을 수 있어, 요청 취소까지 하는 evaluateNow의 빈 목록 경로(동기)로 지운다
       if (closing && !evaluatePayload(this.rows).holdings.length) this.evaluateNow()
@@ -332,6 +383,8 @@ export const usePortfolioStore = defineStore('portfolio', {
         if (parseAmount(r.quantity) === null) errors[r.key] = { quantity: [toNumber(r.quantity) === 0 ? QUANTITY_ZERO : QUANTITY_MISSING] }
       }
       this.rowErrors = errors
+      // 수량 입력 창을 비우고 다시 치는 중이면 앞 결과를 둔다. 그 종목을 빼고 계산하면 총액이 잠깐 줄어 보인다
+      if (this.result && this.inlineKey && errors[this.inlineKey]?.quantity[0] === QUANTITY_MISSING) return
       inflight?.abort()
       const token = turn.next()
       if (!holdings.length) {

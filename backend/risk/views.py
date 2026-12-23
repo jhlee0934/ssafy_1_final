@@ -24,7 +24,7 @@ from risk.data import Unavailable, index_sigmas, load_assets, previous_stock_wei
 from risk.groups import Groups, fallback_group, group_assets
 from risk.profiles import (AUTO_MIN_CARDS, BOND_ETF, GROUPS, HYBRID_CARD_SHARE, INDEX_ETF, PROFILES, TEMPLATES,
                            US_INDEX_FALLBACK, Profile)
-from risk.proposal import Step, concentrate, grow, preserve, to_quantities, trim
+from risk.proposal import Step, Trim, concentrate, grow, preserve, to_quantities, trim
 from risk.serializers import AllocationQuerySerializer, EvaluateSerializer, ProposalSerializer
 
 STOCK_FIELDS = ("market", "symbol", "name", "currency", "asset_class", "risk_bucket", "price", "quantity")
@@ -184,7 +184,8 @@ def proposal(request):
     try:
         return Response(propose_holdings(s.validated_data["holdings"], key, base,
                                          previous_stock_weights(portfolio), s.validated_data.get("cards"),
-                                         s.validated_data["fill_mode"], s.validated_data["preserve_holdings"]))
+                                         s.validated_data["fill_mode"], s.validated_data["preserve_holdings"],
+                                         s.validated_data.get("new_money_krw")))
     except Unavailable:
         return Response({"detail": "배치 결과가 아직 없습니다."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
@@ -272,17 +273,19 @@ def _ident(asset: dict) -> dict:
 
 def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None = None,
                      prev: dict | None = None, cards: list[dict] | None = None, fill_mode: str = "stock",
-                     preserve_holdings: bool = False) -> dict:
+                     preserve_holdings: bool = False, new_money: int | None = None) -> dict:
     """설계 2026-12-08 4.4의 조정안(비율 맞추기 → 같은 자산군 집중 완화 → 위험 종목 → 변동성 점검).
     prev는 직전 조정 스냅숏의 주식 비중, cards는 사용자가 고른 카드, fill_mode는 모자란 주식 몫을 채우는 방식(명세서 3.6 1번).
     기본값 stock은 성과 시뮬레이션(simulation.engine)이 예전 결과를 그대로 내게 둔 것이고, API 기본은 auto다.
     preserve_holdings는 '내 종목 유지' 절충안이다(명세서 3.6): fill_mode와 상관없이 core로 채운다.
+    new_money는 추가 투자다(명세서 3.6): 덜기·집중 완화 없이 이 돈만 base 비율대로 나눠 담는다.
     Unavailable·ValidationError는 부르는 쪽이 처리한다."""
     if preserve_holdings:
         fill_mode = "core"
     profile = PROFILES[profile_key]
     p = _prepare(holdings)
-    alloc = _allocation(p, base or dict(TEMPLATES[profile_key]), profile)
+    base = base or dict(TEMPLATES[profile_key])
+    alloc = _allocation(p, base, profile)
     assets, ids, sigmas, corr = list(p.assets), list(p.groups.ids), p.sigmas, p.corr
     values, returns = p.weights * p.total, p.meta["returns"]
 
@@ -309,7 +312,15 @@ def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None =
     prev_cells = None if prev is None else {
         n: prev[(a["market"], a["symbol"])] for n, a in enumerate(assets)
         if "market" in a and (a["market"], a["symbol"]) in prev}
-    t = trim(values, groups, cash, alloc.applied, prev_cells, before.risk_share)
+    total = p.total + (new_money or 0)
+    if new_money:
+        # 새 돈을 모두 원화 현금에 둔 장부에서 채우기 시작한다. 현금 몫은 그 칸에 남아 채울 것이 없다.
+        # 지금 보유에서 모자란 만큼으로 나누지 않는다: 주식이 이미 많으면 사용자가 정한 주식 몫이 0이 된다
+        funded = values.copy()
+        funded[cash] += new_money
+        t = Trim(funded, {g: base[g] * new_money for g in ("stock", "bond") if base[g] * new_money > TOL}, 0.0, [], {})
+    else:
+        t = trim(values, groups, cash, alloc.applied, prev_cells, before.risk_share)
 
     held = {(a["market"], a["symbol"]) for a in p.assets if "market" in a}
     ranked = []
@@ -411,9 +422,16 @@ def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None =
             if us_rest > TOL:
                 unplaced.append({"group": "stock", "amount_krw": round(us_rest), "reason": "no_growable"})
 
-        total = p.total
         start = np.pad(values, (0, len(book.values) - len(values)))
         steps = ["allocation"] if np.abs(book.values - start).sum() > 0.5 else []
+        unit = np.array([1.0 if n == cash else a["value_krw"] / a["quantity"] for n, a in enumerate(book.assets)])
+        trade = np.array([_trade_step(a) for a in book.assets])
+        if new_money:
+            # 늘어난 금액만 거래 단위로 맞춘다. 전체를 다시 맞추면 정수 주 반올림이 원래 있던 원화 현금까지 쓴다
+            q = np.array([a["quantity"] if n < n0 else 0.0 for n, a in enumerate(book.assets)], dtype=float)
+            q += to_quantities(unit, np.maximum(book.values - start, 0.0) / new_money, new_money, cash, trade)
+            after = portfolio_risk(q * unit / total, book.sigmas, book.corr, total)
+            return _Plan(book, ["new_money"], q, unit, after, picked, unplaced, benchmark, mode)
         # 위험 묶음이 2개 이하면 어느 묶음이든 위험의 절반 안팎이라 같은 자산군 안에서 한도를 맞출 수 없고, 줄인 몫이
         # 원화 현금으로 가 방금 맞춘 비율만 되돌린다. 큐레이션과 같은 이유로(명세서 3.5 큐레이션 8번) 2단계를 건너뛰고
         # 묶음 경고는 remaining에 남긴다
@@ -423,7 +441,6 @@ def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None =
                             book.groups, risky_cells, alloc.applied) if len(risky_groups) > 2 else Step(book.values / total, False))
         if step.ran:
             steps.append("concentration")
-        unit = np.array([1.0 if n == cash else a["value_krw"] / a["quantity"] for n, a in enumerate(book.assets)])
         if not steps:
             q = np.array([a["quantity"] for a in book.assets], dtype=float)
             return _Plan(book, steps, q, unit, before, picked, unplaced, benchmark, mode)
@@ -433,8 +450,7 @@ def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None =
             mine = {n: unit[n] / total for n in range(n0) if groups[n] == "stock" and n not in risky_cells}
             fixed = {n for n in range(n0) if groups[n] == "stock" and not book.assets[n].get("is_etf")}
             weights = preserve(start / total, weights, mine, fixed, cash)
-        q = to_quantities(unit, weights, total, cash,
-                          np.array([_trade_step(a) for a in book.assets]))
+        q = to_quantities(unit, weights, total, cash, trade)
         after = portfolio_risk(q * unit / total, book.sigmas, book.corr, total)
         return _Plan(book, steps, q, unit, after, picked, unplaced, benchmark, mode)
 
@@ -459,8 +475,10 @@ def propose_holdings(holdings: list[dict], profile_key: str, base: dict | None =
             continue
         row = ({"cash_currency": a["cash_currency"], "currency": a["currency"]} if "cash_currency" in a
                else {f: a[f] for f in ("market", "symbol", "name", "currency", "is_etf", "asset_class")})
-        row.update(weight_before=float(weights_before[n]), weight_after=float(values_after[n] / p.total),
-                   quantity_before=0 if n >= n0 else _request_number(a["quantity"]), quantity_after=_number(q[n]),
+        row.update(weight_before=float(weights_before[n]), weight_after=float(values_after[n] / total),
+                   quantity_before=0 if n >= n0 else _request_number(a["quantity"]),
+                   # 추가 투자에서 그대로 둔 행은 소수 6자리로 자르지 않는다. 자르면 가진 수량이 줄어든 것으로 나온다
+                   quantity_after=_request_number(q[n]) if new_money and n < n0 and q[n] == a["quantity"] else _number(q[n]),
                    diff_krw=round(values_after[n] - start[n]))
         rows.append(row)
 

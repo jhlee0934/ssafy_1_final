@@ -18,6 +18,16 @@ export function budgets(seedKrw, ratios) {
   return { stock, bond, cash: seedKrw - stock - bond }
 }
 
+// 추가 투자(명세서 5.3): 가진 자산에 새로 담은 것을 더한다. 같은 자산이면 한 줄로 합쳐야 저장·평가가 중복으로 막히지 않는다
+export function addTo(held, items) {
+  const out = new Map(held.map((h) => [h.key, h]))
+  for (const i of items) {
+    const h = out.get(i.key)
+    out.set(i.key, h ? { ...h, quantity: h.quantity + i.quantity } : i)
+  }
+  return [...out.values()]
+}
+
 export const amountOf = (items) => items.reduce((t, i) => t + i.price_krw * i.quantity, 0)
 
 // 경계를 pct(왼쪽·위 끝에서 잰 %) 자리로 옮긴 비율. edge 'stock'은 주식|채권, 'cash'는 채권|현금 경계다.
@@ -103,9 +113,9 @@ export function formatSeed(text) {
 }
 
 // 시드머니 입력칸: 쉼표를 뺀 정수. 범위 밖이면 null
-export function parseSeed(text) {
+export function parseSeed(text, min = SEED_MIN) {
   const digits = String(text ?? '').replace(/[,\s원]/g, '')
   if (!/^\d+$/.test(digits)) return null
   const n = Number(digits)
-  return n >= SEED_MIN && n <= SEED_MAX ? n : null
+  return n >= min && n <= SEED_MAX ? n : null
 }

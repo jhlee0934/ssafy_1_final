@@ -21,7 +21,7 @@ const props = defineProps({
   held: { type: Map, default: () => new Map() },
   // 떠 있는 패널이 가린 가장자리(px). 고른 묶음은 가리지 않은 빈자리 가운데로 옮긴다
   inset: { type: Object, default: () => ({ l: 0, r: 0, t: 0, b: 0 }) },
-  // 고른 종목(명세서 5.2 /stocks): { market, symbol, name, clusterId, role, fit, cap }. clusterId가 없으면 지도에 없는 종목이라 전체 보기로 둔다
+  // 고른 종목(명세서 5.2 /stocks): { market, symbol, name, clusterId, role, fit, cap }. clusterId가 없으면 지도에 없는 종목이라 near(같은 업종 묶음 id)로만 다가가고, 그것도 없으면 전체 보기로 둔다
   star: { type: Object, default: null },
   // 목록 행에 마우스를 올린 종목이 든 하위 묶음 id. 지도에서 어디인지 궤도로 알린다
   hover: { type: String, default: null },
@@ -255,12 +255,12 @@ function focusSelected(animate) {
     const k = clampK(f.k)
     return go({ k, tx: eye.value.x - k * f.x, ty: eye.value.y - k * f.y }, animate, { arc: true, duration: 720 })
   }
-  // 지도에 없는 종목을 골랐으면 가짜 별을 만들지 않고, 걸러 보던 묶음이 있어도 전체 보기로 둔다
-  const c = props.star ? null : byId.value.get(props.selected)
+  // 지도에 없는 종목을 골랐으면 가짜 별을 만들지 않고 같은 업종 묶음(없으면 전체 보기)을 보인다. 걸러 보던 묶음은 쓰지 않는다
+  const c = byId.value.get(props.star ? props.star.near : props.selected)
   go(c ? clusterView(c) : fitView(), animate, { arc: !!c, duration: c ? 620 : 540 })
 }
 // clusterId까지 보는 까닭: 대표 종목 밖 소속은 종목 상세 응답이 와야 묶음을 알아 그때 다시 맞춘다
-watch(() => [props.selected, starKey.value, props.star?.clusterId].join(), () => { if (ready) focusSelected(true) })
+watch(() => [props.selected, starKey.value, props.star?.clusterId, props.star?.near].join(), () => { if (ready) focusSelected(true) })
 // 패널을 접거나 펴면 빈자리가 바뀌므로 고른 묶음을 다시 그 가운데로
 watch(() => [props.inset.l, props.inset.r, props.inset.t, props.inset.b].join(), () => { if (ready) focusSelected(true) })
 // 이미 고른 묶음을 다시 고르면 주소가 그대로라 위 감시가 돌지 않는다. 화면이 이것으로 다시 맞춘다
@@ -474,7 +474,7 @@ const bent = (c) => {
 // 3단 지도 + 경계 구간 부드러운 VFX 페이드
 // level은 문턱을 넘을 때만 값이 바뀌므로, 끌기·확대 프레임마다 다시 계산하는 것은 아래 '화면 안' 거르기뿐이다
 const level = computed(() => mapLevel(view.k, fitK.value))
-const path = computed(() => openPath(props.map, props.star?.clusterId ?? props.selected))
+const path = computed(() => openPath(props.map, props.star?.clusterId ?? props.star?.near ?? props.selected))
 const layers = computed(() => mapLayers(props.map, level.value, path.value))
 const zoomRatio = computed(() => view.k / (fitK.value || 1))
 // 스타일·상위 경계에 가까워질수록 테두리와 베일이 부드럽게 옅어져 갑자기 뚝 끊기는 괴리를 없앤다
@@ -492,7 +492,7 @@ const ghostAll = computed(() => layers.value.closed.map((c, idx) => ({ ...c, ...
 // 화면 안팎은 옮긴 자리로 판단한다(가장자리에 걸친 묶음이 끄는 중에 갑자기 사라지지 않게).
 // 첫 화면·상위 단계의 하위 묶음은 모두 여기라, 묶음 사이 원근(먼 것 흐리게·먼 것부터)을 열린 묶음과 같은 식으로 건다
 const regionOf = computed(() => new Map(layers.value.regions.flatMap((r) => r.inside.map((id) => [id, r]))))
-const ghosts = computed(() => ghostAll.value.map((c) => lift(c, regionOf.value.get(c.id))).filter(onScreen).sort((a, b) => a.z - b.z).map((c) => ({ ...c, hl: c.id === props.hover, depthFade: c.id === props.hover ? 1 : depthFadeOf(c.z) })))
+const ghosts = computed(() => ghostAll.value.map((c) => lift(c, regionOf.value.get(c.id))).filter(onScreen).sort((a, b) => a.z - b.z).map((c) => ({ ...c, hl: c.id === props.hover, depthFade: c.id === props.hover ? 1 : depthFadeOf(c.z), alpha: 0 })))
 const regionAll = computed(() => layers.value.regions.map((r, idx) => ({ ...r, idx, held: r.inside.some((id) => mine.value.get(id)?.size) })))
 // 영역 이름은 clip이 재는 글자(FONT)보다 2px 크게 그리므로 그만큼 좁게 잰다. 104px는 가장 긴 업종 이름 한 줄이 들어가는 폭이다
 const regionClip = (px) => (text) => clip(text, (Math.max(px * 2, 104) * FONT) / (FONT + 2))
@@ -504,16 +504,28 @@ const regions = computed(() => regionAll.value.map(bent).filter(onScreen).map((r
 // 상위 단계에서는 열린 스타일의 테두리와 이름을 옅게 남겨 어느 스타일의 상위인지 보이게 한다
 const frames = computed(() => layers.value.frames.map(bent).filter(onScreen))
 
-// 내 종목만 줌아웃 덩어리 안에서 광점으로 표시할 때 쓴다(원래 좌표: 묶음 move로 옮긴다)
-function heldOnlySpots(c, isMine) {
-  const keys = mine.value.get(c.id)
-  if (!keys?.size) return []
-  return hazeSpots(c).filter(isMine).map((m) => ({ ...m, r: Math.max(m.r, unit(2.5)) }))
-}
+// 대표 종목 밖 내 종목(NVIDIA 등)의 점. 트리에 없어 끼워 넣지 않으면 가진 종목인데도 지도에서 빛나지 않는다.
+// 자리 계산이 무거워(묶음당 최대 15ms) 화면을 끌 때마다 하지 않고 보유가 바뀔 때만 한다
+const heldGuests = computed(() => new Map([...props.held].flatMap(([id, h]) => {
+  const c = byId.value.get(id)
+  if (!c) return []
+  const known = new Set(c.members.map((m) => `${m.market}:${m.symbol}`))
+  return [[id, (h.assets ?? []).filter((a) => !known.has(`${a.market}:${a.symbol}`)).map((a) => guestSpot(c, a))]]
+})))
+// 덩어리로 보이는 동안의 내 종목 별(원래 좌표: 묶음 move로 옮긴다). 스타일 넷만 보이는 줌아웃에서도 보이게 닫힌 영역까지
+// 한 층으로 맨 위에 그린다(사용자 요청 2026-12-23). 확대해 종목 별이 맺히는 만큼(alpha) 옅어져 자리를 넘긴다
+const beacons = computed(() => {
+  warmed.value  // 쉬는 틈에 점 자리가 채워지면 다시 그린다
+  return [...ghosts.value, ...shown.value].filter((c) => c.alpha < 0.98 && mine.value.get(c.id)?.size).map((c) => {
+    const keys = mine.value.get(c.id)
+    // 점 자리 기억은 원래 묶음 객체로 찾는다
+    const spots = hazeSpots(byId.value.get(c.id)).filter((m) => keys.has(`${m.market}:${m.symbol}`))
+    return { id: c.id, move: c.move, alpha: c.alpha, spots: [...spots, ...(heldGuests.value.get(c.id) ?? [])] }
+  })
+})
 
 // 화면 밖 묶음은 그리지 않는다
 const shown = computed(() => {
-  warmed.value  // 쉬는 틈에 점 자리가 채워지면 내 종목 광점을 다시 그린다
   // 점 자리 기억(memberSpots·hazeSpots)은 원래 묶음 객체로 찾으므로 옮긴 사본(s)과 따로 들고 간다
   return layers.value.open.map((c) => [c, lift(c)]).filter(([, s]) => onScreen(s, DOT_CAP)).map(([c, s], idx) => {
     const k = view.k
@@ -530,7 +542,8 @@ const shown = computed(() => {
     const isMine = (m) => keys?.has(`${m.market}:${m.symbol}`) ?? false
     const base = detail ? memberSpots(c) : null
     // 끼워 넣은 점은 맨 뒤에 붙인다: 선(segsOf)이 종목 번호로 이어 앞 순서가 바뀌면 안 된다
-    const members = detail && starHere && !base.some(isStar) ? [...base, guestSpot(c, props.star)] : base
+    const guests = detail ? (heldGuests.value.get(c.id) ?? []).filter((m) => !(starHere && isStar(m))) : []
+    const members = detail && starHere && !base.some(isStar) ? [...base, ...guests, guestSpot(c, props.star)] : detail ? [...base, ...guests] : base
     const spots = detail ? members.map((m) => {
       const own = isMine(m)
       const chosen = starHere && isStar(m)
@@ -540,7 +553,6 @@ const shown = computed(() => {
       const at = lens.value.at(keepInside(shiftDot(m, DEPTH_CLUSTER * c.z, DEPTH_DOT * m.z, DOT_CAP * c.r, view, eyeAt), { x: s.ox, y: s.oy }, 0.95 * c.r - r))
       return { ...m, ...dl, x: at.x, y: at.y, r: r * s.f, held: own, chosen, logo: logoOf(m, r * s.f * k, chosen) }
     }) : []
-    const heldBeacons = !detail && held ? heldOnlySpots(c, isMine) : []
     const names = detail && px >= NAME_CLUSTER_PX
     // 색만으로 전하지 않는다(명세서 5.5): 원이 넉넉하면 중심 종목과 변동성 단계, 더 넉넉하면 어제 등락을 쓰고, 내 묶음은 위험 기여를 쓴다
     const change = c.change != null ? `어제 ${signedChange(c.change)}` : null
@@ -555,7 +567,7 @@ const shown = computed(() => {
     return {
       ...s, ...look, idx, alpha, detail, held, picked, lines, depthFade,
       title: alpha > 0.45 ? clip([c.name, look.gradeName, change].filter(Boolean).join(' · '), Math.max(px * 1.6, 260)) : null,
-      spots: placeNames(spots, names), heldBeacons,
+      spots: placeNames(spots, names),
     }
   })
 })
@@ -713,10 +725,6 @@ const drawn = computed(() => layered.value.map((c) => (c.detail ? { ...c, byDept
               <g class="breathe" :style="c.idle">
                 <circle :cx="c.x" :cy="c.y" :r="c.r * 0.9" :fill="`url(#cm-core-${c.g})`" class="bloom" />
               </g>
-              <!-- 내 종목 광점은 원래 좌표라 묶음 move(깊이 이동·휘기)로 옮긴다 -->
-              <g v-if="c.heldBeacons.length" :transform="c.move">
-                <circle v-for="(m, i) in c.heldBeacons" :key="`h${i}`" :cx="m.x" :cy="m.y" :r="m.r" :fill="WHITE" />
-              </g>
             </g>
             <circle v-if="(c.picked && !star) || c.id === hover" class="orbit" :cx="c.x" :cy="c.y" :r="c.r + unit(9)" fill="none" :stroke="WHITE" stroke-width="1"
                     stroke-dasharray="2 5" vector-effect="non-scaling-stroke" />
@@ -765,6 +773,19 @@ const drawn = computed(() => layered.value.map((c) => (c.detail ? { ...c, byDept
         <text v-for="l in labels" :key="l.key" :x="l.x" :y="l.y" :font-size="l.size" :font-weight="l.weight" :fill="l.fill" :opacity="l.opacity"
               :stroke="BG" :stroke-width="unit(3)" paint-order="stroke" text-anchor="middle"
               class="label" :class="l.kind === 'region' ? 'region-label' : 'cluster-label'" :style="labelDelay(l)">{{ l.text }}</text>
+        <!-- 덩어리 속 내 종목 별. 크기는 화면 px로 고정해 가장 멀리서도 보이고, 영역 이름에 가리지 않게 이름 위에 그린다 -->
+        <g v-for="b in beacons" :key="`b-${b.id}`" class="ghost orb-reveal" :style="orbDelay('b', b.id)">
+          <g :transform="b.move" :opacity="1 - b.alpha">
+            <g v-for="m in b.spots" :key="`${m.market}:${m.symbol}`" :transform="`translate(${m.x} ${m.y})`">
+              <circle :r="unit(8)" fill="url(#cm-dot-held)" opacity="0.75" />
+              <circle :r="unit(2.2)" :fill="WHITE" />
+              <g class="flare" :style="m.idle">
+                <ellipse :rx="unit(13)" :ry="unit(0.9)" :fill="WHITE" />
+                <ellipse :rx="unit(0.9)" :ry="unit(13)" :fill="WHITE" />
+              </g>
+            </g>
+          </g>
+        </g>
       </g>
     </svg>
     <div v-if="controls" class="zoom" :style="{ right: `${inset.r + 16}px`, bottom: `${inset.b + 16}px` }" role="group" aria-label="지도 확대">

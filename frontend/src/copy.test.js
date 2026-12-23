@@ -475,10 +475,10 @@ test('적립식 캡션은 보유 주식 수와 남은 현금을 밝히고 매수
   const c = await import('./copy.js')
   // 정액이 한 주 값에 못 미치면 평가액 대부분이 현금이라, 숫자가 종목 결과처럼 읽히지 않게 함께 쓴다
   assert.equal(c.dcaCaption({ paid_krw: 39600000, gain: 2.3412, shares: 1180, cash_krw: 52300, start: '2016-01-04', as_of: '2026-12-07', buys: 132 }),
-    '낸 돈 39,600,000원 · 낸 돈 대비 +234.1% · 보유 1,180주 · 남은 현금 52,300원 · 2016-01-04부터 2026-12-07까지 132개월')
+    '지불액 39,600,000원 · 지불액 대비 +234.1% · 보유 1,180주 · 남은 현금 52,300원 · 2016-01-04부터 2026-12-07까지 132개월')
   // 1주 방식은 현금이 0이라 빼고 쓴다
   assert.equal(c.dcaCaption({ paid_krw: 3000000, gain: 0.12, shares: 84, cash_krw: 0, start: '2020-01-02', as_of: '2026-12-15', buys: 84 }),
-    '낸 돈 3,000,000원 · 낸 돈 대비 +12.0% · 보유 84주 · 2020-01-02부터 2026-12-15까지 84개월')
+    '지불액 3,000,000원 · 지불액 대비 +12.0% · 보유 84주 · 2020-01-02부터 2026-12-15까지 84개월')
   assert.ok(!/[살사][세라]|매수하/.test(c.DCA_NO_SHARE))
   for (const w of [...c.BANNED_WORDS, ...c.MARKETING_WORDS]) assert.ok(!c.DCA_NO_SHARE.includes(w), w)
 })
@@ -595,12 +595,12 @@ test('종목 탭 문구: 한 줄 요약과 AI 해설 까닭', () => {
   assert.ok(businessGist({ op_income_yoy: 1.12 }).includes('+112.0%'))
   assert.equal(dcaAskText({ start: '2020-01', mode: 'amount', amount: 300000 }), `2020-01부터 매월 ${krwKo(300000)}씩 샀다면`)
   assert.equal(dcaAskText({ start: '2020-01', mode: 'share', amount: 300000 }), '2020-01부터 매월 1주씩 샀다면')
-  assert.ok(dcaAnswerText({ final_krw: 45000000, paid_krw: 25200000, gain: 0.79 }).includes('+79.0%'))
+  assert.equal(dcaAnswerText({ final_krw: 45000000, paid_krw: 25200000, gain: 0.79 }), '평가액 45,000,000원 / 지불액 25,200,000원 (+79.0%)')
   assert.notEqual(commentaryEmptyText({ reason: 'no_score' }), commentaryEmptyText({ reason: 'unavailable' }))
   assert.equal(commentaryEmptyText(null), commentaryEmptyText({ reason: 'unavailable' }))
   assert.ok(commentarySourceText({ source: 'llm', as_of: '2026-12-19' }).includes('2026-12-19'))
   const all = [STOCKS_TITLE, PANE_WIDE, PANE_NARROW, PANE_BACK, MINE_EMPTY, PICKED_CLUSTER_NOTE, OFF_MAP_TITLE, STAR_LEGEND, COMMENTARY_TITLE, COMMENTARY_LOADING,
-    ...SCOPES.map((s) => s.label), ...['sector', 'outside', 'no_clusters'].map(offMapText), commentaryEmptyText({ reason: 'no_score' }), commentaryEmptyText(null),
+    ...SCOPES.map((s) => s.label), ...['sector', 'outside', 'no_clusters'].map((r) => offMapText(r)), offMapText('sector', true), commentaryEmptyText({ reason: 'no_score' }), commentaryEmptyText(null),
     commentarySourceText({ source: 'llm', as_of: '2026-12-19' }), commentarySourceText({ source: 'rule', as_of: '2026-12-19' })].join(' ')
   for (const w of BANNED) assert.ok(!all.includes(w), w)
 })

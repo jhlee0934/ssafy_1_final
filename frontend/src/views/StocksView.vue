@@ -8,7 +8,7 @@ import { homeSky, skyLens } from '../sky.js'
 import BuilderCartBar from '../components/stocks/BuilderCartBar.vue'
 import StockPaneDetail from '../components/stocks/StockPaneDetail.vue'
 import StockPaneList from '../components/stocks/StockPaneList.vue'
-import { clusterMap, findCluster, heldByCluster, heldClusters, heldStatus, memberIndex, shouldLoadHoldings } from '../clusters.js'
+import { clusterMap, findCluster, heldByCluster, heldClusters, heldStatus, memberIndex, sectorCluster, shouldLoadHoldings } from '../clusters.js'
 import { CLUSTER_COLOR_LEGEND, CLUSTER_MINE_LEGEND, CLUSTER_UNAVAILABLE, LOADING, SCREEN_TEXT, STAR_LEGEND, VOL_NONE, VOL_STEP_NAMES, mineStarLegend, timeText } from '../copy.js'
 import { confirmBuilderLeave, guardUnload } from '../leave.js'
 import { evaluatePayload } from '../portfolio.js'
@@ -71,7 +71,7 @@ const star = computed(() => {
   // 주소의 코드는 대소문자를 가리지 않는다(명세서 4.3). 앞 종목의 응답이 남아 있을 때는 쓰지 않는다
   if (inst && inst.market === market && inst.symbol.toUpperCase() === symbol.toUpperCase()) {
     const c = detail.value.cluster
-    return { market: inst.market, symbol: inst.symbol, name: inst.name, clusterId: c?.id ?? null, role: c?.role, fit: c?.fit, cap: c?.cap }
+    return { market: inst.market, symbol: inst.symbol, name: inst.name, clusterId: c?.id ?? null, near: c || !tree.value ? null : sectorCluster(tree.value, inst.market, inst.sector), role: c?.role, fit: c?.fit, cap: c?.cap }
   }
   // 대표 종목은 트리에서 묶음을 알 수 있어 응답을 기다리지 않고 먼저 다가간다. 그 밖은 응답이 올 때까지 지도를 그대로 둔다
   const id = index.value.get(`${market}:${symbol}`)
@@ -217,7 +217,7 @@ const candidates = computed(() => (found.value && held.value.has(found.value.chi
       <!-- v-show: 상세에서 돌아왔을 때 목록의 스크롤 자리와 받은 쪽이 남는다 -->
       <StockPaneList v-show="mode !== 'detail'" :tree="tree" :found="found" :held="held" :chips="chips" :held-state="status" :candidates="candidates" :wide="mode === 'wide'" :active="mode !== 'detail'"
         :cart="cart" @toggle="toggle" @open="openStock" @hover="onHover" @pick="pick" @wide="setWide" @add="addPicked" />
-      <StockPaneDetail v-if="mode === 'detail'" :market="route.params.market" :symbol="route.params.symbol" :cart="cart" @toggle="toggle" @loaded="onLoaded" @back="back" @pick="pick" />
+      <StockPaneDetail v-if="mode === 'detail'" :market="route.params.market" :symbol="route.params.symbol" :cart="cart" :near="!!star?.near" @toggle="toggle" @loaded="onLoaded" @back="back" @pick="pick" />
     </aside>
     <BuilderCartBar v-if="building" class="glass cart-bar" :phone="phone" @open="openStock" @done="router.push('/portfolio')" />
   </div>
